@@ -5,7 +5,7 @@
 ## 当前状态
 
 - 当前阶段：Phase 1 基础 Agent Runtime 与 Chat，负责人已授权开始。
-- 当前进度：1.1–1.6 已完成；当前推进 1.7 assistant-ui 聊天界面。
+- 当前进度：1.1–1.7 已完成；当前推进 1.8 工具状态、错误和 Trace。
 - 当前分支：feat/phase-1-agent-chat，基于 Phase 0 的 ed0968a 创建。
 - main 尚未合并，未推送远程或创建发布 Tag；进入 Phase 1 不等于执行这些操作的授权。
 - 当前外部依赖：DeepSeek 测试配置已就绪，密钥仅保留在本地忽略文件。
@@ -33,7 +33,7 @@
 | 1.4  | 独立 Mock MES MCP 服务               | 已完成 | 真实 list_tools/call_tool 和 DeepSeek 工单查询通过 |
 | 1.5  | Session/Thread、规范消息、Checkpoint | 已完成 | 真实 PostgreSQL 消息、Checkpoint、重启恢复通过     |
 | 1.6  | Run API、SSE、取消、重连和幂等       | 已完成 | 幂等、并发、真实流式、重连、取消、追问通过         |
-| 1.7  | assistant-ui 基础聊天适配            | 未开始 | 桌面优先，输入、流式、会话列表、停止               |
+| 1.7  | assistant-ui 基础聊天适配            | 已完成 | assistant-ui、真实浏览器查询/刷新/追问/停止通过    |
 | 1.8  | 工具状态、错误恢复、Trace            | 未开始 | 刷新后状态与消息一致                               |
 | 1.9  | 端到端冒烟与演示                     | 未开始 | 明确区分确定性模拟测试和真实模型验收               |
 
@@ -117,3 +117,7 @@ git log --oneline --reverse ed0968a..HEAD
 ## 任务 1.6 交付
 
 1.5 提交 `4c43e2f`。新增 Run 与事件迁移，数据库行锁与部分唯一索引保证同会话单活动 Run，幂等请求重复返回旧 Run，参数变化返回冲突。SSE 使用持久化事件序号重放，HTTP 断开不取消后台任务。总超时、取消、失败保留部分文本与已产生工具结果。每次 Run 固定模型/限制/工具版本快照，使用 Session Thread 前缀下独立 Runtime Thread；重试创建新 Run、不重放旧工具。上下文读取最近最多 12 轮成功对话且不超过 24000 字符，完整历史仍保留在数据库。进程持有 PostgreSQL advisory lock 限定单 worker；启动将旧未结束 Run 标记中断。真实 PostgreSQL 并发契约脚本和真实 DeepSeek+MCP+SSE+追问(180件)+取消验证通过，脚本位于 scripts/verify-runs.py 和 scripts/verify-live-chat.py。
+
+## 任务 1.7 交付
+
+1.6 提交 `861ecdd`。锁定 assistant-ui 0.15.32，以 useExternalStoreRuntime 对接 FastAPI，自定义桌面聊天布局、会话列表、搜索、流式消息、Markdown/代码块、停止按钮。Vite/Nginx 同源代理 API，SSE 禁用代理缓冲。真实 Playwright 工单查询、刷新恢复、追问 180 件、键盘和停止通过；6 项基础浏览器检查通过，移动业务测试按已确认范围跳过。静态检查、前端测试和构建通过；Chat 构建约 721 KB，有包体警告，未声称完成专项性能优化。

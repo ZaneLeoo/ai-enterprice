@@ -1,0 +1,50 @@
+import { expect, test } from "@playwright/test";
+
+test("真实工单查询、流式完成、刷新和追问", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "完整业务移动适配后置");
+  test.setTimeout(90000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("http://127.0.0.1:5174");
+  await page.getByRole("button", { name: "新建对话", exact: true }).click();
+  await expect(page).toHaveURL(/session=/);
+  await expect(page.getByText("正在恢复对话…")).toHaveCount(0);
+  const input = page.getByRole("textbox", { name: "发送给工作助手" });
+  await expect(input).toBeEnabled();
+  await input.fill("请查询工单 WO-20261106-001 的进度。");
+  await input.press("Enter");
+  await expect(page.locator(".assistant-message")).toContainText("64", { timeout: 60000 });
+  await expect(page.getByRole("button", { name: "停止生成" })).toHaveCount(0, { timeout: 60000 });
+  await expect(page.locator(".assistant-message")).toHaveCount(1);
+  await page.reload();
+  await expect(page.locator(".assistant-message")).toContainText("64", { timeout: 15000 });
+  await expect(page.locator(".user-message")).toHaveCount(1);
+  await input.fill("那还剩多少件没有完成？");
+  await input.press("Enter");
+  await expect(page.locator(".assistant-message").last()).toContainText("180", { timeout: 60000 });
+  await expect(page.getByRole("button", { name: "停止生成" })).toHaveCount(0, { timeout: 60000 });
+  await page.screenshot({
+    path: testInfo.outputPath("work-order-conversation.png"),
+    fullPage: true,
+  });
+  expect(errors).toEqual([]);
+});
+
+test("键盘换行和停止生成", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "完整业务移动适配后置");
+  await page.goto("http://127.0.0.1:5174");
+  await page.getByRole("button", { name: "新建对话", exact: true }).click();
+  await expect(page).toHaveURL(/session=/);
+  await expect(page.getByText("正在恢复对话…")).toHaveCount(0);
+  const input = page.getByRole("textbox", { name: "发送给工作助手" });
+  await expect(input).toBeEnabled();
+  await input.fill("详细介绍生产管理");
+  await input.press("Shift+Enter");
+  await input.press("End");
+  await input.press("Enter");
+  const stop = page.getByRole("button", { name: "停止生成" });
+  await expect(stop).toBeVisible({ timeout: 10000 });
+  await stop.click();
+  await expect(stop).toHaveCount(0, { timeout: 10000 });
+  await expect(page.getByRole("textbox", { name: "发送给工作助手" })).toBeEnabled();
+});

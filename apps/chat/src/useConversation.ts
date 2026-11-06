@@ -1,0 +1,165 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  api,
+  errorText,
+  isActive,
+  type ChatMessage,
+  type Run,
+  type RunEvent,
+  type Session,
+} from "./api";
+
+export function useConversation(
+  sessionId: string | null,
+  onSelect: (id: string) => void,
+  onChanged: () => void,
+) {
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [runs, setRuns] = useState<Run[]>([]);
+  const [run, setRun] = useState<Run | null>(null);
+  const [events, setEvents] = useState<RunEvent[]>([]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(!!sessionId);
+  const [sending, setSending] = useState(false);
+  const [connected, setConnected] = useState(true);
+  const pending = useRef<{
+    message: string;
+    key: string;
+    sessionId: string;
+    retryOf?: string | undefined;
+  } | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const load = useCallback(async () => {
+    if (!sessionId) return;
+    try {
+      const [session, list] = await Promise.all([
+        api<Session & { messages: ChatMessage[] }>(`/sessions/${sessionId}`),
+        api<Run[]>(`/sessions/${sessionId}/runs`),
+      ]);
+      if (!mounted.current) return;
+      setMessages(session.messages);
+      setRuns(list);
+      const latest = list.at(-1);
+      setRun((previous) =>
+        previous && latest?.id === previous.id && previous.seq > latest.seq
+          ? previous
+          : (list.at(-1) ?? null),
+      );
+      setLoading(false);
+    } catch (failure) {
+      if (mounted.current) {
+        setError(errorText(failure));
+        setLoading(false);
+      }
+    }
+  }, [sessionId]);
+  useEffect(() => {
+    // load only updates state after network responses; it does not synchronously derive state.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void load();
+    const timer = window.setInterval(() => void load(), 5000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+  const runId = run?.id;
+  useEffect(() => {
+    if (!runId) return;
+    const source = new EventSource(`/api/v1/runs/${runId}/events`);
+    source.onopen = () => setConnected(true);
+    source.onerror = () => setConnected(false);
+    source.addEventListener("run_event", (event: MessageEvent<string>) => {
+      let item: RunEvent;
+      try {
+        item = JSON.parse(event.data) as RunEvent;
+      } catch {
+        return;
+      }
+      if (item.run_id !== runId) return;
+      setEvents((old) =>
+        old.some((entry) => entry.run_id === item.run_id && entry.seq === item.seq)
+          ? old
+          : [...old, item],
+      );
+      setRun((old) =>
+        !old || old.id !== runId || old.seq >= item.seq
+          ? old
+          : {
+              ...old,
+              seq: item.seq,
+              output: old.output + (item.kind === "message.delta" ? (item.data.text ?? "") : ""),
+              status: item.data.status ?? old.status,
+              error_code: item.data.error_code ?? old.error_code,
+            },
+      );
+      if (item.kind === "run.finished") {
+        source.close();
+        setConnected(true);
+        void load();
+        onChanged();
+      }
+    });
+    return () => source.close();
+  }, [runId, load, onChanged]);
+  async function send(message: string, retryOf?: string) {
+    if (sending || isActive(run)) return;
+    setSending(true);
+    setError("");
+    try {
+      const id =
+        pending.current?.sessionId ??
+        sessionId ??
+        (await api<Session>("/sessions", { method: "POST", body: JSON.stringify({}) })).id;
+      const key =
+        pending.current?.message === message && pending.current.retryOf === retryOf
+          ? pending.current.key
+          : crypto.randomUUID();
+      pending.current = { sessionId: id, message, key, retryOf };
+      const created = await api<Run>(`/sessions/${id}/runs`, {
+        method: "POST",
+        headers: { "Idempotency-Key": key },
+        body: JSON.stringify({ message, retry_of: retryOf ?? null }),
+      });
+      pending.current = null;
+      if (mounted.current) {
+        setRun(created);
+        setEvents([]);
+      }
+      if (id !== sessionId) onSelect(id);
+      else await load();
+      onChanged();
+    } catch (failure) {
+      if (mounted.current) setError(errorText(failure));
+    } finally {
+      if (mounted.current) setSending(false);
+    }
+  }
+  async function cancel() {
+    if (!run) return;
+    try {
+      await api(`/runs/${run.id}/cancel`, { method: "POST" });
+      await load();
+    } catch (failure) {
+      setError(errorText(failure));
+    }
+  }
+  return {
+    messages,
+    runs,
+    run,
+    events,
+    error,
+    loading,
+    sending,
+    connected,
+    send,
+    cancel,
+    reload: load,
+    resend: () =>
+      pending.current ? send(pending.current.message, pending.current.retryOf) : load(),
+  };
+}
