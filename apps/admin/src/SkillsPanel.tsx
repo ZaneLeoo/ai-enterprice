@@ -126,7 +126,7 @@ export function SkillsPanel({ data, loading, busy, action }: PanelProps) {
             required
             validateStatus={fileError ? "error" : ""}
             help={fileError || undefined}
-            extra="包含 SKILL.md 和 UTF-8 参考资料；新版本保持相同 name，不接受脚本。"
+            extra="包含 SKILL.md 和 UTF-8 参考资料。若有顶层目录，目录名须与 SKILL.md 的 name 一致。ZIP ≤ 768 KiB，解压后合计 ≤ 256 KiB。"
           >
             <Upload
               accept=".zip"

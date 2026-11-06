@@ -102,16 +102,19 @@ def read_skill_package(data: bytes) -> SkillPackage:
         raise invalid("SKILL.md 顶部须包含 name 和 description。")
     fields = cast(dict[object, object], metadata)
     name, description = fields.get("name"), fields.get("description")
+    if not isinstance(name, str) or len(name) > 64 or not NAME.fullmatch(name):
+        raise invalid("SKILL.md 的 name 须为小写字母、数字与单个连字符，长度为 1–64 个字符。")
+    if folder and folder != f"{name}/":
+        raise invalid(
+            f"ZIP 内顶层目录「{folder.removesuffix('/')}」与 SKILL.md 的 name「{name}」不一致，"
+            f"请将顶层目录改为「{name}」，或修改 name 与目录保持一致。"
+        )
     if (
-        not isinstance(name, str)
-        or len(name) > 64
-        or not NAME.fullmatch(name)
-        or (folder and folder != f"{name}/")
-        or not isinstance(description, str)
+        not isinstance(description, str)
         or not 1 <= len(description.strip()) <= 1024
         or any(ord(char) == 0 or 0xD800 <= ord(char) <= 0xDFFF for char in description)
     ):
-        raise invalid("name 须为小写字母、数字与连字符，且与外层目录同名；description 必填。")
+        raise invalid("SKILL.md 的 description 须为非空文本，去除首尾空白后长度为 1–1024 个字符。")
     content_hash = hashlib.sha256(
         json.dumps(documents, sort_keys=True, ensure_ascii=False).encode()
     ).hexdigest()

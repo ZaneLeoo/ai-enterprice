@@ -140,32 +140,52 @@ function ToolFallbackDuration({ className, ...props }: React.ComponentProps<"spa
 
 function ToolFallbackTrigger({
   toolName,
+  args,
   status,
   responseDeliveryStatus,
   className,
   ...props
 }: React.ComponentProps<typeof CollapsibleTrigger> & {
   toolName: string;
+  args?: ToolCallMessagePart["args"];
   status?: ToolCallMessagePartStatus;
   responseDeliveryStatus?: ToolCallMessagePart["responseDeliveryStatus"];
 }) {
   const statusType = status?.type ?? "complete";
   const isRunning = statusType === "running";
   const isCancelled = status?.type === "incomplete" && status.reason === "cancelled";
+  const skillRead =
+    toolName === "read_file" && typeof args?.file_path === "string"
+      ? /^\/skills\/([a-z0-9]+(?:-[a-z0-9]+)*)\/(SKILL\.md|references\/.+)$/.exec(args.file_path)
+      : null;
+  const subject = skillRead?.[2] === "SKILL.md" ? "技能" : "技能参考资料";
+  const skillLabels: Record<ToolStatus, string> = {
+    running: `正在读取${subject}`,
+    complete: `已读取${subject}`,
+    incomplete: `${subject}读取失败`,
+    "requires-action": `等待读取${subject}`,
+  };
+  const toolStatusLabels: Record<ToolStatus, string> = {
+    running: "执行中",
+    complete: "完成",
+    incomplete: "失败",
+    "requires-action": "等待工具",
+  };
+  const displayName = skillRead
+    ? skillRead[2] === "SKILL.md"
+      ? skillRead[1]
+      : `${skillRead[1]} / ${skillRead[2]}`
+    : (toolLabels[toolName] ?? toolName);
 
   const Icon = statusIconMap[statusType];
   const label =
     responseDeliveryStatus === "queued"
       ? "待发送"
-      : statusType === "running"
-        ? "执行中"
-        : statusType === "requires-action"
-          ? "等待工具"
-          : statusType === "incomplete"
-            ? isCancelled
-              ? "已停止"
-              : "失败"
-            : "完成";
+      : isCancelled
+        ? "已停止"
+        : skillRead
+          ? skillLabels[statusType]
+          : toolStatusLabels[statusType];
 
   return (
     <CollapsibleTrigger
@@ -193,7 +213,9 @@ function ToolFallbackTrigger({
           isRunning && "shimmer motion-reduce:animate-none",
         )}
       >
-        {label}：<b>{toolLabels[toolName] ?? toolName}</b>
+        {label}
+        {skillRead ? " · " : "："}
+        <b>{displayName}</b>
       </span>
       <ToolFallbackDuration />
       <ChevronDownIcon
@@ -1095,7 +1117,9 @@ function ToolFallbackApprovalImpl({
 
 const ToolFallbackImpl: ToolCallMessagePartComponent = ({
   toolName,
+  args,
   argsText,
+  artifact,
   result,
   status,
   isError,
@@ -1108,8 +1132,15 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
 }) => {
   // The runtime's part status says whether delivery finished. A delivered
   // error still has status "complete"; render the tool's execution outcome.
-  const displayStatus = isError ? ({ type: "incomplete", reason: "error" } as const) : status;
-  const isCancelled = status?.type === "incomplete" && status.reason === "cancelled";
+  const toolEvent = artifact as { eapToolEvent?: string } | undefined;
+  const isCancelled =
+    toolEvent?.eapToolEvent === "tool.cancelled" ||
+    (status?.type === "incomplete" && status.reason === "cancelled");
+  const displayStatus = isCancelled
+    ? ({ type: "incomplete", reason: "cancelled" } as const)
+    : isError
+      ? ({ type: "incomplete", reason: "error" } as const)
+      : status;
   const isRequiresAction = status?.type === "requires-action";
   const shouldRenderApproval =
     approval != null || (isRequiresAction && offersInterruptAction(status, approval, interrupt));
@@ -1147,11 +1178,12 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
     <ToolFallbackRoot open={open} onOpenChange={setOpen}>
       <ToolFallbackTrigger
         toolName={toolName}
+        args={args}
         status={displayStatus}
         responseDeliveryStatus={responseDeliveryStatus}
       />
       <ToolFallbackContent>
-        <ToolFallbackError status={status} />
+        <ToolFallbackError status={displayStatus} />
         <ToolFallbackArgs argsText={argsText} className={cn(isCancelled && "opacity-60")} />
         {shouldRenderApproval && (
           <ToolFallbackApproval

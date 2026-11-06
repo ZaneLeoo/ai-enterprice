@@ -4,7 +4,7 @@
 
 - `apps/chat/src/components/assistant-ui` 和其中组件使用的两个 hook 来自 [assistant-ui 官方注册表](https://r.assistant-ui.com/thread.json)及[会话列表条目](https://r.assistant-ui.com/thread-list.json)，保留 MIT 许可证。包括官方输入框、滚动、消息操作、Markdown、Reasoning、Tool Fallback 和 Tool Group。
 - `apps/chat/src/components/ui` 来自 [shadcn/ui new-york-v4 注册表](https://ui.shadcn.com/r/styles/new-york-v4/button.json)，保留 MIT 许可证。
-- 修改限定于本地 import、中文常用文案、输入长度与能力开关、安全 Markdown、工具失败状态映射和仓库格式检查。保留官方组件的结构、交互和灰阶主题。登录、附件、语音、模型切换等需要额外能力的页面功能按产品阶段接入；现阶段未启用的操作不显示。
+- 修改限定于本地 import、中文常用文案、输入长度与能力开关、安全 Markdown、工具及 Skill 读取名称与执行状态映射和仓库格式检查。保留官方组件的结构、交互和灰阶主题。登录、附件、语音、模型切换等需要额外能力的页面功能按产品阶段接入；现阶段未启用的操作不显示。
 - EAP 的 `useConversation.ts`、`transcript.ts` 将服务端状态、推理、正文、工具参数和结果映射成 assistant-ui 消息。后续自定义工单 Generative UI 通过官方工具组件扩展入口接入。
 
 Phase 2 的 Agent 选择使用官方 [`elements/model-selector`](https://www.assistant-ui.com/elements/model-selector)，通过 `Thread` 的 `ComposerExtra` 槽放在输入框操作栏。使用 props 形式传入 Agent 目录，不将 Agent ID 注册为模型名称。相关 Popover/Command 来自官方 shadcn 注册表，保持默认颜色与交互。

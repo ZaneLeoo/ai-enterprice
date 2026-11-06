@@ -47,6 +47,7 @@ function assistantParts(run: Run, events: RunEvent[], canonical?: string): Part[
           toolCallId: id,
           toolName: data.name ?? prior?.toolName ?? "工具",
           argsText: data.args ? JSON.stringify(data.args, null, 2) : (prior?.argsText ?? ""),
+          artifact: { eapToolEvent: kind },
           ...(ended
             ? {
                 result: data.summary ?? (kind === "tool.cancelled" ? "工具执行已停止" : ""),
