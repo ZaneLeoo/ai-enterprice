@@ -2,8 +2,8 @@
 
 ## 当前交付边界
 
-Phase 0 建立可以启动、检查和提交的基础工程。Phase 1 已开始，新增服务端模型配置与独立连通性检查命令。
-前端仍显示占位内容，公开 API 仍仅有健康接口。后续按 PRD 接入 Deep Agents、assistant-ui、MCP、权限和知识库；目前没有这些业务实现。
+Phase 0 建立可以启动、检查和提交的基础工程。Phase 1 已开始，已接入 DeepSeek 与受限 Deep Agents Runtime。
+前端仍显示占位内容，API 新增仅限开发/测试的无状态 Agent 调用入口。后续按 PRD 接入 Deep Agents、assistant-ui、MCP、权限和知识库；当前尚无会话、MCP 或知识库实现。
 
 | 目录                   | 职责                                                                 |
 | ---------------------- | -------------------------------------------------------------------- |
@@ -50,7 +50,7 @@ Pydantic 定义规范响应，FastAPI 自动生成 `/openapi.json`。测试验�
 
 - Phase 0–2 限本地/测试环境。当前没有登录和业务授权，不公开暴露 API。
 - API、Nginx 以非 root 身份运行，根文件系统只读并移除 Linux capabilities；写入限制于临时目录。
-- 当前尚无业务表、Agent Runtime、工具执行或业务聊天页面；后续 Phase 1 任务按顺序实现。任意代码执行与真实业务写操作不在本阶段范围。
+- 当前已接入受限 Agent Runtime，尚无业务表、业务工具或聊天页面；后续 Phase 1 任务按顺序实现。任意代码执行与真实业务写操作不在本阶段范围。
 - 未来工具统一服务端调用，前端不持有模型或 MCP 密钥；写操作确认不替代业务系统审批。
 - V1 优先桌面浏览器。完整移动端、嵌入 SDK 和 Electron 后续评估；保留包边界以减少未来迁移。
 
@@ -65,4 +65,6 @@ Pydantic 定义规范响应，FastAPI 自动生成 `/openapi.json`。测试验�
 `model_config.py` 按需加载独立的 `EAP_MODEL_*` 服务端配置，以 SecretStr 封装密钥；不配置时健康接口仍可用。
 `model_probe.py` 只负责单次 Chat Completions 协议探测，不是生产聊天适配器或 Agent Loop。
 `model_check.py` 提供本地/容器检查入口，错误只输出受控错误码和描述，不回显上游响应或原始异常。
-后续 Deep Agents 入口复用同一配置来源，真实流式、工具调用和运行控制另行验证。
+Deep Agents 入口复用同一配置来源，已验证真实回复、调用上限和超时；流式、业务工具和会话运行控制另行实现。
+
+能力清单、默认工具禁用机制与限制见 [Runtime 能力核查](runtime-capabilities.md)。

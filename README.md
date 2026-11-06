@@ -1,6 +1,6 @@
 # 企业 Agent 平台 EAP
 
-企业内部 Agent 平台。Phase 0 工程基础已完成，Phase 1 已开始，当前新增了服务端模型配置和独立连通性检查命令。真实模型验收待本地配置；Agent、真实聊天、知识库和业务写操作尚未实现。最新状态见 [开发进度](docs/progress.md)。
+企业内部 Agent 平台。Phase 0 工程基础已完成，Phase 1 已接入 DeepSeek 与受限 Deep Agents Runtime，可通过开发 API 获得真实回复。聊天前端、会话持久化、业务工具和知识库尚未接入。最新状态见 [开发进度](docs/progress.md)。
 
 ## 快速查看
 

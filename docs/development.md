@@ -126,6 +126,34 @@ DeepSeek 参数依据：[DeepSeek 官方文档](https://api-docs.deepseek.com/ap
 协议依据：[OpenAI 官方 Chat Completions 文档](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)。
 离线测试使用 HTTP Mock 验证协议与错误处理，不能作为真实模型接入通过的证据。
 
+## Deep Agents 开发入口（任务 1.2）
+
+`POST /api/v1/agent/invoke` 接收 `{"message":"你好"}`，返回 `reply` 和 `model_calls`。
+这是开发/测试用的独立调用，每次无历史，不持久化，不提供 SSE；后续 Session/Run 接口在 1.5/1.6 接入。
+`EAP_ENVIRONMENT=prod` 时不注册此入口。当前固定本地测试使用，完整登录和业务授权在 Phase 3。
+
+配置好根 `.env` 后，通过 Compose 注入凭据并启动 API：
+
+```powershell
+docker compose up -d --build --wait api
+$body = @{ message = '请用一句话介绍企业工作助手。' } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/agent/invoke -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($body))
+```
+
+本地直接启动时可显式加 `--env-file .env`：
+
+```powershell
+uv run --locked --project apps/api uvicorn eap_api.main:create_app --factory --env-file .env --host 127.0.0.1 --port 8001 --no-access-log
+```
+
+服务端运行限制：`EAP_AGENT_MAX_MODEL_CALLS=6`、`EAP_AGENT_MAX_GRAPH_STEPS=64`、
+`EAP_AGENT_TIMEOUT_SECONDS=60`、`EAP_AGENT_MAX_OUTPUT_TOKENS=2048`。模型 HTTP 超时另外沿用模型配置。
+参数由服务端控制，请求体不能覆盖系统提示词、工具、模型、步数或超时。
+
+受控错误：503 `model_not_configured`，502 `model_unavailable` / `empty_response`，
+504 `agent_timeout`，422 `agent_step_limit` / `validation_error`；保留 `X-Request-ID`。
+已禁用默认子 Agent、文件工具与任意代码执行，详细实现和验证见 [Runtime 能力核查](runtime-capabilities.md)。
+
 ## 常见问题
 
 - Node 版本不符：先激活项目工具或安装 Node 24，不能跳过 engine-strict。

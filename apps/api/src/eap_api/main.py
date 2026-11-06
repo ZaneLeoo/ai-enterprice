@@ -2,6 +2,8 @@
 
 import json
 import logging
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from time import perf_counter
 from uuid import uuid4
 
@@ -11,7 +13,10 @@ from starlette.exceptions import HTTPException
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import JSONResponse, Response
 
+from eap_api.agent_routes import router as agent_router
+from eap_api.agent_runtime import AgentRunError, AgentRuntime
 from eap_api.config import get_settings
+from eap_api.model_config import ModelConfigurationError
 from eap_api.routes import router
 from eap_api.schemas import ErrorDetail, ErrorResponse
 
@@ -31,10 +36,21 @@ def error_response(status: int, code: str, message: str) -> JSONResponse:
 
 def create_app() -> FastAPI:
     settings = get_settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+        try:
+            yield
+        finally:
+            runtime: AgentRuntime | None = getattr(app.state, "agent_runtime", None)
+            if runtime is not None:
+                await runtime.aclose()
+
     app = FastAPI(
         title="EAP API",
         version="0.1.0",
         debug=False,
+        lifespan=lifespan,
         docs_url="/docs" if settings.environment != "prod" else None,
         redoc_url=None,
         openapi_url="/openapi.json" if settings.environment != "prod" else None,
@@ -81,5 +97,24 @@ def create_app() -> FastAPI:
     async def validation_error(_request: Request, _exc: RequestValidationError) -> JSONResponse:
         return error_response(422, "validation_error", "请求参数不符合接口要求")
 
+    @app.exception_handler(ModelConfigurationError)
+    async def model_configuration_error(
+        _request: Request, _exc: ModelConfigurationError
+    ) -> JSONResponse:
+        return error_response(503, "model_not_configured", "模型尚未配置或配置无效")
+
+    @app.exception_handler(AgentRunError)
+    async def agent_error(_request: Request, exc: AgentRunError) -> JSONResponse:
+        errors = {
+            "agent_timeout": (504, "本次运行超时"),
+            "agent_step_limit": (422, "本次运行达到执行步数限制"),
+            "model_unavailable": (502, "模型服务暂时不可用"),
+            "empty_response": (502, "模型未返回有效回复"),
+        }
+        status, message = errors[exc.code]
+        return error_response(status, exc.code, message)
+
     app.include_router(router)
+    if settings.environment != "prod":
+        app.include_router(agent_router)
     return app

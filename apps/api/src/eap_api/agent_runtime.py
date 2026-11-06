@@ -1,0 +1,185 @@
+"""The platform boundary around Deep Agents; the harness owns the Agent loop."""
+
+import asyncio
+from collections.abc import Awaitable, Callable, Sequence
+from typing import Any, Literal
+
+import httpx
+from deepagents import (
+    FilesystemMiddleware,
+    GeneralPurposeSubagentProfile,
+    HarnessProfile,
+    create_deep_agent,  # pyright: ignore[reportUnknownVariableType] -- upstream untyped Callable
+    register_harness_profile,
+)
+from deepagents.backends import StateBackend
+from langchain.agents.middleware import ModelCallLimitMiddleware
+from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
+from langchain.agents.middleware.types import AgentMiddleware, ModelRequest, ModelResponse
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.tools import BaseTool
+from langchain_deepseek import ChatDeepSeek
+from langchain_openai import ChatOpenAI
+from langgraph.errors import GraphRecursionError
+from langgraph.prebuilt.tool_node import ToolCallRequest
+from langgraph.types import Command
+from langsmith import tracing_context  # pyright: ignore[reportUnknownVariableType] -- upstream Mapping
+from openai import APIError, APITimeoutError
+from pydantic import BaseModel, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from eap_api.model_config import ModelSettings
+
+
+class AgentSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="EAP_AGENT_", extra="ignore", frozen=True)
+    max_model_calls: int = Field(default=6, ge=1, le=20)
+    max_graph_steps: int = Field(default=64, ge=4, le=256)
+    timeout_seconds: float = Field(default=60, ge=1, le=300, allow_inf_nan=False)
+    max_output_tokens: int = Field(default=2048, ge=16, le=8192)
+
+
+class AgentRunError(Exception):
+    def __init__(
+        self,
+        code: Literal["agent_timeout", "agent_step_limit", "model_unavailable", "empty_response"],
+    ) -> None:
+        self.code = code
+        super().__init__(code)
+
+
+class AgentReply(BaseModel):
+    reply: str
+    model_calls: int
+
+
+class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
+    """Fail closed at discovery AND execution, including future harness defaults."""
+
+    def __init__(self, tools: Sequence[BaseTool]) -> None:
+        self.allowed = frozenset(tool.name for tool in tools)
+
+    async def awrap_model_call(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
+    ) -> ModelResponse[Any]:
+        filtered = [
+            tool
+            for tool in request.tools
+            if (tool.name if isinstance(tool, BaseTool) else tool.get("name")) in self.allowed
+        ]
+        return await handler(request.override(tools=filtered))
+
+    async def awrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
+    ) -> ToolMessage | Command[Any]:
+        if request.tool_call["name"] not in self.allowed:
+            return ToolMessage(
+                content="工具未获准使用。",
+                tool_call_id=request.tool_call["id"],
+                status="error",
+            )
+        return await handler(request)
+
+
+class AgentRuntime:
+    def __init__(
+        self,
+        model_settings: ModelSettings,
+        settings: AgentSettings | None = None,
+        tools: Sequence[BaseTool] = (),
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self.settings = settings or AgentSettings()
+        self.http_client = httpx.Client(follow_redirects=False)
+        self.http_async_client = httpx.AsyncClient(follow_redirects=False, transport=transport)
+        model_class = ChatDeepSeek if model_settings.resolved_provider == "deepseek" else ChatOpenAI
+        self.model = model_class(
+            model=model_settings.name,
+            api_key=model_settings.api_key,
+            base_url=str(model_settings.base_url),
+            timeout=model_settings.timeout_seconds,
+            max_retries=0,
+            max_tokens=self.settings.max_output_tokens,  # pyright: ignore[reportCallIssue] -- both providers accept the field name; OpenAI also aliases it
+            http_client=self.http_client,
+            http_async_client=self.http_async_client,
+            use_responses_api=False,
+            verbose=False,
+        )
+        # A profile is required: subagents=[] alone still installs a default GP agent.
+        # Profiles are process-wide and fixed by code in this single-model phase.
+        profile = HarnessProfile(
+            base_system_prompt="",
+            general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
+            excluded_middleware=frozenset({"SummarizationMiddleware"}),
+            excluded_tools=frozenset(
+                {
+                    "ls",
+                    "read_file",
+                    "write_file",
+                    "edit_file",
+                    "delete",
+                    "glob",
+                    "grep",
+                    "execute",
+                    "task",
+                }
+            ),
+        )
+        register_harness_profile("deepseek", profile)
+        register_harness_profile("openai", profile)
+        backend = StateBackend()
+        self.graph = create_deep_agent(
+            model=self.model,
+            tools=tools,
+            backend=backend,
+            subagents=[],
+            skills=None,
+            memory=None,
+            system_prompt=(
+                "你是企业工作助手。准确、简洁地用中文回答。只使用已提供的工具，"
+                "不得声称已经执行未调用的操作。无法取得的数据应明确说明。"
+            ),
+            middleware=[
+                # This version requires read_file in the scaffolding. It remains
+                # inaccessible behind both the profile and execution allowlist.
+                FilesystemMiddleware(backend=backend, tools=["read_file"]),
+                AllowedToolsMiddleware(tools),
+                ModelCallLimitMiddleware(
+                    run_limit=self.settings.max_model_calls, exit_behavior="error"
+                ),
+            ],
+            name="eap-default-agent",
+        )
+
+    async def invoke(self, message: str) -> AgentReply:
+        try:
+            # Do not export enterprise prompts/results to hosted tracing via ambient env.
+            with tracing_context(enabled=False):
+                async with asyncio.timeout(self.settings.timeout_seconds):
+                    state = await self.graph.ainvoke(  # pyright: ignore[reportUnknownMemberType] -- upstream Command generic
+                        {"messages": [{"role": "user", "content": message}]},
+                        config={"recursion_limit": self.settings.max_graph_steps},
+                    )
+        except (TimeoutError, APITimeoutError):
+            raise AgentRunError("agent_timeout") from None
+        except (GraphRecursionError, ModelCallLimitExceededError):
+            raise AgentRunError("agent_step_limit") from None
+        except APIError:
+            raise AgentRunError("model_unavailable") from None
+        messages = state["messages"]
+        last = messages[-1] if messages else None
+        if not isinstance(last, AIMessage) or not last.text.strip() or last.tool_calls:
+            raise AgentRunError("empty_response")
+        return AgentReply(
+            reply=last.text,
+            model_calls=sum(isinstance(item, AIMessage) for item in messages),
+        )
+
+    async def aclose(self) -> None:
+        await self.http_async_client.aclose()
+        self.http_client.close()
