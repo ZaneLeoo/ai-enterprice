@@ -5,7 +5,7 @@
 ## 当前状态
 
 - 当前阶段：Phase 1 基础 Agent Runtime 与 Chat，负责人已授权开始。
-- 当前进度：1.1–1.3 已完成；当前推进 1.4 独立 Mock MCP。
+- 当前进度：1.1–1.4 已完成；当前推进 1.5 会话与 Checkpoint 持久化。
 - 当前分支：feat/phase-1-agent-chat，基于 Phase 0 的 ed0968a 创建。
 - main 尚未合并，未推送远程或创建发布 Tag；进入 Phase 1 不等于执行这些操作的授权。
 - 当前外部依赖：DeepSeek 测试配置已就绪，密钥仅保留在本地忽略文件。
@@ -30,7 +30,7 @@
 | 1.1  | 模型配置、凭据封装、连通性检查       | 已完成 | DeepSeek 真实请求通过，新增供应商参数验证          |
 | 1.2  | Deep Agents 运行入口、步数和超时     | 已完成 | 容器 HTTP 真实回复通过，步数/超时/工具边界测试通过 |
 | 1.3  | 时间和计算器安全工具                 | 已完成 | 真实 DeepSeek 调用两种工具与事件验证通过           |
-| 1.4  | 独立 Mock MES MCP 服务               | 未开始 | 真实 list_tools/call_tool 协议，模拟业务数据       |
+| 1.4  | 独立 Mock MES MCP 服务               | 已完成 | 真实 list_tools/call_tool 和 DeepSeek 工单查询通过 |
 | 1.5  | Session/Thread、规范消息、Checkpoint | 未开始 | PostgreSQL 持久化及重启验证                        |
 | 1.6  | Run API、SSE、取消、重连和幂等       | 未开始 | 同一 Session 单未结束 Run                          |
 | 1.7  | assistant-ui 基础聊天适配            | 未开始 | 桌面优先，输入、流式、会话列表、停止               |
@@ -105,3 +105,7 @@ git log --oneline --reverse ed0968a..HEAD
 ## 任务 1.3 交付
 
 安全计算器仅支持限长加减乘除及括号，Decimal 运算；时间工具支持上海和 UTC。工具事件由每个异步运行独立的 ContextVar 回调输出，含调用 ID、名称、状态和受限结果摘要。真实 DeepSeek 两工具调用通过，计算结果 300；后端 67 项测试通过，提交门禁执行全部本地检查。下一步 1.4。
+
+## 任务 1.4 交付
+
+1.3 提交 `dbd761d`。新增独立 mcp-mock 服务（MCP SDK 2.3.0 Streamable HTTP），使用真实 initialize/list_tools/call_tool；租户与用户范围由服务端注入，不交由模型选择。容器协议验证通过，DeepSeek 真实查询 WO-20261106-001 返回 64% 及 Mock MES 来源。Compose 现在为六服务；新增范围隔离、查无工单和 Schema 变化拒绝测试。后续后台动态发布 Schema 属于 Phase 2。
