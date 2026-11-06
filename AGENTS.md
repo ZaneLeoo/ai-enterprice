@@ -7,13 +7,14 @@ EAP_PRD_v1.7_Decision_Supplement.md。后者的明确调整优先。V2 规划不
 
 ## 当前范围
 
-当前只执行 Phase 0 工程骨架，不实现 Agent、聊天业务、MCP、用户权限或业务数据库表。
+负责人已授权开始 Phase 1。Phase 0 本地交付已完成；当前按 1.1–1.9 实现基础模型接入、
+Deep Agents、只读工具/Mock MCP、持久化会话及基础聊天。不得提前实现后续阶段业务。
 沿用固定 Monorepo、React/TypeScript/Vite/Ant Design、Python 3.12/uv/FastAPI、PostgreSQL/Redis 技术栈。
 
 ## 执行与提交
 
-- 按 0.1–0.10 顺序工作，一个任务一个逻辑提交；当前阶段内可以连续推进。
-- 在 feat/phase-0-foundation 分支开发，不直接向 main 添加实现。
+- 按当前阶段编号顺序工作，一个任务一个逻辑提交；当前阶段内可以连续推进。
+- 当前在 feat/phase-1-agent-chat 分支开发，从 Phase 0 已交付提交派生；不直接向 main 添加实现。
 - 提交前执行当前已建立且适用的检查，检查 git status、git diff 和敏感文件。
 - 提交使用英文 type/scope 和简体中文描述，例如 chore(repo): 初始化仓库。
 - 不跳过失败检查，不虚构测试结果或远程地址，不写入密钥。
@@ -36,3 +37,10 @@ Docker Compose 项目名为 eap-dev/eap-test/eap-prod，不使用 container_name
 - 不打印完整 Compose 解析配置、凭据或敏感请求内容。`.env`、`.tools`、`.local` 不入库。
 - V1 桌面浏览器优先；不提前建设完整移动端交互，低成本响应式检查可以保留。
 - 目录职责见 docs/architecture.md，复现命令见 docs/development.md。
+
+## 进度维护
+
+- docs/progress.md 是持续维护的进度入口，README 保留链接。
+- 每个任务提交同步更新其状态、交付、测试结果、阻塞和下一步；开始或解除阻塞时及时更新。
+- 区分代码实现、离线测试、真实外部服务验收；缺少真实模型凭据时不得将 Mock 成功标记为真实接入通过。
+- 当前任务的提交 Hash 可通过文档记录的 git 查询命令获取，下次任务更新时补入已生成的 Hash，避免在文件中自引用提交 Hash。

@@ -43,6 +43,7 @@ pwsh -NoProfile -File scripts/ci-check.ps1 -IncludeE2E -IncludeDocker
 
 ## 项目资料
 
+- [开发进度](docs/progress.md)：持续更新的阶段、任务状态、验证结果和阻塞项。
 - [开发指南](docs/development.md)：安装、启动、检查与常见问题。
 - [架构说明](docs/architecture.md)：目录职责、API 与安全边界。
 - [Phase 0 验收记录](docs/phase-0-acceptance.md)：测试证据、提交清单与已知限制。
