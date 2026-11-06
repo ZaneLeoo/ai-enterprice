@@ -1,0 +1,26 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const api = fileURLToPath(new URL("../apps/api", import.meta.url));
+const pnpm = process.env.npm_execpath;
+if (!pnpm) throw new Error("请通过 pnpm check 或 scripts/ci-check.ps1 执行检查。");
+
+function run(command, args, cwd = root) {
+  console.log(`\n> ${command} ${args.join(" ")}`);
+  const result = spawnSync(command, args, { cwd, stdio: "inherit", shell: false });
+  if (result.error) throw result.error;
+  if (result.status !== 0) process.exit(result.status ?? 1);
+}
+
+for (const script of ["lint", "format:check", "typecheck"]) {
+  run(process.execPath, [pnpm, script]);
+}
+for (const args of [
+  ["ruff", "check", "."],
+  ["ruff", "format", "--check", "."],
+  ["pyright"],
+  ["pytest"],
+]) {
+  run("uv", ["run", "--locked", ...args], api);
+}

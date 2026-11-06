@@ -1,0 +1,13 @@
+pre-commit:
+  commands:
+    branch-and-diff:
+      priority: 1
+      run: node scripts/check-staged.mjs
+    quality:
+      priority: 2
+      run: pnpm check
+
+commit-msg:
+  commands:
+    conventional-chinese:
+      run: pnpm exec commitlint --edit "{1}"
