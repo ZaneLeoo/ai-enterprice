@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import uuid4
 
@@ -11,6 +12,9 @@ from psycopg.types.json import Jsonb
 from eap_api.store import ChatStore, Identity, StoreError
 
 TERMINAL = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
+SnapshotFactory = Callable[
+    [AsyncConnection[dict[str, Any]], dict[str, Any]], Awaitable[dict[str, Any]]
+]
 
 
 async def record(
@@ -38,7 +42,7 @@ class RunStore:
         message: str,
         key: str,
         retry_of: str | None,
-        snapshot: dict[str, Any],
+        snapshot: dict[str, Any] | SnapshotFactory,
     ) -> tuple[dict[str, Any], bool]:
         fingerprint = hashlib.sha256(
             json.dumps([message, retry_of], ensure_ascii=False).encode()
@@ -79,6 +83,9 @@ class RunStore:
                 ):
                     raise StoreError("retry_not_allowed")
                 user_message_id = previous["user_message_id"]
+            # Resolve only a NEW Run, under the session lock. Replays must keep
+            # working even after an administrator changes or disables resources.
+            resolved = await snapshot(conn, session) if callable(snapshot) else snapshot
             run_id = str(uuid4())
             if not retry_of:
                 await conn.execute(
@@ -97,7 +104,7 @@ class RunStore:
                     user_message_id,
                     retry_of,
                     f"{session['thread_id']}:{run_id}",
-                    Jsonb(snapshot),
+                    Jsonb(resolved),
                 ),
             )
             run = await cur.fetchone()

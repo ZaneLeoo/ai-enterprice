@@ -8,14 +8,15 @@ from psycopg import AsyncConnection
 from eap_api.agent_catalog import resolve_agent, resolve_agent_version
 from eap_api.agent_runtime import AgentRunError, AgentRuntime, AgentSettings
 from eap_api.config import Settings
+from eap_api.control_errors import ControlError
 from eap_api.control_models import ModelConfig
+from eap_api.control_tools import VersionRef, active_tool
 from eap_api.events import event_sink
-from eap_api.mcp_client import mcp_tools
 from eap_api.model_config import ModelSettings, load_model_settings
 from eap_api.run_store import RunStore
+from eap_api.runtime_bindings import bound_tools, default_refs
 from eap_api.secret_vault import unseal
 from eap_api.store import ChatStore, Identity, StoreError
-from eap_api.tools import builtin_tools
 
 
 class RunManager:
@@ -40,41 +41,46 @@ class RunManager:
     async def submit(
         self, session_id: str, identity: Identity, message: str, key: str, retry_of: str | None
     ) -> dict[str, Any]:
-        async with self.store.pool.connection() as conn:
-            session = await self.store.session(session_id, identity)
+        prepared: tuple[ModelSettings, AgentSettings] | None = None
+
+        async def snapshot(
+            conn: AsyncConnection[dict[str, Any]], session: dict[str, Any]
+        ) -> dict[str, Any]:
+            nonlocal prepared
             selected = await resolve_agent(conn, session.get("agent_id"))
-        if selected is None:
-            model = load_model_settings()
-            limits = AgentSettings()
-            agent_id = None
-            agent_version = None
-            prompt = None
-            tool_refs: list[dict[str, Any]] = []
-        else:
-            model_row = selected["model"]
-            model = ModelConfig.model_validate(model_row["config"]).runtime_settings(
-                unseal(self.settings, model_row["encrypted_key"]), self.settings
-            )
-            limits = AgentSettings.model_validate(selected["config"].get("limits", {}))
-            agent_id = selected["id"]
-            agent_version = selected["version"]
-            prompt = selected["config"]["prompt"]
-            tool_refs = [ref.model_dump() for ref in selected["tool_refs"]]
-        snapshot = {
-            "model": model.name,
-            "provider": model.resolved_provider,
-            "thinking": model.thinking if model.resolved_provider == "deepseek" else None,
-            "limits": limits.model_dump(),
-            "prompt": prompt,
-            "agent_id": agent_id,
-            "agent_version": agent_version,
-            "tool_refs": tool_refs,
-            "identity": {"tenant_id": identity.tenant_id, "user_id": identity.user_id},
-        }
+            if selected is None:
+                model = load_model_settings()
+                limits = AgentSettings()
+                refs = await default_refs(conn, self.settings)
+            else:
+                model_row = selected["model"]
+                model = ModelConfig.model_validate(model_row["config"]).runtime_settings(
+                    unseal(self.settings, model_row["encrypted_key"]), self.settings
+                )
+                limits = AgentSettings.model_validate(selected["config"].get("limits", {}))
+                refs = selected["tool_refs"]
+            prepared = (model, limits)
+            return {
+                "model": model.name,
+                "provider": model.resolved_provider,
+                "thinking": model.thinking if model.resolved_provider == "deepseek" else None,
+                "limits": limits.model_dump(),
+                "prompt": selected["config"]["prompt"] if selected else None,
+                "agent_id": selected["id"] if selected else None,
+                "agent_version": selected["version"] if selected else None,
+                "model_id": selected["model_id"] if selected else None,
+                "model_version": selected["model_version"] if selected else None,
+                "tool_refs": [ref.model_dump() for ref in refs],
+                "skill_refs": selected["config"].get("skills", []) if selected else [],
+                "identity": {"tenant_id": identity.tenant_id, "user_id": identity.user_id},
+            }
+
         run, created = await self.runs.create(
             session_id, identity, message, key, retry_of, snapshot
         )
         if created:
+            assert prepared is not None
+            model, limits = prepared
             task = asyncio.create_task(
                 self.execute(run, model, limits), name=f"eap-run-{run['id']}"
             )
@@ -95,29 +101,40 @@ class RunManager:
             if not await self.runs.start(run["id"]):
                 return
             async with asyncio.timeout(limits.timeout_seconds):
-                refs = run["snapshot"].get("tool_refs", [])
-                if run["snapshot"].get("agent_id"):
+                snapshot = run["snapshot"]
+                refs = [VersionRef.model_validate(ref) for ref in snapshot.get("tool_refs", [])]
+
+                async def guard() -> None:
                     async with self.store.pool.connection() as conn:
-                        await resolve_agent_version(
-                            conn, run["snapshot"]["agent_id"], run["snapshot"]["agent_version"]
+                        if snapshot.get("agent_id"):
+                            await resolve_agent_version(
+                                conn, snapshot["agent_id"], snapshot["agent_version"]
+                            )
+                        else:
+                            for ref in refs:
+                                await active_tool(conn, ref)
+
+                await guard()
+                documents: dict[str, str] = {}
+                if snapshot.get("agent_id"):
+                    async with self.store.pool.connection() as conn:
+                        selected = await resolve_agent_version(
+                            conn, snapshot["agent_id"], snapshot["agent_version"]
                         )
-                    builtin = {f"builtin:{tool.name}": tool for tool in builtin_tools()}
-                    tools = [builtin[ref["id"]] for ref in refs if ref["id"] in builtin]
-                    if self.settings.mcp_url and any(ref["id"].startswith("mcp:") for ref in refs):
-                        discovered = await mcp_tools(self.settings.mcp_url)
-                        tools.extend(
-                            tool
-                            for tool in discovered
-                            if any(ref["id"].endswith(f":{tool.name}") for ref in refs)
-                        )
-                    prompt = run["snapshot"].get("prompt")
-                else:
-                    tools = builtin_tools()
-                    if self.settings.mcp_url:
-                        tools.extend(await mcp_tools(self.settings.mcp_url))
-                    prompt = None
+                    for skill in selected["skills"]:
+                        for path, content in skill.documents.items():
+                            documents[f"/skills/{skill.name}/{path}"] = content
+                tools = await bound_tools(
+                    self.store, self.settings, refs, Identity(**snapshot["identity"]), guard
+                )
                 runtime = AgentRuntime(
-                    model, limits, tools, system_prompt=prompt, checkpointer=self.store.checkpointer
+                    model,
+                    limits,
+                    tools,
+                    system_prompt=snapshot.get("prompt"),
+                    skill_documents=documents,
+                    guard=guard,
+                    checkpointer=self.store.checkpointer,
                 )
                 history = await self.runs.history(run["session_id"])
                 reply = await runtime.invoke(
@@ -133,6 +150,8 @@ class RunManager:
         except (TimeoutError, AgentRunError) as error:
             code = error.code if isinstance(error, AgentRunError) else "agent_timeout"
             await self.runs.finish(run["id"], "failed", code)
+        except ControlError as error:
+            await self.runs.finish(run["id"], "failed", error.code)
         except Exception:  # noqa: BLE001 -- persistence boundary must never leak tool/model credentials.
             await self.runs.finish(run["id"], "failed", "runtime_error")
         finally:

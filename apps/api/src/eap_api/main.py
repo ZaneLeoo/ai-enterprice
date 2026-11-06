@@ -167,7 +167,8 @@ def create_app() -> FastAPI:
         app.include_router(skills_router)
         app.include_router(tools_router)
         app.include_router(mcp_router)
-        app.include_router(agent_router)
+        if not settings.chat_enabled:
+            app.include_router(agent_router)
         app.include_router(session_router)
         app.include_router(run_router)
     return app

@@ -1,0 +1,127 @@
+"""Adapt only pinned, approved registry resources to the Deep Agents harness."""
+
+import json
+from collections.abc import Awaitable, Callable
+from copy import deepcopy
+from typing import Any
+
+from jsonschema import Draft202012Validator
+from langchain_core.tools import BaseTool, StructuredTool
+from mcp.types import TextContent
+
+from eap_api.config import Settings
+from eap_api.control_db import Conn, fetch_all, fetch_one
+from eap_api.control_errors import ControlError
+from eap_api.control_tools import VersionRef, active_tool, builtin_spec
+from eap_api.mcp_catalog import (
+    MOCK_TOOL_ID,
+    McpConnection,
+    connection,
+    mcp_session,
+    remote_tools,
+)
+from eap_api.store import ChatStore, Identity
+from eap_api.tools import builtin_tools
+
+
+async def default_refs(store_conn: Conn, settings: Settings) -> list[VersionRef]:
+    """The deployment Agent is subject to the same registry switches as other Agents."""
+    rows = await fetch_all(
+        store_conn,
+        "SELECT id,current_version FROM control_tools WHERE enabled=true "
+        "AND current_version=observed_version AND (source='builtin' OR id=%s) ORDER BY id",
+        (MOCK_TOOL_ID if settings.mcp_url else "",),
+    )
+    refs: list[VersionRef] = []
+    for row in rows:
+        ref = VersionRef(id=row["id"], version=row["current_version"])
+        try:
+            await active_tool(store_conn, ref)
+        except ControlError:
+            continue
+        refs.append(ref)
+    return refs
+
+
+async def bound_tools(
+    store: ChatStore,
+    settings: Settings,
+    refs: list[VersionRef],
+    identity: Identity,
+    guard: Callable[[], Awaitable[None]],
+) -> list[BaseTool]:
+    builtins = {f"builtin:{tool.name}": tool for tool in builtin_tools()}
+    tools: list[BaseTool] = []
+    async with store.pool.connection() as conn:
+        for ref in refs:
+            tool, version = await active_tool(conn, ref)
+            if tool.source == "builtin":
+                implementation = builtins.get(ref.id)
+                if implementation is None or builtin_spec(implementation) != version.spec:
+                    raise ControlError(409, "tool_version_unavailable", "内置工具版本不兼容。")
+                tools.append(implementation)
+                continue
+            row = await fetch_one(
+                conn, "SELECT * FROM control_mcp_servers WHERE id=%s", (tool.server_id,)
+            )
+            assert row is not None
+            target = connection(row, settings)
+            tools.append(
+                remote_tool(target, tool.name, ref, version.spec.model_dump(), identity, guard)
+            )
+    return tools
+
+
+def remote_tool(
+    target: McpConnection,
+    name: str,
+    ref: VersionRef,
+    spec: dict[str, Any],
+    identity: Identity,
+    guard: Callable[[], Awaitable[None]],
+) -> BaseTool:
+    schema = deepcopy(spec["input_schema"])
+    scoped = ref.id == MOCK_TOOL_ID
+    if scoped:
+        for field in ("tenant_id", "user_id"):
+            schema.get("properties", {}).pop(field, None)
+        schema["required"] = [
+            field for field in schema.get("required", []) if field not in {"tenant_id", "user_id"}
+        ]
+    # Model-supplied arguments never override the server-owned Mock identity.
+    schema["additionalProperties"] = False
+
+    async def invoke(**kwargs: Any) -> str:
+        Draft202012Validator(schema).validate(kwargs)  # pyright: ignore[reportUnknownMemberType] -- upstream validator signature
+        arguments = {
+            **kwargs,
+            **({"tenant_id": identity.tenant_id, "user_id": identity.user_id} if scoped else {}),
+        }
+        async with mcp_session(target) as client:
+            observed = (await remote_tools(client, target)).get(name)
+            if observed is None or observed.model_dump() != spec:
+                raise ControlError(
+                    409, "tool_version_unavailable", "远端工具已变化，请在后台刷新并重新绑定。"
+                )
+            Draft202012Validator(spec["input_schema"]).validate(arguments)  # pyright: ignore[reportUnknownMemberType]
+            # Discovery is remote I/O; recheck emergency switches after it and
+            # immediately before issuing the operation on the same MCP session.
+            await guard()
+            result = await client.call_tool(name, arguments)
+            if result.is_error:
+                raise ControlError(502, "mcp_tool_failed", "MCP 工具调用失败。")
+            if spec["output_schema"] is not None and result.structured_content is not None:
+                Draft202012Validator(spec["output_schema"]).validate(result.structured_content)  # pyright: ignore[reportUnknownMemberType]
+            text = "\n".join(item.text for item in result.content if isinstance(item, TextContent))
+            if not text and result.structured_content is not None:
+                text = json.dumps(result.structured_content, ensure_ascii=False)
+            if len(text) > 12000:
+                raise ControlError(502, "mcp_result_too_large", "MCP 工具结果超出大小限制。")
+            return text
+
+    return StructuredTool.from_function(
+        name=name,
+        description=spec["description"],
+        args_schema=schema,
+        coroutine=invoke,
+    )

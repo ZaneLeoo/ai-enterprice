@@ -2,15 +2,19 @@
 
 import hashlib
 import json
+import logging
 import os
 import secrets
 import sys
+import time
+from threading import Event
 from io import BytesIO
 from unittest.mock import patch
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import psycopg
+import httpx
 from alembic import command
 from alembic.config import Config
 from cryptography.fernet import Fernet
@@ -21,6 +25,7 @@ from sqlalchemy.engine import make_url
 from eap_api.admin_auth import PBKDF_ROUNDS
 from eap_api.config import get_settings
 from eap_api.control_errors import ControlError
+from eap_api.agent_runtime import AgentRuntime
 from eap_api.main import create_app
 from eap_api.mcp_catalog import MOCK_ID, MOCK_TOOL, MOCK_TOOL_ID, McpCatalog
 from eap_api.model_probe import ProbeResult
@@ -221,7 +226,146 @@ def verify_runtime_catalog(client, agent_endpoint):
     print("PASS: runtime Agent catalog, published session pinning and live disablement")
 
 
+def wait_run(client, run_id, timeout=30):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        run = check(client.get(f"/api/v1/runs/{run_id}"))
+        if run["status"] in {"succeeded", "failed", "cancelled", "interrupted"}:
+            return run
+        time.sleep(.15)
+    raise AssertionError("Run did not finish within its acceptance deadline")
+
+
+def verify_dynamic_runtime(client):
+    """Real graph, PostgreSQL and MCP; deterministic model HTTP, no fake Agent loop."""
+    import asyncio
+    tools = check(client.get(f"{ADMIN}/tools"))
+    calculator = next(t for t in tools if t["id"] == "builtin:calculator")
+    mock = next(t for t in tools if t["id"] == MOCK_TOOL_ID)
+    skill = check(client.get(f"{ADMIN}/skills"))[0]
+    model = check(client.post(f"{ADMIN}/models", json={
+        "display_name": "运行时验证模型", "api_key": "offline-secret",
+        "config": {"base_url": "https://api.deepseek.com", "model_name": "runtime-check"},
+    }), 201)
+    refs = [{"id": t["id"], "version": t["current_version"]} for t in (calculator, mock)]
+    draft = {"name": "运行时验证助手", "prompt": "locked-prompt-one", "model_id": model["id"],
+             "limits": {"max_model_calls": 10}, "tools": refs, "skills": [{"id": skill["id"], "version": 1}]}
+    agent = check(client.post(f"{ADMIN}/agents", json={"draft": draft}), 201)
+    endpoint = f"{ADMIN}/agents/{agent['id']}"
+    check(client.post(f"{endpoint}/publish"), 201)
+    # An unpublished rename must not leak into the public catalog.
+    check(client.put(endpoint, json={"draft": {**draft, "name": "unpublished-name"}}))
+    assert next(a for a in check(client.get("/api/v1/agents")) if a["id"] == agent["id"])["name"] == draft["name"]
+    session = check(client.post("/api/v1/sessions", json={"agent_id": agent["id"]}), 201)
+    ready, release = Event(), Event()
+    calls = []
+    mode = "locked"
+
+    async def handle(request):
+        payload = json.loads(request.content)
+        calls.append(payload)
+        if len(calls) == 1:
+            ready.set()
+            while not release.is_set():
+                await asyncio.sleep(.02)
+        index = len(calls)
+        if mode == "locked":
+            assert "locked-prompt-one" in json.dumps(payload)
+            assert "locked-prompt-two" not in json.dumps(payload)
+            sequence = [
+                ("read_file", {"file_path": "/skills/check-skill/SKILL.md"}),
+                ("read_file", {"file_path": "/skills/check-skill/references/check.txt"}),
+                ("calculator", {"expression": "125+75"}),
+                (MOCK_TOOL, {"work_order_id": "WO-20261106-001"}),
+            ]
+            if index == 3:
+                assert "locked-reference-v1" in json.dumps(payload)
+                assert "locked-reference-v4" not in json.dumps(payload)
+            operation = sequence[index - 1] if index <= len(sequence) else None
+        elif mode == "disable":
+            operation = ("calculator", {"expression": "1+1"})
+        else:
+            assert "locked-prompt-two" in json.dumps(payload)
+            operation = None
+        message = {"role": "assistant", "content": "runtime-verified" if operation is None else ""}
+        if operation:
+            name, args = operation
+            message["tool_calls"] = [{"id": f"call-{index}", "type": "function", "function": {
+                "name": name, "arguments": json.dumps(args),
+            }}]
+        return httpx.Response(200, json={"id": f"completion-{index}", "object": "chat.completion", "created": 0,
+            "model": "runtime-check", "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if operation else "stop"}]})
+
+    class VerifiedRuntime(AgentRuntime):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs, transport=httpx.MockTransport(handle))
+        async def invoke(self, message, **kwargs):
+            return await super().invoke(message, **{**kwargs, "stream": False})
+
+    key = uuid4().hex
+    def submit(key=key):
+        return client.post(f"/api/v1/sessions/{session['id']}/runs", json={"message": "runtime check"}, headers={"Idempotency-Key": key})
+    with patch("eap_api.run_manager.AgentRuntime", VerifiedRuntime):
+        run = check(submit(), 202)
+        assert ready.wait(10), "model did not start"
+        check(client.put(endpoint, json={"draft": {**draft, "prompt": "locked-prompt-two"}}))
+        check(client.post(f"{endpoint}/publish"), 201)
+        check(client.post(f"{ADMIN}/skills/{skill['id']}/versions", files={"file": skill_archive(version="4")}), 201)
+        release.set()
+        finished = wait_run(client, run["id"])
+        assert finished["status"] == "succeeded", finished["error_code"]
+        assert finished["snapshot"]["agent_version"] == 1
+        assert finished["snapshot"]["model_version"] == 1
+        assert finished["snapshot"]["skill_refs"] == draft["skills"]
+        assert "offline-secret" not in json.dumps(finished)
+        events = check(client.get(f"/api/v1/sessions/{session['id']}/transcript-events"))
+        assert {e["data"].get("name") for e in events if e["kind"] == "tool.completed"} >= {"calculator", MOCK_TOOL, "read_file"}
+        assert any("64" in e["data"].get("summary", "") for e in events if e["data"].get("name") == MOCK_TOOL)
+        check(client.put(endpoint, json={"draft": draft, "enabled": False}))
+        assert check(submit(), 202)["id"] == run["id"]
+        check(submit(uuid4().hex), 409)
+        check(client.put(endpoint, json={"draft": draft, "enabled": True}))
+        mode = "next"
+        calls.clear()
+        next_run = check(submit(uuid4().hex), 202)
+        assert wait_run(client, next_run["id"])["status"] == "succeeded"
+        mode = "disable"
+        calls.clear(); ready.clear(); release.clear()
+        disabled_run = check(submit(uuid4().hex), 202)
+        assert ready.wait(10)
+        update = {"display_name": calculator["display_name"], "notes": calculator["notes"], "enabled": False}
+        check(client.patch(f"{ADMIN}/tools/{calculator['id']}", json=update))
+        release.set()
+        failed = wait_run(client, disabled_run["id"])
+        assert failed["status"] == "failed" and failed["error_code"] == "tool_disabled"
+        assert len(calls) == 1
+        check(client.patch(f"{ADMIN}/tools/{calculator['id']}", json={**update, "enabled": True}))
+    check(client.post("/api/v1/agent/invoke", json={"message": "bypass"}), 404)
+    print("PASS: actual graph + Skill on-demand reads + registry MCP call, pinned running version, next-Run update, idempotent replay after disable, emergency tool disable, no debug bypass")
+
+
+def verify_live_runtime(client):
+    model = next(m for m in check(client.get(f"{ADMIN}/models")) if m["display_name"].startswith("本机 ·"))
+    mock = next(t for t in check(client.get(f"{ADMIN}/tools")) if t["id"] == MOCK_TOOL_ID)
+    draft = {"name": "真实模型运行验证", "model_id": model["id"],
+        "prompt": "你是企业助手，按用户要求调用已提供的工具，准确说明 Mock 数据来源。",
+        "tools": [{"id": mock["id"], "version": mock["current_version"]}]}
+    agent = check(client.post(f"{ADMIN}/agents", json={"draft": draft}), 201)
+    check(client.post(f"{ADMIN}/agents/{agent['id']}/publish"), 201)
+    session = check(client.post("/api/v1/sessions", json={"agent_id": agent["id"]}), 201)
+    run = check(client.post(f"/api/v1/sessions/{session['id']}/runs", headers={"Idempotency-Key": uuid4().hex},
+        json={"message": "请调用工具查询 WO-20261106-001，回答完成进度和数据来源。"}), 202)
+    result = wait_run(client, run["id"], 90)
+    assert result["status"] == "succeeded", result["error_code"]
+    assert "64" in result["output"] and "Mock" in result["output"]
+    events = check(client.get(f"/api/v1/sessions/{session['id']}/transcript-events"))
+    assert any(e["kind"] == "tool.completed" and e["data"].get("name") == MOCK_TOOL for e in events)
+    assert any(e["kind"] == "message.completed" for e in events)
+    print("PASS: live encrypted registry model + published Agent + registered MCP + final streaming response")
+
+
 def main():
+    logging.getLogger("eap.api").setLevel(logging.WARNING)
     url = make_url(get_settings().database_url.get_secret_value())
     target = "eap_control_check_" + uuid4().hex
     admin_url = url.set(drivername="postgresql", database="postgres").render_as_string(hide_password=False)
@@ -249,6 +393,9 @@ def main():
                     client, *verify_skills(client, *verify_agents(client))
                 )
                 verify_runtime_catalog(client, agent_endpoint)
+                verify_dynamic_runtime(client)
+                if "--live" in sys.argv:
+                    verify_live_runtime(client)
                 verify_mcp(client, agent_endpoint, draft)
                 check(client.post(f"{ADMIN}/logout"), 204)
                 check(client.get(f"{ADMIN}/models"), 401)

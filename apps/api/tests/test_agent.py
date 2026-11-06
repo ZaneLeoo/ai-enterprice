@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from eap_api.agent_runtime import AgentRuntime, AgentSettings
 from eap_api.config import get_settings
+from eap_api.control_errors import ControlError
 from eap_api.main import create_app
 from eap_api.model_config import ModelSettings
 
@@ -204,3 +205,73 @@ def test_development_endpoint_is_absent_in_production(monkeypatch: pytest.Monkey
             assert client.post("/api/v1/agent/invoke", json={"message": "你好"}).status_code == 404
     finally:
         get_settings.cache_clear()
+
+
+def test_bound_skill_is_disclosed_and_read_on_demand_without_host_access() -> None:
+    documents = {
+        "/skills/procedure/SKILL.md": "---\nname: procedure\ndescription: A test procedure\n---\n"
+        "Read references/value.txt when needed.",
+        "/skills/procedure/references/value.txt": "reference-value-7291",
+    }
+    calls: list[dict[str, Any]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        calls.append(payload)
+        assert {tool["function"]["name"] for tool in payload["tools"]} == {"read_file"}
+        if len(calls) <= 2:
+            path = list(documents)[len(calls) - 1]
+            assert "reference-value-7291" not in json.dumps(payload)
+            response = completion("", forbidden_tool=True).json()
+            response["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] = (
+                json.dumps({"file_path": path})
+            )
+            return httpx.Response(200, json=response)
+        assert "reference-value-7291" in json.dumps(payload)
+        return completion("已读取锁定资料")
+
+    async def run() -> None:
+        config = ModelSettings.model_validate(
+            {"base_url": "https://api.deepseek.com", "name": "test", "api_key": "test-only"}
+        )
+        runtime = AgentRuntime(
+            config, skill_documents=documents, transport=httpx.MockTransport(handle)
+        )
+        try:
+            assert (await runtime.invoke("读取资料")).reply == "已读取锁定资料"
+        finally:
+            await runtime.aclose()
+
+    asyncio.run(run())
+    assert len(calls) == 3
+
+
+def test_emergency_disable_is_checked_after_model_and_before_tool() -> None:
+    disabled = False
+
+    async def guard() -> None:
+        if disabled:
+            raise ControlError(409, "skill_disabled", "Skill 已禁用")
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal disabled
+        disabled = True
+        return completion("", forbidden_tool=True)
+
+    async def run() -> None:
+        config = ModelSettings.model_validate(
+            {"base_url": "https://api.deepseek.com", "name": "test", "api_key": "test-only"}
+        )
+        runtime = AgentRuntime(
+            config,
+            skill_documents={"/private/test.txt": "must-never-be-read"},
+            guard=guard,
+            transport=httpx.MockTransport(handle),
+        )
+        try:
+            with pytest.raises(ControlError, match="skill_disabled"):
+                await runtime.invoke("读取资料")
+        finally:
+            await runtime.aclose()
+
+    asyncio.run(run())

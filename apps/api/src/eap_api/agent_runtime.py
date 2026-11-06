@@ -15,6 +15,7 @@ from deepagents import (
     register_harness_profile,
 )
 from deepagents.backends import StateBackend
+from deepagents.backends.utils import create_file_data
 from langchain.agents.middleware import ModelCallLimitMiddleware
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
 from langchain.agents.middleware.types import AgentMiddleware, ModelRequest, ModelResponse
@@ -33,6 +34,7 @@ from openai import APIError, APITimeoutError
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from eap_api.control_errors import ControlError
 from eap_api.events import emit_event
 from eap_api.model_config import ModelSettings
 
@@ -85,14 +87,25 @@ class ThinkingDeepSeek(ChatDeepSeek):
 class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
     """Fail closed at discovery AND execution, including future harness defaults."""
 
-    def __init__(self, tools: Sequence[BaseTool]) -> None:
-        self.allowed = frozenset(tool.name for tool in tools)
+    def __init__(
+        self,
+        tools: Sequence[BaseTool],
+        documents: dict[str, str] | None = None,
+        guard: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
+        self.documents = documents or {}
+        self.allowed = frozenset(
+            [*(tool.name for tool in tools), *(["read_file"] if documents else [])]
+        )
+        self.guard = guard
 
     async def awrap_model_call(
         self,
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
     ) -> ModelResponse[Any]:
+        if self.guard:
+            await self.guard()
         filtered = [
             tool
             for tool in request.tools
@@ -105,7 +118,10 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
     ) -> ToolMessage | Command[Any]:
-        if request.tool_call["name"] not in self.allowed:
+        if request.tool_call["name"] not in self.allowed or (
+            request.tool_call["name"] == "read_file"
+            and request.tool_call["args"].get("file_path") not in self.documents
+        ):
             return ToolMessage(
                 content="工具未获准使用。",
                 tool_call_id=request.tool_call["id"],
@@ -114,10 +130,17 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         info = {"tool_call_id": request.tool_call["id"], "name": request.tool_call["name"]}
         await emit_event("tool.started", {**info, "args": request.tool_call["args"]})
         try:
+            if self.guard:
+                await self.guard()
             result = await handler(request)
         except asyncio.CancelledError:
             await emit_event("tool.cancelled", info)
             raise
+        except ControlError as error:
+            await emit_event("tool.failed", {**info, "summary": error.message})
+            return ToolMessage(
+                content=error.message, tool_call_id=request.tool_call["id"], status="error"
+            )
         except Exception:  # noqa: BLE001 -- tool boundary sanitizes external failures.
             await emit_event("tool.failed", {**info, "summary": "工具调用失败"})
             return ToolMessage(
@@ -146,10 +169,13 @@ class AgentRuntime:
         tools: Sequence[BaseTool] = (),
         *,
         system_prompt: str | None = None,
+        skill_documents: dict[str, str] | None = None,
+        guard: Callable[[], Awaitable[None]] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         checkpointer: BaseCheckpointSaver[Any] | None = None,
     ) -> None:
         self.settings = settings or AgentSettings()
+        self.skill_documents = skill_documents or {}
         self.http_client = httpx.Client(follow_redirects=False)
         self.http_async_client = httpx.AsyncClient(follow_redirects=False, transport=transport)
         deepseek = model_settings.resolved_provider == "deepseek"
@@ -171,7 +197,8 @@ class AgentRuntime:
             verbose=False,
         )
         # A profile is required: subagents=[] alone still installs a default GP agent.
-        # Profiles are process-wide and fixed by code in this single-model phase.
+        # Profile exclusions union across registrations, so this set is constant.
+        # read_file is additionally restricted per Run by AllowedToolsMiddleware.
         profile = HarnessProfile(
             base_system_prompt="",
             general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
@@ -179,7 +206,6 @@ class AgentRuntime:
             excluded_tools=frozenset(
                 {
                     "ls",
-                    "read_file",
                     "write_file",
                     "edit_file",
                     "delete",
@@ -198,7 +224,7 @@ class AgentRuntime:
             tools=tools,
             backend=backend,
             subagents=[],
-            skills=None,
+            skills=["/skills/"] if self.skill_documents else None,
             memory=None,
             system_prompt=system_prompt
             or (
@@ -206,10 +232,10 @@ class AgentRuntime:
                 "不得声称已经执行未调用的操作。无法取得的数据应明确说明。"
             ),
             middleware=[
-                # This version requires read_file in the scaffolding. It remains
-                # inaccessible behind both the profile and execution allowlist.
+                # This version requires read_file in the scaffolding. Only exact
+                # paths from bound Skill versions pass our execution allowlist.
                 FilesystemMiddleware(backend=backend, tools=["read_file"]),
-                AllowedToolsMiddleware(tools),
+                AllowedToolsMiddleware(tools, self.skill_documents, guard),
                 ModelCallLimitMiddleware(
                     run_limit=self.settings.max_model_calls, exit_behavior="error"
                 ),
@@ -237,6 +263,11 @@ class AgentRuntime:
                     inputs: Any = {
                         "messages": [*(history or []), {"role": "user", "content": message}]
                     }
+                    if self.skill_documents:
+                        inputs["files"] = {
+                            path: create_file_data(content)
+                            for path, content in self.skill_documents.items()
+                        }
                     if stream:
                         state: Any = {}
                         async for event in self.graph.astream(  # pyright: ignore[reportUnknownMemberType] -- upstream Command generic
