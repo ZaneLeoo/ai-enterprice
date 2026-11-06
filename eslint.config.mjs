@@ -33,6 +33,7 @@ export default tseslint.config(
     // Registry files intentionally co-locate public components and their helpers.
     files: [
       "apps/chat/src/components/assistant-ui/**/*.tsx",
+      "apps/chat/src/components/ui/sidebar.tsx",
       "apps/chat/src/components/ui/button.tsx",
     ],
     rules: { "react-refresh/only-export-components": "off" },

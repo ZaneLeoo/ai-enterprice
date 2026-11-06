@@ -1,4 +1,10 @@
-export type Session = { id: string; title: string; updated_at: string; agent_id: string | null };
+export type Session = {
+  id: string;
+  title: string;
+  updated_at: string;
+  agent_id: string | null;
+  status?: "regular" | "archived";
+};
 export type Agent = { id: string; name: string; description: string; published_version: number };
 export type ChatMessage = {
   id: string;
@@ -57,6 +63,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     const body = (await response.json().catch(() => null)) as { error?: { code?: string } } | null;
     throw new ApiError(body?.error?.code ?? "request_failed", response.headers.get("X-Request-ID"));
   }
+  if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
 

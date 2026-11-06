@@ -57,7 +57,9 @@ class ChatStore:
     async def list_sessions(self, identity: Identity) -> list[dict[str, Any]]:
         async with self.pool.connection() as conn:
             cursor = await conn.execute(
-                "SELECT * FROM chat_sessions WHERE tenant_id=%s AND user_id=%s ORDER BY updated_at DESC LIMIT 200",
+                "SELECT *, CASE WHEN archived_at IS NULL THEN 'regular' ELSE 'archived' END AS status "
+                "FROM chat_sessions WHERE tenant_id=%s AND user_id=%s "
+                "ORDER BY updated_at DESC LIMIT 200",
                 (identity.tenant_id, identity.user_id),
             )
             return await cursor.fetchall()
@@ -81,3 +83,89 @@ class ChatStore:
                 (session_id,),
             )
             return await cursor.fetchall()
+
+    async def rename_session(
+        self, session_id: str, identity: Identity, title: str
+    ) -> dict[str, Any]:
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                "UPDATE chat_sessions SET title=%s,updated_at=now() "
+                "WHERE id=%s AND tenant_id=%s AND user_id=%s RETURNING *",
+                (title.strip(), session_id, identity.tenant_id, identity.user_id),
+            )
+            row = await cursor.fetchone()
+            if row is None:
+                raise StoreError("session_not_found", 404)
+            return row
+
+    async def archive_session(self, session_id: str, identity: Identity) -> dict[str, Any]:
+        async with self.pool.connection() as conn, conn.transaction():
+            await self._session_for_update(conn, session_id, identity)
+            await self._ensure_no_active_run(conn, session_id)
+            cursor = await conn.execute(
+                "UPDATE chat_sessions SET archived_at=now(),updated_at=now() "
+                "WHERE id=%s RETURNING *",
+                (session_id,),
+            )
+            updated = await cursor.fetchone()
+            assert updated is not None
+            return updated
+
+    async def unarchive_session(self, session_id: str, identity: Identity) -> dict[str, Any]:
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                "UPDATE chat_sessions SET archived_at=NULL,updated_at=now() "
+                "WHERE id=%s AND tenant_id=%s AND user_id=%s RETURNING *",
+                (session_id, identity.tenant_id, identity.user_id),
+            )
+            row = await cursor.fetchone()
+            if row is None:
+                raise StoreError("session_not_found", 404)
+            return row
+
+    async def delete_session(self, session_id: str, identity: Identity) -> None:
+        async with self.pool.connection() as conn, conn.transaction():
+            await self._session_for_update(conn, session_id, identity)
+            await self._ensure_no_active_run(conn, session_id)
+            cursor = await conn.execute(
+                "SELECT id,runtime_thread_id FROM chat_runs WHERE session_id=%s",
+                (session_id,),
+            )
+            runs = await cursor.fetchall()
+            run_ids = [row["id"] for row in runs]
+            thread_ids = [row["runtime_thread_id"] for row in runs]
+            if run_ids:
+                await conn.execute("DELETE FROM chat_run_events WHERE run_id=ANY(%s)", (run_ids,))
+                await conn.execute(
+                    "DELETE FROM checkpoint_writes WHERE thread_id=ANY(%s)", (thread_ids,)
+                )
+                await conn.execute(
+                    "DELETE FROM checkpoint_blobs WHERE thread_id=ANY(%s)", (thread_ids,)
+                )
+                await conn.execute("DELETE FROM checkpoints WHERE thread_id=ANY(%s)", (thread_ids,))
+            await conn.execute("DELETE FROM chat_messages WHERE session_id=%s", (session_id,))
+            await conn.execute("DELETE FROM chat_runs WHERE session_id=%s", (session_id,))
+            await conn.execute("DELETE FROM chat_sessions WHERE id=%s", (session_id,))
+
+    async def _session_for_update(
+        self, conn: AsyncConnection[dict[str, Any]], session_id: str, identity: Identity
+    ) -> dict[str, Any]:
+        cursor = await conn.execute(
+            "SELECT * FROM chat_sessions WHERE id=%s AND tenant_id=%s AND user_id=%s FOR UPDATE",
+            (session_id, identity.tenant_id, identity.user_id),
+        )
+        row = await cursor.fetchone()
+        if row is None:
+            raise StoreError("session_not_found", 404)
+        return row
+
+    async def _ensure_no_active_run(
+        self, conn: AsyncConnection[dict[str, Any]], session_id: str
+    ) -> None:
+        cursor = await conn.execute(
+            "SELECT 1 FROM chat_runs WHERE session_id=%s "
+            "AND status IN ('queued','running','cancelling') LIMIT 1",
+            (session_id,),
+        )
+        if await cursor.fetchone() is not None:
+            raise StoreError("session_busy", 409)

@@ -61,4 +61,4 @@ pwsh -NoProfile -File scripts/ci-check.ps1 -IncludeE2E -IncludeDocker
 
 模型接入配置与检查方法见 [开发指南：模型连通性检查](docs/development.md#模型连通性检查phase-1-任务-11)。
 
-V1 优先桌面浏览器，完整移动端适配后置到 V2/V3。远程 CI 和自动部署暂不建设。Phase 1 已获验收；Phase 2 完成后须经负责人验收，再进入 Phase 3。
+V1 优先桌面浏览器，完整移动端适配后置到 V2/V3。远程 CI 和自动部署暂不建设。Phase 1 和 Phase 2 已获验收，当前进入 Phase 3。

@@ -1,6 +1,6 @@
 # Phase 2 控制平面验收记录
 
-日期：2026-11-06，Asia/Shanghai。范围为 2.1–2.9，分支 `feat/phase-2-control-plane`，基于已验收的 Phase 1 `6eef7ad`。本地实现与开发验收完成，等待负责人验收。未合并 main、推送远程、创建 Tag 或部署生产；Phase 3 尚未开始。
+日期：2026-11-06，Asia/Shanghai。范围为 2.1–2.9，分支 `feat/phase-2-control-plane`，基于已验收的 Phase 1 `6eef7ad`。本地实现与开发验收完成，负责人已确认通过并进入 Phase 3。未合并 main、推送远程、创建 Tag 或部署生产；Phase 3 已启动。
 
 ## 已交付行为
 
@@ -91,7 +91,7 @@ git log --oneline --reverse 6eef7ad..HEAD
 
 ## 当前限制
 
-- 仅本地/测试单机、单 worker；Chat 固定演示身份，后台为单个初始化管理员。企业账号/角色、配额、完整审计和简化写操作确认属于 Phase 3。
+- 仅本地/测试单机、单 worker；Chat 固定演示身份，后台为单个初始化管理员。企业账号/角色、配额、完整审计和简化写操作确认已转入 Phase 3。
 - MCP 仅 Streamable HTTP、部署白名单与只读工具；未开放真实业务写操作、stdio 命令、脚本上传、子 Agent 或任意宿主文件访问。
 - 默认 Agent 沿用部署模型设置；后台发布 Agent 使用模型库修订。后台模型库开关不等同于修改部署默认模型。
 - 资源版本固定不代表远端支持旧 Schema；接口漂移后需要刷新、确认、重绑与发布。运行中禁用阻止后续调度，不撤销已经完成的外部调用。

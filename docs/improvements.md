@@ -12,6 +12,7 @@
 | IMP-004 | Phase 2 验收         | Phase 2 验收反馈，2.4、2.8–2.9 | Skill ZIP 上传错误明确到具体字段与目录         | 已完成           | 本条所在提交         |
 | IMP-005 | Phase 2 验收改进联调 | Phase 2 验收反馈，2.8–2.9      | 工具停止与失败分别显示                         | 已完成           | 本条所在提交         |
 | IMP-006 | Phase 2 验收         | Phase 2 验收反馈，2.8–2.9      | 核对官方元素覆盖、工具区域密度和滚动条样式     | 已完成           | 本条所在提交         |
+| IMP-007 | Phase 2 验收         | Phase 2 收尾，2.8–2.9          | 官方 Runtime、Sidebar 与会话生命周期闭环       | 已完成           | 本条所在提交         |
 
 ## IMP-001 官方聊天组件与流式消息
 
@@ -71,3 +72,11 @@
 git log --oneline -- docs/improvements.md
 git log -G 'IMP-003|IMP-004|IMP-005' --oneline -- docs/improvements.md
 ```
+
+## IMP-007 官方 Runtime、Sidebar 与会话生命周期
+
+发现与补充日期为 2026-11-06，属于 Phase 2 收尾。
+
+核对 assistant-ui Runtime 文档后确认，Runtime 是 UI 与后端之间的前端适配层。EAP 使用 useExternalStoreRuntime 连接自己的 Session、Run、SSE 和持久化事件，保留 EAP 对治理和运行数据的控制。
+
+官方 ThreadListSidebar、Sidebar primitives 和 Thread List 已接入。后台补充会话重命名、归档、取消归档和删除接口，服务端检查活动 Run，删除时清理聊天消息、Run、事件和对应 Checkpoint。新增 API 契约测试、迁移验证和桌面浏览器菜单回归，解决了之前只读会话列表与官方示例功能不完整的问题。

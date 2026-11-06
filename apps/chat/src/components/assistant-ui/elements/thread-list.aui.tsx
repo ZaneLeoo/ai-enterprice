@@ -1,9 +1,9 @@
 "use client";
 
-import { Button } from "../../ui/button";
-import { Input } from "../../ui/input";
-import { Skeleton } from "../../ui/skeleton";
-import { cn } from "../../../lib/utils";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
 import {
   AuiIf,
   ThreadListItemMorePrimitive,
@@ -14,6 +14,7 @@ import {
 } from "@assistant-ui/react";
 import {
   ArchiveIcon,
+  ArchiveRestoreIcon,
   Loader2Icon,
   MoreHorizontalIcon,
   PencilIcon,
@@ -36,12 +37,19 @@ import {
 export const ThreadList: FC = () => {
   const [search, setSearch] = useState("");
   const hasThreads = useAuiState((s) => s.threads.threadIds.length > 0);
+  const hasArchived = useAuiState((s) => s.threads.archivedThreadIds.length > 0);
 
   return (
     <ThreadListRoot>
       <ThreadListNew />
       {hasThreads && <ThreadListSearch value={search} onValueChange={setSearch} />}
       <ThreadListItems searchQuery={hasThreads ? search : ""} />
+      {hasArchived && (
+        <>
+          <div className="text-muted-foreground px-2.5 pt-4 pb-1 text-xs font-medium">已归档</div>
+          <ThreadListItems archived searchQuery={search} />
+        </>
+      )}
     </ThreadListRoot>
   );
 };
@@ -88,11 +96,12 @@ export const ThreadListRoot: FC<ComponentPropsWithoutRef<typeof ThreadListPrimit
   );
 };
 
-export const ThreadListItems: FC<ComponentPropsWithoutRef<"div"> & { searchQuery?: string }> = ({
-  className,
-  searchQuery = "",
-  ...props
-}) => {
+export const ThreadListItems: FC<
+  ComponentPropsWithoutRef<"div"> & {
+    archived?: boolean;
+    searchQuery?: string;
+  }
+> = ({ archived = false, className, searchQuery = "", ...props }) => {
   return (
     <div
       data-slot="aui_thread-list-items"
@@ -103,7 +112,7 @@ export const ThreadListItems: FC<ComponentPropsWithoutRef<"div"> & { searchQuery
         <ThreadListSkeleton />
       </AuiIf>
       <AuiIf condition={(s) => !s.threads.isLoading}>
-        <ThreadListItemGroups searchQuery={searchQuery} />
+        <ThreadListItemGroups archived={archived} searchQuery={searchQuery} />
       </AuiIf>
     </div>
   );
@@ -161,8 +170,10 @@ export type ThreadListGroup = { label: string; indices: number[] };
  * or while the local day start is unknown during server render and hydration,
  * in which case `filteredIndices` keeps the runtime order.
  */
-export const useThreadListGroups = (searchQuery = "") => {
-  const threadIds = useAuiState((s) => s.threads.threadIds);
+export const useThreadListGroups = (searchQuery = "", archived = false) => {
+  const threadIds = useAuiState((s) =>
+    archived ? s.threads.archivedThreadIds : s.threads.threadIds,
+  );
   const threadItems = useAuiState((s) => s.threads.threadItems);
 
   const query = searchQuery.trim().toLowerCase();
@@ -201,8 +212,11 @@ export const useThreadListGroups = (searchQuery = "") => {
   }, [threadIds, threadItems, query, startOfToday]);
 };
 
-const ThreadListItemGroups: FC<{ searchQuery?: string }> = ({ searchQuery = "" }) => {
-  const { threadIds, filteredIndices, groups } = useThreadListGroups(searchQuery);
+const ThreadListItemGroups: FC<{ archived?: boolean; searchQuery?: string }> = ({
+  archived = false,
+  searchQuery = "",
+}) => {
+  const { threadIds, filteredIndices, groups } = useThreadListGroups(searchQuery, archived);
   const query = searchQuery.trim();
 
   if (query && filteredIndices.length === 0) {
@@ -218,6 +232,7 @@ const ThreadListItemGroups: FC<{ searchQuery?: string }> = ({ searchQuery = "" }
       <ThreadListPrimitive.ItemByIndex
         key={threadIds[index]}
         index={index}
+        archived={archived}
         components={{ ThreadListItem }}
       />
     ));
@@ -235,6 +250,7 @@ const ThreadListItemGroups: FC<{ searchQuery?: string }> = ({ searchQuery = "" }
         <ThreadListPrimitive.ItemByIndex
           key={threadIds[index]}
           index={index}
+          archived={archived}
           components={{ ThreadListItem }}
         />
       ))}
@@ -295,6 +311,7 @@ const ThreadListSkeleton: FC = () => {
 
 export const ThreadListItem: FC = () => {
   const isRunning = useAuiState((s) => s.threadListItem.isRunning);
+  const isArchived = useAuiState((s) => s.threadListItem.status === "archived");
   const [isRenaming, setIsRenaming] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const restoreFocusRef = useRef(false);
@@ -336,9 +353,7 @@ export const ThreadListItem: FC = () => {
           {isRunning && <span className="sr-only">Running</span>}
         </ThreadListItemPrimitive.Trigger>
       )}
-      <AuiIf condition={(s) => s.threadListItem.custom?.readOnly !== true}>
-        <ThreadListItemMore onRename={() => setIsRenaming(true)} />
-      </AuiIf>
+      <ThreadListItemMore archived={isArchived} onRename={() => setIsRenaming(true)} />
     </ThreadListItemPrimitive.Root>
   );
 };
@@ -389,7 +404,7 @@ const ThreadListItemRename: FC<{
       ref={inputRef}
       autoFocus
       data-slot="aui_thread-list-item-rename"
-      aria-label="Rename thread"
+      aria-label="重命名会话"
       value={value}
       className="h-7 min-w-0 flex-1 ps-2.5 pe-9 text-sm"
       onChange={(event) => setValue(event.target.value)}
@@ -408,7 +423,10 @@ const ThreadListItemRename: FC<{
   );
 };
 
-const ThreadListItemMore: FC<{ onRename: () => void }> = ({ onRename }) => {
+const ThreadListItemMore: FC<{
+  archived: boolean;
+  onRename: () => void;
+}> = ({ archived, onRename }) => {
   return (
     <ThreadListItemMorePrimitive.Root sharedFocusGroup>
       <ThreadListItemMorePrimitive.Trigger asChild>
@@ -419,7 +437,7 @@ const ThreadListItemMore: FC<{ onRename: () => void }> = ({ onRename }) => {
           className="data-[state=open]:bg-accent absolute end-1.5 top-1/2 size-6 -translate-y-1/2 p-0 opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100 group-data-active:opacity-100 data-[state=open]:opacity-100"
         >
           <MoreHorizontalIcon className="size-3.5" />
-          <span className="sr-only">More options</span>
+          <span className="sr-only">更多操作</span>
         </Button>
       </ThreadListItemMorePrimitive.Trigger>
       <ThreadListItemMorePrimitive.Content
@@ -435,24 +453,36 @@ const ThreadListItemMore: FC<{ onRename: () => void }> = ({ onRename }) => {
           onSelect={onRename}
         >
           <PencilIcon className="size-4" />
-          Rename
+          重命名
         </ThreadListItemMorePrimitive.Item>
-        <ThreadListItemPrimitive.Archive asChild>
-          <ThreadListItemMorePrimitive.Item
-            data-slot="aui_thread-list-item-more-item"
-            className="hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none select-none"
-          >
-            <ArchiveIcon className="size-4" />
-            Archive
-          </ThreadListItemMorePrimitive.Item>
-        </ThreadListItemPrimitive.Archive>
+        {archived ? (
+          <ThreadListItemPrimitive.Unarchive asChild>
+            <ThreadListItemMorePrimitive.Item
+              data-slot="aui_thread-list-item-more-item"
+              className="hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none select-none"
+            >
+              <ArchiveRestoreIcon className="size-4" />
+              取消归档
+            </ThreadListItemMorePrimitive.Item>
+          </ThreadListItemPrimitive.Unarchive>
+        ) : (
+          <ThreadListItemPrimitive.Archive asChild>
+            <ThreadListItemMorePrimitive.Item
+              data-slot="aui_thread-list-item-more-item"
+              className="hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none select-none"
+            >
+              <ArchiveIcon className="size-4" />
+              归档
+            </ThreadListItemMorePrimitive.Item>
+          </ThreadListItemPrimitive.Archive>
+        )}
         <ThreadListItemPrimitive.Delete asChild>
           <ThreadListItemMorePrimitive.Item
             data-slot="aui_thread-list-item-more-item"
             className="text-destructive hover:bg-destructive/10 hover:text-destructive focus:bg-destructive/10 focus:text-destructive flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none select-none"
           >
             <TrashIcon className="size-4" />
-            Delete
+            删除
           </ThreadListItemMorePrimitive.Item>
         </ThreadListItemPrimitive.Delete>
       </ThreadListItemMorePrimitive.Content>

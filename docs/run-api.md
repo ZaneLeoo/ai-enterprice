@@ -3,17 +3,21 @@
 仅限本地/测试环境。服务端固定身份 `tenant_id=demo-enterprise`、`user_id=demo-user`；客户端不能传入身份或审批角色。
 所有会话/Run 查询和操作均检查归属，越权返回 404。完整认证在 Phase 3；当前 `prod` 环境不注册聊天接口。
 
-| 方法与路径（前缀 /api/v1） | 行为                                                       |
-| -------------------------- | ---------------------------------------------------------- |
-| POST /sessions             | 可选 title，创建持久化会话，201                            |
-| GET /sessions              | 列出当前用户最近 200 个会话                                |
-| GET /sessions/{id}         | 会话信息及规范消息                                         |
-| POST /sessions/{id}/runs   | 必填 message、Idempotency-Key 请求头，可选 retry_of，202   |
-| GET /sessions/{id}/runs    | 此会话的运行记录                                           |
-| GET /runs/{id}             | 状态、已产生文本、错误码、事件序号及不含凭据的配置快照     |
-| GET /runs/{id}/events      | SSE 重放/订阅，after 或 Last-Event-ID 为最后消费的整数序号 |
-| POST /runs/{id}/cancel     | 幂等停止请求；终态保持不变                                 |
-| POST /agent/invoke         | 仅未启用数据库聊天时注册的独立开发入口                     |
+| 方法与路径（前缀 /api/v1）    | 行为                                                       |
+| ----------------------------- | ---------------------------------------------------------- |
+| POST /sessions                | 可选 title，创建持久化会话，201                            |
+| GET /sessions                 | 列出当前用户最近 200 个会话                                |
+| GET /sessions/{id}            | 会话信息及规范消息                                         |
+| PATCH /sessions/{id}          | 重命名会话，归属检查后返回更新结果                         |
+| POST /sessions/{id}/archive   | 归档会话；活动 Run 存在时返回 session_busy                 |
+| POST /sessions/{id}/unarchive | 恢复归档会话                                               |
+| DELETE /sessions/{id}         | 删除会话、消息、Run、事件和对应 Checkpoint                 |
+| POST /sessions/{id}/runs      | 必填 message、Idempotency-Key 请求头，可选 retry_of，202   |
+| GET /sessions/{id}/runs       | 此会话的运行记录                                           |
+| GET /runs/{id}                | 状态、已产生文本、错误码、事件序号及不含凭据的配置快照     |
+| GET /runs/{id}/events         | SSE 重放/订阅，after 或 Last-Event-ID 为最后消费的整数序号 |
+| POST /runs/{id}/cancel        | 幂等停止请求；终态保持不变                                 |
+| POST /agent/invoke            | 仅未启用数据库聊天时注册的独立开发入口                     |
 
 创建 Run 的请求示例：
 
@@ -60,3 +64,4 @@ data: {"run_id":"...","seq":7,"kind":"tool.completed","data":{"name":"calculator
 Phase 2 增加公开只读目录 `GET /agents`，返回启用 Agent 的已发布名称、说明和版本。`POST /sessions` 可传 `agent_id`，既有 Session 不切换 Agent；新建 Run 使用该 Agent 当时的发布版本，运行快照包含 Agent、模型、Skill 和工具版本引用。下一次 Run 重新解析生效版本。幂等请求重放直接返回原 Run，资源后续禁用或变更不影响查重结果。
 
 资源禁用或版本漂移可在提交时返回 409，也可在运行边界记录失败：`agent_unavailable`、`model_disabled`、`skill_disabled`、`tool_disabled`、`tool_version_unavailable`、`mcp_server_disabled`。前端显示受控错误并保留已有消息和事件。默认 Agent 使用部署模型配置，并遵守工具注册表开关；其模型来源与后台模型库记录分开。
+会话列表返回 status 字段，值为 regular 或 archived。删除会话前服务端拒绝仍有活动 Run 的请求；删除完成的会话会一并清理其 Run 事件和 Runtime Checkpoint。Phase 3 审计记录独立于聊天删除策略，当前阶段尚未建立完整审计表。

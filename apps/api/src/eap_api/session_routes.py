@@ -31,6 +31,11 @@ class SessionInput(BaseModel):
     agent_id: str | None = Field(default=None, min_length=1, max_length=80)
 
 
+class SessionTitle(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=1, max_length=100)
+
+
 @router.post("", status_code=201)
 async def create_session(
     payload: SessionInput, store: StoreDep, identity: IdentityDep
@@ -52,3 +57,29 @@ async def list_sessions(store: StoreDep, identity: IdentityDep) -> list[dict[str
 async def session_detail(session_id: str, store: StoreDep, identity: IdentityDep) -> dict[str, Any]:
     session = await store.session(session_id, identity)
     return {**session, "messages": await store.messages(session_id, identity)}
+
+
+@router.patch("/{session_id}")
+async def rename_session(
+    session_id: str, payload: SessionTitle, store: StoreDep, identity: IdentityDep
+) -> dict[str, Any]:
+    return await store.rename_session(session_id, identity, payload.title)
+
+
+@router.post("/{session_id}/archive")
+async def archive_session(
+    session_id: str, store: StoreDep, identity: IdentityDep
+) -> dict[str, Any]:
+    return await store.archive_session(session_id, identity)
+
+
+@router.post("/{session_id}/unarchive")
+async def unarchive_session(
+    session_id: str, store: StoreDep, identity: IdentityDep
+) -> dict[str, Any]:
+    return await store.unarchive_session(session_id, identity)
+
+
+@router.delete("/{session_id}", status_code=204)
+async def delete_session(session_id: str, store: StoreDep, identity: IdentityDep) -> None:
+    await store.delete_session(session_id, identity)

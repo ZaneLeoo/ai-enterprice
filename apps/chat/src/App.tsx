@@ -1,12 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
   AssistantRuntimeProvider,
+  type ExternalStoreThreadListAdapter,
   useExternalStoreRuntime,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
 import { Thread } from "./components/assistant-ui/elements/thread.aui";
-import { ThreadList } from "./components/assistant-ui/elements/thread-list.aui";
+import { ThreadListSidebar } from "./components/assistant-ui/elements/threadlist-sidebar.aui";
 import { Button } from "./components/ui/button";
+import { SidebarInset, SidebarProvider, SidebarTrigger } from "./components/ui/sidebar";
 import { api, errorText, isActive, type Agent, type Session } from "./api";
 import { toThreadMessages } from "./transcript";
 import { useConversation } from "./useConversation";
@@ -70,6 +72,7 @@ function Workspace({
   agents,
   selectedAgent,
   setSelectedAgent,
+  reportError,
 }: {
   sessionId: string | null;
   select: (id: string) => void;
@@ -80,6 +83,7 @@ function Workspace({
   agents: Agent[];
   selectedAgent: string | null;
   setSelectedAgent: (id: string | null) => void;
+  reportError: (error: unknown) => void;
 }) {
   const chat = useConversation(sessionId, select, refresh, selectedAgent);
   const running = isActive(chat.run);
@@ -87,21 +91,78 @@ function Workspace({
     () => toThreadMessages(chat.messages, chat.runs, chat.run, chat.events),
     [chat.messages, chat.runs, chat.run, chat.events],
   );
+  const threadList: ExternalStoreThreadListAdapter = {
+    threadId: sessionId ?? undefined,
+    threads: sessions
+      .filter((session) => session.status !== "archived")
+      .map((session) => ({
+        status: "regular" as const,
+        id: session.id,
+        title: session.title,
+      })),
+    archivedThreads: sessions
+      .filter((session) => session.status === "archived")
+      .map((session) => ({
+        status: "archived" as const,
+        id: session.id,
+        title: session.title,
+      })),
+    onSwitchToNewThread: create,
+    onSwitchToThread: async (id) => {
+      const target = sessions.find((session) => session.id === id);
+      if (target?.status === "archived") {
+        await api("/sessions/" + id + "/unarchive", { method: "POST" });
+        await refresh();
+      }
+      await select(id);
+    },
+    onRename: async (id, title) => {
+      try {
+        await api("/sessions/" + id, {
+          method: "PATCH",
+          body: JSON.stringify({ title }),
+        });
+        await refresh();
+      } catch (error) {
+        reportError(error);
+        throw error;
+      }
+    },
+    onArchive: async (id) => {
+      try {
+        await api("/sessions/" + id + "/archive", { method: "POST" });
+        if (id === sessionId) await create();
+        await refresh();
+      } catch (error) {
+        reportError(error);
+        throw error;
+      }
+    },
+    onUnarchive: async (id) => {
+      try {
+        await api("/sessions/" + id + "/unarchive", { method: "POST" });
+        await refresh();
+      } catch (error) {
+        reportError(error);
+        throw error;
+      }
+    },
+    onDelete: async (id) => {
+      try {
+        await api("/sessions/" + id, { method: "DELETE" });
+        if (id === sessionId) await create();
+        await refresh();
+      } catch (error) {
+        reportError(error);
+        throw error;
+      }
+    },
+  };
   const runtime = useExternalStoreRuntime<ThreadMessageLike>({
     messages,
     suggestions: messages.length === 0 ? suggestions : [],
     adapters: {
-      threadList: {
-        threadId: sessionId ?? undefined,
-        threads: sessions.map((session) => ({
-          status: "regular",
-          id: session.id,
-          title: session.title,
-          custom: { readOnly: true },
-        })),
-        onSwitchToNewThread: create,
-        onSwitchToThread: select,
-      },
+      threadList,
     },
     convertMessage: (message) => message,
     isRunning: running,
@@ -128,66 +189,65 @@ function Workspace({
       }}
     >
       <AssistantRuntimeProvider runtime={runtime}>
-        <div className="grid h-dvh grid-cols-[minmax(0,1fr)] overflow-hidden md:grid-cols-[16rem_minmax(0,1fr)]">
-          <aside className="bg-sidebar text-sidebar-foreground hidden min-h-0 flex-col gap-3 border-r p-3 md:flex">
-            <a href="/" className="rounded-md px-2 py-2 text-sm font-semibold">
-              EAP 企业工作台
-            </a>
-            <nav className="aui-sidebar-scrollbar min-h-0 overflow-y-auto" aria-label="会话列表">
-              <ThreadList />
-            </nav>
-            {sidebarError && (
-              <p role="alert" className="text-destructive px-2 text-sm">
-                {sidebarError}
-              </p>
-            )}
-          </aside>
-          <main className="flex min-h-0 min-w-0 flex-col">
-            <header className="flex h-14 shrink-0 items-center justify-between border-b px-5">
-              <h1 className="text-sm font-semibold">工作助手</h1>
-            </header>
-            <div className="min-h-0 flex-1">
-              <MessageFallback
-                text={messages
-                  .map((message) =>
-                    typeof message.content === "string"
-                      ? message.content
-                      : message.content
-                          .filter((part) => part.type === "text")
-                          .map((part) => part.text)
-                          .join("\n"),
-                  )
-                  .join("\n\n")}
-              >
-                <Thread autoFocus={false} components={{ ComposerExtra: AgentSelector }} />
-              </MessageFallback>
-            </div>
-            {(chat.error || (!chat.connected && running) || chat.runs.length > 0) && (
-              <div className="mx-auto max-h-[25dvh] w-full max-w-[44rem] shrink-0 overflow-auto px-4 pb-2 text-sm">
-                {chat.error && (
-                  <div role="alert" className="text-destructive flex flex-wrap items-center gap-2">
-                    {chat.error}
-                    {chat.requestId && <small>请求 ID：{chat.requestId}</small>}
-                    <Button variant="outline" size="sm" onClick={() => void chat.resend()}>
-                      重试请求
-                    </Button>
-                  </div>
-                )}
-                {!chat.connected && running && (
-                  <p role="status">连接中断，正在恢复进度。任务仍在后台运行。</p>
-                )}
-                <RunOutcome
-                  run={chat.run}
-                  onRetry={() => {
-                    if (chat.run) void chat.send(chat.run.input, chat.run.id);
-                  }}
-                  disabled={chat.sending}
-                />
-                <RunHistory runs={chat.runs} />
+        <SidebarProvider>
+          <ThreadListSidebar />
+          <SidebarInset>
+            <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <header className="flex h-14 shrink-0 items-center gap-2 border-b px-5">
+                <SidebarTrigger />
+                <h1 className="text-sm font-semibold">工作助手</h1>
+              </header>
+              {sidebarError && (
+                <p role="alert" className="text-destructive px-5 py-2 text-sm">
+                  {sidebarError}
+                </p>
+              )}
+              <div className="min-h-0 flex-1">
+                <MessageFallback
+                  text={messages
+                    .map((message) =>
+                      typeof message.content === "string"
+                        ? message.content
+                        : message.content
+                            .filter((part) => part.type === "text")
+                            .map((part) => part.text)
+                            .join("\n"),
+                    )
+                    .join("\n\n")}
+                >
+                  <Thread autoFocus={false} components={{ ComposerExtra: AgentSelector }} />
+                </MessageFallback>
               </div>
-            )}
-          </main>
-        </div>
+              {(chat.error || (!chat.connected && running) || chat.runs.length > 0) && (
+                <div className="mx-auto max-h-[25dvh] w-full max-w-[44rem] shrink-0 overflow-auto px-4 pb-2 text-sm">
+                  {chat.error && (
+                    <div
+                      role="alert"
+                      className="text-destructive flex flex-wrap items-center gap-2"
+                    >
+                      {chat.error}
+                      {chat.requestId && <small>请求 ID：{chat.requestId}</small>}
+                      <Button variant="outline" size="sm" onClick={() => void chat.resend()}>
+                        重试请求
+                      </Button>
+                    </div>
+                  )}
+                  {!chat.connected && running && (
+                    <p role="status">连接中断，正在恢复进度。任务仍在后台运行。</p>
+                  )}
+                  <RunOutcome
+                    run={chat.run}
+                    onRetry={() => {
+                      if (chat.run) void chat.send(chat.run.input, chat.run.id);
+                    }}
+                    disabled={chat.sending}
+                  />
+                  <RunHistory runs={chat.runs} />
+                </div>
+              )}
+            </main>
+          </SidebarInset>
+        </SidebarProvider>
       </AssistantRuntimeProvider>
     </AgentSelection.Provider>
   );
@@ -239,6 +299,7 @@ export function App() {
       setSelectedAgent={setSelectedAgent}
       create={create}
       sidebarError={error}
+      reportError={(failure) => setError(errorText(failure))}
     />
   );
 }
