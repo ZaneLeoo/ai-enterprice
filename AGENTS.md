@@ -7,8 +7,8 @@ EAP_PRD_v1.7_Decision_Supplement.md。后者的明确调整优先。V2 规划不
 
 ## 当前范围
 
-负责人已授权开始 Phase 1。Phase 0 本地交付已完成；当前按 1.1–1.9 实现基础模型接入、
-Deep Agents、只读工具/Mock MCP、持久化会话及基础聊天。不得提前实现后续阶段业务。
+Phase 1 的 1.1–1.9 本地交付与验证已完成，见 docs/phase-1-acceptance.md。
+当前等待负责人验收，允许修复本阶段问题；未获准不得进入 Phase 2 或提前实现后续阶段业务。
 沿用固定 Monorepo、React/TypeScript/Vite/Ant Design、Python 3.12/uv/FastAPI、PostgreSQL/Redis 技术栈。
 
 ## 执行与提交

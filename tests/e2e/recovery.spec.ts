@@ -1,5 +1,71 @@
 import { expect, test } from "@playwright/test";
 
+test("工具失败和重复事件安全恢复", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "桌面业务范围");
+  const run = {
+    id: "tool-error-run",
+    session_id: "tool-error-session",
+    input: "除零",
+    output: "",
+    status: "running",
+    error_code: null,
+    seq: 0,
+    created_at: "2026-11-06T00:00:00Z",
+    finished_at: null,
+  };
+  let done = false;
+  await page.route("**/api/v1/**", async (route) => {
+    const url = route.request().url();
+    if (url.endsWith("/events")) {
+      const events = [
+        { seq: 1, kind: "tool.started", data: { tool_call_id: "calc-1", name: "calculator" } },
+        {
+          seq: 2,
+          kind: "tool.failed",
+          data: { tool_call_id: "calc-1", name: "calculator", summary: "除零或数值无效" },
+        },
+        {
+          seq: 2,
+          kind: "tool.failed",
+          data: { tool_call_id: "calc-1", name: "calculator", summary: "除零或数值无效" },
+        },
+        { seq: 3, kind: "run.finished", data: { status: "failed", error_code: "runtime_error" } },
+      ];
+      done = true;
+      await route.fulfill({
+        contentType: "text/event-stream",
+        body: events
+          .map(
+            (item) =>
+              `id: ${item.seq}\nevent: run_event\ndata: ${JSON.stringify({ ...item, run_id: run.id })}\n\n`,
+          )
+          .join(""),
+      });
+    } else if (url.endsWith("/runs"))
+      await route.fulfill({
+        json: [
+          { ...run, ...(done ? { status: "failed", seq: 3, error_code: "runtime_error" } : {}) },
+        ],
+      });
+    else if (url.endsWith("/tool-error-session"))
+      await route.fulfill({
+        json: {
+          id: run.session_id,
+          messages: [
+            { id: "user", role: "user", content: "除零", status: "complete", run_id: run.id },
+          ],
+        },
+      });
+    else await route.fulfill({ json: [] });
+  });
+  await page.goto("http://127.0.0.1:5174/?session=tool-error-session");
+  await expect(page.locator(".tool-card")).toHaveCount(1);
+  await expect(page.locator(".tool-card")).toContainText("失败");
+  await page.locator(".tool-card summary").click();
+  await expect(page.locator(".tool-card pre")).toHaveText("除零或数值无效");
+  await expect(page.getByRole("button", { name: "重试本次问题" })).toBeVisible();
+});
+
 test("模型失败显示原因并显式创建新运行重试", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "桌面业务范围");
   let created = 0;

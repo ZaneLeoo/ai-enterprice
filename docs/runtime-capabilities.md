@@ -21,11 +21,11 @@ DeepSeek 使用 `ChatDeepSeek` 保留供应商消息协议，通用兼容服务�
 | general-purpose 子 Agent、`task`                                       | Harness Profile 显式 `enabled=False`，不提供自定义子 Agent，`task` 也在排除列表 | 仅传入 `subagents=[]` 不会关闭自动生成的默认子 Agent                                                                        |
 | `ls`、`read_file`、`write_file`、`edit_file`、`delete`、`glob`、`grep` | 不向模型开放，执行入口白名单拒绝                                                | FilesystemMiddleware 必须保留 `read_file` 支撑项，不能直接传空列表；配置仅保留该支撑项后，再由 profile 和平台白名单禁止调用 |
 | `execute`                                                              | 不开放；无执行 Backend                                                          | 使用 `StateBackend`，未连接 FilesystemBackend、Sandbox 或宿主路径                                                           |
-| 自动摘要/文件溢出                                                      | 暂时关闭 SummarizationMiddleware                                                | 当前是有输入长度限制的独立调用；避免隐藏的额外模型调用、文件写入及计数偏差。持久会话阶段再设计上下文管理                    |
+| 自动摘要/文件溢出                                                      | 暂时关闭 SummarizationMiddleware                                                | 会话使用最近最多 12 轮、24000 字符的成功对话作为上下文；避免隐藏模型调用、文件写入及计数偏差，完整历史仍保存                |
 | Skills、Memory                                                         | 本任务未配置                                                                    | 后续受控读取 Skill 说明和参考资料需单独授权；不等于任意宿主文件读取                                                         |
 | 异步子 Agent、远端 Agent 部署                                          | 未配置                                                                          | 当前单 Agent                                                                                                                |
 | provider 扩展 middleware 与未来新增工具                                | 平台白名单默认拒绝未知工具                                                      | 模型请求过滤与工具执行检查同时生效；不能只依赖 prompt 或隐藏 Schema                                                         |
-| 业务工具                                                               | 当前白名单为空                                                                  | 1.3 开始仅由服务器注册明确允许的只读工具；请求体不允许指定工具或覆盖系统提示词                                              |
+| 业务工具                                                               | 仅时间、计算器及 Mock MES 工单查询                                              | 仅由服务器注册明确允许的只读工具；请求体不允许指定工具或覆盖系统提示词                                                      |
 
 Harness Profile 属于该版本的公开 beta API，注册是进程级别。当前单模型策略由代码固定，不能从 HTTP 请求修改。
 后续多模型/多 Agent 配置需避免把租户策略写入全局 profile，并保持每个运行独立的工具白名单。
@@ -39,4 +39,4 @@ Harness Profile 属于该版本的公开 beta API，注册是进程级别。当�
 - 1 秒总超时取消进行中的模型请求；认证错误无重试、无原始错误回显。
 - 独立 API 请求之间不继承聊天历史；生产环境不注册临时调试入口。
 
-当前不是 Session/Run/SSE 的验收记录；这些仍按 1.5/1.6 实现。V2 扩展候选见 `requirements/EAP_V2_Extension_Plan.md`。
+Session/Run/SSE 验收见 [Phase 1 验收记录](phase-1-acceptance.md)。V2 扩展候选见 `requirements/EAP_V2_Extension_Plan.md`。

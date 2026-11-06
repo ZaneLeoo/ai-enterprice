@@ -1,6 +1,6 @@
 # 企业 Agent 平台 EAP
 
-企业内部 Agent 平台。Phase 0 工程基础已完成，Phase 1 已接入 DeepSeek 与受限 Deep Agents Runtime，可通过开发 API 获得真实回复。聊天前端、会话持久化、业务工具和知识库尚未接入。最新状态见 [开发进度](docs/progress.md)。
+企业内部 Agent 平台。Phase 1 已实现桌面聊天、DeepSeek + Deep Agents、安全内置工具、Mock MES MCP、持久化会话、流式运行与恢复。知识库、后台资源管理和正式登录权限将在后续阶段实现。最新状态见 [开发进度](docs/progress.md)。
 
 ## 快速查看
 
@@ -15,14 +15,17 @@ pwsh -NoProfile -File scripts/verify-compose.ps1
 
 首次构建需要访问 Docker、npm 和 Python 包镜像源。只查看容器内页面不需要在宿主机安装 Node/Python。
 
-| 入口           | 本地地址                            |
-| -------------- | ----------------------------------- |
-| 管理后台       | http://127.0.0.1:8080               |
-| 工作助手占位页 | http://127.0.0.1:8081               |
-| API 健康接口   | http://127.0.0.1:8000/api/v1/health |
-| 开发 API 文档  | http://127.0.0.1:8000/docs          |
+| 入口          | 本地地址                            |
+| ------------- | ----------------------------------- |
+| 管理后台      | http://127.0.0.1:8080               |
+| 工作助手      | http://127.0.0.1:8081               |
+| API 健康接口  | http://127.0.0.1:8000/api/v1/health |
+| 开发 API 文档 | http://127.0.0.1:8000/docs          |
 
 端口仅绑定 loopback，PostgreSQL 和 Redis 不向宿主机发布端口。停止服务使用 `docker compose stop`，再次启动使用 `docker compose up -d`；命名卷保留数据。
+
+首次使用先在本地 `.env` 配置模型，详见开发指南。打开工作助手后可以查询 `WO-20261106-001`，再追问“还剩多少件”；
+也可以要求计算 `(125+75)*3/2`。工单来自独立 Mock MES 服务，模型是真实调用。当前固定演示用户，仅用于本地/测试。
 
 ## 开发与检查
 
@@ -47,6 +50,8 @@ pwsh -NoProfile -File scripts/ci-check.ps1 -IncludeE2E -IncludeDocker
 - [开发指南](docs/development.md)：安装、启动、检查与常见问题。
 - [架构说明](docs/architecture.md)：目录职责、API 与安全边界。
 - [Phase 0 验收记录](docs/phase-0-acceptance.md)：测试证据、提交清单与已知限制。
+- [Phase 1 验收记录](docs/phase-1-acceptance.md)：真实链路、重启恢复、检查命令与演示步骤。
+- [Run 接口契约](docs/run-api.md)：会话、幂等、SSE、取消和重试。
 - [需求快照](docs/requirements/README.md)：原 PRD、已确认补充与后续扩展。
 - [提交检查](docs/git-review-checklist.md)：任务级独立中文提交与审阅流程。
 

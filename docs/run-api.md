@@ -1,0 +1,57 @@
+# Phase 1 会话与 Run 接口契约
+
+仅限本地/测试环境。服务端固定身份 `tenant_id=demo-enterprise`、`user_id=demo-user`；客户端不能传入身份或审批角色。
+所有会话/Run 查询和操作均检查归属，越权返回 404。完整认证在 Phase 3；当前 `prod` 环境不注册聊天接口。
+
+| 方法与路径（前缀 /api/v1） | 行为                                                       |
+| -------------------------- | ---------------------------------------------------------- |
+| POST /sessions             | 可选 title，创建持久化会话，201                            |
+| GET /sessions              | 列出当前用户最近 200 个会话                                |
+| GET /sessions/{id}         | 会话信息及规范消息                                         |
+| POST /sessions/{id}/runs   | 必填 message、Idempotency-Key 请求头，可选 retry_of，202   |
+| GET /sessions/{id}/runs    | 此会话的运行记录                                           |
+| GET /runs/{id}             | 状态、已产生文本、错误码、事件序号及不含凭据的配置快照     |
+| GET /runs/{id}/events      | SSE 重放/订阅，after 或 Last-Event-ID 为最后消费的整数序号 |
+| POST /runs/{id}/cancel     | 幂等停止请求；终态保持不变                                 |
+| POST /agent/invoke         | 1.2 调试接口，无会话/持久化，不用于聊天前端                |
+
+创建 Run 的请求示例：
+
+```http
+POST /api/v1/sessions/{id}/runs
+Content-Type: application/json
+Idempotency-Key: 94d9ca5b-0d56-455a-a034-92ae7ed497d8
+
+{"message":"查询工单 WO-20261106-001","retry_of":null}
+```
+
+同一会话、同一键、同一请求重复提交返回同一 Run。相同键不同参数为 409 `idempotency_conflict`。
+另一个键试图在活动 Run 期间发起请求为 409 `session_busy`。幂等键与业务写工具幂等是不同机制；本阶段没有写工具。
+客户端发送失败后显式重试请求复用原键；SSE 连接和重新连接从不创建运行。
+
+状态：queued → running → succeeded / failed；取消经过 cancelling → cancelled；服务重启不能安全续跑时为 interrupted。
+单会话活动状态包括 queued/running/cancelling，由事务锁和部分唯一索引双重约束。
+终态只有一次，完成与取消竞争以数据库锁先后决定；已完成结果不会被晚到的取消覆盖。
+
+运行失败、停止或中断后可提交 retry_of。新 Run 使用新幂等键、相同输入；复用原用户消息，保存新的运行记录和 Runtime Thread。
+成功运行不提供重新生成/分支。上下文只使用已成功的对话，不自动将未完成工具轨迹作为输入重放。
+
+SSE 示例：
+
+```text
+id: 7
+event: run_event
+data: {"run_id":"...","seq":7,"kind":"tool.completed","data":{"name":"calculator","tool_call_id":"...","summary":"300"},"created_at":"..."}
+
+```
+
+事件种类包括 run.queued、run.started、message.delta、tool.started、tool.completed、tool.failed、tool.cancelled、run.cancelling、run.finished。
+每个 Run 内 seq 单调且唯一；text delta 与累计 output 同事务持久化。重连可重复收到事件，客户端按 Run ID + seq 去重。
+每批最多读取 200 条，追赶后继续监听；终态且补齐全部事件后断开。游标非法或超前返回 400。
+运行 ID 关联完整 Trace，X-Request-ID 关联一次 HTTP 请求。运行记录不输出模型推理内容或凭据。
+
+取消停止后续调度，保留部分文本和已写入的工具结果；不保证远端模型即时停止计费，不撤销已发生的外部效果。
+服务启动标记残留活动 Run 中断，不自动重新执行。正式分布式队列、跨进程取消、组织审批均不在 Phase 1。
+
+错误包括 503 model_not_configured/chat_not_ready，404 session_not_found/run_not_found，409 session_busy/idempotency_conflict/retry_not_allowed。
+运行内部失败以 error_code 保存：agent_timeout、agent_step_limit、model_unavailable、runtime_error、empty_response、service_restarted。

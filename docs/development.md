@@ -56,7 +56,7 @@ pwsh -NoProfile -File scripts/ci-check.ps1 -IncludeE2E -IncludeDocker
 - `pnpm check`：ESLint、Prettier、TypeScript（包含测试配置）、Vitest、Ruff、Pyright、pytest。
 - 默认 `ci-check.ps1`：上述检查加前端生产构建。
 - `-IncludeE2E`：Playwright 启动自己的开发服务器，检查渲染、路由、键盘和基本窄屏溢出。运行前停止手工启动的 5173/5174 进程；测试结束自行关闭服务器。
-- `-IncludeDocker`：要求已有 healthy 的五服务容器，检查命名、绑定地址、持久卷、HTTP、API 到数据库连接和 Redis。
+- `-IncludeDocker`：要求已有 healthy 的六服务容器，检查命名、绑定地址、持久卷、HTTP、API 到数据库连接和 Redis。
 - `ci-check.sh`：具备 pnpm/uv 的 Bash 环境可用的薄入口；Windows 主入口为 PowerShell。
 
 脚本名中的 CI 指统一自动检查入口，不代表已经配置远程流水线。完整移动端业务适配不是 V1 交付要求。
@@ -72,7 +72,7 @@ docker compose config --quiet
 docker compose exec -T api /app/.venv/bin/alembic upgrade head
 ```
 
-Phase 0 没有业务迁移。运行 Alembic 可能建立其自身的版本记录表，这不是业务表。后续每个有数据库变更的任务提供 upgrade/downgrade 和验证记录。
+Phase 1 包含 `0001_sessions` 和 `0002_runs` 两个产品迁移。Compose API 启动时先执行 Alembic upgrade head，再初始化官方 PostgreSQL Checkpoint 表。迁移回退只在隔离的临时数据库验证，不能对已有聊天数据直接 downgrade。
 
 避免在共享日志中打印完整 `docker compose config` 或完整容器环境，它们包含解析后的密码。`verify-compose.ps1` 在内存读取配置，只输出非敏感验证结果。
 
@@ -81,7 +81,7 @@ Phase 0 没有业务迁移。运行 Alembic 可能建立其自身的版本记录
 ## 模型连通性检查（Phase 1 任务 1.1）
 
 接入采用 OpenAI 兼容的 Chat Completions 协议，支持 DeepSeek 供应商参数。它不预设供应商、模型或地址；
-其他协议需要增加对应适配。当前命令只验证一次文本请求，工具调用、流式和 Deep Agents 的兼容性在后续任务分别验证。
+其他协议需要增加对应适配。当前命令只验证一次文本请求；完整工具调用、流式和 Deep Agents 验证见 Phase 1 验收记录。
 
 在仓库根目录已有的、被 Git 忽略的 `.env` 中添加以下字段，具体值由你选择的模型服务提供：
 
@@ -165,3 +165,32 @@ uv run --locked --project apps/api uvicorn eap_api.main:create_app --factory --e
 ## 本地 Git 流程
 
 当前分支为 feat/phase-1-agent-chat，基于 Phase 0 已交付提交 ed0968a；main 仅含空白基线。每个任务独立提交；任务间可连续推进，跨 Phase 需负责人验收。未设置 origin，不虚构远程地址；远程 CI、自动部署、合并和发布 Tag 不属于当前自动执行范围。
+
+## Phase 1 完整聊天与验收
+
+Compose 默认启用 `EAP_CHAT_ENABLED=true`，将数据库、MCP 及模型配置注入 API。
+聊天运行管理器只支持单 worker，PostgreSQL advisory lock 阻止第二个实例接管；不要加多个 uvicorn workers。
+本机 uvicorn 默认不自动启用数据库聊天，可通过环境变量启用并提供可访问的数据库及 MCP 地址。
+优先使用 Compose API 配合 Vite 开发：Chat 的 `/api` 已代理到 8000，Nginx 同源代理到容器 API。
+
+完整验证（后两项会创建验收会话、消费少量模型 token；重启脚本会重启本地 API）：
+
+```powershell
+. ./scripts/activate-tools.ps1
+docker compose build api chat admin
+docker compose up -d --wait --wait-timeout 120
+pwsh -NoProfile -File scripts/ci-check.ps1 -IncludeE2E -IncludeDocker
+Get-Content -Raw scripts/verify-runs.py | docker compose exec -T api /app/.venv/bin/python -
+Get-Content -Raw scripts/verify-migrations.py | docker compose exec -T api /app/.venv/bin/python -
+uv run --locked --project apps/api python scripts/verify-live-chat.py
+pwsh -NoProfile -File scripts/verify-restart.ps1
+```
+
+`verify-runs.py` 使用真实 PostgreSQL，验证并发幂等、单活动 Run、归属、事件顺序、取消竞争和重试隔离；模型数据为确定性模拟。
+`verify-migrations.py` 创建带唯一前缀的临时数据库，验证升级/回退/再升级并清理该临时库，不更改现有业务库。
+`verify-live-chat.py` 使用真实模型和真实 MCP 协议查询模拟工单，再验证追问、SSE 重连与停止。
+`verify-restart.ps1` 创建确定性的完成/未完成运行，重启 API 后检查恢复；若已有真实模型验收记录，也核查其消息未丢失。
+浏览器业务测试现在需要本地 API 和有效模型配置；窄屏仅测基本布局，完整移动交互跳过。
+
+当前上下文窗口取最近最多 12 轮成功对话并限制在 24000 字符；超出窗口的历史仍能在页面查看，但不自动发送给模型。
+不支持附件、聊天分支、知识库、真实业务写操作或正式登录。详见 [接口契约](run-api.md) 和 [验收记录](phase-1-acceptance.md)。
