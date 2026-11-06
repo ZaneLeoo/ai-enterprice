@@ -74,12 +74,12 @@ test("Skill 读取中、成功、参考资料与历史恢复", async ({ page }, 
     else await route.fulfill({ json: [] });
   });
   await page.goto("http://127.0.0.1:5174/?session=skill-session");
-  await page.getByRole("button", { name: "1 次工具调用" }).click();
+  await page.getByRole("button", { name: "执行中", exact: true }).click();
   await expect(page.getByRole("button", { name: /正在读取技能 · hey-greeting/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /已读取技能 · hey-greeting/ })).toHaveCount(0);
   completed = true;
   await page.reload();
-  await page.getByRole("button", { name: "2 次工具调用" }).click();
+  await page.getByRole("button", { name: /已完成.*2 次工具调用/ }).click();
   const skill = page.getByRole("button", { name: /已读取技能 · hey-greeting/ });
   await expect(skill).toBeVisible();
   await expect(
@@ -100,7 +100,7 @@ test("Skill 读取中、成功、参考资料与历史恢复", async ({ page }, 
     animations: "disabled",
   });
   await page.reload();
-  await page.getByRole("button", { name: "2 次工具调用" }).click();
+  await page.getByRole("button", { name: /已完成.*2 次工具调用/ }).click();
   await expect(skill).toBeVisible();
 });
 
@@ -177,12 +177,12 @@ test("Skill 读取失败、停止和普通文件调用分别显示", async ({ pa
     else await route.fulfill({ json: [] });
   });
   await page.goto("http://127.0.0.1:5174/?session=skill-error-session");
-  await page.getByRole("button", { name: "3 次工具调用" }).click();
+  await page.getByRole("button", { name: /执行失败.*3 次工具调用/ }).click();
   await expect(page.getByRole("button", { name: /技能读取失败 · hey-greeting/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /已停止 · hey-greeting/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /完成.*read_file/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /已读取技能/ })).toHaveCount(0);
   await page.reload();
-  await page.getByRole("button", { name: "3 次工具调用" }).click();
+  await page.getByRole("button", { name: /执行失败.*3 次工具调用/ }).click();
   await expect(page.getByRole("button", { name: /已停止 · hey-greeting/ })).toBeVisible();
 });

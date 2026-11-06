@@ -49,11 +49,13 @@ data: {"run_id":"...","seq":7,"kind":"tool.completed","data":{"name":"calculator
 
 ```
 
-事件种类包括 run.queued、run.started、reasoning.delta、message.delta、message.completed、tool.started、tool.completed、tool.failed、tool.cancelled、run.cancelling、run.finished。
+事件种类包括 run.queued、run.started、reasoning.delta、message.delta、message.segment.completed、message.completed、tool.started、tool.completed、tool.failed、tool.cancelled、run.cancelling、run.finished。
 每个 Run 内 seq 单调且唯一；text delta 与累计 output 同事务持久化。重连可重复收到事件，客户端按 Run ID + seq 去重。
 每批最多读取 200 条，追赶后继续监听；终态且补齐全部事件后断开。游标非法或超前返回 400。
 运行 ID 关联完整 Trace，X-Request-ID 关联一次 HTTP 请求。模型明确返回的 reasoning 增量单独存储与展示，不并入正文或应用日志。凭据不会进入事件。
 `GET /sessions/{id}/transcript-events` 返回有归属限制的消息和工具事件，用于恢复历史消息中的推理、工具和正文。正文与推理按模型片段 ID 合并，工具按调用 ID 合并；最终文本以 `message.completed` 为准。
+
+模型在工具调用前输出的普通文本由 `message.segment.completed`（`part_id`、完整 `text`、`purpose=commentary`）明确归类为执行说明；相同片段的增量先实时显示，确认归类后进入官方 Run Activity 的同一过程区域。`message.completed` 才确认最终回答并覆盖该片段全文。未分类的历史或未完成文本继续显示，不通过“最后一段文本”等规则猜测最终答案。分类事件与正文事件共同持久化、去重和回放。
 
 取消停止后续调度，保留部分文本和已写入的工具结果；不保证远端模型即时停止计费，不撤销已发生的外部效果。
 服务启动标记残留活动 Run 中断，不自动重新执行。正式分布式队列、跨进程取消、组织审批均不在 Phase 1。

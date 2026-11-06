@@ -3,15 +3,43 @@ import { isActive, type ChatMessage, type Run, type RunEvent } from "./api";
 
 type Part = Exclude<ThreadMessageLike["content"], string>[number];
 
+export type ActivityKind = "commentary" | "tool" | "pending" | "answer" | "attention";
+
+export type ActivityPresentation = {
+  timing?: { startedAt: number; completedAt?: number };
+  entries: Record<string, { kind: ActivityKind; label: string }>;
+};
+
 export function mergeEvents(current: RunEvent[], incoming: RunEvent[]) {
   const events = new Map(current.map((event) => [`${event.run_id}:${event.seq}`, event]));
   for (const event of incoming) events.set(`${event.run_id}:${event.seq}`, event);
   return [...events.values()];
 }
 
-function assistantParts(run: Run, events: RunEvent[], canonical?: string): Part[] {
+function toolActivityLabel(name: string, args?: Record<string, unknown>) {
+  if (name === "mes_get_work_order") return "查询工单进度";
+  if (name === "calculator") return "计算结果";
+  if (name === "get_current_time") return "查询当前时间";
+  if (name === "read_file" && typeof args?.file_path === "string") {
+    const skill = /^\/skills\/([a-z0-9]+(?:-[a-z0-9]+)*)\/(SKILL\.md|references\/.+)$/.exec(
+      args.file_path,
+    );
+    if (skill)
+      return skill[2] === "SKILL.md" ? `读取技能 · ${skill[1]}` : `读取技能资料 · ${skill[1]}`;
+  }
+  return `执行工具 · ${name}`;
+}
+
+function assistantParts(
+  run: Run,
+  events: RunEvent[],
+  canonical?: string,
+): { parts: Part[]; presentation: ActivityPresentation } {
   const parts: Part[] = [];
   const indexes = new Map<string, number>();
+  const entries: ActivityPresentation["entries"] = {};
+  let reasoningCount = 0;
+  let hasTool = false;
   function update(key: string, make: (previous: Part | undefined) => Part) {
     const index = indexes.get(key);
     if (index !== undefined) parts[index] = make(parts[index]);
@@ -22,22 +50,38 @@ function assistantParts(run: Run, events: RunEvent[], canonical?: string): Part[
   }
   for (const { kind, data } of events.sort((a, b) => a.seq - b.seq)) {
     if (kind === "reasoning.delta" && data.text) {
-      update(`reasoning:${data.part_id ?? "legacy"}`, (previous) => ({
+      const partId = data.part_id ?? "legacy";
+      update(`reasoning:${partId}`, (previous) => ({
         type: "reasoning",
+        id: partId,
         text: (previous?.type === "reasoning" ? previous.text : "") + data.text,
       }));
+      if (!entries[`reasoning:${partId}`]) {
+        reasoningCount += 1;
+        entries[`reasoning:${partId}`] = {
+          kind: "commentary",
+          label: hasTool || reasoningCount > 1 ? "继续分析" : "分析请求",
+        };
+      }
     } else if (
-      (kind === "message.delta" || kind === "message.completed") &&
-      data.text &&
-      data.part_id
+      ["message.delta", "message.segment.completed", "message.completed"].includes(kind) &&
+      data.text
     ) {
-      update(`text:${data.part_id}`, (previous) => ({
+      const partId = data.part_id ?? "answer";
+      update(`text:${partId}`, (previous) => ({
         type: "text",
+        id: partId,
         text:
           (kind === "message.delta" && previous?.type === "text" ? previous.text : "") + data.text,
       }));
+      if (kind === "message.completed")
+        entries[`text:${partId}`] = { kind: "answer", label: "最终回答" };
+      else if (kind === "message.segment.completed" && data.purpose === "commentary")
+        entries[`text:${partId}`] = { kind: "commentary", label: "执行说明" };
+      else entries[`text:${partId}`] ??= { kind: "pending", label: "正在生成" };
     } else if (kind.startsWith("tool.") && data.tool_call_id) {
       const id = data.tool_call_id;
+      hasTool = true;
       update(`tool:${id}`, (previous) => {
         const prior = previous?.type === "tool-call" ? previous : undefined;
         const failed = kind === "tool.failed";
@@ -56,12 +100,27 @@ function assistantParts(run: Run, events: RunEvent[], canonical?: string): Part[
             : {}),
         };
       });
+      entries[`tool-call:${id}`] ??= {
+        kind: "tool",
+        label: toolActivityLabel(data.name ?? "工具", data.args),
+      };
     }
   }
   // Pre-upgrade runs have no model segment IDs; restore their canonical text as-is.
   if (!parts.some((part) => part.type === "text") && (canonical || run.output))
-    parts.push({ type: "text", text: canonical || run.output });
-  return parts;
+    parts.push({ type: "text", id: "answer", text: canonical || run.output });
+  if (!entries["text:answer"] && parts.some((part) => part.type === "text" && part.id === "answer"))
+    entries["text:answer"] = { kind: "answer", label: "最终回答" };
+  return {
+    parts,
+    presentation: {
+      timing: {
+        startedAt: Date.parse(run.created_at),
+        ...(run.finished_at ? { completedAt: Date.parse(run.finished_at) } : {}),
+      },
+      entries,
+    },
+  };
 }
 
 export function toThreadMessages(
@@ -86,13 +145,18 @@ export function toThreadMessages(
   function addRun(run: Run) {
     if (emitted.has(run.id)) return;
     emitted.add(run.id);
-    const parts = assistantParts(run, byRun.get(run.id) ?? [], assistant.get(run.id)?.content);
+    const { parts, presentation } = assistantParts(
+      run,
+      byRun.get(run.id) ?? [],
+      assistant.get(run.id)?.content,
+    );
     if (!parts.length && !isActive(run)) return;
     items.push({
       time: assistant.get(run.id)?.created_at ?? run.finished_at ?? run.created_at,
       message: {
         id: `run-${run.id}`,
         role: "assistant",
+        createdAt: new Date(run.created_at),
         content: parts,
         status: isActive(run)
           ? { type: "running" }
@@ -107,6 +171,10 @@ export function toThreadMessages(
                       ? "error"
                       : "other",
               },
+        metadata: {
+          runId: run.id,
+          custom: { activityPresentation: presentation },
+        },
       },
     });
   }

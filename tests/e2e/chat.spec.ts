@@ -18,15 +18,12 @@ test("真实工单查询、流式完成、刷新和追问", async ({ page }, tes
   });
   await expect(page.getByRole("button", { name: "停止生成" })).toHaveCount(0, { timeout: 60000 });
   await expect(page.locator('[data-slot="aui_assistant-message-root"]')).toHaveCount(1);
+  const activity = page.getByRole("button", { name: /已完成.*工具调用/ }).first();
+  await activity.click();
   const tool = page.getByRole("button", { name: /完成.*工单查询/ });
-  await page
-    .getByRole("button", { name: /\d+ 次工具调用/ })
-    .first()
-    .click();
   await expect(tool).toBeVisible();
   await tool.click();
   await expect(page.locator('[data-slot="tool-fallback-result"]')).toContainText("64");
-  const reasoning = page.getByRole("button", { name: /推理过程/ }).first();
   // Even with thinking enabled, the provider may omit reasoning for a turn.
   // Compare UI with durable events; deterministic SSE/browser fixtures cover
   // extraction and rendering whenever reasoning actually arrives.
@@ -37,21 +34,27 @@ test("真实工单查询、流式完成、刷新和追问", async ({ page }, tes
   const events = (await transcript.json()) as { kind: string; data: { text?: string } }[];
   const hasReasoning = events.some((event) => event.kind === "reasoning.delta" && event.data.text);
   if (hasReasoning) {
-    await expect(reasoning).toBeVisible();
-    await reasoning.click();
-    await expect(page.locator('[data-slot="reasoning-content"]').first()).not.toBeEmpty();
-  } else await expect(reasoning).toHaveCount(0);
+    await expect(
+      page.locator('[data-slot="run-activity"] [data-activity-kind="commentary"]').first(),
+    ).not.toBeEmpty();
+  } else
+    await expect(
+      page.locator('[data-slot="run-activity"] [data-activity-kind="commentary"]'),
+    ).toHaveCount(0);
   await page.reload();
   await expect(page.locator('[data-slot="aui_assistant-message-root"]')).toContainText("64", {
     timeout: 15000,
   });
   await expect(page.locator('[data-slot="aui_user-message-root"]')).toHaveCount(1);
   await page
-    .getByRole("button", { name: /\d+ 次工具调用/ })
+    .getByRole("button", { name: /已完成.*工具调用/ })
     .first()
     .click();
   await expect(tool).toBeVisible();
-  if (hasReasoning) await expect(reasoning).toBeVisible();
+  if (hasReasoning)
+    await expect(
+      page.locator('[data-slot="run-activity"] [data-activity-kind="commentary"]').first(),
+    ).not.toBeEmpty();
   await input.fill("那还剩多少件没有完成？");
   await input.press("Enter");
   await expect(page.locator('[data-slot="aui_assistant-message-root"]').last()).toContainText(

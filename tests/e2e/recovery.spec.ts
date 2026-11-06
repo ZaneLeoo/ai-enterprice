@@ -1,4 +1,191 @@
 import { expect, test } from "@playwright/test";
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+
+test("流式说明、工具、继续分析和答案按顺序展示并恢复", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "桌面业务范围");
+  const run = {
+    id: "stream-activity-run",
+    session_id: "stream-activity-session",
+    input: "计算剩余数量",
+    output: "",
+    status: "running",
+    error_code: null,
+    seq: 0,
+    created_at: "2026-11-07T00:00:00Z",
+    finished_at: null as string | null,
+  };
+  const events: { run_id: string; seq: number; kind: string; data: object }[] = [];
+  let client: ServerResponse | undefined;
+  const server = createServer((_request, response) => {
+    client = response;
+    response.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Access-Control-Allow-Origin": "http://127.0.0.1:5174",
+      "Access-Control-Allow-Credentials": "true",
+    });
+    response.write(": connected\n\n");
+    for (const event of events)
+      response.write(`id: ${event.seq}\nevent: run_event\ndata: ${JSON.stringify(event)}\n\n`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  function emit(kind: string, data: object) {
+    const event = { run_id: run.id, seq: ++run.seq, kind, data };
+    events.push(event);
+    client!.write(`id: ${event.seq}\nevent: run_event\ndata: ${JSON.stringify(event)}\n\n`);
+  }
+  await page.route("**/api/v1/**", async (route) => {
+    const url = route.request().url();
+    if (url.endsWith("/events"))
+      await route.fulfill({
+        status: 307,
+        headers: { Location: `http://127.0.0.1:${port}/events` },
+      });
+    else if (url.endsWith("/transcript-events")) await route.fulfill({ json: events });
+    else if (url.endsWith("/runs")) await route.fulfill({ json: [run] });
+    else if (url.endsWith(`/${run.session_id}`))
+      await route.fulfill({
+        json: {
+          id: run.session_id,
+          title: "流式执行过程",
+          messages: [{ id: "user", role: "user", content: run.input, run_id: run.id }],
+        },
+      });
+    else await route.fulfill({ json: [] });
+  });
+  try {
+    await page.goto(`http://127.0.0.1:5174/?session=${run.session_id}`);
+    await expect.poll(() => !!client).toBe(true);
+    emit("reasoning.delta", { part_id: "model-1", text: "先核对数量。" });
+    const execution = page.locator('[data-slot="run-activity"]');
+    await execution.getByRole("button", { name: "执行中", exact: true }).click();
+    emit("message.delta", { part_id: "model-1", text: "我来计算剩余数量。" });
+    await expect(page.getByText("我来计算剩余数量。", { exact: true })).toBeVisible();
+    emit("message.segment.completed", {
+      part_id: "model-1",
+      text: "我来计算剩余数量。",
+      purpose: "commentary",
+    });
+    emit("tool.started", { tool_call_id: "calc-1", name: "calculator" });
+    emit("tool.completed", { tool_call_id: "calc-1", name: "calculator", summary: "180" });
+    emit("reasoning.delta", { part_id: "model-2", text: "根据计算结果回答。" });
+    emit("message.delta", { part_id: "model-2", text: "还剩 " });
+    await expect(page.getByText("还剩", { exact: true })).toBeVisible();
+    emit("message.delta", { part_id: "model-2", text: "180 件。" });
+    await expect(page.getByText("还剩 180 件。", { exact: true })).toBeVisible();
+    emit("message.completed", { part_id: "model-2", text: "还剩 180 件。" });
+    run.status = "succeeded";
+    run.output = "还剩 180 件。";
+    run.finished_at = "2026-11-07T00:00:04Z";
+    emit("run.finished", { status: "succeeded" });
+    await expect(execution.getByRole("button", { name: /已完成.*1 次工具调用/ })).toBeVisible();
+    const steps = execution.locator("ol > li");
+    await expect(steps).toHaveCount(4);
+    await expect(steps.nth(0)).toContainText("先核对数量。");
+    await expect(steps.nth(1)).toContainText("我来计算剩余数量。");
+    await expect(steps.nth(2)).toContainText("计算器");
+    await expect(steps.nth(3)).toContainText("根据计算结果回答。");
+    const disclosure = execution.getByRole("button", { name: /已完成.*1 次工具调用/ });
+    await disclosure.click();
+    await expect(page.getByText("我来计算剩余数量。", { exact: true })).toBeHidden();
+    await expect(page.getByText("还剩 180 件。", { exact: true })).toBeVisible();
+    await expect(disclosure).toBeFocused();
+    await disclosure.press("Enter");
+    await expect(page.getByText("先核对数量。", { exact: true })).toBeVisible();
+    await expect(steps.nth(3)).toBeVisible();
+    await page.screenshot({
+      path: ".local/run-activity-expanded.png",
+      fullPage: true,
+      animations: "disabled",
+    });
+    await page.reload();
+    await expect(page.getByText("还剩 180 件。", { exact: true })).toBeVisible();
+    await expect(page.getByText("我来计算剩余数量。", { exact: true })).toBeHidden();
+    await page.getByRole("button", { name: /已完成.*1 次工具调用/ }).click();
+    await expect(page.locator('[data-slot="run-activity"] ol > li')).toHaveCount(4);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("一次运行合并工具前后的连续过程", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "桌面业务范围");
+  const run = {
+    id: "activity-run",
+    session_id: "activity-session",
+    input: "查询并解释库存",
+    output: "库存为 320 件。",
+    status: "succeeded",
+    error_code: null,
+    seq: 6,
+    created_at: "2026-11-06T00:00:00Z",
+    finished_at: "2026-11-06T00:00:03Z",
+  };
+  const events = [
+    {
+      run_id: run.id,
+      seq: 1,
+      kind: "reasoning.delta",
+      data: { part_id: "thought-1", text: "先查询库存，再解释结果。" },
+    },
+    {
+      run_id: run.id,
+      seq: 2,
+      kind: "tool.started",
+      data: { tool_call_id: "inventory-1", name: "mes_get_work_order" },
+    },
+    {
+      run_id: run.id,
+      seq: 3,
+      kind: "tool.completed",
+      data: {
+        tool_call_id: "inventory-1",
+        name: "mes_get_work_order",
+        summary: "计划 500 件，已完成 320 件",
+      },
+    },
+    {
+      run_id: run.id,
+      seq: 4,
+      kind: "reasoning.delta",
+      data: { part_id: "thought-2", text: "根据查询结果计算剩余数量。" },
+    },
+    {
+      run_id: run.id,
+      seq: 5,
+      kind: "message.completed",
+      data: { part_id: "answer", text: "库存为 320 件。" },
+    },
+  ];
+  await page.route("**/api/v1/**", async (route) => {
+    const url = route.request().url();
+    if (url.endsWith("/transcript-events")) await route.fulfill({ json: events });
+    else if (url.endsWith("/runs")) await route.fulfill({ json: [run] });
+    else if (url.endsWith("/activity-session"))
+      await route.fulfill({
+        json: {
+          id: run.session_id,
+          title: "执行过程测试",
+          messages: [{ id: "user", role: "user", content: run.input, run_id: run.id }],
+        },
+      });
+    else await route.fulfill({ json: [] });
+  });
+
+  await page.goto("http://127.0.0.1:5174/?session=activity-session");
+  await expect(page.getByText("库存为 320 件。", { exact: true })).toBeVisible();
+  const activity = page.getByRole("button", { name: /已完成.*1 次工具调用/ });
+  await expect(activity).toBeVisible();
+  await expect(page.getByRole("button", { name: /推理过程/ })).toHaveCount(0);
+  await activity.click();
+  const execution = page.locator('[data-slot="run-activity"]');
+  await expect(execution.locator('[data-activity-kind="commentary"]')).toHaveCount(2);
+  await expect(execution.locator('[data-activity-kind="tool"]')).toHaveCount(1);
+  await expect(execution).toContainText("先查询库存，再解释结果。");
+  await expect(execution).toContainText("根据查询结果计算剩余数量。");
+});
 
 test("推理、工具失败和重复事件安全恢复", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "桌面业务范围");
@@ -26,11 +213,16 @@ test("推理、工具失败和重复事件安全恢复", async ({ page }, testIn
       data: { tool_call_id: "calc-1", name: "calculator", summary: "除零或数值无效" },
     },
     {
+      seq: 4,
+      kind: "reasoning.delta",
+      data: { part_id: "thought-2", text: "工具返回失败，继续给出可恢复的说明。" },
+    },
+    {
       seq: 3,
       kind: "tool.failed",
       data: { tool_call_id: "calc-1", name: "calculator", summary: "除零或数值无效" },
     },
-    { seq: 4, kind: "run.finished", data: { status: "failed", error_code: "runtime_error" } },
+    { seq: 5, kind: "run.finished", data: { status: "failed", error_code: "runtime_error" } },
   ].map((event) => ({ ...event, run_id: run.id }));
   let done = false;
   await page.route("**/api/v1/**", async (route) => {
@@ -49,7 +241,7 @@ test("推理、工具失败和重复事件安全恢复", async ({ page }, testIn
     } else if (url.endsWith("/runs"))
       await route.fulfill({
         json: [
-          { ...run, ...(done ? { status: "failed", seq: 4, error_code: "runtime_error" } : {}) },
+          { ...run, ...(done ? { status: "failed", seq: 5, error_code: "runtime_error" } : {}) },
         ],
       });
     else if (url.endsWith("/transcript-events")) await route.fulfill({ json: done ? events : [] });
@@ -66,19 +258,19 @@ test("推理、工具失败和重复事件安全恢复", async ({ page }, testIn
   });
   await page.goto("http://127.0.0.1:5174/?session=tool-error-session");
   await expect(page.getByRole("button", { name: "重试本次问题" })).toBeVisible();
-  const reasoning = page.getByRole("button", { name: /推理过程/ }).first();
-  await reasoning.click();
-  await expect(page.locator('[data-slot="reasoning-content"]').first()).toContainText(
-    "先检查表达式，再调用计算器。",
-  );
-  await page.getByRole("button", { name: "1 次工具调用" }).click();
+  const activity = page.getByRole("button", { name: /执行失败/ }).first();
+  await activity.click();
+  const commentary = page.locator('[data-slot="run-activity"] [data-activity-kind="commentary"]');
+  await expect(commentary).toHaveCount(2);
+  await expect(commentary.first()).toContainText("先检查表达式，再调用计算器。");
+  await expect(commentary.last()).toContainText("工具返回失败，继续给出可恢复的说明。");
   await expect(page.locator('[data-slot="tool-fallback-root"]')).toHaveCount(1);
   await expect(page.locator('[data-slot="tool-fallback-root"]')).toContainText("失败");
   await page.locator('[data-slot="tool-fallback-trigger"]').click();
   await expect(page.locator('[data-slot="tool-fallback-result"] pre')).toHaveText("除零或数值无效");
   await expect(page.getByRole("button", { name: "重试本次问题" })).toBeVisible();
   await page.reload();
-  await expect(reasoning).toBeVisible();
+  await expect(page.getByRole("button", { name: /执行失败/ }).first()).toBeVisible();
 });
 
 test("模型失败显示原因并显式创建新运行重试", async ({ page }, testInfo) => {

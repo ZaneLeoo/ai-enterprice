@@ -13,6 +13,7 @@
 | IMP-005 | Phase 2 验收改进联调 | Phase 2 验收反馈，2.8–2.9      | 工具停止与失败分别显示                         | 已完成           | 本条所在提交         |
 | IMP-006 | Phase 2 验收         | Phase 2 验收反馈，2.8–2.9      | 核对官方元素覆盖、工具区域密度和滚动条样式     | 已完成           | 本条所在提交         |
 | IMP-007 | Phase 2 验收         | Phase 2 收尾，2.8–2.9          | 官方 Runtime、Sidebar 与会话生命周期闭环       | 已完成           | 本条所在提交         |
+| IMP-008 | Phase 2 验收后试用   | Phase 2 收尾补充，2.8–2.9      | 用官方 Run Activity 合并连续执行过程           | 已完成           | 本条所在提交         |
 
 ## IMP-001 官方聊天组件与流式消息
 
@@ -80,3 +81,15 @@ git log -G 'IMP-003|IMP-004|IMP-005' --oneline -- docs/improvements.md
 核对 assistant-ui Runtime 文档后确认，Runtime 是 UI 与后端之间的前端适配层。EAP 使用 useExternalStoreRuntime 连接自己的 Session、Run、SSE 和持久化事件，保留 EAP 对治理和运行数据的控制。
 
 官方 ThreadListSidebar、Sidebar primitives 和 Thread List 已接入。后台补充会话重命名、归档、取消归档和删除接口，服务端检查活动 Run，删除时清理聊天消息、Run、事件和对应 Checkpoint。新增 API 契约测试、迁移验证和桌面浏览器菜单回归，解决了之前只读会话列表与官方示例功能不完整的问题。
+
+## IMP-008 连续执行过程的统一展示
+
+发现日期为 2026-11-06，补充完成日期为 2026-11-07，属于 Phase 2 验收后的实际聊天试用，关联 2.8–2.9 的 assistant-ui 消息展示。
+
+截图回放发现，`reasoning → tool-call → reasoning` 会显示为两个“推理过程”和一个独立“工具调用”，用户无法判断它们属于同一次 Run。原因不是 SSE 顺序丢失，而是旧实现使用 `MessagePrimitive.GroupedParts` 的相邻类型分组：工具把前后两个 reasoning 分隔成了三个同级块。
+
+改用 assistant-ui 官方 `RunActivity` 元素及官方 external-store 集成方式。`transcript.ts` 为每个 part 保留稳定 ID，并明确标记 `commentary`、`tool`、`answer`、`attention`；聊天消息渲染成一个 Run Activity 折叠区，按事件原始顺序展示 reasoning、工具、后续 reasoning，最终答案保持在折叠区外。失败、取消、审批或中断等需要用户处理的工具按官方建议保留在 `attention` 区域；知识库检索、文档读取等后续能力将复用同一 tool/data 入口。
+
+补齐服务端 `message.segment.completed`，明确标记工具调用前的说明，避免把任何流式正文都当成最终回答。适配已有 Radix 折叠状态、动画和官方滚动锁；保持失败工具的顺序提示，详细处理区仍在折叠区外。普通回答不额外增加完成状态行。
+
+完整门禁通过：前端 3 项、后端 89 项，桌面浏览器 9 项；新增测试使用逐段真实 HTTP SSE 验证说明、工具、再分析、实时回答、分类、折叠、键盘和刷新回放。真实 DeepSeek + Mock MES、幂等、断线补取、追问 180 件与取消通过。两端生产构建和六服务检查通过；Chat/API 本地容器已更新。展开截图已核对，构建仍有既存包体大小提示。

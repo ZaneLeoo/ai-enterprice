@@ -33,6 +33,7 @@ export type RunEvent = {
   data: {
     text?: string;
     part_id?: string;
+    purpose?: "commentary";
     args?: Record<string, unknown>;
     status?: string;
     error_code?: string;

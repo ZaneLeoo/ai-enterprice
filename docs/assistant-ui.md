@@ -11,6 +11,10 @@ assistant-ui 文档中的 Runtime 指前端 UI 与 AI 后端之间的适配层�
 
 Phase 2 的 Agent 选择使用官方 [`elements/model-selector`](https://www.assistant-ui.com/elements/model-selector)，通过 `Thread` 的 `ComposerExtra` 槽放在输入框操作栏。使用 props 形式传入 Agent 目录，不将 Agent ID 注册为模型名称。相关 Popover/Command 来自官方 shadcn 注册表，保持默认颜色与交互。
 
-Chat 组件选型先查 `@/components/assistant-ui/elements` 官方目录；无对应能力时再查官方 shadcn/Radix 组件。当前已接入官方 ThreadListSidebar、ThreadList、Thread、Reasoning、Tool Group、Tool Fallback 和 Model Selector。管理后台统一使用 Ant Design 默认组件。新建对话先进入空白输入状态，选择 Agent 并发送首条消息时才建立 Session；恢复既有 Session 时显示其绑定的 Agent，切换 Agent 通过新建对话完成。
+Chat 组件选型先查 `@/components/assistant-ui/elements` 官方目录；无对应能力时再查官方 shadcn/Radix 组件。当前已接入官方 ThreadListSidebar、ThreadList、Thread、Run Activity、Reasoning、Tool Group、Tool Fallback 和 Model Selector。管理后台统一使用 Ant Design 默认组件。新建对话先进入空白输入状态，选择 Agent 并发送首条消息时才建立 Session；恢复既有 Session 时显示其绑定的 Agent，切换 Agent 通过新建对话完成。
+
+[`RunActivity`](https://www.assistant-ui.com/elements/run-activity) 是 props 驱动的官方展示元素，不负责执行工具或推断答案。EAP 按[官方 external-store 示例](https://github.com/assistant-ui/assistant-ui/blob/main/apps/docs/components/demo/elements/run-activity.tsx)在外部状态适配层给每个运行 part 做显式分类：供应商推理和已确认的执行说明为 `commentary`，工具调用为 `tool`，最终回答为 `answer`，失败、取消、确认和中断等需处理的内容放入 `attention`。未分类文本暂为 `pending` 并实时显示；服务端通过 `message.segment.completed` 确认工具前说明，通过 `message.completed` 确认最终回答，不根据位置猜测。
+
+一次运行的过程按 SSE 顺序进入同一折叠区，最终回答单独显示；需要处理的工具详细内容保留在折叠区外，过程内保留其顺序提示。不能只依赖 `GroupedParts` 的相邻分组表达跨工具的连续过程。后续知识库使用真实 tool/data 片段和注册渲染器接入，不按工具名称里的 search 等词推断来源。元素保留官方结构与主题，仅将新版折叠状态样式适配为本仓库已有的 Radix `data-state` 和动画；使用官方 `useScrollLock` 处理展开滚动。
 
 DeepSeek 默认启用 thinking；可在 API 服务配置 `EAP_MODEL_THINKING=false`。只展示供应商显式返回的推理，且保存在同一会话访问范围的事件中。旧会话仍按原有正文和工具事件恢复，不补造历史推理。

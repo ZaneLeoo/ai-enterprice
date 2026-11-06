@@ -16,17 +16,21 @@ import {
   ReasoningText,
   ReasoningTrigger,
 } from "./reasoning.aui";
+import { RunActivity, type RunActivityEntry, type RunActivityStatus } from "./run-activity";
 import { ToolFallback } from "./tool-fallback.aui";
 import { ToolGroupContent, ToolGroupRoot, ToolGroupTrigger } from "./tool-group.aui";
 import { TooltipIconButton } from "./tooltip-icon-button";
 import { Button } from "../../ui/button";
 import { Skeleton } from "../../ui/skeleton";
 import { cn } from "../../../lib/utils";
+import type { ActivityPresentation } from "../../../transcript";
 import {
   ActionBarMorePrimitive,
   ActionBarPrimitive,
   AuiIf,
   type AssistantState,
+  type PartState,
+  type MessageStatus,
   BranchPickerPrimitive,
   ComposerPrimitive,
   ErrorPrimitive,
@@ -39,6 +43,7 @@ import {
   type TextMessagePartComponent,
   type ToolCallMessagePartComponent,
   useAuiState,
+  useScrollLock,
 } from "@assistant-ui/react";
 import {
   ArrowDownIcon,
@@ -62,13 +67,58 @@ import {
 import {
   createContext,
   useContext,
+  useCallback,
+  useMemo,
   useLayoutEffect,
   useRef,
   useState,
   type ComponentType,
+  type ComponentProps,
   type FC,
   type PropsWithChildren,
 } from "react";
+
+const activityPartComponents = {
+  Text: MarkdownText,
+  Reasoning,
+  File: (part: ComponentProps<FileMessagePartComponent>) => <MessageFile {...part} />,
+  Image,
+  tools: { Fallback: ToolFallback },
+};
+
+function activityStatus(status: MessageStatus): RunActivityStatus {
+  if (status.type !== "incomplete") return status.type;
+  if (status.reason === "cancelled" || status.reason === "error") return status.reason;
+  return "incomplete";
+}
+
+function activityStatusLabel(status: RunActivityStatus, toolCount: number) {
+  const count = toolCount ? ` · ${toolCount} 次工具调用` : "";
+  if (status === "running") return "执行中";
+  if (status === "requires-action") return "等待你的处理";
+  if (status === "complete") return `已完成${count}`;
+  if (status === "cancelled") return `已停止${count}`;
+  if (status === "error") return `执行失败${count}`;
+  return `未完成${count}`;
+}
+
+function activityPartId(part: PartState) {
+  if (part.type === "tool-call") return `tool-call:${part.toolCallId}`;
+  if ((part.type === "text" || part.type === "reasoning") && part.id)
+    return `${part.type}:${part.id}`;
+  return undefined;
+}
+
+function needsAttention(part: PartState) {
+  return (
+    part.type === "tool-call" &&
+    (part.status.type === "requires-action" ||
+      part.status.type === "incomplete" ||
+      part.isError ||
+      (part.approval && !part.approval.isAutomatic) ||
+      part.interrupt)
+  );
+}
 
 export type ThreadGroupPart = MessagePrimitive.GroupedParts.GroupPart;
 
@@ -624,6 +674,182 @@ const MessageError: FC = () => {
   );
 };
 
+const ActivityAssistantParts: FC<{
+  ToolFallbackComponent: ToolCallMessagePartComponent;
+  ToolGroup?: ComponentType<PropsWithChildren<{ group: ThreadGroupPart }>> | undefined;
+  ReasoningGroup?: ComponentType<PropsWithChildren<{ group: ThreadGroupPart }>> | undefined;
+  TaskGroupComponent?: ComponentType<{ group: ThreadGroupPart }> | undefined;
+}> = ({ ToolFallbackComponent, ToolGroup, ReasoningGroup, TaskGroupComponent }) => {
+  const presentation = useAuiState(
+    (s) => s.message.metadata.custom.activityPresentation as ActivityPresentation | undefined,
+  );
+
+  const groupBy = TaskGroupComponent ? taskAwareGroupBy : messageGroupBy;
+
+  if (!presentation) {
+    return (
+      <MessagePrimitive.GroupedParts groupBy={groupBy}>
+        {({ part, children }) => {
+          switch (part.type) {
+            case "group-chainOfThought":
+              return <div data-slot="aui_chain-of-thought">{children}</div>;
+            case "group-task":
+              return TaskGroupComponent ? <TaskGroupComponent group={part} /> : null;
+            case "group-tool":
+              return ToolGroup ? (
+                <ToolGroup group={part}>{children}</ToolGroup>
+              ) : (
+                <DefaultToolGroup group={part}>{children}</DefaultToolGroup>
+              );
+            case "group-reasoning": {
+              if (ReasoningGroup) return <ReasoningGroup group={part}>{children}</ReasoningGroup>;
+              const running = part.status.type === "running";
+              return (
+                <ReasoningRoot streaming={running}>
+                  <ReasoningTrigger active={running} duration={reasoningDuration(part.timing)} />
+                  <ReasoningContent aria-busy={running}>
+                    <ReasoningText>{children}</ReasoningText>
+                  </ReasoningContent>
+                </ReasoningRoot>
+              );
+            }
+            case "text":
+              return <MarkdownText />;
+            case "reasoning":
+              return <Reasoning {...part} />;
+            case "tool-call":
+              return part.toolUI ?? <ToolFallbackComponent {...part} />;
+            case "data":
+              return part.dataRendererUI;
+            case "file":
+              return (
+                <div data-slot="aui_assistant-message-file" className="py-1">
+                  <MessageFile {...part} />
+                </div>
+              );
+            case "image":
+              return (
+                <div data-slot="aui_assistant-message-image" className="py-1">
+                  <Image {...part} />
+                </div>
+              );
+            case "indicator":
+              return (
+                <span
+                  data-slot="aui_assistant-message-indicator"
+                  className="animate-pulse font-sans"
+                  aria-label="正在生成"
+                >
+                  {"●"}
+                </span>
+              );
+            default:
+              return null;
+          }
+        }}
+      </MessagePrimitive.GroupedParts>
+    );
+  }
+
+  return (
+    <ActivityAssistantPartsContent
+      presentation={presentation}
+      ToolFallbackComponent={ToolFallbackComponent}
+    />
+  );
+};
+
+const ActivityAssistantPartsContent: FC<{
+  presentation: ActivityPresentation;
+  ToolFallbackComponent: ToolCallMessagePartComponent;
+}> = ({ presentation, ToolFallbackComponent }) => {
+  const messageParts = useAuiState((s) => s.message.parts);
+  const messageStatus = useAuiState((s) => s.message.status);
+  const [open, setOpen] = useState(false);
+  const activityRef = useRef<HTMLDivElement>(null);
+  const lockScroll = useScrollLock(activityRef, 200);
+  const onOpenChange = useCallback(
+    (next: boolean) => {
+      lockScroll();
+      setOpen(next);
+    },
+    [lockScroll],
+  );
+
+  const parts = useMemo(
+    () =>
+      messageParts.map((part, index) => {
+        const id = activityPartId(part) ?? `unclassified:${index}`;
+        const entry = activityPartId(part)
+          ? presentation.entries[activityPartId(part)!]
+          : undefined;
+        const attention = !entry || entry.kind === "attention" || needsAttention(part);
+        return {
+          id,
+          kind: entry?.kind ?? "attention",
+          label: entry?.label ?? "其他执行信息",
+          attention,
+          content: (
+            <MessagePrimitive.PartByIndex
+              key={id}
+              index={index}
+              components={{ ...activityPartComponents, tools: { Fallback: ToolFallbackComponent } }}
+            />
+          ),
+        };
+      }),
+    [ToolFallbackComponent, messageParts, presentation.entries],
+  );
+
+  const status = activityStatus(messageStatus ?? { type: "complete", reason: "unknown" });
+  const entries: RunActivityEntry[] = parts.flatMap((part) =>
+    part.kind === "commentary" || part.kind === "tool"
+      ? [
+          {
+            id: part.id,
+            kind: part.kind,
+            label: part.label,
+            content: part.attention ? <p>{part.label} · 详情见下方</p> : part.content,
+          },
+        ]
+      : [],
+  );
+  const toolCount = parts.filter((part) => part.kind === "tool").length;
+
+  if (!entries.length && !parts.some((part) => part.attention))
+    return <>{parts.map((part) => part.content)}</>;
+
+  const timing = presentation.timing;
+  const duration =
+    timing?.completedAt === undefined
+      ? undefined
+      : `· ${Math.max(0, Math.round((timing.completedAt - timing.startedAt) / 1000))} 秒`;
+
+  return (
+    <div ref={activityRef}>
+      <RunActivity
+        status={status}
+        statusLabel={activityStatusLabel(status, toolCount)}
+        durationLabel={duration}
+        entries={entries}
+        open={open}
+        onOpenChange={onOpenChange}
+        attention={parts
+          .filter((part) => part.attention)
+          .map((part) => (
+            <div key={part.id} role="group" aria-label={part.label}>
+              {part.content}
+            </div>
+          ))}
+      >
+        {parts
+          .filter((part) => (part.kind === "answer" || part.kind === "pending") && !part.attention)
+          .map((part) => part.content)}
+      </RunActivity>
+    </div>
+  );
+};
+
 const AssistantMessage: FC = () => {
   const {
     ToolFallback: ToolFallbackComponent = ToolFallback,
@@ -631,8 +857,6 @@ const AssistantMessage: FC = () => {
     ReasoningGroup,
     TaskGroup: TaskGroupComponent,
   } = useContext(ThreadComponentsContext);
-  const groupBy = TaskGroupComponent ? taskAwareGroupBy : messageGroupBy;
-
   const ACTION_BAR_PT = "pt-1.5";
   // Keep the action bar inside the contained root's paint box, then cancel its reserved space in flow.
   const ACTION_BAR_HEIGHT = `min-h-7.5 ${ACTION_BAR_PT}`;
@@ -647,67 +871,12 @@ const AssistantMessage: FC = () => {
         data-slot="aui_assistant-message-content"
         className="text-foreground px-2 leading-relaxed wrap-break-word"
       >
-        <MessagePrimitive.GroupedParts groupBy={groupBy}>
-          {({ part, children }) => {
-            switch (part.type) {
-              case "group-chainOfThought":
-                return <div data-slot="aui_chain-of-thought">{children}</div>;
-              case "group-task":
-                return TaskGroupComponent ? <TaskGroupComponent group={part} /> : null;
-              case "group-tool":
-                if (ToolGroup) {
-                  return <ToolGroup group={part}>{children}</ToolGroup>;
-                }
-                return <DefaultToolGroup group={part}>{children}</DefaultToolGroup>;
-              case "group-reasoning": {
-                if (ReasoningGroup) {
-                  return <ReasoningGroup group={part}>{children}</ReasoningGroup>;
-                }
-                const running = part.status.type === "running";
-                return (
-                  <ReasoningRoot streaming={running}>
-                    <ReasoningTrigger active={running} duration={reasoningDuration(part.timing)} />
-                    <ReasoningContent aria-busy={running}>
-                      <ReasoningText>{children}</ReasoningText>
-                    </ReasoningContent>
-                  </ReasoningRoot>
-                );
-              }
-              case "text":
-                return <MarkdownText />;
-              case "reasoning":
-                return <Reasoning {...part} />;
-              case "tool-call":
-                return part.toolUI ?? <ToolFallbackComponent {...part} />;
-              case "data":
-                return part.dataRendererUI;
-              case "file":
-                return (
-                  <div data-slot="aui_assistant-message-file" className="py-1">
-                    <MessageFile {...part} />
-                  </div>
-                );
-              case "image":
-                return (
-                  <div data-slot="aui_assistant-message-image" className="py-1">
-                    <Image {...part} />
-                  </div>
-                );
-              case "indicator":
-                return (
-                  <span
-                    data-slot="aui_assistant-message-indicator"
-                    className="animate-pulse font-sans"
-                    aria-label="正在生成"
-                  >
-                    {"●"}
-                  </span>
-                );
-              default:
-                return null;
-            }
-          }}
-        </MessagePrimitive.GroupedParts>
+        <ActivityAssistantParts
+          ToolFallbackComponent={ToolFallbackComponent}
+          ToolGroup={ToolGroup}
+          ReasoningGroup={ReasoningGroup}
+          TaskGroupComponent={TaskGroupComponent}
+        />
         <MessageError />
       </div>
 

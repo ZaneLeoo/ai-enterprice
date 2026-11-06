@@ -8,6 +8,7 @@ import pytest
 from eap_api.agent_runtime import AgentRunError, AgentRuntime
 from eap_api.events import event_sink
 from eap_api.model_config import ModelSettings
+from eap_api.tools import calculator
 
 
 @pytest.mark.parametrize("finish_reason", ["stop", "length"])
@@ -70,6 +71,103 @@ def test_model_sse_preserves_reasoning_and_authoritative_reply(finish_reason: st
                 "".join(item["text"] for kind, item in events if kind == "reasoning.delta")
                 == "模型推理"
             )
+        finally:
+            event_sink.reset(token)
+            await runtime.aclose()
+
+    asyncio.run(check())
+
+
+def test_tool_loop_classifies_pre_tool_text_before_final_answer() -> None:
+    calls = 0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        payload = json.loads(request.content)
+        assert payload["stream"] is True
+        if calls == 1:
+            deltas: list[dict[str, Any]] = [
+                {"role": "assistant", "reasoning_content": "先核对数量。"},
+                {"content": "我来计算剩余数量。"},
+                {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "calc-stream",
+                            "type": "function",
+                            "function": {
+                                "name": "calculator",
+                                "arguments": '{"expression":"500-320"}',
+                            },
+                        }
+                    ]
+                },
+            ]
+            finish = "tool_calls"
+        else:
+            assert any(item["role"] == "tool" for item in payload["messages"])
+            deltas = [
+                {"role": "assistant", "reasoning_content": "根据计算结果回答。"},
+                {"content": "还剩 180 件。"},
+            ]
+            finish = "stop"
+        body = ""
+        for index, delta in enumerate([*deltas, {}]):
+            body += (
+                "data: "
+                + json.dumps(
+                    {
+                        "id": f"model-step-{calls}",
+                        "object": "chat.completion.chunk",
+                        "created": 0,
+                        "model": "test-model",
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": delta,
+                                "finish_reason": finish if index == len(deltas) else None,
+                            }
+                        ],
+                    }
+                )
+                + "\n\n"
+            )
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, text=body + "data: [DONE]\n\n"
+        )
+
+    async def check() -> None:
+        runtime = AgentRuntime(
+            ModelSettings.model_validate(
+                {"base_url": "https://api.deepseek.com", "name": "test", "api_key": "test-only"}
+            ),
+            tools=[calculator],
+            transport=httpx.MockTransport(handle),
+        )
+        events: list[tuple[str, dict[str, Any]]] = []
+
+        async def sink(kind: str, data: dict[str, Any]) -> None:
+            events.append((kind, data))
+
+        token = event_sink.set(sink)
+        try:
+            result = await runtime.invoke("计划500，完成320，还剩多少？", stream=True)
+            assert calls == 2
+            assert result.reply == "还剩 180 件。"
+            kinds = [kind for kind, _ in events]
+            assert kinds.index("message.segment.completed") < kinds.index("tool.started")
+            classified = [data for kind, data in events if kind == "message.segment.completed"]
+            assert classified == [
+                {
+                    "part_id": events[1][1]["part_id"],
+                    "text": "我来计算剩余数量。",
+                    "purpose": "commentary",
+                }
+            ]
+            assert events[-1][0] == "message.completed"
+            assert events[-1][1]["part_id"] != classified[0]["part_id"]
+            assert events[-1][1]["text"] == result.reply
         finally:
             event_sink.reset(token)
             await runtime.aclose()

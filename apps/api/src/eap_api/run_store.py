@@ -227,7 +227,8 @@ class RunStore:
             cur = await conn.execute(
                 """SELECT e.* FROM chat_run_events e JOIN chat_runs r ON r.id=e.run_id
                 WHERE r.session_id=%s AND (e.kind LIKE 'tool.%%' OR e.kind='reasoning.delta'
-                OR e.kind IN ('message.delta','message.completed')) ORDER BY r.created_at,e.seq""",
+                OR e.kind IN ('message.delta','message.segment.completed','message.completed'))
+                ORDER BY r.created_at,e.seq""",
                 (session_id,),
             )
             return await cur.fetchall()

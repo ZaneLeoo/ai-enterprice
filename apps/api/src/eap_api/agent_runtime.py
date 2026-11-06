@@ -270,12 +270,33 @@ class AgentRuntime:
                         }
                     if stream:
                         state: Any = {}
+                        classified: set[str] = set()
                         async for event in self.graph.astream(  # pyright: ignore[reportUnknownMemberType] -- upstream Command generic
                             inputs, config=config, stream_mode=["messages", "values"]
                         ):
                             mode, data = cast(tuple[str, Any], event)
                             if mode == "values":
                                 state = data
+                                # A model may speak before invoking a tool. Only a
+                                # completed model step can classify that text;
+                                # streaming deltas alone do not imply an answer.
+                                for item in state.get("messages", []):
+                                    if (
+                                        isinstance(item, AIMessage)
+                                        and item.id
+                                        and item.id not in classified
+                                        and item.tool_calls
+                                    ):
+                                        classified.add(item.id)
+                                        if item.text:
+                                            await emit_event(
+                                                "message.segment.completed",
+                                                {
+                                                    "part_id": item.id,
+                                                    "text": item.text,
+                                                    "purpose": "commentary",
+                                                },
+                                            )
                             elif mode == "messages":
                                 chunk, metadata = data
                                 if (
