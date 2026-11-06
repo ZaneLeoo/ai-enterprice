@@ -1,0 +1,105 @@
+name: ${COMPOSE_PROJECT_NAME:-eap-dev}
+
+x-service: &service
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+
+x-frontend: &frontend
+  <<: *service
+  read_only: true
+  cap_drop: [ALL]
+  tmpfs:
+    - /tmp:size=32m,mode=1777
+  healthcheck:
+    test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/healthz]
+    interval: 10s
+    timeout: 3s
+    retries: 5
+    start_period: 10s
+
+services:
+  admin:
+    <<: *frontend
+    image: eap/admin:${EAP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: infra/frontend.Dockerfile
+      args:
+        APP_NAME: admin
+    ports:
+      - "127.0.0.1:${ADMIN_PORT:-8080}:8080"
+
+  chat:
+    <<: *frontend
+    image: eap/chat:${EAP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: infra/frontend.Dockerfile
+      args:
+        APP_NAME: chat
+    ports:
+      - "127.0.0.1:${CHAT_PORT:-8081}:8080"
+
+  api:
+    <<: *service
+    image: eap/api:${EAP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: infra/api.Dockerfile
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    environment:
+      EAP_ENVIRONMENT: ${EAP_ENVIRONMENT:-dev}
+      EAP_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-eap}:${POSTGRES_PASSWORD:?Run scripts/init-env.ps1 first}@postgres:5432/${POSTGRES_DB:-eap}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - /app/.venv/bin/python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  postgres:
+    <<: *service
+    image: postgres:17-alpine@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-eap}
+      POSTGRES_USER: ${POSTGRES_USER:-eap}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/init-env.ps1 first}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+
+  redis:
+    <<: *service
+    image: redis:7.4-alpine@sha256:c5d34a98396a4775e223c74e929162c35c5a2182901ba26b50ade939941ce14b
+    command: [redis-server, --appendonly, "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  postgres-data:
+  redis-data:

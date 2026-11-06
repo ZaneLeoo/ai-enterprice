@@ -1,0 +1,44 @@
+param([ValidateSet('dev', 'test', 'prod')][string]$Environment = 'dev')
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$repoRoot = Split-Path -Parent $PSScriptRoot
+Push-Location $repoRoot
+try {
+    # Capture resolved configuration; never print it because it contains credentials.
+    $config = docker compose config --format json | ConvertFrom-Json
+    if ($config.name -ne "eap-$Environment") { throw 'Unexpected Compose project name.' }
+    $expected = @('admin', 'api', 'chat', 'postgres', 'redis')
+    $actual = @($config.services.PSObject.Properties.Name | Sort-Object)
+    if (Compare-Object $expected $actual) { throw 'Unexpected Compose service set.' }
+    foreach ($service in $config.services.PSObject.Properties) {
+        if ($service.Value.container_name) { throw 'Fixed container_name is forbidden.' }
+        foreach ($port in $service.Value.ports) {
+            if ($port.host_ip -ne '127.0.0.1') { throw 'Published ports must use loopback.' }
+        }
+    }
+    if ($config.services.postgres.ports -or $config.services.redis.ports) {
+        throw 'Database ports must not be published.'
+    }
+    $containers = @(docker compose ps --format json | ForEach-Object { $_ | ConvertFrom-Json })
+    if ($containers.Count -ne 5) { throw 'Expected five running containers.' }
+    foreach ($container in $containers) {
+        if ($container.State -ne 'running' -or $container.Health -ne 'healthy') {
+            throw "Container is not healthy: $($container.Service)"
+        }
+    }
+    docker network inspect "$($config.name)_default" --format '{{.Name}}'
+    docker volume inspect "$($config.name)_postgres-data" "$($config.name)_redis-data" --format '{{.Name}}'
+    foreach ($service in @('admin', 'chat', 'api')) {
+        $port = $config.services.$service.ports[0].published
+        $path = if ($service -eq 'api') { '/api/v1/health' } else { '/' }
+        $response = Invoke-WebRequest "http://127.0.0.1:$port$path"
+        if ($response.StatusCode -ne 200) { throw "HTTP check failed: $service" }
+        Write-Host "$service HTTP 200"
+    }
+    docker compose exec -T api /app/.venv/bin/python -c 'from sqlalchemy import create_engine, text; from eap_api.config import get_settings; e = create_engine(get_settings().database_url.get_secret_value()); c = e.connect(); assert c.execute(text("SELECT 1")).scalar() == 1; c.close(); e.dispose(); print("API to PostgreSQL connection OK")'
+    docker compose exec -T redis redis-cli ping
+    Write-Host 'Compose names, loopback bindings, volumes, health and database connection verified.'
+} finally {
+    Pop-Location
+}
