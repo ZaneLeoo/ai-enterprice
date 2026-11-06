@@ -22,6 +22,7 @@ from eap_api.config import get_settings
 from eap_api.control_agents import router as agents_router
 from eap_api.control_errors import ControlError
 from eap_api.control_models import router as models_router
+from eap_api.control_skills import router as skills_router
 from eap_api.model_config import ModelConfigurationError
 from eap_api.routes import router
 from eap_api.run_manager import RunManager
@@ -155,6 +156,7 @@ def create_app() -> FastAPI:
         app.include_router(admin_router)
         app.include_router(models_router)
         app.include_router(agents_router)
+        app.include_router(skills_router)
         app.include_router(agent_router)
         app.include_router(session_router)
         app.include_router(run_router)

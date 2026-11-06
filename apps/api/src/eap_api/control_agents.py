@@ -13,6 +13,7 @@ from eap_api.agent_runtime import AgentSettings
 from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_models import Label, model_version
+from eap_api.control_skills import skill_version
 
 router = APIRouter(
     prefix=f"{ADMIN_PATH}/agents", dependencies=[Depends(require_admin)], tags=["admin-agents"]
@@ -67,9 +68,16 @@ class AgentVersion(BaseModel):
     created_at: datetime
 
 
-async def validate_bindings(_conn: Conn, draft: AgentDraft) -> None:
-    if draft.tools or draft.skills:
-        raise ControlError(422, "binding_unavailable", "请先注册需要绑定的工具或 Skill。")
+async def validate_bindings(conn: Conn, draft: AgentDraft) -> None:
+    if draft.tools:
+        raise ControlError(422, "binding_unavailable", "请先注册需要绑定的工具。")
+    for ref in draft.skills:
+        try:
+            skill = await skill_version(conn, ref.id, ref.version)
+        except ControlError as exc:
+            raise ControlError(409, "invalid_skill_binding", "所绑定的 Skill 版本不存在。") from exc
+        if not skill.enabled:
+            raise ControlError(409, "skill_disabled", f"Skill {skill.name} 已禁用。")
 
 
 def unknown_agent() -> ControlError:

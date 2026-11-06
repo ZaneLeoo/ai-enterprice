@@ -4,8 +4,10 @@ import hashlib
 import os
 import secrets
 import sys
+from io import BytesIO
 from unittest.mock import patch
 from uuid import uuid4
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import psycopg
 from alembic import command
@@ -90,6 +92,45 @@ def verify_agents(client):
     check(client.post(f"{endpoint}/publish"), 409)
     print("PASS: draft isolation, immutable publications, rollback pointer and resource reference protection")
 
+    return model, endpoint, draft
+
+
+def skill_archive(*, version="1", extra=None):
+    content = BytesIO()
+    with ZipFile(content, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("check-skill/SKILL.md", "---\nname: check-skill\ndescription: Read-only check\n---\nRead references/check.txt on demand.")
+        archive.writestr("check-skill/references/check.txt", f"locked-reference-v{version}")
+        if extra:
+            archive.writestr(*extra)
+    return ("check-skill.zip", content.getvalue(), "application/zip")
+
+
+def verify_skills(client, model, agent_endpoint, draft):
+    skills = f"{ADMIN}/skills"
+    check(client.post(skills, files={"file": skill_archive(extra=("../escape", "x"))}), 422)
+    check(client.post(skills, files={"file": skill_archive(extra=("check-skill/references/code.py", "print(1)"))}), 422)
+    check(client.post(skills, files={"file": skill_archive(extra=("check-skill/references/large.txt", "x" * (256 * 1024)))}), 422)
+    skill = check(client.post(skills, files={"file": skill_archive()}), 201)
+    endpoint = f"{skills}/{skill['id']}"
+    assert check(client.get(skills)) == [skill]
+    check(client.post(skills, files={"file": skill_archive()}), 409)
+    check(client.put(f"{ADMIN}/models/{model['id']}", json={
+        "display_name": model["display_name"], "config": model["config"], "enabled": True,
+    }))
+    draft = {**draft, "skills": [{"id": skill["id"], "version": 1}]}
+    check(client.put(agent_endpoint, json={"draft": draft}))
+    published = check(client.post(f"{agent_endpoint}/publish"), 201)
+    assert published["config"]["skills"] == draft["skills"]
+    first = check(client.get(f"{endpoint}/versions/1"))
+    assert first["documents"]["references/check.txt"] == "locked-reference-v1"
+    second = check(client.post(f"{endpoint}/versions", files={"file": skill_archive(version="2")}), 201)
+    assert second["version"] == 2 and second["content_hash"] != first["content_hash"]
+    assert check(client.get(f"{endpoint}/versions/1")) == first
+    check(client.patch(endpoint, json={"enabled": False}))
+    assert check(client.post(f"{agent_endpoint}/publish"), 409)["error"]["code"] == "skill_disabled"
+    check(client.patch(endpoint, json={"enabled": True}))
+    print("PASS: Skill ZIP validation, immutable documents, Agent version binding and disablement")
+
 
 def main():
     url = make_url(get_settings().database_url.get_secret_value())
@@ -115,7 +156,7 @@ def main():
                 check(client.get(f"{ADMIN}/models"), 401)
                 check(client.post(f"{ADMIN}/login", json={"username": "test-admin", "password": password}))
                 verify_models(client, db_url)
-                verify_agents(client)
+                verify_skills(client, *verify_agents(client))
                 check(client.post(f"{ADMIN}/logout"), 204)
                 check(client.get(f"{ADMIN}/models"), 401)
         finally:
