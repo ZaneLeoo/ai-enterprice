@@ -1,0 +1,60 @@
+# EAP 工程架构
+
+## 当前交付边界
+
+Phase 0 建立可以启动、检查和提交的基础工程。前端显示占位内容，API 仅有健康接口。未来按 PRD 接入 Deep Agents、assistant-ui、MCP、权限和知识库；目前没有这些业务实现。
+
+| 目录                   | 职责                                                                 |
+| ---------------------- | -------------------------------------------------------------------- |
+| apps/admin             | Vite、React、TypeScript、Ant Design 管理后台，基础路由与未知路径回退 |
+| apps/chat              | 独立 React Chat 工程占位，尚未接入 assistant-ui                      |
+| apps/api               | FastAPI、Pydantic、配置、错误协议、Alembic 及后端测试                |
+| packages/chat-ui       | 预留共享聊天组件和 Runtime Adapter                                   |
+| packages/ui-components | 预留受控 Generative UI 和组件 Registry                               |
+| packages/embed-sdk     | 预留后续嵌入 SDK，不含实现                                           |
+| infra                  | 前端和 API Dockerfile、Nginx 配置                                    |
+| scripts                | PowerShell 本地入口、质量执行器、提交检查和 Compose 验证             |
+| tests/e2e              | Playwright 基础浏览器验收                                            |
+| docs                   | 架构、开发、需求快照和阶段验收                                       |
+
+## 数据与服务
+
+Compose 使用 admin、chat、api、postgres、redis 五个服务。默认项目名 eap-dev；测试和生产命名约定分别为 eap-test 和 eap-prod，不能把名称切换等同于已达到生产就绪。
+
+PostgreSQL 用于后续主数据和 Checkpoint，Redis 只负责后续缓存、协调和限流，不能成为 Checkpoint 唯一持久化存储。当前仅验证数据库连接和缓存存活，不存在业务数据模型。
+
+PostgreSQL/Redis 使用命名卷，容器重建保留数据。基础镜像固定 SHA256 摘要，业务镜像为 eap/admin、eap/chat、eap/api，开发 tag 为 dev。后续正式发布使用明确版本或 Commit SHA。
+
+## API 契约
+
+公开接口前缀为 `/api/v1`。`GET /api/v1/health` 返回：
+
+```json
+{ "status": "ok", "service": "eap-api", "version": "0.1.0" }
+```
+
+该响应只表示进程存活。数据库和 Redis 由各自容器健康检查及验证脚本检查；未来 readiness 必须单独定义，不能宣称当前接口已验证全部依赖。
+
+错误统一返回：
+
+```json
+{ "error": { "code": "not_found", "message": "请求的资源不存在" } }
+```
+
+错误码当前包括 not_found、http_error、validation_error、internal_error。返回 X-Request-ID 供定位；日志记录结构化事件、请求 ID、方法、状态码和耗时，不记录查询串、请求正文、完整异常消息或凭据。
+
+Pydantic 定义规范响应，FastAPI 自动生成 `/openapi.json`。测试验证健康接口和错误 Schema。生产环境配置会关闭开发文档入口；这一开关不是身份认证。
+
+## 安全与未来扩展边界
+
+- Phase 0–2 限本地/测试环境。当前没有登录和业务授权，不公开暴露 API。
+- API、Nginx 以非 root 身份运行，根文件系统只读并移除 Linux capabilities；写入限制于临时目录。
+- 不引入业务表、Agent Loop、工具执行、任意代码执行、真实写操作或业务聊天页面。
+- 未来工具统一服务端调用，前端不持有模型或 MCP 密钥；写操作确认不替代业务系统审批。
+- V1 优先桌面浏览器。完整移动端、嵌入 SDK 和 Electron 后续评估；保留包边界以减少未来迁移。
+
+## 依赖兼容记录
+
+当前锁定 React 19.3.1、Vite 8.3.6、Ant Design 6.7.0、TypeScript 6.0.3、ESLint 10.14.0。TypeScript 版本依据 typescript-eslint 声明的支持范围选择，并通过实际类型检查和构建验证。
+
+后端依赖精确版本见 pyproject.toml/uv.lock。当前 Starlette TestClient 使用 httpx2；其类型与运行测试均通过。后续升级需重新运行完整检查，不以主版本名称推断兼容性。
