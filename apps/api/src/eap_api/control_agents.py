@@ -14,16 +14,11 @@ from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_models import Label, model_version
 from eap_api.control_skills import skill_version
+from eap_api.control_tools import VersionRef, active_tool
 
 router = APIRouter(
     prefix=f"{ADMIN_PATH}/agents", dependencies=[Depends(require_admin)], tags=["admin-agents"]
 )
-
-
-class VersionRef(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-    id: str = Field(min_length=1, max_length=220)
-    version: int = Field(ge=1)
 
 
 class AgentDraft(BaseModel):
@@ -69,8 +64,13 @@ class AgentVersion(BaseModel):
 
 
 async def validate_bindings(conn: Conn, draft: AgentDraft) -> None:
-    if draft.tools:
-        raise ControlError(422, "binding_unavailable", "请先注册需要绑定的工具。")
+    names: set[str] = set()
+    for ref in draft.tools:
+        tool, _ = await active_tool(conn, ref)
+        if tool.name in names:
+            raise ControlError(409, "tool_name_conflict", f"所选工具的调用名称 {tool.name} 重复。")
+        names.add(tool.name)
+    allowlist = set(draft.tools)
     for ref in draft.skills:
         try:
             skill = await skill_version(conn, ref.id, ref.version)
@@ -78,6 +78,12 @@ async def validate_bindings(conn: Conn, draft: AgentDraft) -> None:
             raise ControlError(409, "invalid_skill_binding", "所绑定的 Skill 版本不存在。") from exc
         if not skill.enabled:
             raise ControlError(409, "skill_disabled", f"Skill {skill.name} 已禁用。")
+        if not set(skill.tools) <= allowlist:
+            raise ControlError(
+                409,
+                "skill_tools_not_allowed",
+                f"请先在 Agent 中显式绑定 Skill {skill.name} 引用的工具版本。",
+            )
 
 
 def unknown_agent() -> ControlError:

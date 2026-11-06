@@ -1,6 +1,7 @@
 """Run inside API container. Creates and drops only a uniquely named test DB."""
 
 import hashlib
+import json
 import os
 import secrets
 import sys
@@ -130,6 +131,34 @@ def verify_skills(client, model, agent_endpoint, draft):
     assert check(client.post(f"{agent_endpoint}/publish"), 409)["error"]["code"] == "skill_disabled"
     check(client.patch(endpoint, json={"enabled": True}))
     print("PASS: Skill ZIP validation, immutable documents, Agent version binding and disablement")
+    return endpoint, agent_endpoint, draft
+
+
+def verify_tools(client, skill_endpoint, agent_endpoint, draft):
+    tools = check(client.get(f"{ADMIN}/tools"))
+    assert {(tool["source"], tool["name"]) for tool in tools if tool["source"] == "builtin"} == {
+        ("builtin", "calculator"), ("builtin", "get_current_time"),
+    }
+    tool = next(tool for tool in tools if tool["name"] == "calculator")
+    endpoint = f"{ADMIN}/tools/{tool['id']}"
+    versions = check(client.get(f"{endpoint}/versions"))
+    assert len(versions) == 1 and versions[0]["spec"]["input_schema"]["required"] == ["expression"]
+    ref = {"id": tool["id"], "version": tool["current_version"]}
+    skill = check(client.post(
+        f"{skill_endpoint}/versions", files={"file": skill_archive(version="3")}, data={"tools": json.dumps([ref])},
+    ), 201)
+    assert skill["tools"] == [ref]
+    draft = {**draft, "skills": [{"id": skill["skill_id"], "version": skill["version"]}]}
+    check(client.put(agent_endpoint, json={"draft": draft}))
+    assert check(client.post(f"{agent_endpoint}/publish"), 409)["error"]["code"] == "skill_tools_not_allowed"
+    check(client.put(agent_endpoint, json={"draft": {**draft, "tools": [ref]}}))
+    check(client.post(f"{agent_endpoint}/publish"), 201)
+    update = {"display_name": "计算器（验证）", "notes": "只读", "enabled": False}
+    check(client.patch(endpoint, json=update))
+    assert check(client.post(f"{agent_endpoint}/publish"), 409)["error"]["code"] == "tool_disabled"
+    check(client.patch(endpoint, json={**update, "enabled": True}))
+    assert check(client.get(f"{endpoint}/versions")) == versions
+    print("PASS: builtin code registration, schema history, enable/disable and explicit Agent allowlist")
 
 
 def main():
@@ -156,7 +185,7 @@ def main():
                 check(client.get(f"{ADMIN}/models"), 401)
                 check(client.post(f"{ADMIN}/login", json={"username": "test-admin", "password": password}))
                 verify_models(client, db_url)
-                verify_skills(client, *verify_agents(client))
+                verify_tools(client, *verify_skills(client, *verify_agents(client)))
                 check(client.post(f"{ADMIN}/logout"), 204)
                 check(client.get(f"{ADMIN}/models"), 401)
         finally:
