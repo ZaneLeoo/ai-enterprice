@@ -1,4 +1,5 @@
-export type Session = { id: string; title: string; updated_at: string };
+export type Session = { id: string; title: string; updated_at: string; agent_id: string | null };
+export type Agent = { id: string; name: string; description: string; published_version: number };
 export type ChatMessage = {
   id: string;
   role: "user" | "assistant";

@@ -11,6 +11,13 @@ import { api, errorText, isActive, type Session } from "./api";
 import { toThreadMessages } from "./transcript";
 import { useConversation } from "./useConversation";
 import { MessageFallback, RunHistory, RunOutcome } from "./RunDetails";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "./components/ui/select";
 
 const suggestions = [
   { title: "查看工单进度", description: "· 模拟 MES", prompt: "查询工单 WO-20261106-001 的进度。" },
@@ -26,6 +33,9 @@ function Workspace({
   create,
   creating,
   sidebarError,
+  agents,
+  selectedAgent,
+  setSelectedAgent,
 }: {
   sessionId: string | null;
   select: (id: string) => void;
@@ -34,8 +44,11 @@ function Workspace({
   create: () => Promise<void>;
   creating: boolean;
   sidebarError: string;
+  agents: import("./api").Agent[];
+  selectedAgent: string | null;
+  setSelectedAgent: (id: string | null) => void;
 }) {
-  const chat = useConversation(sessionId, select, refresh);
+  const chat = useConversation(sessionId, select, refresh, selectedAgent);
   const running = isActive(chat.run);
   const messages = useMemo(
     () => toThreadMessages(chat.messages, chat.runs, chat.run, chat.events),
@@ -90,7 +103,23 @@ function Workspace({
         <main className="flex min-h-0 min-w-0 flex-col">
           <header className="flex h-14 shrink-0 items-center justify-between border-b px-5">
             <h1 className="text-sm font-semibold">工作助手</h1>
-            <span className="text-muted-foreground text-xs">本地演示 · 模拟 MES</span>
+            <Select
+              value={selectedAgent ?? "default"}
+              onValueChange={(value) => setSelectedAgent(value === "default" ? null : value)}
+              disabled={!!sessionId}
+            >
+              <SelectTrigger className="w-[13rem]" aria-label="选择 Agent">
+                <SelectValue placeholder="选择 Agent" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="default">默认 Agent</SelectItem>
+                {agents.map((agent) => (
+                  <SelectItem key={agent.id} value={agent.id}>
+                    {agent.name} · v{agent.published_version}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </header>
           <div className="min-h-0 flex-1">
             <MessageFallback
@@ -140,6 +169,8 @@ function Workspace({
 
 export function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [agents, setAgents] = useState<import("./api").Agent[]>([]);
+  const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(() =>
     typeof window === "undefined"
       ? null
@@ -154,6 +185,9 @@ export function App() {
         setError("");
       })
       .catch((failure: unknown) => setError(errorText(failure)));
+    void api<import("./api").Agent[]>("/agents")
+      .then(setAgents)
+      .catch((failure: unknown) => setError(errorText(failure)));
   }, []);
   const select = useCallback((id: string) => {
     setSelected(id);
@@ -166,7 +200,10 @@ export function App() {
     if (creating) return;
     setCreating(true);
     try {
-      const session = await api<Session>("/sessions", { method: "POST", body: "{}" });
+      const session = await api<Session>("/sessions", {
+        method: "POST",
+        body: JSON.stringify({ agent_id: selectedAgent }),
+      });
       setSessions((previous) => [session, ...previous]);
       select(session.id);
       refresh();
@@ -183,6 +220,9 @@ export function App() {
       select={select}
       refresh={refresh}
       sessions={sessions}
+      agents={agents}
+      selectedAgent={selectedAgent}
+      setSelectedAgent={setSelectedAgent}
       create={create}
       creating={creating}
       sidebarError={error}

@@ -5,7 +5,7 @@
 ## 当前状态
 
 - 当前阶段：Phase 2 控制平面；负责人已验收 Phase 1（含 `6eef7ad` 官方聊天界面调整）。
-- 当前进度：完成 2.7，推进 2.8。
+- 当前进度：完成 2.8，推进 2.9。
 - 当前分支：feat/phase-2-control-plane，基于 Phase 1 的 `6eef7ad` 创建。
 - main 尚未合并，未推送远程或创建发布 Tag。
 - 当前外部依赖：DeepSeek 测试配置已就绪，密钥仅保留在本地忽略文件。
@@ -34,8 +34,8 @@
 | 2.5  | 内置工具与统一 Tool Registry               | 已完成 |
 | 2.6  | MCP 注册、发现与 Schema 变更确认           | 已完成 |
 | 2.7  | 动态 Agent 配置加载与运行时约束            | 已完成 |
-| 2.8  | 官方组件组成的资源管理页和聊天 Agent 选择  | 进行中 |
-| 2.9  | 控制平面端到端验收与文档                   | 待开始 |
+| 2.8  | 官方组件组成的资源管理页和聊天 Agent 选择  | 已完成 |
+| 2.9  | 控制平面端到端验收与文档                   | 进行中 |
 
 ## Phase 1 任务跟踪
 
@@ -167,3 +167,5 @@ git log --oneline --reverse ed0968a..HEAD
 - 2.6：MCP Server 通过官方 SDK Streamable HTTP 连接，限制端点白名单、禁止跳转和远端 Schema 引用，发现结果分为已批准与待确认版本，并显示 Agent/Skill 影响。真实 Mock MCP 验证通过；刷新失败不覆盖旧状态、Schema 漂移需确认且旧绑定阻断、工具移除阻断调用。2.5 提交为 `bbf9472`。
 
 - 2.7：运行时按会话绑定的已发布 Agent 解析模型、提示词、运行参数和工具版本，并在真正执行前重新校验 Agent 与资源状态。新增 Agent 无需改 Runtime 或重启；隔离数据库验证公开目录、会话版本绑定及禁用后不再可选。2.6 提交为 `24f74d1`。
+
+- 2.8：后台资源管理使用 Ant Design 官方 Layout/Menu/Card/Table/Form/Modal/Tabs/Upload/Switch/Select，聊天 Agent 入口使用官方 Radix/shadcn Select；不新增业务 CSS。前端完整门禁通过：3 个 UI 测试、后端 73 项及类型检查通过。2.7 提交为 `efce405`。

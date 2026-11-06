@@ -16,6 +16,7 @@ export function useConversation(
   sessionId: string | null,
   onSelect: (id: string) => void,
   onChanged: () => void,
+  agentId: string | null,
 ) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [runs, setRuns] = useState<Run[]>([]);
@@ -130,7 +131,12 @@ export function useConversation(
       const id =
         pending.current?.sessionId ??
         sessionId ??
-        (await api<Session>("/sessions", { method: "POST", body: JSON.stringify({}) })).id;
+        (
+          await api<Session>("/sessions", {
+            method: "POST",
+            body: JSON.stringify({ agent_id: agentId }),
+          })
+        ).id;
       const key =
         pending.current?.message === message && pending.current.retryOf === retryOf
           ? pending.current.key
