@@ -1,6 +1,7 @@
 """The platform boundary around Deep Agents; the harness owns the Agent loop."""
 
 import asyncio
+import json
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Literal
 
@@ -28,6 +29,7 @@ from openai import APIError, APITimeoutError
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from eap_api.events import emit_event
 from eap_api.model_config import ModelSettings
 
 
@@ -82,7 +84,31 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
                 tool_call_id=request.tool_call["id"],
                 status="error",
             )
-        return await handler(request)
+        info = {"tool_call_id": request.tool_call["id"], "name": request.tool_call["name"]}
+        await emit_event("tool.started", info)
+        try:
+            result = await handler(request)
+        except asyncio.CancelledError:
+            await emit_event("tool.cancelled", info)
+            raise
+        except Exception:  # noqa: BLE001 -- tool boundary sanitizes external failures.
+            await emit_event("tool.failed", {**info, "summary": "工具调用失败"})
+            return ToolMessage(
+                content="工具调用失败", tool_call_id=request.tool_call["id"], status="error"
+            )
+        failed = isinstance(result, ToolMessage) and result.status == "error"
+        summary = result.content if isinstance(result, ToolMessage) else "工具已完成"
+        if isinstance(summary, str):
+            try:
+                parsed = json.loads(summary)
+                failed = failed or (isinstance(parsed, dict) and "error" in parsed)
+            except (ValueError, TypeError):
+                pass
+        await emit_event(
+            "tool.failed" if failed else "tool.completed",
+            {**info, "summary": str(summary)[:2000]},
+        )
+        return result
 
 
 class AgentRuntime:

@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from eap_api.agent_runtime import AgentReply, AgentRuntime
 from eap_api.model_config import load_model_settings
 from eap_api.schemas import ErrorResponse
+from eap_api.tools import builtin_tools
 
 router = APIRouter(prefix="/api/v1/agent", tags=["agent-development"])
 
@@ -27,7 +28,7 @@ class AgentInput(BaseModel):
 async def get_runtime(request: Request) -> AgentRuntime:
     runtime: AgentRuntime | None = getattr(request.app.state, "agent_runtime", None)
     if runtime is None:
-        runtime = AgentRuntime(load_model_settings())
+        runtime = AgentRuntime(load_model_settings(), tools=builtin_tools())
         request.app.state.agent_runtime = runtime
     return runtime
 
