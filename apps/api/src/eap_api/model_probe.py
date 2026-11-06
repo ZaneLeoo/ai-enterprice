@@ -77,7 +77,11 @@ def probe_model(
                 json={
                     "model": settings.name,
                     "messages": [{"role": "user", "content": "Reply with OK."}],
-                    "max_completion_tokens": settings.probe_max_tokens,
+                    (
+                        "max_tokens"
+                        if settings.resolved_provider == "deepseek"
+                        else "max_completion_tokens"
+                    ): settings.probe_max_tokens,
                     "stream": False,
                 },
             )

@@ -80,18 +80,18 @@ Phase 0 没有业务迁移。运行 Alembic 可能建立其自身的版本记录
 
 ## 模型连通性检查（Phase 1 任务 1.1）
 
-第一条接入路径采用 OpenAI 兼容的 Chat Completions 协议。它不预设供应商、模型或地址；
+接入采用 OpenAI 兼容的 Chat Completions 协议，支持 DeepSeek 供应商参数。它不预设供应商、模型或地址；
 其他协议需要增加对应适配。当前命令只验证一次文本请求，工具调用、流式和 Deep Agents 的兼容性在后续任务分别验证。
 
 在仓库根目录已有的、被 Git 忽略的 `.env` 中添加以下字段，具体值由你选择的模型服务提供：
 
-| 字段                       | 配置说明                                                                                     |
-| -------------------------- | -------------------------------------------------------------------------------------------- |
-| EAP_MODEL_BASE_URL         | 服务的 API 根地址，通常以 `/v1` 结尾，不要包含 `/chat/completions`、认证信息、查询参数或片段 |
-| EAP_MODEL_NAME             | 服务端提供的精确模型 ID，无默认模型                                                          |
-| EAP_MODEL_API_KEY          | 本地填写的测试密钥，无默认密钥；不要放进前端环境变量或提交 Git                               |
-| EAP_MODEL_TIMEOUT_SECONDS  | 可选，默认 30，范围 1–120 秒；HTTP 各网络阶段的等待超时                                      |
-| EAP_MODEL_PROBE_MAX_TOKENS | 可选，默认 128，范围 16–4096；映射为 `max_completion_tokens`，包含推理 token                 |
+| 字段                       | 配置说明                                                                                       |
+| -------------------------- | ---------------------------------------------------------------------------------------------- |
+| EAP_MODEL_BASE_URL         | 服务的 API 根地址，通常以 `/v1` 结尾，不要包含 `/chat/completions`、认证信息、查询参数或片段   |
+| EAP_MODEL_NAME             | 服务端提供的精确模型 ID，无默认模型                                                            |
+| EAP_MODEL_API_KEY          | 本地填写的测试密钥，无默认密钥；不要放进前端环境变量或提交 Git                                 |
+| EAP_MODEL_TIMEOUT_SECONDS  | 可选，默认 30，范围 1–120 秒；HTTP 各网络阶段的等待超时                                        |
+| EAP_MODEL_PROBE_MAX_TOKENS | 可选，默认 128，范围 16–4096；DeepSeek 映射为 `max_tokens`，其余映射为 `max_completion_tokens` |
 
 现有 `.env` 不会被初始化脚本覆盖，因此需要自行补入这些字段。可以对照根目录 `.env.example`。
 先检查配置，再执行实际请求：
@@ -108,7 +108,7 @@ uv run --locked --project apps/api python -m eap_api.model_check --env-file .env
 退出码：0 成功、2 配置缺失或无效、3 连接或模型响应失败。
 
 检查结果会区分认证失败、权限不足、地址/模型不存在、限流或额度不足、服务故障、超时和无效响应。
-若服务不支持 `max_completion_tokens`，检查会报告请求不兼容；不会自动换模型或静默更换参数。
+`EAP_MODEL_PROVIDER` 默认为 `auto`，仅官方主机 `api.deepseek.com` 自动选用 DeepSeek 参数；代理可显式设置为 `deepseek`，其余使用 `openai-compatible`。不会自动更换模型。
 部分推理模型可能需要提高 `EAP_MODEL_PROBE_MAX_TOKENS` 才能产生文本。
 
 只显式读取 `--env-file` 指定的文件；当前进程环境变量优先于文件（包括空值），文件内容不会写回进程环境。
@@ -120,6 +120,8 @@ Compose 仅向 API 注入这些变量，前端不接收模型凭据。配置后�
 docker compose up -d --build --wait api
 docker compose exec -T api /app/.venv/bin/python -m eap_api.model_check
 ```
+
+DeepSeek 参数依据：[DeepSeek 官方文档](https://api-docs.deepseek.com/api/create-chat-completion/)。
 
 协议依据：[OpenAI 官方 Chat Completions 文档](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)。
 离线测试使用 HTTP Mock 验证协议与错误处理，不能作为真实模型接入通过的证据。

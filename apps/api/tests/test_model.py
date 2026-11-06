@@ -37,6 +37,26 @@ def test_missing_configuration_is_explicit() -> None:
     assert caught.value.fields == ["EAP_MODEL_API_KEY", "EAP_MODEL_BASE_URL", "EAP_MODEL_NAME"]
 
 
+def test_deepseek_uses_its_documented_token_limit(
+    settings: ModelSettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("EAP_MODEL_BASE_URL", "https://api.deepseek.com/v1")
+    deepseek = load_model_settings()
+    assert deepseek.resolved_provider == "deepseek"
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        assert payload["max_tokens"] == 128
+        assert "max_completion_tokens" not in payload
+        return httpx.Response(
+            200, json={"choices": [{"message": {"role": "assistant", "content": "OK"}}]}
+        )
+
+    assert probe_model(deepseek, transport=httpx.MockTransport(handle)).status == "ok"
+    monkeypatch.setenv("EAP_MODEL_PROVIDER", "openai-compatible")
+    assert load_model_settings().resolved_provider == "openai-compatible"
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [

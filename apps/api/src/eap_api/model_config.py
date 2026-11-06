@@ -1,6 +1,7 @@
 """Server-only model settings; no provider, model or credential fallback."""
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, HttpUrl, SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -23,6 +24,7 @@ class ModelSettings(BaseSettings):
     )
 
     base_url: HttpUrl
+    provider: Literal["auto", "openai-compatible", "deepseek"] = "auto"
     name: str = Field(min_length=1, max_length=256)
     api_key: SecretStr = Field(repr=False)
     timeout_seconds: float = Field(default=30, ge=1, le=120, allow_inf_nan=False)
@@ -49,6 +51,12 @@ class ModelSettings(BaseSettings):
         if not key or not key.isascii() or any(char.isspace() or ord(char) < 32 for char in key):
             raise ValueError("API Key 不能为空或包含空白、控制字符")
         return value
+
+    @property
+    def resolved_provider(self) -> Literal["openai-compatible", "deepseek"]:
+        if self.provider != "auto":
+            return self.provider
+        return "deepseek" if self.base_url.host == "api.deepseek.com" else "openai-compatible"
 
     @property
     def completions_url(self) -> str:
