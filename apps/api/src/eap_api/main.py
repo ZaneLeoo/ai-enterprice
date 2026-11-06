@@ -20,6 +20,7 @@ from eap_api.agent_routes import router as agent_router
 from eap_api.agent_runtime import AgentRunError, AgentRuntime
 from eap_api.config import get_settings
 from eap_api.control_errors import ControlError
+from eap_api.control_models import router as models_router
 from eap_api.model_config import ModelConfigurationError
 from eap_api.routes import router
 from eap_api.run_manager import RunManager
@@ -151,6 +152,7 @@ def create_app() -> FastAPI:
     if settings.environment != "prod":
         app.include_router(auth_router)
         app.include_router(admin_router)
+        app.include_router(models_router)
         app.include_router(agent_router)
         app.include_router(session_router)
         app.include_router(run_router)

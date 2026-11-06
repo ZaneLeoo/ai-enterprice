@@ -22,5 +22,13 @@ $content = [IO.File]::ReadAllText($envPath)
 if ($content -match '(?m)^EAP_ADMIN_PASSWORD_HASH=') {
     $content = [regex]::Replace($content, '(?m)^EAP_ADMIN_PASSWORD_HASH=.*$', [Text.RegularExpressions.MatchEvaluator]{ param($match) $line })
 } else { $content = $content.TrimEnd() + [Environment]::NewLine + $line + [Environment]::NewLine }
+if ($content -notmatch "(?m)^EAP_RESOURCE_KEY=[''\x22]?[A-Za-z0-9_-]{43}=[''\x22]?\s*$") {
+    if ($content -match "(?m)^EAP_RESOURCE_KEY=(?!\s*$).+") {
+        throw '已存在格式未知的加密密钥，请先检查 .env；脚本不会覆盖。'
+    }
+    $resourceKey = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).Replace('+', '-').Replace('/', '_')
+    $content = [regex]::Replace($content, '(?m)^EAP_RESOURCE_KEY=\s*$(\r?\n)?', '')
+    $content = $content.TrimEnd() + [Environment]::NewLine + "EAP_RESOURCE_KEY=$resourceKey" + [Environment]::NewLine
+}
 [IO.File]::WriteAllText($envPath, $content, [Text.UTF8Encoding]::new($false))
-Write-Host '已保存管理员密码哈希。执行 docker compose up -d api 使配置生效。'
+Write-Host '管理员密码哈希与资源加密密钥已就绪。执行 docker compose up -d api 使配置生效。'

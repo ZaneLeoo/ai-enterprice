@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     admin_username: str = "admin"
     admin_password_hash: SecretStr = SecretStr("")
     admin_cookie_secure: bool = False
+    resource_key: SecretStr = SecretStr("")
+    model_allowed_hosts: str = "api.deepseek.com,api.openai.com"
     database_url: SecretStr = SecretStr("postgresql+psycopg://eap@127.0.0.1:5432/eap")
 
 

@@ -1,0 +1,244 @@
+"""Versioned model settings and write-only credentials."""
+
+import asyncio
+from datetime import datetime
+from typing import Annotated, Any, Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, Response
+from psycopg.errors import ForeignKeyViolation, UniqueViolation
+from psycopg.types.json import Jsonb
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    SecretStr,
+    StringConstraints,
+    ValidationError,
+)
+
+from eap_api.admin_auth import ADMIN_PATH, require_admin
+from eap_api.config import Settings, get_settings
+from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
+from eap_api.control_errors import ControlError
+from eap_api.model_config import ModelSettings, load_model_settings
+from eap_api.model_probe import ModelProbeError, ProbeResult, probe_model
+from eap_api.secret_vault import seal, unseal
+
+SettingsDep = Annotated[Settings, Depends(get_settings)]
+Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+router = APIRouter(
+    prefix=f"{ADMIN_PATH}/models", dependencies=[Depends(require_admin)], tags=["admin-models"]
+)
+
+
+class ModelConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    base_url: HttpUrl
+    provider: Literal["auto", "openai-compatible", "deepseek"] = "auto"
+    model_name: str = Field(min_length=1, max_length=256)
+    thinking: bool = True
+    timeout_seconds: float = Field(default=30, ge=1, le=120, allow_inf_nan=False)
+    probe_max_tokens: int = Field(default=128, ge=16, le=4096)
+    temperature: float | None = Field(default=None, ge=0, le=2, allow_inf_nan=False)
+
+    def runtime_settings(self, api_key: SecretStr, settings: Settings) -> ModelSettings:
+        url = self.base_url
+        hosts = {
+            part.strip().lower() for part in settings.model_allowed_hosts.split(",") if part.strip()
+        }
+        if (
+            url.scheme != "https"
+            or url.host not in hosts
+            or url.username
+            or url.password
+            or url.query
+            or url.fragment
+        ):
+            raise ControlError(
+                422, "model_endpoint_not_allowed", "请使用部署允许的 HTTPS 模型地址。"
+            )
+        try:
+            return ModelSettings(
+                base_url=url,
+                provider=self.provider,
+                name=self.model_name,
+                api_key=api_key,
+                thinking=self.thinking,
+                timeout_seconds=self.timeout_seconds,
+                probe_max_tokens=self.probe_max_tokens,
+                temperature=self.temperature,
+            )
+        except ValidationError:
+            raise ControlError(
+                422, "invalid_model_config", "模型名称或 API Key 格式不正确。"
+            ) from None
+
+
+class ModelWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    display_name: Label
+    enabled: bool = True
+    config: ModelConfig
+    api_key: SecretStr | None = Field(default=None, max_length=4096)
+
+
+class ModelView(BaseModel):
+    id: str
+    display_name: str
+    enabled: bool
+    current_version: int
+    config: ModelConfig
+    updated_at: datetime
+    has_key: Literal[True] = True
+
+
+def missing_model() -> ControlError:
+    return ControlError(404, "model_not_found", "模型不存在。")
+
+
+async def model_version(conn: Conn, model_id: str, version: int | None = None) -> dict[str, Any]:
+    row = await fetch_one(
+        conn,
+        """SELECT m.*,v.config,v.encrypted_key,v.version
+        FROM control_models m JOIN control_model_versions v ON v.model_id=m.id
+        WHERE m.id=%s AND v.version=COALESCE(%s,m.current_version)""",
+        (model_id, version),
+    )
+    if row is None:
+        raise missing_model()
+    return row
+
+
+async def insert_model(conn: Conn, payload: ModelWrite, settings: Settings) -> ModelView:
+    if payload.api_key is None:
+        raise ControlError(422, "model_key_required", "请输入模型 API Key。")
+    payload.config.runtime_settings(payload.api_key, settings)
+    encrypted = seal(settings, payload.api_key)
+    model_id = str(uuid4())
+    await conn.execute(
+        "INSERT INTO control_models(id,display_name,enabled) VALUES(%s,%s,%s)",
+        (model_id, payload.display_name, payload.enabled),
+    )
+    await conn.execute(
+        "INSERT INTO control_model_versions(model_id,version,config,encrypted_key) VALUES(%s,1,%s,%s)",
+        (model_id, Jsonb(payload.config.model_dump(mode="json")), encrypted),
+    )
+    return ModelView.model_validate(await model_version(conn, model_id))
+
+
+def duplicate_model() -> ControlError:
+    return ControlError(409, "duplicate_model_name", "已有同名模型，请使用不同的名称。")
+
+
+@router.get("")
+async def list_models(db: ControlDB) -> list[ModelView]:
+    async with db.pool.connection() as conn:
+        rows = await fetch_all(
+            conn,
+            """SELECT m.*,v.config FROM control_models m
+            JOIN control_model_versions v ON v.model_id=m.id AND v.version=m.current_version
+            ORDER BY m.display_name""",
+        )
+    return [ModelView.model_validate(row) for row in rows]
+
+
+@router.get("/{model_id}")
+async def get_model(model_id: str, db: ControlDB) -> ModelView:
+    async with db.pool.connection() as conn:
+        return ModelView.model_validate(await model_version(conn, model_id))
+
+
+@router.post("", status_code=201)
+async def create_model(payload: ModelWrite, db: ControlDB, settings: SettingsDep) -> ModelView:
+    try:
+        async with db.pool.connection() as conn, conn.transaction():
+            return await insert_model(conn, payload, settings)
+    except UniqueViolation:
+        raise duplicate_model() from None
+
+
+@router.post("/import-local", status_code=201)
+async def import_local_model(db: ControlDB, settings: SettingsDep) -> ModelView:
+    model = load_model_settings()
+    return await create_model(
+        ModelWrite(
+            display_name=f"本机 · {model.name}"[:100],
+            api_key=model.api_key,
+            config=ModelConfig(
+                base_url=model.base_url,
+                model_name=model.name,
+                provider=model.provider,
+                thinking=model.thinking,
+                timeout_seconds=model.timeout_seconds,
+                probe_max_tokens=model.probe_max_tokens,
+                temperature=model.temperature,
+            ),
+        ),
+        db,
+        settings,
+    )
+
+
+@router.put("/{model_id}")
+async def update_model(
+    model_id: str, payload: ModelWrite, db: ControlDB, settings: SettingsDep
+) -> ModelView:
+    try:
+        async with db.pool.connection() as conn, conn.transaction():
+            await conn.execute("SELECT id FROM control_models WHERE id=%s FOR UPDATE", (model_id,))
+            old = await model_version(conn, model_id)
+            config = payload.config.model_dump(mode="json")
+            version: int = old["current_version"]
+            if payload.api_key is not None or config != old["config"]:
+                if payload.api_key is None and any(
+                    config[key] != old["config"][key] for key in ("base_url", "provider")
+                ):
+                    raise ControlError(
+                        422, "model_key_required", "更改模型地址或供应商时，请重新输入 API Key。"
+                    )
+                key = payload.api_key or unseal(settings, old["encrypted_key"])
+                payload.config.runtime_settings(key, settings)
+                encrypted = (
+                    seal(settings, key) if payload.api_key is not None else old["encrypted_key"]
+                )
+                version += 1
+                await conn.execute(
+                    "INSERT INTO control_model_versions(model_id,version,config,encrypted_key) VALUES(%s,%s,%s,%s)",
+                    (model_id, version, Jsonb(config), encrypted),
+                )
+            await conn.execute(
+                "UPDATE control_models SET display_name=%s,enabled=%s,current_version=%s,updated_at=now() WHERE id=%s",
+                (payload.display_name, payload.enabled, version, model_id),
+            )
+            return ModelView.model_validate(await model_version(conn, model_id))
+    except UniqueViolation:
+        raise duplicate_model() from None
+
+
+@router.delete("/{model_id}", status_code=204)
+async def delete_model(model_id: str, db: ControlDB) -> Response:
+    try:
+        async with db.pool.connection() as conn:
+            if not await fetch_one(
+                conn, "DELETE FROM control_models WHERE id=%s RETURNING id", (model_id,)
+            ):
+                raise missing_model()
+    except ForeignKeyViolation:
+        raise ControlError(
+            409, "model_in_use", "模型已被 Agent 引用，可以禁用，但不能删除。"
+        ) from None
+    return Response(status_code=204)
+
+
+@router.post("/{model_id}/test")
+async def test_model_connection(model_id: str, db: ControlDB, settings: SettingsDep) -> ProbeResult:
+    async with db.pool.connection() as conn:
+        row = await model_version(conn, model_id)
+    config = ModelConfig.model_validate(row["config"])
+    model = config.runtime_settings(unseal(settings, row["encrypted_key"]), settings)
+    try:
+        return await asyncio.to_thread(probe_model, model)
+    except ModelProbeError as error:
+        raise ControlError(502, error.code, str(error)) from None

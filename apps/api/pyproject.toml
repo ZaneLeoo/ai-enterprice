@@ -5,6 +5,7 @@ description = "EAP control plane API foundation"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "alembic==1.20.1",
+    "cryptography==50.0.2",
     "deepagents==0.7.34",
     "fastapi==0.162.0",
     "httpx==0.28.1",

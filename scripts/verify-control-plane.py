@@ -1,0 +1,98 @@
+"""Run inside API container. Creates and drops only a uniquely named test DB."""
+
+import hashlib
+import os
+import secrets
+import sys
+from unittest.mock import patch
+from uuid import uuid4
+
+import psycopg
+from alembic import command
+from alembic.config import Config
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+from psycopg import sql
+from sqlalchemy.engine import make_url
+
+from eap_api.admin_auth import PBKDF_ROUNDS
+from eap_api.config import get_settings
+from eap_api.main import create_app
+from eap_api.model_probe import ProbeResult
+
+ADMIN = "/api/v1/admin"
+
+
+def check(response, status=200):
+    assert response.status_code == status, (
+        response.request.method, response.request.url.path, response.status_code,
+        response.json().get("error", {}).get("code") if response.status_code >= 400 else None,
+    )
+    return response.json() if status != 204 else None
+
+
+def verify_models(client, database_url):
+    payload = {
+        "display_name": "模型契约测试", "api_key": "offline-test-secret",
+        "config": {"base_url": "https://api.deepseek.com", "model_name": "mock-only"},
+    }
+    model = check(client.post(f"{ADMIN}/models", json=payload), 201)
+    endpoint = f"{ADMIN}/models/{model['id']}"
+    assert model["current_version"] == 1 and model["has_key"]
+    assert "api_key" not in model and "encrypted_key" not in model
+    with psycopg.connect(database_url) as conn:
+        encrypted = conn.execute("SELECT encrypted_key FROM control_model_versions").fetchone()[0]
+        assert payload["api_key"].encode() not in encrypted
+        assert Fernet(os.environ["EAP_RESOURCE_KEY"].encode()).decrypt(encrypted) == payload["api_key"].encode()
+    assert check(client.get(endpoint)) == model
+    check(client.post(f"{ADMIN}/models", json=payload), 409)
+    changed = {"display_name": model["display_name"], "config": {**model["config"], "model_name": "mock-v2"}}
+    assert check(client.put(endpoint, json=changed))["current_version"] == 2
+    bad_url = {**changed, "api_key": payload["api_key"], "config": {**changed["config"], "base_url": "http://169.254.169.254"}}
+    check(client.put(endpoint, json=bad_url), 422)
+    with patch("eap_api.control_models.probe_model", return_value=ProbeResult(latency_ms=1)) as probe:
+        check(client.post(f"{endpoint}/test"))
+        settings = probe.call_args.args[0]
+        assert settings.api_key.get_secret_value() == payload["api_key"] and settings.name == "mock-v2"
+    check(client.delete(endpoint), 204)
+    check(client.get(endpoint), 404)
+    if "--live" in sys.argv:
+        imported = check(client.post(f"{ADMIN}/models/import-local"), 201)
+        check(client.post(f"{ADMIN}/models/{imported['id']}/test"))
+        print("PASS: imported real local model, live connectivity with encrypted credential")
+    print("PASS: model CRUD, encrypted storage, revision isolation, URL allowlist, sanitized API")
+
+
+def main():
+    url = make_url(get_settings().database_url.get_secret_value())
+    target = "eap_control_check_" + uuid4().hex
+    admin_url = url.set(drivername="postgresql", database="postgres").render_as_string(hide_password=False)
+    db_url = url.set(drivername="postgresql", database=target).render_as_string(hide_password=False)
+    password = secrets.token_urlsafe(24)
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, PBKDF_ROUNDS).hex()
+    with psycopg.connect(admin_url, autocommit=True) as admin_conn:
+        admin_conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(target)))
+        try:
+            os.environ.update(
+                EAP_ENVIRONMENT="test", EAP_CHAT_ENABLED="true",
+                EAP_DATABASE_URL=url.set(database=target).render_as_string(hide_password=False),
+                EAP_ADMIN_USERNAME="test-admin",
+                EAP_ADMIN_PASSWORD_HASH=f"pbkdf2-sha256${salt.hex()}${digest}",
+                EAP_ADMIN_COOKIE_SECURE="false", EAP_RESOURCE_KEY=Fernet.generate_key().decode(),
+            )
+            get_settings.cache_clear()
+            command.upgrade(Config("alembic.ini"), "head")
+            with TestClient(create_app()) as client:
+                check(client.get(f"{ADMIN}/models"), 401)
+                check(client.post(f"{ADMIN}/login", json={"username": "test-admin", "password": password}))
+                verify_models(client, db_url)
+                check(client.post(f"{ADMIN}/logout"), 204)
+                check(client.get(f"{ADMIN}/models"), 401)
+        finally:
+            assert target.startswith("eap_control_check_") and len(target) == 50
+            admin_conn.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(target)))
+
+
+if __name__ == "__main__":
+    main()

@@ -25,6 +25,7 @@ class ModelSettings(BaseSettings):
 
     base_url: HttpUrl
     thinking: bool = True
+    temperature: float | None = Field(default=None, ge=0, le=2, allow_inf_nan=False)
     provider: Literal["auto", "openai-compatible", "deepseek"] = "auto"
     name: str = Field(min_length=1, max_length=256)
     api_key: SecretStr = Field(repr=False)
