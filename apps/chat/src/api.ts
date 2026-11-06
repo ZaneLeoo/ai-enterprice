@@ -60,9 +60,21 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+export const controlErrors: Record<string, string> = {
+  agent_unavailable: "此会话的 Agent 已不可用，请联系管理员或另开会话。",
+  model_disabled: "Agent 使用的模型已禁用，请联系管理员。",
+  tool_disabled: "Agent 绑定的工具已禁用，请联系管理员。",
+  skill_disabled: "Agent 绑定的 Skill 已禁用，请联系管理员。",
+  tool_version_unavailable: "工具接口或版本已变化，请联系管理员重新绑定并发布。",
+  mcp_server_disabled: "MCP 服务已禁用，请联系管理员。",
+  tool_not_read_only: "工具不再满足只读要求，已停止执行，请联系管理员。",
+  skill_tools_not_allowed: "Skill 的工具依赖与 Agent 绑定不一致，请联系管理员。",
+};
+
 export function errorText(error: unknown): string {
   if (!(error instanceof ApiError)) return "连接暂时中断，请检查网络后重试。";
   const labels: Record<string, string> = {
+    ...controlErrors,
     session_busy: "这个会话仍在运行，请等待完成或先停止。",
     idempotency_conflict: "请求内容与先前发送的不一致，请刷新后重试。",
     model_not_configured: "模型尚未配置，请联系管理员。",

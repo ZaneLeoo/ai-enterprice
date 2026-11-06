@@ -1,5 +1,5 @@
 import { Component, useState, type ReactNode } from "react";
-import { isActive, type Run } from "./api";
+import { controlErrors, isActive, type Run } from "./api";
 import { Button } from "./components/ui/button";
 
 const statuses: Record<string, string> = {
@@ -12,6 +12,7 @@ const statuses: Record<string, string> = {
   interrupted: "服务重启，运行已中断",
 };
 const errors: Record<string, string> = {
+  ...controlErrors,
   agent_timeout: "请求超过等待时间，请稍后重试。",
   agent_step_limit: "已达到本次执行上限，可以缩小问题范围后重试。",
   model_unavailable: "模型服务暂时不可用，请稍后重试。",

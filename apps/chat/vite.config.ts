@@ -6,5 +6,12 @@ import { fileURLToPath, URL } from "node:url";
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
-  server: { proxy: { "^/api/v1/(?!admin(?:/|$))": "http://127.0.0.1:8000" } },
+  server: {
+    proxy: {
+      "^/api/v1/(?!admin(?:/|$))": {
+        target: process.env.EAP_API_PROXY ?? "http://127.0.0.1:8000",
+        changeOrigin: false,
+      },
+    },
+  },
 });

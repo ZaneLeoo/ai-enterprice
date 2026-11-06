@@ -27,6 +27,7 @@ export function useConversation(
   const [loading, setLoading] = useState(!!sessionId);
   const [sending, setSending] = useState(false);
   const [connected, setConnected] = useState(true);
+  const [sessionAgent, setSessionAgent] = useState<string | null | undefined>(undefined);
   const pending = useRef<{
     message: string;
     key: string;
@@ -54,6 +55,7 @@ export function useConversation(
         ]);
         if (!mounted.current) return;
         setMessages(session.messages);
+        setSessionAgent(session.agent_id);
         setRuns(list);
         if (transcript.length) setEvents((old) => mergeEvents(old, transcript));
         const latest = list.at(-1);
@@ -183,6 +185,7 @@ export function useConversation(
     loading,
     sending,
     connected,
+    sessionAgent,
     send,
     cancel,
     reload: load,

@@ -7,7 +7,7 @@ test("真实工单查询、流式完成、刷新和追问", async ({ page }, tes
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("http://127.0.0.1:5174");
   await page.getByRole("button", { name: "新建对话", exact: true }).click();
-  await expect(page).toHaveURL(/session=/);
+  await expect(page).not.toHaveURL(/session=/);
   await expect(page.getByText("正在恢复对话…")).toHaveCount(0);
   const input = page.getByRole("textbox", { name: "发送给工作助手" });
   await expect(input).toBeEnabled();
@@ -27,9 +27,20 @@ test("真实工单查询、流式完成、刷新和追问", async ({ page }, tes
   await tool.click();
   await expect(page.locator('[data-slot="tool-fallback-result"]')).toContainText("64");
   const reasoning = page.getByRole("button", { name: /推理过程/ }).first();
-  await expect(reasoning).toBeVisible();
-  await reasoning.click();
-  await expect(page.locator('[data-slot="reasoning-content"]').first()).not.toBeEmpty();
+  // Even with thinking enabled, the provider may omit reasoning for a turn.
+  // Compare UI with durable events; deterministic SSE/browser fixtures cover
+  // extraction and rendering whenever reasoning actually arrives.
+  const sessionId = new URL(page.url()).searchParams.get("session")!;
+  const transcript = await page.request.get(
+    `http://127.0.0.1:5174/api/v1/sessions/${sessionId}/transcript-events`,
+  );
+  const events = (await transcript.json()) as { kind: string; data: { text?: string } }[];
+  const hasReasoning = events.some((event) => event.kind === "reasoning.delta" && event.data.text);
+  if (hasReasoning) {
+    await expect(reasoning).toBeVisible();
+    await reasoning.click();
+    await expect(page.locator('[data-slot="reasoning-content"]').first()).not.toBeEmpty();
+  } else await expect(reasoning).toHaveCount(0);
   await page.reload();
   await expect(page.locator('[data-slot="aui_assistant-message-root"]')).toContainText("64", {
     timeout: 15000,
@@ -40,7 +51,7 @@ test("真实工单查询、流式完成、刷新和追问", async ({ page }, tes
     .first()
     .click();
   await expect(tool).toBeVisible();
-  await expect(reasoning).toBeVisible();
+  if (hasReasoning) await expect(reasoning).toBeVisible();
   await input.fill("那还剩多少件没有完成？");
   await input.press("Enter");
   await expect(page.locator('[data-slot="aui_assistant-message-root"]').last()).toContainText(
@@ -59,7 +70,7 @@ test("键盘换行和停止生成", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "完整业务移动适配后置");
   await page.goto("http://127.0.0.1:5174");
   await page.getByRole("button", { name: "新建对话", exact: true }).click();
-  await expect(page).toHaveURL(/session=/);
+  await expect(page).not.toHaveURL(/session=/);
   await expect(page.getByText("正在恢复对话…")).toHaveCount(0);
   const input = page.getByRole("textbox", { name: "发送给工作助手" });
   await expect(input).toBeEnabled();

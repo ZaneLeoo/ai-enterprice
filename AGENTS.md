@@ -37,6 +37,7 @@ Docker Compose 项目名为 eap-dev/eap-test/eap-prod，不使用 container_name
 - 不打印完整 Compose 解析配置、凭据或敏感请求内容。`.env`、`.tools`、`.local` 不入库。
 - V1 桌面浏览器优先；不提前建设完整移动端交互，低成本响应式检查可以保留。
 - Chat 优先直接使用 assistant-ui 官方 Chat Starter/组件注册表及其默认黑白灰主题。已有标准组件不重复实现；EAP 自定义集中于数据适配、中文文案和确有业务需要的界面（例如工单 Generative UI）。
+- Chat 组件先查 `@/components/assistant-ui/elements` 官方目录；例如 Agent 选择复用官方 `model-selector`。目录无对应能力时再使用官方 shadcn/Radix 组件。
 - 管理后台直接组合 Ant Design 官方组件和默认样式；不重复开发通用布局、表单、表格、弹窗等组件。
 - 目录职责见 docs/architecture.md，复现命令见 docs/development.md。
 

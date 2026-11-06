@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("工具失败和重复事件安全恢复", async ({ page }, testInfo) => {
+test("推理、工具失败和重复事件安全恢复", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "桌面业务范围");
   const run = {
     id: "tool-error-run",
@@ -13,24 +13,29 @@ test("工具失败和重复事件安全恢复", async ({ page }, testInfo) => {
     created_at: "2026-11-06T00:00:00Z",
     finished_at: null,
   };
+  const events = [
+    {
+      seq: 1,
+      kind: "reasoning.delta",
+      data: { part_id: "thought-1", text: "先检查表达式，再调用计算器。" },
+    },
+    { seq: 2, kind: "tool.started", data: { tool_call_id: "calc-1", name: "calculator" } },
+    {
+      seq: 3,
+      kind: "tool.failed",
+      data: { tool_call_id: "calc-1", name: "calculator", summary: "除零或数值无效" },
+    },
+    {
+      seq: 3,
+      kind: "tool.failed",
+      data: { tool_call_id: "calc-1", name: "calculator", summary: "除零或数值无效" },
+    },
+    { seq: 4, kind: "run.finished", data: { status: "failed", error_code: "runtime_error" } },
+  ].map((event) => ({ ...event, run_id: run.id }));
   let done = false;
   await page.route("**/api/v1/**", async (route) => {
     const url = route.request().url();
     if (url.endsWith("/events")) {
-      const events = [
-        { seq: 1, kind: "tool.started", data: { tool_call_id: "calc-1", name: "calculator" } },
-        {
-          seq: 2,
-          kind: "tool.failed",
-          data: { tool_call_id: "calc-1", name: "calculator", summary: "除零或数值无效" },
-        },
-        {
-          seq: 2,
-          kind: "tool.failed",
-          data: { tool_call_id: "calc-1", name: "calculator", summary: "除零或数值无效" },
-        },
-        { seq: 3, kind: "run.finished", data: { status: "failed", error_code: "runtime_error" } },
-      ];
       done = true;
       await route.fulfill({
         contentType: "text/event-stream",
@@ -44,9 +49,10 @@ test("工具失败和重复事件安全恢复", async ({ page }, testInfo) => {
     } else if (url.endsWith("/runs"))
       await route.fulfill({
         json: [
-          { ...run, ...(done ? { status: "failed", seq: 3, error_code: "runtime_error" } : {}) },
+          { ...run, ...(done ? { status: "failed", seq: 4, error_code: "runtime_error" } : {}) },
         ],
       });
+    else if (url.endsWith("/transcript-events")) await route.fulfill({ json: done ? events : [] });
     else if (url.endsWith("/tool-error-session"))
       await route.fulfill({
         json: {
@@ -60,12 +66,19 @@ test("工具失败和重复事件安全恢复", async ({ page }, testInfo) => {
   });
   await page.goto("http://127.0.0.1:5174/?session=tool-error-session");
   await expect(page.getByRole("button", { name: "重试本次问题" })).toBeVisible();
+  const reasoning = page.getByRole("button", { name: /推理过程/ }).first();
+  await reasoning.click();
+  await expect(page.locator('[data-slot="reasoning-content"]').first()).toContainText(
+    "先检查表达式，再调用计算器。",
+  );
   await page.getByRole("button", { name: "1 次工具调用" }).click();
   await expect(page.locator('[data-slot="tool-fallback-root"]')).toHaveCount(1);
   await expect(page.locator('[data-slot="tool-fallback-root"]')).toContainText("失败");
   await page.locator('[data-slot="tool-fallback-trigger"]').click();
   await expect(page.locator('[data-slot="tool-fallback-result"] pre')).toHaveText("除零或数值无效");
   await expect(page.getByRole("button", { name: "重试本次问题" })).toBeVisible();
+  await page.reload();
+  await expect(reasoning).toBeVisible();
 });
 
 test("模型失败显示原因并显式创建新运行重试", async ({ page }, testInfo) => {

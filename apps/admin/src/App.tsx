@@ -8,67 +8,23 @@ import {
   Input,
   Layout,
   Menu,
-  Modal,
   Result,
-  Select,
   Spin,
-  Switch,
-  Table,
   Tabs,
-  Tag,
   Typography,
-  Upload,
   message,
 } from "antd";
-import type { UploadFile } from "antd";
 import { Route, Routes } from "react-router-dom";
-import { adminApi, describeError } from "./api";
+import { adminApi, AdminApiError, describeError } from "./api";
+import { AgentsPanel } from "./AgentsPanel";
+import { McpPanel } from "./McpPanel";
+import { ModelsPanel } from "./ModelsPanel";
+import { SkillsPanel } from "./SkillsPanel";
+import { ToolsPanel } from "./ToolsPanel";
+import type { Agent, Catalog, McpServer, Model, PanelProps, Skill, Tool } from "./catalog";
 
 type AdminSession = { configured: boolean; username: string | null };
 type LoginFields = { username: string; password: string };
-type Model = {
-  id: string;
-  display_name: string;
-  enabled: boolean;
-  current_version: number;
-  has_key: boolean;
-};
-type Agent = {
-  id: string;
-  draft: { name: string; description: string; prompt: string; model_id: string };
-  enabled: boolean;
-  published_version: number | null;
-};
-type Skill = {
-  id: string;
-  name: string;
-  description: string;
-  enabled: boolean;
-  current_version: number;
-};
-type Tool = {
-  id: string;
-  name: string;
-  display_name: string;
-  source: string;
-  enabled: boolean;
-  current_version: number | null;
-  observed_version: number | null;
-};
-type McpServer = {
-  id: string;
-  display_name: string;
-  url: string;
-  enabled: boolean;
-  has_token: boolean;
-};
-type Catalog = {
-  models: Model[];
-  agents: Agent[];
-  skills: Skill[];
-  tools: Tool[];
-  mcp: McpServer[];
-};
 
 function NotFound() {
   return (
@@ -80,7 +36,7 @@ function NotFound() {
   );
 }
 
-function Resources() {
+function Resources({ onExpired }: { onExpired: () => void }) {
   const [data, setData] = useState<Catalog>({
     models: [],
     agents: [],
@@ -89,11 +45,13 @@ function Resources() {
     mcp: [],
   });
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const [agentOpen, setAgentOpen] = useState(false);
   const [messageApi, contextHolder] = message.useMessage();
-  const [form] = Form.useForm();
-
+  function failure(error: unknown) {
+    if (error instanceof AdminApiError && error.status === 401) onExpired();
+    return describeError(error);
+  }
   async function load() {
     setLoading(true);
     try {
@@ -106,277 +64,54 @@ function Resources() {
       ]);
       setData({ models, agents, skills, tools, mcp });
       setError("");
-    } catch (failure) {
-      setError(describeError(failure));
+    } catch (error) {
+      setError(failure(error));
     } finally {
       setLoading(false);
     }
   }
   useEffect(() => {
-    // Loading the protected catalog after login synchronizes with the API.
+    // Synchronize the protected catalog only after authentication.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  async function createAgent(values: {
-    name: string;
-    description?: string;
-    prompt: string;
-    model_id: string;
-  }) {
+  async function action(key: string, job: () => Promise<unknown>, success?: string) {
+    setBusy(key);
     try {
-      const agent = await adminApi<Agent>("/agents", {
-        method: "POST",
-        body: JSON.stringify({
-          draft: {
-            ...values,
-            description: values.description ?? "",
-            limits: {},
-            tools: [],
-            skills: [],
-          },
-        }),
-      });
-      await adminApi("/agents/" + agent.id + "/publish", { method: "POST" });
-      setAgentOpen(false);
-      form.resetFields();
+      await job();
       await load();
-      messageApi.success("Agent 已创建并发布");
-    } catch (failure) {
-      messageApi.error(describeError(failure));
+      if (success) messageApi.success(success);
+      return true;
+    } catch (error) {
+      messageApi.error(failure(error));
+      return false;
+    } finally {
+      setBusy("");
     }
   }
-  async function importModel() {
-    try {
-      await adminApi("/models/import-local", { method: "POST" });
-      await load();
-      messageApi.success("已导入本机模型");
-    } catch (failure) {
-      messageApi.error(describeError(failure));
-    }
-  }
-  async function setEnabled(path: string, enabled: boolean) {
-    try {
-      await adminApi(path, { method: "PATCH", body: JSON.stringify({ enabled }) });
-      await load();
-    } catch (failure) {
-      messageApi.error(describeError(failure));
-    }
-  }
-  async function uploadSkill(file: UploadFile) {
-    const raw = file.originFileObj;
-    if (!raw) return;
-    const body = new FormData();
-    body.append("file", raw);
-    try {
-      await adminApi("/skills", { method: "POST", body });
-      await load();
-      messageApi.success("Skill 已登记");
-    } catch (failure) {
-      messageApi.error(describeError(failure));
-    }
-  }
-
-  const items = [
-    {
-      key: "models",
-      label: "模型库",
-      children: (
-        <Flex vertical gap="middle">
-          <Button onClick={() => void importModel()}>导入本机模型</Button>
-          <Table
-            rowKey="id"
-            loading={loading}
-            dataSource={data.models}
-            columns={[
-              { title: "名称", dataIndex: "display_name" },
-              { title: "版本", dataIndex: "current_version" },
-              {
-                title: "密钥",
-                render: (_: unknown, row: Model) =>
-                  row.has_key ? <Tag color="success">已配置</Tag> : <Tag>未配置</Tag>,
-              },
-              {
-                title: "状态",
-                render: (_: unknown, row: Model) => <Switch checked={row.enabled} disabled />,
-              },
-            ]}
-          />
-        </Flex>
-      ),
-    },
-    {
-      key: "agents",
-      label: "Agents",
-      children: (
-        <Flex vertical gap="middle">
-          <Button type="primary" onClick={() => setAgentOpen(true)}>
-            新建 Agent
-          </Button>
-          <Table
-            rowKey="id"
-            loading={loading}
-            dataSource={data.agents}
-            columns={[
-              { title: "名称", render: (_: unknown, row: Agent) => row.draft.name },
-              { title: "模型", render: (_: unknown, row: Agent) => row.draft.model_id },
-              {
-                title: "已发布版本",
-                render: (_: unknown, row: Agent) => row.published_version ?? "草稿",
-              },
-              {
-                title: "状态",
-                render: (_: unknown, row: Agent) => (
-                  <Switch
-                    checked={row.enabled}
-                    onChange={(checked) =>
-                      void adminApi("/agents/" + row.id, {
-                        method: "PUT",
-                        body: JSON.stringify({ draft: row.draft, enabled: checked }),
-                      }).then(load)
-                    }
-                  />
-                ),
-              },
-            ]}
-          />
-        </Flex>
-      ),
-    },
-    {
-      key: "skills",
-      label: "Skills",
-      children: (
-        <Flex vertical gap="middle">
-          <Upload
-            accept=".zip"
-            maxCount={1}
-            beforeUpload={() => false}
-            onChange={(info) => {
-              if (info.file.status !== "removed") void uploadSkill(info.file);
-            }}
-          >
-            <Button>上传 Skill ZIP</Button>
-          </Upload>
-          <Table
-            rowKey="id"
-            loading={loading}
-            dataSource={data.skills}
-            columns={[
-              { title: "名称", dataIndex: "name" },
-              { title: "说明", dataIndex: "description" },
-              { title: "版本", dataIndex: "current_version" },
-              {
-                title: "状态",
-                render: (_: unknown, row: Skill) => (
-                  <Switch
-                    checked={row.enabled}
-                    onChange={(enabled) => void setEnabled("/skills/" + row.id, enabled)}
-                  />
-                ),
-              },
-            ]}
-          />
-        </Flex>
-      ),
-    },
-    {
-      key: "tools",
-      label: "Tool Registry",
-      children: (
-        <Table
-          rowKey="id"
-          loading={loading}
-          dataSource={data.tools}
-          columns={[
-            { title: "名称", dataIndex: "display_name" },
-            { title: "来源", render: (_: unknown, row: Tool) => <Tag>{row.source}</Tag> },
-            {
-              title: "Schema",
-              render: (_: unknown, row: Tool) =>
-                (row.current_version ?? "待确认") + " / " + (row.observed_version ?? "无发现"),
-            },
-            {
-              title: "启用",
-              render: (_: unknown, row: Tool) => (
-                <Switch
-                  checked={row.enabled}
-                  onChange={(enabled) => void setEnabled("/tools/" + row.id, enabled)}
-                />
-              ),
-            },
-          ]}
-        />
-      ),
-    },
-    {
-      key: "mcp",
-      label: "MCP Servers",
-      children: (
-        <Table
-          rowKey="id"
-          loading={loading}
-          dataSource={data.mcp}
-          columns={[
-            { title: "名称", dataIndex: "display_name" },
-            { title: "地址", dataIndex: "url" },
-            {
-              title: "凭据",
-              render: (_: unknown, row: McpServer) => (row.has_token ? "已配置" : "无"),
-            },
-            {
-              title: "操作",
-              render: (_: unknown, row: McpServer) => (
-                <Button
-                  onClick={() =>
-                    void adminApi("/mcp-servers/" + row.id + "/sync", { method: "POST" })
-                      .then(load)
-                      .catch((failure: unknown) => messageApi.error(describeError(failure)))
-                  }
-                >
-                  刷新工具
-                </Button>
-              ),
-            },
-          ]}
-        />
-      ),
-    },
-  ];
+  const props: PanelProps = { data, loading, busy, action };
   return (
     <>
       {contextHolder}
-      <Card title="资源管理" extra={<Button onClick={() => void load()}>刷新</Button>}>
+      <Card
+        title="资源管理"
+        extra={
+          <Button loading={loading} disabled={!!busy} onClick={() => void load()}>
+            刷新
+          </Button>
+        }
+      >
         {error && <Alert type="error" showIcon title={error} />}
-        <Tabs items={items} />
-        <Modal
-          title="新建 Agent"
-          open={agentOpen}
-          onCancel={() => setAgentOpen(false)}
-          footer={null}
-        >
-          <Form form={form} layout="vertical" onFinish={(values) => void createAgent(values)}>
-            <Form.Item label="名称" name="name" rules={[{ required: true }]}>
-              <Input />
-            </Form.Item>
-            <Form.Item label="说明" name="description">
-              <Input />
-            </Form.Item>
-            <Form.Item label="提示词" name="prompt" rules={[{ required: true }]}>
-              <Input.TextArea rows={5} />
-            </Form.Item>
-            <Form.Item label="模型" name="model_id" rules={[{ required: true }]}>
-              <Select
-                options={data.models
-                  .filter((model) => model.enabled)
-                  .map((model) => ({ label: model.display_name, value: model.id }))}
-              />
-            </Form.Item>
-            <Button type="primary" htmlType="submit">
-              创建并发布
-            </Button>
-          </Form>
-        </Modal>
+        <Tabs
+          items={[
+            { key: "models", label: "模型库", children: <ModelsPanel {...props} /> },
+            { key: "agents", label: "Agents", children: <AgentsPanel {...props} /> },
+            { key: "skills", label: "Skills", children: <SkillsPanel {...props} /> },
+            { key: "tools", label: "Tool Registry", children: <ToolsPanel {...props} /> },
+            { key: "mcp", label: "MCP Servers", children: <McpPanel {...props} /> },
+          ]}
+        />
       </Card>
     </>
   );
@@ -404,9 +139,17 @@ function Console() {
       setPending(false);
     }
   }
-  async function logout() {
-    await adminApi("/logout", { method: "POST" });
+  function expired() {
     setSession((old) => old && { ...old, username: null });
+    setError("登录已过期，请重新登录。");
+  }
+  async function logout() {
+    try {
+      await adminApi("/logout", { method: "POST" });
+      setSession((old) => old && { ...old, username: null });
+    } catch (failure) {
+      setError(describeError(failure));
+    }
   }
   return (
     <Layout style={{ minHeight: "100dvh" }}>
@@ -431,7 +174,7 @@ function Console() {
         <Layout.Content style={{ padding: 24 }}>
           {error && <Alert title={error} type="error" showIcon style={{ marginBottom: 16 }} />}
           {session?.username ? (
-            <Resources />
+            <Resources onExpired={expired} />
           ) : (
             <Flex justify="center">
               <Card title="管理后台" style={{ width: "100%", maxWidth: 416 }}>
