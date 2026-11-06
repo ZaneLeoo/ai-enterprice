@@ -63,6 +63,34 @@ def verify_models(client, database_url):
     print("PASS: model CRUD, encrypted storage, revision isolation, URL allowlist, sanitized API")
 
 
+def verify_agents(client):
+    model = check(client.post(f"{ADMIN}/models", json={
+        "display_name": "发布验证模型", "api_key": "offline-test-secret",
+        "config": {"base_url": "https://api.deepseek.com", "model_name": "mock-only"},
+    }), 201)
+    draft = {"name": "发布验证助手", "prompt": "回复第一版", "model_id": model["id"]}
+    agent = check(client.post(f"{ADMIN}/agents", json={"draft": draft}), 201)
+    endpoint = f"{ADMIN}/agents/{agent['id']}"
+    assert agent["published_version"] is None
+    first = check(client.post(f"{endpoint}/publish"), 201)
+    assert first["config"]["prompt"] == "回复第一版" and first["model_version"] == 1
+    check(client.put(endpoint, json={"draft": {**draft, "prompt": "回复第二版"}}))
+    assert check(client.get(f"{endpoint}/versions")) == [first]
+    second = check(client.post(f"{endpoint}/publish"), 201)
+    assert second["version"] == 2 and second["config"]["prompt"] == "回复第二版"
+    rolled_back = check(client.post(f"{endpoint}/activate/1"))
+    assert rolled_back["published_version"] == 1 and rolled_back["draft"]["prompt"] == "回复第二版"
+    assert check(client.get(f"{endpoint}/versions")) == [second, first]
+    assert check(client.post(f"{endpoint}/publish"), 201)["version"] == 3
+    check(client.delete(f"{ADMIN}/models/{model['id']}"), 409)
+    check(client.delete(endpoint), 409)
+    check(client.put(f"{ADMIN}/models/{model['id']}", json={
+        "display_name": model["display_name"], "config": model["config"], "enabled": False,
+    }))
+    check(client.post(f"{endpoint}/publish"), 409)
+    print("PASS: draft isolation, immutable publications, rollback pointer and resource reference protection")
+
+
 def main():
     url = make_url(get_settings().database_url.get_secret_value())
     target = "eap_control_check_" + uuid4().hex
@@ -87,6 +115,7 @@ def main():
                 check(client.get(f"{ADMIN}/models"), 401)
                 check(client.post(f"{ADMIN}/login", json={"username": "test-admin", "password": password}))
                 verify_models(client, db_url)
+                verify_agents(client)
                 check(client.post(f"{ADMIN}/logout"), 204)
                 check(client.get(f"{ADMIN}/models"), 401)
         finally:

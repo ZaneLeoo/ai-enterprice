@@ -1,0 +1,223 @@
+"""Publishing is an append, never an edit to a version used by a Run."""
+
+from datetime import datetime
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, Response
+from psycopg.errors import ForeignKeyViolation
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from eap_api.admin_auth import ADMIN_PATH, require_admin
+from eap_api.agent_runtime import AgentSettings
+from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
+from eap_api.control_errors import ControlError
+from eap_api.control_models import Label, model_version
+
+router = APIRouter(
+    prefix=f"{ADMIN_PATH}/agents", dependencies=[Depends(require_admin)], tags=["admin-agents"]
+)
+
+
+class VersionRef(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    id: str = Field(min_length=1, max_length=220)
+    version: int = Field(ge=1)
+
+
+class AgentDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: Label
+    description: str = Field(default="", max_length=500)
+    prompt: str = Field(
+        default="你是企业工作助手，请准确、简洁地用中文回答。", min_length=1, max_length=16000
+    )
+    model_id: str = Field(min_length=1, max_length=80)
+    limits: AgentSettings = Field(default_factory=AgentSettings)
+    tools: list[VersionRef] = Field(default_factory=list[VersionRef], max_length=40)
+    skills: list[VersionRef] = Field(default_factory=list[VersionRef], max_length=12)
+
+    @model_validator(mode="after")
+    def unique_bindings(self) -> "AgentDraft":
+        for refs in (self.tools, self.skills):
+            if len({ref.id for ref in refs}) != len(refs):
+                raise ValueError("同一资源只能绑定一个版本")
+        return self
+
+
+class AgentWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    draft: AgentDraft
+    enabled: bool = True
+
+
+class AgentView(AgentWrite):
+    model_config = ConfigDict(extra="ignore")
+    id: str
+    published_version: int | None
+    updated_at: datetime
+
+
+class AgentVersion(BaseModel):
+    agent_id: str
+    version: int
+    model_id: str
+    model_version: int
+    config: AgentDraft
+    created_at: datetime
+
+
+async def validate_bindings(_conn: Conn, draft: AgentDraft) -> None:
+    if draft.tools or draft.skills:
+        raise ControlError(422, "binding_unavailable", "请先注册需要绑定的工具或 Skill。")
+
+
+def unknown_agent() -> ControlError:
+    return ControlError(404, "agent_not_found", "Agent 不存在。")
+
+
+async def agent_row(conn: Conn, agent_id: str) -> AgentView:
+    row = await fetch_one(conn, "SELECT * FROM control_agents WHERE id=%s", (agent_id,))
+    if row is None:
+        raise unknown_agent()
+    return AgentView.model_validate(row)
+
+
+async def pinned_agent(conn: Conn, agent_id: str, version: int) -> AgentVersion:
+    row = await fetch_one(
+        conn,
+        "SELECT * FROM control_agent_versions WHERE agent_id=%s AND version=%s",
+        (agent_id, version),
+    )
+    if row is None:
+        raise ControlError(404, "agent_version_not_found", "Agent 发布版本不存在。")
+    return AgentVersion.model_validate(row)
+
+
+@router.get("")
+async def list_agents(db: ControlDB) -> list[AgentView]:
+    async with db.pool.connection() as conn:
+        rows = await fetch_all(conn, "SELECT * FROM control_agents ORDER BY updated_at DESC,id")
+    return [AgentView.model_validate(row) for row in rows]
+
+
+@router.get("/{agent_id}")
+async def get_agent(agent_id: str, db: ControlDB) -> AgentView:
+    async with db.pool.connection() as conn:
+        return await agent_row(conn, agent_id)
+
+
+@router.post("", status_code=201)
+async def create_agent(payload: AgentWrite, db: ControlDB) -> AgentView:
+    agent_id = str(uuid4())
+    try:
+        async with db.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO control_agents(id,draft_model_id,draft,enabled) VALUES(%s,%s,%s,%s)",
+                (
+                    agent_id,
+                    payload.draft.model_id,
+                    Jsonb(payload.draft.model_dump(mode="json")),
+                    payload.enabled,
+                ),
+            )
+            return await agent_row(conn, agent_id)
+    except ForeignKeyViolation:
+        raise ControlError(422, "invalid_model_binding", "请选择已注册的模型。") from None
+
+
+@router.put("/{agent_id}")
+async def update_agent(agent_id: str, payload: AgentWrite, db: ControlDB) -> AgentView:
+    try:
+        async with db.pool.connection() as conn:
+            row = await fetch_one(
+                conn,
+                "UPDATE control_agents SET draft_model_id=%s,draft=%s,enabled=%s,updated_at=now() WHERE id=%s RETURNING *",
+                (
+                    payload.draft.model_id,
+                    Jsonb(payload.draft.model_dump(mode="json")),
+                    payload.enabled,
+                    agent_id,
+                ),
+            )
+    except ForeignKeyViolation:
+        raise ControlError(422, "invalid_model_binding", "请选择已注册的模型。") from None
+    if row is None:
+        raise unknown_agent()
+    return AgentView.model_validate(row)
+
+
+@router.delete("/{agent_id}", status_code=204)
+async def delete_draft(agent_id: str, db: ControlDB) -> Response:
+    async with db.pool.connection() as conn, conn.transaction():
+        row = await fetch_one(
+            conn, "SELECT revision_seq FROM control_agents WHERE id=%s FOR UPDATE", (agent_id,)
+        )
+        if row is None:
+            raise unknown_agent()
+        if row["revision_seq"] != 0:
+            raise ControlError(
+                409, "agent_has_versions", "已有发布记录的 Agent 可以禁用，不能删除。"
+            )
+        await conn.execute("DELETE FROM control_agents WHERE id=%s", (agent_id,))
+    return Response(status_code=204)
+
+
+@router.get("/{agent_id}/versions")
+async def list_versions(agent_id: str, db: ControlDB) -> list[AgentVersion]:
+    async with db.pool.connection() as conn:
+        await agent_row(conn, agent_id)
+        rows = await fetch_all(
+            conn,
+            "SELECT * FROM control_agent_versions WHERE agent_id=%s ORDER BY version DESC",
+            (agent_id,),
+        )
+    return [AgentVersion.model_validate(row) for row in rows]
+
+
+@router.post("/{agent_id}/publish", status_code=201)
+async def publish(agent_id: str, db: ControlDB) -> AgentVersion:
+    async with db.pool.connection() as conn, conn.transaction():
+        row = await fetch_one(
+            conn, "SELECT * FROM control_agents WHERE id=%s FOR UPDATE", (agent_id,)
+        )
+        if row is None:
+            raise unknown_agent()
+        draft = AgentDraft.model_validate(row["draft"])
+        await conn.execute("SELECT id FROM control_models WHERE id=%s FOR SHARE", (draft.model_id,))
+        model = await model_version(conn, draft.model_id)
+        if not model["enabled"]:
+            raise ControlError(409, "model_disabled", "所绑定的模型已禁用。")
+        await validate_bindings(conn, draft)
+        version: int = row["revision_seq"] + 1
+        await conn.execute(
+            "INSERT INTO control_agent_versions(agent_id,version,model_id,model_version,config) VALUES(%s,%s,%s,%s,%s)",
+            (
+                agent_id,
+                version,
+                draft.model_id,
+                model["version"],
+                Jsonb(draft.model_dump(mode="json")),
+            ),
+        )
+        await conn.execute(
+            "UPDATE control_agents SET published_version=%s,revision_seq=%s,updated_at=now() WHERE id=%s",
+            (version, version, agent_id),
+        )
+        return await pinned_agent(conn, agent_id, version)
+
+
+@router.post("/{agent_id}/activate/{version}")
+async def activate(agent_id: str, version: int, db: ControlDB) -> AgentView:
+    async with db.pool.connection() as conn, conn.transaction():
+        await conn.execute("SELECT id FROM control_agents WHERE id=%s FOR UPDATE", (agent_id,))
+        candidate = await pinned_agent(conn, agent_id, version)
+        model = await model_version(conn, candidate.model_id, candidate.model_version)
+        if not model["enabled"]:
+            raise ControlError(409, "model_disabled", "该版本所绑定的模型已禁用。")
+        await validate_bindings(conn, candidate.config)
+        await conn.execute(
+            "UPDATE control_agents SET published_version=%s,updated_at=now() WHERE id=%s",
+            (version, agent_id),
+        )
+        return await agent_row(conn, agent_id)
