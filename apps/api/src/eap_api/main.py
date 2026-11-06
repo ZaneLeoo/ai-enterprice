@@ -51,7 +51,7 @@ def create_app() -> FastAPI:
         started = perf_counter()
         try:
             response = await call_next(request)
-        except Exception:
+        except Exception:  # noqa: BLE001 -- HTTP boundary must sanitize unexpected failures.
             # Do not log exception strings: they may contain credentials or user input.
             response = error_response(500, "internal_error", "服务暂时不可用")
         response.headers["X-Request-ID"] = request_id
@@ -78,9 +78,7 @@ def create_app() -> FastAPI:
         return response
 
     @app.exception_handler(RequestValidationError)
-    async def validation_error(
-        _request: Request, _exc: RequestValidationError
-    ) -> JSONResponse:
+    async def validation_error(_request: Request, _exc: RequestValidationError) -> JSONResponse:
         return error_response(422, "validation_error", "请求参数不符合接口要求")
 
     app.include_router(router)

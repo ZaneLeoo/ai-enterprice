@@ -11,9 +11,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="EAP_", extra="ignore")
 
     environment: Literal["dev", "test", "prod"] = "dev"
-    database_url: SecretStr = SecretStr(
-        "postgresql+psycopg://eap@127.0.0.1:5432/eap"
-    )
+    database_url: SecretStr = SecretStr("postgresql+psycopg://eap@127.0.0.1:5432/eap")
 
 
 @lru_cache

@@ -1,0 +1,11 @@
+node_modules
+dist
+.venv
+.tools
+.local
+coverage
+test-results
+playwright-report
+pnpm-lock.yaml
+uv.lock
+*.tsbuildinfo
