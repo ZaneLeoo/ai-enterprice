@@ -12,12 +12,10 @@ import { toThreadMessages } from "./transcript";
 import { useConversation } from "./useConversation";
 import { MessageFallback, RunHistory, RunOutcome } from "./RunDetails";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "./components/ui/select";
+  ModelSelectorContent,
+  ModelSelectorRoot,
+  ModelSelectorTrigger,
+} from "@/components/assistant-ui/elements/model-selector";
 
 const suggestions = [
   { title: "查看工单进度", description: "· 模拟 MES", prompt: "查询工单 WO-20261106-001 的进度。" },
@@ -103,23 +101,26 @@ function Workspace({
         <main className="flex min-h-0 min-w-0 flex-col">
           <header className="flex h-14 shrink-0 items-center justify-between border-b px-5">
             <h1 className="text-sm font-semibold">工作助手</h1>
-            <Select
+            <ModelSelectorRoot
+              models={[
+                { id: "default", name: "默认 Agent", description: "部署配置" },
+                ...agents.map((agent) => ({
+                  id: agent.id,
+                  name: agent.name,
+                  description: `${agent.description || "已发布配置"} · v${agent.published_version}`,
+                })),
+              ]}
               value={selectedAgent ?? "default"}
               onValueChange={(value) => setSelectedAgent(value === "default" ? null : value)}
-              disabled={!!sessionId}
             >
-              <SelectTrigger className="w-[13rem]" aria-label="选择 Agent">
-                <SelectValue placeholder="选择 Agent" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="default">默认 Agent</SelectItem>
-                {agents.map((agent) => (
-                  <SelectItem key={agent.id} value={agent.id}>
-                    {agent.name} · v{agent.published_version}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              <ModelSelectorTrigger
+                aria-label="选择 Agent"
+                size="sm"
+                variant="ghost"
+                disabled={!!sessionId}
+              />
+              <ModelSelectorContent searchable />
+            </ModelSelectorRoot>
           </header>
           <div className="min-h-0 flex-1">
             <MessageFallback

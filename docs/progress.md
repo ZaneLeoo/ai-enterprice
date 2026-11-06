@@ -168,4 +168,4 @@ git log --oneline --reverse ed0968a..HEAD
 
 - 2.7：运行时按会话绑定的已发布 Agent 解析模型、提示词、运行参数和工具版本，并在真正执行前重新校验 Agent 与资源状态。新增 Agent 无需改 Runtime 或重启；隔离数据库验证公开目录、会话版本绑定及禁用后不再可选。2.6 提交为 `24f74d1`。
 
-- 2.8：后台资源管理使用 Ant Design 官方 Layout/Menu/Card/Table/Form/Modal/Tabs/Upload/Switch/Select，聊天 Agent 入口使用官方 Radix/shadcn Select；不新增业务 CSS。前端完整门禁通过：3 个 UI 测试、后端 73 项及类型检查通过。2.7 提交为 `efce405`。
+- 2.8：后台资源管理使用 Ant Design 官方 Layout/Menu/Card/Table/Form/Modal/Tabs/Upload/Switch/Select；聊天 Agent 入口改用 assistant-ui 官方 `elements/model-selector`，由官方 Popover/Command 元素承载搜索和选择；不新增业务 CSS。前端完整门禁通过：3 个 UI 测试、后端 73 项及类型检查通过。2.7 提交为 `efce405`。
