@@ -78,6 +78,52 @@ Phase 0 没有业务迁移。运行 Alembic 可能建立其自身的版本记录
 
 数据库密码在已有卷创建后更改 `.env` 不会自动变更数据库内部密码；应通过受控数据库密码变更流程同步，不能靠删除数据卷解决。
 
+## 模型连通性检查（Phase 1 任务 1.1）
+
+第一条接入路径采用 OpenAI 兼容的 Chat Completions 协议。它不预设供应商、模型或地址；
+其他协议需要增加对应适配。当前命令只验证一次文本请求，工具调用、流式和 Deep Agents 的兼容性在后续任务分别验证。
+
+在仓库根目录已有的、被 Git 忽略的 `.env` 中添加以下字段，具体值由你选择的模型服务提供：
+
+| 字段                       | 配置说明                                                                                     |
+| -------------------------- | -------------------------------------------------------------------------------------------- |
+| EAP_MODEL_BASE_URL         | 服务的 API 根地址，通常以 `/v1` 结尾，不要包含 `/chat/completions`、认证信息、查询参数或片段 |
+| EAP_MODEL_NAME             | 服务端提供的精确模型 ID，无默认模型                                                          |
+| EAP_MODEL_API_KEY          | 本地填写的测试密钥，无默认密钥；不要放进前端环境变量或提交 Git                               |
+| EAP_MODEL_TIMEOUT_SECONDS  | 可选，默认 30，范围 1–120 秒；HTTP 各网络阶段的等待超时                                      |
+| EAP_MODEL_PROBE_MAX_TOKENS | 可选，默认 128，范围 16–4096；映射为 `max_completion_tokens`，包含推理 token                 |
+
+现有 `.env` 不会被初始化脚本覆盖，因此需要自行补入这些字段。可以对照根目录 `.env.example`。
+先检查配置，再执行实际请求：
+
+```powershell
+. ./scripts/activate-tools.ps1
+uv run --locked --project apps/api python -m eap_api.model_check --env-file .env --config-only
+uv run --locked --project apps/api python -m eap_api.model_check --env-file .env
+```
+
+`--config-only` 成功返回 `{"status":"configured","connected":false}`，不发送请求。
+真实检查发送一条固定的 `Reply with OK.`，可能消耗少量模型额度；返回任意非空 assistant 文本才算连通成功，
+输出仅含 `status: ok` 和 `latency_ms`，不打印模型回复、请求头或密钥。运行过程中不自动重试，也不跟随重定向。
+退出码：0 成功、2 配置缺失或无效、3 连接或模型响应失败。
+
+检查结果会区分认证失败、权限不足、地址/模型不存在、限流或额度不足、服务故障、超时和无效响应。
+若服务不支持 `max_completion_tokens`，检查会报告请求不兼容；不会自动换模型或静默更换参数。
+部分推理模型可能需要提高 `EAP_MODEL_PROBE_MAX_TOKENS` 才能产生文本。
+
+只显式读取 `--env-file` 指定的文件；当前进程环境变量优先于文件（包括空值），文件内容不会写回进程环境。
+模型配置按需加载，缺失配置不会阻止健康接口启动。此任务不新增公开的模型配置或探测接口。
+
+Compose 仅向 API 注入这些变量，前端不接收模型凭据。配置后重建或重新创建本地 API，再在容器内检查：
+
+```powershell
+docker compose up -d --build --wait api
+docker compose exec -T api /app/.venv/bin/python -m eap_api.model_check
+```
+
+协议依据：[OpenAI 官方 Chat Completions 文档](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)。
+离线测试使用 HTTP Mock 验证协议与错误处理，不能作为真实模型接入通过的证据。
+
 ## 常见问题
 
 - Node 版本不符：先激活项目工具或安装 Node 24，不能跳过 engine-strict。
@@ -88,4 +134,4 @@ Phase 0 没有业务迁移。运行 Alembic 可能建立其自身的版本记录
 
 ## 本地 Git 流程
 
-当前分支为 feat/phase-0-foundation，main 仅含空白基线。每个任务独立提交；任务间可连续推进，跨 Phase 需负责人验收。未设置 origin，不虚构远程地址；远程 CI、自动部署、合并和发布 Tag 不属于当前自动执行范围。
+当前分支为 feat/phase-1-agent-chat，基于 Phase 0 已交付提交 ed0968a；main 仅含空白基线。每个任务独立提交；任务间可连续推进，跨 Phase 需负责人验收。未设置 origin，不虚构远程地址；远程 CI、自动部署、合并和发布 Tag 不属于当前自动执行范围。

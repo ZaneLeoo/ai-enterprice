@@ -1,0 +1,113 @@
+"""A connectivity probe only, not an Agent loop or production chat adapter."""
+
+from time import perf_counter
+from typing import Literal
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from eap_api.model_config import ModelSettings
+
+ProbeErrorCode = Literal[
+    "authentication_failed",
+    "access_denied",
+    "endpoint_or_model_not_found",
+    "rate_limited",
+    "request_rejected",
+    "upstream_unavailable",
+    "redirect_rejected",
+    "connection_failed",
+    "timeout",
+    "invalid_response",
+]
+
+ERROR_MESSAGES: dict[ProbeErrorCode, str] = {
+    "authentication_failed": "模型认证失败，请检查本地 API Key。",
+    "access_denied": "模型服务拒绝访问，请检查模型与账号权限。",
+    "endpoint_or_model_not_found": "接口或模型不存在，请检查 Base URL 与模型名。",
+    "rate_limited": "模型服务限流或额度不足。",
+    "request_rejected": "模型服务拒绝请求，请核对 Chat Completions 兼容性与参数。",
+    "upstream_unavailable": "模型服务暂时不可用。",
+    "redirect_rejected": "模型接口返回重定向，请直接配置正确的 Base URL。",
+    "connection_failed": "无法连接模型服务，请检查地址、网络与证书。",
+    "timeout": "模型服务响应超时。",
+    "invalid_response": "模型返回格式无效或没有文本，请检查协议兼容性与输出额度。",
+}
+
+
+class ModelProbeError(Exception):
+    def __init__(self, code: ProbeErrorCode) -> None:
+        self.code = code
+        super().__init__(ERROR_MESSAGES[code])
+
+
+class ProbeResult(BaseModel):
+    status: Literal["ok"] = "ok"
+    latency_ms: int
+
+
+class _Message(BaseModel):
+    model_config = ConfigDict(strict=True)
+    role: Literal["assistant"]
+    content: str = Field(min_length=1)
+
+
+class _Choice(BaseModel):
+    message: _Message
+
+
+class _Completion(BaseModel):
+    choices: list[_Choice] = Field(min_length=1)
+
+
+def probe_model(
+    settings: ModelSettings, *, transport: httpx.BaseTransport | None = None
+) -> ProbeResult:
+    """Send one fixed prompt; do not retry, follow redirects or expose response bodies."""
+    started = perf_counter()
+    try:
+        with httpx.Client(
+            timeout=settings.timeout_seconds,
+            follow_redirects=False,
+            transport=transport,
+        ) as client:
+            response = client.post(
+                settings.completions_url,
+                headers={"Authorization": f"Bearer {settings.api_key.get_secret_value()}"},
+                json={
+                    "model": settings.name,
+                    "messages": [{"role": "user", "content": "Reply with OK."}],
+                    "max_completion_tokens": settings.probe_max_tokens,
+                    "stream": False,
+                },
+            )
+    except httpx.TimeoutException:
+        raise ModelProbeError("timeout") from None
+    except httpx.RequestError:
+        raise ModelProbeError("connection_failed") from None
+
+    status = response.status_code
+    code: ProbeErrorCode
+    if 300 <= status < 400:
+        code = "redirect_rejected"
+    elif status == 401:
+        code = "authentication_failed"
+    elif status == 403:
+        code = "access_denied"
+    elif status == 404:
+        code = "endpoint_or_model_not_found"
+    elif status == 429:
+        code = "rate_limited"
+    elif status >= 500:
+        code = "upstream_unavailable"
+    elif not response.is_success:
+        code = "request_rejected"
+    else:
+        try:
+            completion = _Completion.model_validate_json(response.content)
+            if not completion.choices[0].message.content.strip():
+                raise ModelProbeError("invalid_response")
+        except ValidationError:
+            raise ModelProbeError("invalid_response") from None
+        return ProbeResult(latency_ms=round((perf_counter() - started) * 1000))
+    raise ModelProbeError(code)

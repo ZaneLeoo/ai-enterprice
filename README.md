@@ -1,6 +1,6 @@
 # 企业 Agent 平台 EAP
 
-企业内部 Agent 平台的工程基础。当前仅完成 Phase 0：两个前端占位页、FastAPI 健康接口、数据库与缓存容器、本地质量检查。Agent、真实聊天、知识库和业务写操作尚未实现。
+企业内部 Agent 平台。Phase 0 工程基础已完成，Phase 1 已开始，当前新增了服务端模型配置和独立连通性检查命令。真实模型验收待本地配置；Agent、真实聊天、知识库和业务写操作尚未实现。最新状态见 [开发进度](docs/progress.md)。
 
 ## 快速查看
 
@@ -50,4 +50,6 @@ pwsh -NoProfile -File scripts/ci-check.ps1 -IncludeE2E -IncludeDocker
 - [需求快照](docs/requirements/README.md)：原 PRD、已确认补充与后续扩展。
 - [提交检查](docs/git-review-checklist.md)：任务级独立中文提交与审阅流程。
 
-V1 优先桌面浏览器，完整移动端适配后置到 V2/V3。远程 CI 和自动部署暂不建设。当前阶段完成后须经负责人验收，再进入 Phase 1。
+模型接入配置与检查方法见 [开发指南：模型连通性检查](docs/development.md#模型连通性检查phase-1-任务-11)。
+
+V1 优先桌面浏览器，完整移动端适配后置到 V2/V3。远程 CI 和自动部署暂不建设。Phase 1 完成后须经负责人验收，再进入 Phase 2。
