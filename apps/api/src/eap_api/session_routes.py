@@ -28,13 +28,19 @@ IdentityDep = Annotated[Identity, Depends(get_identity)]
 class SessionInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str = Field(default="新对话", min_length=1, max_length=100)
+    agent_id: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 @router.post("", status_code=201)
 async def create_session(
     payload: SessionInput, store: StoreDep, identity: IdentityDep
 ) -> dict[str, Any]:
-    return await store.create_session(identity, payload.title)
+    if payload.agent_id is not None:
+        from eap_api.agent_catalog import resolve_agent
+
+        async with store.pool.connection() as conn:
+            await resolve_agent(conn, payload.agent_id)
+    return await store.create_session(identity, payload.title, payload.agent_id)
 
 
 @router.get("")

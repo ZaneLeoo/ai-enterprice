@@ -145,6 +145,7 @@ class AgentRuntime:
         settings: AgentSettings | None = None,
         tools: Sequence[BaseTool] = (),
         *,
+        system_prompt: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         checkpointer: BaseCheckpointSaver[Any] | None = None,
     ) -> None:
@@ -160,6 +161,7 @@ class AgentRuntime:
             timeout=model_settings.timeout_seconds,
             max_retries=0,
             max_tokens=self.settings.max_output_tokens,  # pyright: ignore[reportCallIssue] -- both providers accept the field name; OpenAI also aliases it
+            temperature=model_settings.temperature,
             http_client=self.http_client,
             http_async_client=self.http_async_client,
             use_responses_api=False,
@@ -198,7 +200,8 @@ class AgentRuntime:
             subagents=[],
             skills=None,
             memory=None,
-            system_prompt=(
+            system_prompt=system_prompt
+            or (
                 "你是企业工作助手。准确、简洁地用中文回答。只使用已提供的工具，"
                 "不得声称已经执行未调用的操作。无法取得的数据应明确说明。"
             ),

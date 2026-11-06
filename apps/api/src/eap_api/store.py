@@ -42,11 +42,13 @@ class ChatStore:
     async def close(self) -> None:
         await self.pool.close()
 
-    async def create_session(self, identity: Identity, title: str = "新对话") -> dict[str, Any]:
+    async def create_session(
+        self, identity: Identity, title: str = "新对话", agent_id: str | None = None
+    ) -> dict[str, Any]:
         async with self.pool.connection() as conn:
             cursor = await conn.execute(
-                "INSERT INTO chat_sessions(id,tenant_id,user_id,thread_id,title) VALUES(%s,%s,%s,%s,%s) RETURNING *",
-                (str(uuid4()), identity.tenant_id, identity.user_id, str(uuid4()), title),
+                "INSERT INTO chat_sessions(id,tenant_id,user_id,thread_id,title,agent_id) VALUES(%s,%s,%s,%s,%s,%s) RETURNING *",
+                (str(uuid4()), identity.tenant_id, identity.user_id, str(uuid4()), title, agent_id),
             )
             row = await cursor.fetchone()
             assert row is not None

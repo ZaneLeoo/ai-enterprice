@@ -16,6 +16,7 @@ from starlette.responses import JSONResponse, Response
 from eap_api.admin_auth import ADMIN_PATH, AdminAuth
 from eap_api.admin_auth import protected as admin_router
 from eap_api.admin_auth import router as auth_router
+from eap_api.agent_public_routes import router as public_agents_router
 from eap_api.agent_routes import router as agent_router
 from eap_api.agent_runtime import AgentRunError, AgentRuntime
 from eap_api.config import get_settings
@@ -157,6 +158,7 @@ def create_app() -> FastAPI:
         return error_response(exc.status, exc.code, exc.message)
 
     app.include_router(router)
+    app.include_router(public_agents_router)
     if settings.environment != "prod":
         app.include_router(auth_router)
         app.include_router(admin_router)

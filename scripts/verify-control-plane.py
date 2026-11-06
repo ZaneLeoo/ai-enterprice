@@ -208,6 +208,19 @@ def verify_mcp(client, agent_endpoint, draft):
     print("PASS: real MCP discovery, staged drift, impacted bindings, stale confirmation, failed sync and removal")
 
 
+def verify_runtime_catalog(client, agent_endpoint):
+    agent = check(client.get(agent_endpoint))
+    public = check(client.get("/api/v1/agents"))
+    assert any(item["id"] == agent["id"] and item["published_version"] == agent["published_version"] for item in public)
+    session = check(client.post("/api/v1/sessions", json={"agent_id": agent["id"]}), 201)
+    assert session["agent_id"] == agent["id"]
+    check(client.put(agent_endpoint, json={"draft": agent["draft"], "enabled": False}))
+    assert all(item["id"] != agent["id"] for item in check(client.get("/api/v1/agents")))
+    check(client.put(agent_endpoint, json={"draft": agent["draft"], "enabled": True}))
+    check(client.post("/api/v1/sessions", json={"agent_id": agent["id"]}), 201)
+    print("PASS: runtime Agent catalog, published session pinning and live disablement")
+
+
 def main():
     url = make_url(get_settings().database_url.get_secret_value())
     target = "eap_control_check_" + uuid4().hex
@@ -232,7 +245,11 @@ def main():
                 check(client.get(f"{ADMIN}/models"), 401)
                 check(client.post(f"{ADMIN}/login", json={"username": "test-admin", "password": password}))
                 verify_models(client, db_url)
-                verify_mcp(client, *verify_tools(client, *verify_skills(client, *verify_agents(client))))
+                agent_endpoint, draft = verify_tools(
+                    client, *verify_skills(client, *verify_agents(client))
+                )
+                verify_runtime_catalog(client, agent_endpoint)
+                verify_mcp(client, agent_endpoint, draft)
                 check(client.post(f"{ADMIN}/logout"), 204)
                 check(client.get(f"{ADMIN}/models"), 401)
         finally:
