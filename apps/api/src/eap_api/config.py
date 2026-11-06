@@ -12,6 +12,7 @@ class Settings(BaseSettings):
 
     environment: Literal["dev", "test", "prod"] = "dev"
     mcp_url: str = ""
+    chat_enabled: bool = False
     database_url: SecretStr = SecretStr("postgresql+psycopg://eap@127.0.0.1:5432/eap")
 
 

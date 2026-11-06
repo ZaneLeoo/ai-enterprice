@@ -1,0 +1,48 @@
+"""Fixed development identity; client-controlled identity headers are not accepted."""
+
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, ConfigDict, Field
+
+from eap_api.store import ChatStore, Identity, StoreError
+
+router = APIRouter(prefix="/api/v1/sessions", tags=["sessions"])
+
+
+def get_identity() -> Identity:
+    return Identity()
+
+
+def get_store(request: Request) -> ChatStore:
+    store: ChatStore | None = getattr(request.app.state, "chat_store", None)
+    if store is None:
+        raise StoreError("chat_not_ready", 503)
+    return store
+
+
+StoreDep = Annotated[ChatStore, Depends(get_store)]
+IdentityDep = Annotated[Identity, Depends(get_identity)]
+
+
+class SessionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(default="新对话", min_length=1, max_length=100)
+
+
+@router.post("", status_code=201)
+async def create_session(
+    payload: SessionInput, store: StoreDep, identity: IdentityDep
+) -> dict[str, Any]:
+    return await store.create_session(identity, payload.title)
+
+
+@router.get("")
+async def list_sessions(store: StoreDep, identity: IdentityDep) -> list[dict[str, Any]]:
+    return await store.list_sessions(identity)
+
+
+@router.get("/{session_id}")
+async def session_detail(session_id: str, store: StoreDep, identity: IdentityDep) -> dict[str, Any]:
+    session = await store.session(session_id, identity)
+    return {**session, "messages": await store.messages(session_id, identity)}

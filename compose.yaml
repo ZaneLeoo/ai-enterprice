@@ -44,6 +44,7 @@ services:
   api:
     <<: *service
     image: eap/api:${EAP_IMAGE_TAG:-dev}
+    command: [/app/.venv/bin/python, -m, eap_api.bootstrap]
     build:
       context: .
       dockerfile: infra/api.Dockerfile
@@ -56,6 +57,7 @@ services:
     environment:
       EAP_ENVIRONMENT: ${EAP_ENVIRONMENT:-dev}
       EAP_MCP_URL: http://mcp-mock:8010/mcp
+      EAP_CHAT_ENABLED: "true"
       EAP_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-eap}:${POSTGRES_PASSWORD:?Run scripts/init-env.ps1 first}@postgres:5432/${POSTGRES_DB:-eap}
       EAP_MODEL_BASE_URL: ${EAP_MODEL_BASE_URL:-}
       EAP_MODEL_PROVIDER: ${EAP_MODEL_PROVIDER:-auto}

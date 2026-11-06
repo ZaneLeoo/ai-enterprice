@@ -19,6 +19,8 @@ from eap_api.config import get_settings
 from eap_api.model_config import ModelConfigurationError
 from eap_api.routes import router
 from eap_api.schemas import ErrorDetail, ErrorResponse
+from eap_api.session_routes import router as session_router
+from eap_api.store import ChatStore, StoreError
 
 logger = logging.getLogger("eap.api")
 if not logger.handlers:
@@ -39,12 +41,19 @@ def create_app() -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+        store: ChatStore | None = None
         try:
+            if settings.chat_enabled and settings.environment != "prod":
+                store = ChatStore(settings.database_url.get_secret_value())
+                await store.open()
+                app.state.chat_store = store
             yield
         finally:
             runtime: AgentRuntime | None = getattr(app.state, "agent_runtime", None)
             if runtime is not None:
                 await runtime.aclose()
+            if store is not None:
+                await store.close()
 
     app = FastAPI(
         title="EAP API",
@@ -114,7 +123,12 @@ def create_app() -> FastAPI:
         status, message = errors[exc.code]
         return error_response(status, exc.code, message)
 
+    @app.exception_handler(StoreError)
+    async def store_error(_request: Request, exc: StoreError) -> JSONResponse:
+        return error_response(exc.status, exc.code, "请求无法完成，请检查会话或运行状态")
+
     app.include_router(router)
     if settings.environment != "prod":
         app.include_router(agent_router)
+        app.include_router(session_router)
     return app

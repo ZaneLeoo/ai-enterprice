@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Literal
+from uuid import uuid4
 
 import httpx
 from deepagents import (
@@ -21,6 +22,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from langchain_deepseek import ChatDeepSeek
 from langchain_openai import ChatOpenAI
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.errors import GraphRecursionError
 from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.types import Command
@@ -119,6 +121,7 @@ class AgentRuntime:
         tools: Sequence[BaseTool] = (),
         *,
         transport: httpx.AsyncBaseTransport | None = None,
+        checkpointer: BaseCheckpointSaver[Any] | None = None,
     ) -> None:
         self.settings = settings or AgentSettings()
         self.http_client = httpx.Client(follow_redirects=False)
@@ -180,16 +183,26 @@ class AgentRuntime:
                 ),
             ],
             name="eap-default-agent",
+            checkpointer=checkpointer,
         )
 
-    async def invoke(self, message: str) -> AgentReply:
+    async def invoke(
+        self,
+        message: str,
+        *,
+        history: list[dict[str, str]] | None = None,
+        thread_id: str | None = None,
+    ) -> AgentReply:
         try:
             # Do not export enterprise prompts/results to hosted tracing via ambient env.
             with tracing_context(enabled=False):
                 async with asyncio.timeout(self.settings.timeout_seconds):
                     state = await self.graph.ainvoke(  # pyright: ignore[reportUnknownMemberType] -- upstream Command generic
-                        {"messages": [{"role": "user", "content": message}]},
-                        config={"recursion_limit": self.settings.max_graph_steps},
+                        {"messages": [*(history or []), {"role": "user", "content": message}]},
+                        config={
+                            "recursion_limit": self.settings.max_graph_steps,
+                            "configurable": {"thread_id": thread_id or str(uuid4())},
+                        },
                     )
         except (TimeoutError, APITimeoutError):
             raise AgentRunError("agent_timeout") from None
