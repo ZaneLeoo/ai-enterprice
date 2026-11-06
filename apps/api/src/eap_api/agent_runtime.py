@@ -3,7 +3,7 @@
 import asyncio
 import json
 from collections.abc import Awaitable, Callable, Sequence
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from uuid import uuid4
 
 import httpx
@@ -18,7 +18,8 @@ from deepagents.backends import StateBackend
 from langchain.agents.middleware import ModelCallLimitMiddleware
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
 from langchain.agents.middleware.types import AgentMiddleware, ModelRequest, ModelResponse
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from langchain_deepseek import ChatDeepSeek
 from langchain_openai import ChatOpenAI
@@ -192,18 +193,37 @@ class AgentRuntime:
         *,
         history: list[dict[str, str]] | None = None,
         thread_id: str | None = None,
+        stream: bool = False,
     ) -> AgentReply:
         try:
             # Do not export enterprise prompts/results to hosted tracing via ambient env.
             with tracing_context(enabled=False):
                 async with asyncio.timeout(self.settings.timeout_seconds):
-                    state = await self.graph.ainvoke(  # pyright: ignore[reportUnknownMemberType] -- upstream Command generic
-                        {"messages": [*(history or []), {"role": "user", "content": message}]},
-                        config={
-                            "recursion_limit": self.settings.max_graph_steps,
-                            "configurable": {"thread_id": thread_id or str(uuid4())},
-                        },
-                    )
+                    config: RunnableConfig = {
+                        "recursion_limit": self.settings.max_graph_steps,
+                        "configurable": {"thread_id": thread_id or str(uuid4())},
+                    }
+                    inputs: Any = {
+                        "messages": [*(history or []), {"role": "user", "content": message}]
+                    }
+                    if stream:
+                        state: Any = {}
+                        async for event in self.graph.astream(  # pyright: ignore[reportUnknownMemberType] -- upstream Command generic
+                            inputs, config=config, stream_mode=["messages", "values"]
+                        ):
+                            mode, data = cast(tuple[str, Any], event)
+                            if mode == "values":
+                                state = data
+                            elif mode == "messages":
+                                chunk, metadata = data
+                                if (
+                                    isinstance(chunk, AIMessageChunk)
+                                    and metadata.get("langgraph_node") == "model"
+                                    and chunk.text
+                                ):
+                                    await emit_event("message.delta", {"text": chunk.text})
+                    else:
+                        state = await self.graph.ainvoke(inputs, config=config)  # pyright: ignore[reportUnknownMemberType] -- upstream Command generic
         except (TimeoutError, APITimeoutError):
             raise AgentRunError("agent_timeout") from None
         except (GraphRecursionError, ModelCallLimitExceededError):
@@ -216,7 +236,8 @@ class AgentRuntime:
             raise AgentRunError("empty_response")
         return AgentReply(
             reply=last.text,
-            model_calls=sum(isinstance(item, AIMessage) for item in messages),
+            model_calls=sum(isinstance(item, AIMessage) for item in messages)
+            - len(history or []) // 2,
         )
 
     async def aclose(self) -> None:

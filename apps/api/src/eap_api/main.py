@@ -18,6 +18,8 @@ from eap_api.agent_runtime import AgentRunError, AgentRuntime
 from eap_api.config import get_settings
 from eap_api.model_config import ModelConfigurationError
 from eap_api.routes import router
+from eap_api.run_manager import RunManager
+from eap_api.run_routes import router as run_router
 from eap_api.schemas import ErrorDetail, ErrorResponse
 from eap_api.session_routes import router as session_router
 from eap_api.store import ChatStore, StoreError
@@ -42,13 +44,19 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         store: ChatStore | None = None
+        manager: RunManager | None = None
         try:
             if settings.chat_enabled and settings.environment != "prod":
                 store = ChatStore(settings.database_url.get_secret_value())
                 await store.open()
                 app.state.chat_store = store
+                manager = RunManager(store, settings)
+                await manager.open()
+                app.state.run_manager = manager
             yield
         finally:
+            if manager is not None:
+                await manager.close()
             runtime: AgentRuntime | None = getattr(app.state, "agent_runtime", None)
             if runtime is not None:
                 await runtime.aclose()
@@ -131,4 +139,5 @@ def create_app() -> FastAPI:
     if settings.environment != "prod":
         app.include_router(agent_router)
         app.include_router(session_router)
+        app.include_router(run_router)
     return app

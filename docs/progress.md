@@ -5,7 +5,7 @@
 ## 当前状态
 
 - 当前阶段：Phase 1 基础 Agent Runtime 与 Chat，负责人已授权开始。
-- 当前进度：1.1–1.5 已完成；当前推进 1.6 Run/SSE 和运行控制。
+- 当前进度：1.1–1.6 已完成；当前推进 1.7 assistant-ui 聊天界面。
 - 当前分支：feat/phase-1-agent-chat，基于 Phase 0 的 ed0968a 创建。
 - main 尚未合并，未推送远程或创建发布 Tag；进入 Phase 1 不等于执行这些操作的授权。
 - 当前外部依赖：DeepSeek 测试配置已就绪，密钥仅保留在本地忽略文件。
@@ -32,7 +32,7 @@
 | 1.3  | 时间和计算器安全工具                 | 已完成 | 真实 DeepSeek 调用两种工具与事件验证通过           |
 | 1.4  | 独立 Mock MES MCP 服务               | 已完成 | 真实 list_tools/call_tool 和 DeepSeek 工单查询通过 |
 | 1.5  | Session/Thread、规范消息、Checkpoint | 已完成 | 真实 PostgreSQL 消息、Checkpoint、重启恢复通过     |
-| 1.6  | Run API、SSE、取消、重连和幂等       | 未开始 | 同一 Session 单未结束 Run                          |
+| 1.6  | Run API、SSE、取消、重连和幂等       | 已完成 | 幂等、并发、真实流式、重连、取消、追问通过         |
 | 1.7  | assistant-ui 基础聊天适配            | 未开始 | 桌面优先，输入、流式、会话列表、停止               |
 | 1.8  | 工具状态、错误恢复、Trace            | 未开始 | 刷新后状态与消息一致                               |
 | 1.9  | 端到端冒烟与演示                     | 未开始 | 明确区分确定性模拟测试和真实模型验收               |
@@ -113,3 +113,7 @@ git log --oneline --reverse ed0968a..HEAD
 ## 任务 1.5 交付
 
 1.4 提交 `f987c9c`。新增 Alembic 会话/规范消息迁移、带租户和用户范围的会话接口、固定本地测试身份以及官方 AsyncPostgresSaver。Compose 启动先执行迁移；健康接口仍支持无数据库模式。真实模型运行产生的 Checkpoint 关闭连接后可由 graph.aget_state 重建，规范消息和会话在 API 重启后保留，其他用户查询被拒绝。Checkpoint 使用 SDK 自身的版本迁移，与产品表分开管理。下一步 1.6 引入 Run 与持久化事件。
+
+## 任务 1.6 交付
+
+1.5 提交 `4c43e2f`。新增 Run 与事件迁移，数据库行锁与部分唯一索引保证同会话单活动 Run，幂等请求重复返回旧 Run，参数变化返回冲突。SSE 使用持久化事件序号重放，HTTP 断开不取消后台任务。总超时、取消、失败保留部分文本与已产生工具结果。每次 Run 固定模型/限制/工具版本快照，使用 Session Thread 前缀下独立 Runtime Thread；重试创建新 Run、不重放旧工具。上下文读取最近最多 12 轮成功对话且不超过 24000 字符，完整历史仍保留在数据库。进程持有 PostgreSQL advisory lock 限定单 worker；启动将旧未结束 Run 标记中断。真实 PostgreSQL 并发契约脚本和真实 DeepSeek+MCP+SSE+追问(180件)+取消验证通过，脚本位于 scripts/verify-runs.py 和 scripts/verify-live-chat.py。

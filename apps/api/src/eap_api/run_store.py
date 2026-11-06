@@ -1,0 +1,232 @@
+"""Run transitions and idempotency are serialized by PostgreSQL row locks."""
+
+import hashlib
+import json
+from typing import Any
+from uuid import uuid4
+
+from psycopg import AsyncConnection
+from psycopg.types.json import Jsonb
+
+from eap_api.store import ChatStore, Identity, StoreError
+
+TERMINAL = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
+
+
+async def record(
+    conn: AsyncConnection[dict[str, Any]], run_id: str, kind: str, data: dict[str, Any]
+) -> None:
+    cursor = await conn.execute(
+        "UPDATE chat_runs SET seq=seq+1 WHERE id=%s RETURNING seq", (run_id,)
+    )
+    row = await cursor.fetchone()
+    assert row is not None
+    await conn.execute(
+        "INSERT INTO chat_run_events(run_id,seq,kind,data) VALUES(%s,%s,%s,%s)",
+        (run_id, row["seq"], kind, Jsonb(data)),
+    )
+
+
+class RunStore:
+    def __init__(self, store: ChatStore) -> None:
+        self.store = store
+
+    async def create(
+        self,
+        session_id: str,
+        identity: Identity,
+        message: str,
+        key: str,
+        retry_of: str | None,
+        snapshot: dict[str, Any],
+    ) -> tuple[dict[str, Any], bool]:
+        fingerprint = hashlib.sha256(
+            json.dumps([message, retry_of], ensure_ascii=False).encode()
+        ).hexdigest()
+        async with self.store.pool.connection() as conn, conn.transaction():
+            cur = await conn.execute(
+                "SELECT * FROM chat_sessions WHERE id=%s AND tenant_id=%s AND user_id=%s FOR UPDATE",
+                (session_id, identity.tenant_id, identity.user_id),
+            )
+            session = await cur.fetchone()
+            if session is None:
+                raise StoreError("session_not_found", 404)
+            cur = await conn.execute(
+                "SELECT * FROM chat_runs WHERE session_id=%s AND idempotency_key=%s",
+                (session_id, key),
+            )
+            existing = await cur.fetchone()
+            if existing:
+                if existing["fingerprint"] != fingerprint:
+                    raise StoreError("idempotency_conflict")
+                return existing, False
+            cur = await conn.execute(
+                "SELECT id FROM chat_runs WHERE session_id=%s AND status IN ('queued','running','cancelling')",
+                (session_id,),
+            )
+            if await cur.fetchone():
+                raise StoreError("session_busy")
+            user_message_id = str(uuid4())
+            if retry_of:
+                cur = await conn.execute(
+                    "SELECT * FROM chat_runs WHERE id=%s AND session_id=%s", (retry_of, session_id)
+                )
+                previous = await cur.fetchone()
+                if (
+                    not previous
+                    or previous["status"] not in {"failed", "cancelled", "interrupted"}
+                    or previous["input"] != message
+                ):
+                    raise StoreError("retry_not_allowed")
+                user_message_id = previous["user_message_id"]
+            run_id = str(uuid4())
+            if not retry_of:
+                await conn.execute(
+                    "INSERT INTO chat_messages(id,session_id,run_id,role,content) VALUES(%s,%s,%s,'user',%s)",
+                    (user_message_id, session_id, run_id, message),
+                )
+            cur = await conn.execute(
+                """INSERT INTO chat_runs(id,session_id,idempotency_key,fingerprint,input,user_message_id,retry_of,runtime_thread_id,status,snapshot)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'queued',%s) RETURNING *""",
+                (
+                    run_id,
+                    session_id,
+                    key,
+                    fingerprint,
+                    message,
+                    user_message_id,
+                    retry_of,
+                    f"{session['thread_id']}:{run_id}",
+                    Jsonb(snapshot),
+                ),
+            )
+            run = await cur.fetchone()
+            assert run is not None
+            await record(conn, run_id, "run.queued", {"status": "queued"})
+            await conn.execute(
+                "UPDATE chat_sessions SET updated_at=now(),title=CASE WHEN title='新对话' THEN %s ELSE title END WHERE id=%s",
+                (message[:40], session_id),
+            )
+            return run, True
+
+    async def get(self, run_id: str, identity: Identity) -> dict[str, Any]:
+        async with self.store.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT r.* FROM chat_runs r JOIN chat_sessions s ON s.id=r.session_id WHERE r.id=%s AND s.tenant_id=%s AND s.user_id=%s",
+                (run_id, identity.tenant_id, identity.user_id),
+            )
+            row = await cur.fetchone()
+            if row is None:
+                raise StoreError("run_not_found", 404)
+            return row
+
+    async def list_runs(self, session_id: str, identity: Identity) -> list[dict[str, Any]]:
+        await self.store.session(session_id, identity)
+        async with self.store.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM chat_runs WHERE session_id=%s ORDER BY created_at", (session_id,)
+            )
+            return await cur.fetchall()
+
+    async def start(self, run_id: str) -> bool:
+        async with self.store.pool.connection() as conn, conn.transaction():
+            cur = await conn.execute(
+                "UPDATE chat_runs SET status='running' WHERE id=%s AND status='queued' RETURNING id",
+                (run_id,),
+            )
+            if not await cur.fetchone():
+                return False
+            await record(conn, run_id, "run.started", {"status": "running"})
+            return True
+
+    async def emit(self, run_id: str, kind: str, data: dict[str, Any]) -> None:
+        async with self.store.pool.connection() as conn, conn.transaction():
+            cur = await conn.execute(
+                "SELECT status FROM chat_runs WHERE id=%s FOR UPDATE", (run_id,)
+            )
+            row = await cur.fetchone()
+            if not row or row["status"] in TERMINAL:
+                return
+            if kind == "message.delta":
+                await conn.execute(
+                    "UPDATE chat_runs SET output=output || %s WHERE id=%s", (data["text"], run_id)
+                )
+            await record(conn, run_id, kind, data)
+
+    async def finish(
+        self, run_id: str, status: str, error_code: str | None = None, fallback_output: str = ""
+    ) -> None:
+        async with self.store.pool.connection() as conn, conn.transaction():
+            cur = await conn.execute("SELECT * FROM chat_runs WHERE id=%s FOR UPDATE", (run_id,))
+            row = await cur.fetchone()
+            if not row or row["status"] in TERMINAL:
+                return
+            if row["status"] == "cancelling":
+                status = "cancelled"
+            output = row["output"] or fallback_output
+            await conn.execute(
+                "UPDATE chat_runs SET status=%s,error_code=%s,output=%s,finished_at=now() WHERE id=%s",
+                (status, error_code, output, run_id),
+            )
+            if output:
+                await conn.execute(
+                    "INSERT INTO chat_messages(id,session_id,run_id,role,content,status) VALUES(%s,%s,%s,'assistant',%s,%s)",
+                    (
+                        str(uuid4()),
+                        row["session_id"],
+                        run_id,
+                        output,
+                        "complete" if status == "succeeded" else "partial",
+                    ),
+                )
+            await record(conn, run_id, "run.finished", {"status": status, "error_code": error_code})
+            await conn.execute(
+                "UPDATE chat_sessions SET updated_at=now() WHERE id=%s", (row["session_id"],)
+            )
+
+    async def request_cancel(self, run_id: str, identity: Identity) -> None:
+        await self.get(run_id, identity)
+        async with self.store.pool.connection() as conn, conn.transaction():
+            cur = await conn.execute(
+                "UPDATE chat_runs SET status='cancelling' WHERE id=%s AND status IN ('queued','running') RETURNING id",
+                (run_id,),
+            )
+            if await cur.fetchone():
+                await record(conn, run_id, "run.cancelling", {"status": "cancelling"})
+
+    async def events(self, run_id: str, after: int) -> list[dict[str, Any]]:
+        async with self.store.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM chat_run_events WHERE run_id=%s AND seq>%s ORDER BY seq LIMIT 200",
+                (run_id, after),
+            )
+            return await cur.fetchall()
+
+    async def recover(self) -> None:
+        async with self.store.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT id FROM chat_runs WHERE status IN ('queued','running','cancelling')"
+            )
+            rows = await cur.fetchall()
+        for row in rows:
+            await self.finish(row["id"], "interrupted", "service_restarted")
+
+    async def history(self, session_id: str) -> list[dict[str, str]]:
+        async with self.store.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT input,output FROM chat_runs WHERE session_id=%s AND status='succeeded' ORDER BY created_at DESC LIMIT 12",
+                (session_id,),
+            )
+            rows = await cur.fetchall()
+        messages: list[dict[str, str]] = []
+        budget = 24000
+        for row in rows:
+            size = len(row["input"]) + len(row["output"])
+            if size > budget:
+                break
+            messages[0:0] = [
+                {"role": "user", "content": row["input"]},
+                {"role": "assistant", "content": row["output"]},
+            ]
+            budget -= size
+        return messages
