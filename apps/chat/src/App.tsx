@@ -189,7 +189,7 @@ function Workspace({
       }}
     >
       <AssistantRuntimeProvider runtime={runtime}>
-        <SidebarProvider>
+        <SidebarProvider className="h-dvh min-h-0 overflow-hidden">
           <ThreadListSidebar />
           <SidebarInset>
             <main className="flex min-h-0 min-w-0 flex-1 flex-col">
