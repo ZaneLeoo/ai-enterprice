@@ -1,0 +1,21 @@
+"""Typed configuration; credentials must never be logged."""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="EAP_", extra="ignore")
+
+    environment: Literal["dev", "test", "prod"] = "dev"
+    database_url: SecretStr = SecretStr(
+        "postgresql+psycopg://eap@127.0.0.1:5432/eap"
+    )
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
