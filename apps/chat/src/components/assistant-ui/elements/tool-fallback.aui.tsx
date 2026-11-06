@@ -192,7 +192,7 @@ function ToolFallbackTrigger({
       data-slot="tool-fallback-trigger"
       data-tool-status={statusType}
       className={cn(
-        "aui-tool-fallback-trigger group/trigger text-muted-foreground hover:text-foreground flex w-fit max-w-full origin-left items-center gap-2 py-1.5 text-sm transition-[color,scale] active:scale-[0.98]",
+        "aui-tool-fallback-trigger group/trigger text-muted-foreground hover:text-foreground flex min-h-10 w-full max-w-full origin-left items-center gap-2 rounded-md px-2 py-2 text-sm transition-[background-color,color,scale] active:scale-[0.98] hover:bg-muted/50",
         className,
       )}
       {...props}
@@ -208,7 +208,7 @@ function ToolFallbackTrigger({
       <span
         data-slot="tool-fallback-trigger-label"
         className={cn(
-          "aui-tool-fallback-trigger-label-wrapper inline-block min-w-0 text-start leading-none wrap-anywhere",
+          "aui-tool-fallback-trigger-label-wrapper min-w-0 flex-1 text-start leading-snug wrap-anywhere",
           isCancelled && "text-muted-foreground line-through",
           isRunning && "shimmer motion-reduce:animate-none",
         )}

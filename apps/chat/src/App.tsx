@@ -133,7 +133,7 @@ function Workspace({
             <a href="/" className="rounded-md px-2 py-2 text-sm font-semibold">
               EAP 企业工作台
             </a>
-            <nav className="min-h-0 overflow-y-auto" aria-label="会话列表">
+            <nav className="aui-sidebar-scrollbar min-h-0 overflow-y-auto" aria-label="会话列表">
               <ThreadList />
             </nav>
             {sidebarError && (
