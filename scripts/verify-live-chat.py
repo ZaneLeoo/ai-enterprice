@@ -45,6 +45,13 @@ def main():
         assert "64" in done["output"] and "模拟" in done["output"]
         events = client.get(f"/runs/{run['id']}/events").text
         assert 'tool.completed' in events and 'message.delta' in events and 'run.finished' in events
+        transcript = client.get(f"/sessions/{session['id']}/transcript-events")
+        transcript.raise_for_status()
+        parts = transcript.json()
+        completed = next(event for event in parts if event["kind"] == "message.completed")
+        assert completed["data"]["text"] == done["output"]
+        if done["snapshot"].get("thinking"):
+            assert any(event["kind"] == "reasoning.delta" for event in parts)
         suffix = client.get(f"/runs/{run['id']}/events", headers={"Last-Event-ID":"3"}).text
         ids = [int(line[3:]) for line in suffix.splitlines() if line.startswith("id:")]
         assert ids and min(ids) > 3 and ids == sorted(set(ids))

@@ -24,6 +24,7 @@ class ModelSettings(BaseSettings):
     )
 
     base_url: HttpUrl
+    thinking: bool = True
     provider: Literal["auto", "openai-compatible", "deepseek"] = "auto"
     name: str = Field(min_length=1, max_length=256)
     api_key: SecretStr = Field(repr=False)

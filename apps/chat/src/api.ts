@@ -5,10 +5,12 @@ export type ChatMessage = {
   content: string;
   status: string;
   run_id: string | null;
+  created_at?: string;
 };
 export type Run = {
   id: string;
   session_id: string;
+  user_message_id?: string;
   input: string;
   output: string;
   status: string;
@@ -23,6 +25,8 @@ export type RunEvent = {
   kind: string;
   data: {
     text?: string;
+    part_id?: string;
+    args?: Record<string, unknown>;
     status?: string;
     error_code?: string;
     name?: string;

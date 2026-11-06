@@ -10,6 +10,8 @@ import {
   type Session,
 } from "./api";
 
+import { mergeEvents } from "./transcript";
+
 export function useConversation(
   sessionId: string | null,
   onSelect: (id: string) => void,
@@ -38,35 +40,42 @@ export function useConversation(
       mounted.current = false;
     };
   }, []);
-  const load = useCallback(async () => {
-    if (!sessionId) return;
-    try {
-      const [session, list] = await Promise.all([
-        api<Session & { messages: ChatMessage[] }>(`/sessions/${sessionId}`),
-        api<Run[]>(`/sessions/${sessionId}/runs`),
-      ]);
-      if (!mounted.current) return;
-      setMessages(session.messages);
-      setRuns(list);
-      const latest = list.at(-1);
-      setRun((previous) =>
-        previous && latest?.id === previous.id && previous.seq > latest.seq
-          ? previous
-          : (list.at(-1) ?? null),
-      );
-      setLoading(false);
-    } catch (failure) {
-      if (mounted.current) {
-        setError(errorText(failure));
+  const load = useCallback(
+    async (withTranscript = true) => {
+      if (!sessionId) return;
+      try {
+        const [session, list, transcript] = await Promise.all([
+          api<Session & { messages: ChatMessage[] }>(`/sessions/${sessionId}`),
+          api<Run[]>(`/sessions/${sessionId}/runs`),
+          withTranscript
+            ? api<RunEvent[]>(`/sessions/${sessionId}/transcript-events`)
+            : Promise.resolve([]),
+        ]);
+        if (!mounted.current) return;
+        setMessages(session.messages);
+        setRuns(list);
+        if (transcript.length) setEvents((old) => mergeEvents(old, transcript));
+        const latest = list.at(-1);
+        setRun((previous) =>
+          previous && latest?.id === previous.id && previous.seq > latest.seq
+            ? previous
+            : (list.at(-1) ?? null),
+        );
         setLoading(false);
+      } catch (failure) {
+        if (mounted.current) {
+          setError(errorText(failure));
+          setLoading(false);
+        }
       }
-    }
-  }, [sessionId]);
+    },
+    [sessionId],
+  );
   useEffect(() => {
     // load only updates state after network responses; it does not synchronously derive state.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
-    const timer = window.setInterval(() => void load(), 5000);
+    const timer = window.setInterval(() => void load(false), 5000);
     return () => window.clearInterval(timer);
   }, [load]);
   const runId = run?.id;
@@ -94,7 +103,10 @@ export function useConversation(
           : {
               ...old,
               seq: item.seq,
-              output: old.output + (item.kind === "message.delta" ? (item.data.text ?? "") : ""),
+              output:
+                item.kind === "message.completed"
+                  ? (item.data.text ?? old.output)
+                  : old.output + (item.kind === "message.delta" ? (item.data.text ?? "") : ""),
               status: item.data.status ?? old.status,
               error_code: item.data.error_code ?? old.error_code,
             },
@@ -132,7 +144,6 @@ export function useConversation(
       pending.current = null;
       if (mounted.current) {
         setRun(created);
-        setEvents([]);
       }
       if (id !== sessionId) onSelect(id);
       else await load();

@@ -151,10 +151,18 @@ class RunStore:
                 await conn.execute(
                     "UPDATE chat_runs SET output=output || %s WHERE id=%s", (data["text"], run_id)
                 )
+            elif kind == "message.completed":
+                await conn.execute(
+                    "UPDATE chat_runs SET output=%s WHERE id=%s", (data["text"], run_id)
+                )
             await record(conn, run_id, kind, data)
 
     async def finish(
-        self, run_id: str, status: str, error_code: str | None = None, fallback_output: str = ""
+        self,
+        run_id: str,
+        status: str,
+        error_code: str | None = None,
+        final_output: str | None = None,
     ) -> None:
         async with self.store.pool.connection() as conn, conn.transaction():
             cur = await conn.execute("SELECT * FROM chat_runs WHERE id=%s FOR UPDATE", (run_id,))
@@ -163,7 +171,11 @@ class RunStore:
                 return
             if row["status"] == "cancelling":
                 status = "cancelled"
-            output = row["output"] or fallback_output
+            output = (
+                final_output
+                if status == "succeeded" and final_output is not None
+                else row["output"]
+            )
             await conn.execute(
                 "UPDATE chat_runs SET status=%s,error_code=%s,output=%s,finished_at=now() WHERE id=%s",
                 (status, error_code, output, run_id),
@@ -199,6 +211,17 @@ class RunStore:
             cur = await conn.execute(
                 "SELECT * FROM chat_run_events WHERE run_id=%s AND seq>%s ORDER BY seq LIMIT 200",
                 (run_id, after),
+            )
+            return await cur.fetchall()
+
+    async def transcript_events(self, session_id: str, identity: Identity) -> list[dict[str, Any]]:
+        await self.store.session(session_id, identity)
+        async with self.store.pool.connection() as conn:
+            cur = await conn.execute(
+                """SELECT e.* FROM chat_run_events e JOIN chat_runs r ON r.id=e.run_id
+                WHERE r.session_id=%s AND (e.kind LIKE 'tool.%%' OR e.kind='reasoning.delta'
+                OR e.kind IN ('message.delta','message.completed')) ORDER BY r.created_at,e.seq""",
+                (session_id,),
             )
             return await cur.fetchall()
 

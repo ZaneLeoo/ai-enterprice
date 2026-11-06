@@ -52,6 +52,7 @@ pwsh -NoProfile -File scripts/ci-check.ps1 -IncludeE2E -IncludeDocker
 - [Phase 0 验收记录](docs/phase-0-acceptance.md)：测试证据、提交清单与已知限制。
 - [Phase 1 验收记录](docs/phase-1-acceptance.md)：真实链路、重启恢复、检查命令与演示步骤。
 - [Run 接口契约](docs/run-api.md)：会话、幂等、SSE、取消和重试。
+- [聊天组件来源](docs/assistant-ui.md)：官方 Chat Starter、默认主题和 EAP 接入边界。
 - [需求快照](docs/requirements/README.md)：原 PRD、已确认补充与后续扩展。
 - [提交检查](docs/git-review-checklist.md)：任务级独立中文提交与审阅流程。
 

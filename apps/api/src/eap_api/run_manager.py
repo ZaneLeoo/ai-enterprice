@@ -42,6 +42,7 @@ class RunManager:
         snapshot = {
             "model": model.name,
             "provider": model.resolved_provider,
+            "thinking": model.thinking if model.resolved_provider == "deepseek" else None,
             "limits": limits.model_dump(),
             "prompt_version": "p1-v1",
             "tools_version": "p1-v1",
@@ -79,7 +80,7 @@ class RunManager:
                 reply = await runtime.invoke(
                     run["input"], history=history, thread_id=run["runtime_thread_id"], stream=True
                 )
-                await self.runs.finish(run["id"], "succeeded", fallback_output=reply.reply)
+                await self.runs.finish(run["id"], "succeeded", final_output=reply.reply)
         except asyncio.CancelledError:
             await self.runs.finish(
                 run["id"],

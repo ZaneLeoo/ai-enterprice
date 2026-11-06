@@ -13,17 +13,40 @@ test("真实工单查询、流式完成、刷新和追问", async ({ page }, tes
   await expect(input).toBeEnabled();
   await input.fill("请查询工单 WO-20261106-001 的进度。");
   await input.press("Enter");
-  await expect(page.locator(".assistant-message")).toContainText("64", { timeout: 60000 });
+  await expect(page.locator('[data-slot="aui_assistant-message-root"]')).toContainText("64", {
+    timeout: 60000,
+  });
   await expect(page.getByRole("button", { name: "停止生成" })).toHaveCount(0, { timeout: 60000 });
-  await expect(page.locator(".assistant-message")).toHaveCount(1);
-  await expect(page.getByLabel("工具执行记录")).toContainText("工单查询");
+  await expect(page.locator('[data-slot="aui_assistant-message-root"]')).toHaveCount(1);
+  const tool = page.getByRole("button", { name: /完成.*工单查询/ });
+  await page
+    .getByRole("button", { name: /\d+ 次工具调用/ })
+    .first()
+    .click();
+  await expect(tool).toBeVisible();
+  await tool.click();
+  await expect(page.locator('[data-slot="tool-fallback-result"]')).toContainText("64");
+  const reasoning = page.getByRole("button", { name: /推理过程/ }).first();
+  await expect(reasoning).toBeVisible();
+  await reasoning.click();
+  await expect(page.locator('[data-slot="reasoning-content"]').first()).not.toBeEmpty();
   await page.reload();
-  await expect(page.locator(".assistant-message")).toContainText("64", { timeout: 15000 });
-  await expect(page.locator(".user-message")).toHaveCount(1);
-  await expect(page.getByLabel("工具执行记录")).toContainText("完成");
+  await expect(page.locator('[data-slot="aui_assistant-message-root"]')).toContainText("64", {
+    timeout: 15000,
+  });
+  await expect(page.locator('[data-slot="aui_user-message-root"]')).toHaveCount(1);
+  await page
+    .getByRole("button", { name: /\d+ 次工具调用/ })
+    .first()
+    .click();
+  await expect(tool).toBeVisible();
+  await expect(reasoning).toBeVisible();
   await input.fill("那还剩多少件没有完成？");
   await input.press("Enter");
-  await expect(page.locator(".assistant-message").last()).toContainText("180", { timeout: 60000 });
+  await expect(page.locator('[data-slot="aui_assistant-message-root"]').last()).toContainText(
+    "180",
+    { timeout: 60000 },
+  );
   await expect(page.getByRole("button", { name: "停止生成" })).toHaveCount(0, { timeout: 60000 });
   await page.screenshot({
     path: testInfo.outputPath("work-order-conversation.png"),

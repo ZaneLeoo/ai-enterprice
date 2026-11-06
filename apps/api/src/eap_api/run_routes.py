@@ -65,6 +65,13 @@ async def get_run(run_id: str, manager: ManagerDep, identity: IdentityDep) -> di
     return await manager.runs.get(run_id, identity)
 
 
+@router.get("/sessions/{session_id}/transcript-events")
+async def transcript_events(
+    session_id: str, manager: ManagerDep, identity: IdentityDep
+) -> list[dict[str, Any]]:
+    return await manager.runs.transcript_events(session_id, identity)
+
+
 @router.post("/runs/{run_id}/cancel")
 async def cancel_run(run_id: str, manager: ManagerDep, identity: IdentityDep) -> dict[str, Any]:
     return await manager.cancel(run_id, identity)

@@ -3,18 +3,22 @@ import json
 from typing import Any
 
 import httpx
+import pytest
 
-from eap_api.agent_runtime import AgentRuntime
+from eap_api.agent_runtime import AgentRunError, AgentRuntime
 from eap_api.events import event_sink
 from eap_api.model_config import ModelSettings
 
 
-def test_model_sse_is_emitted_as_text_deltas() -> None:
+@pytest.mark.parametrize("finish_reason", ["stop", "length"])
+def test_model_sse_preserves_reasoning_and_authoritative_reply(finish_reason: str) -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         assert json.loads(request.content)["stream"] is True
         chunks = [
-            {"role": "assistant", "content": "你"},
-            {"content": "好", "reasoning_content": "private-reasoning"},
+            {"role": "assistant", "reasoning_content": "模型"},
+            {"reasoning_content": "推理"},
+            {"content": "你"},
+            {"content": "好"},
             {},
         ]
         body = ""
@@ -25,7 +29,11 @@ def test_model_sse_is_emitted_as_text_deltas() -> None:
                 "created": 0,
                 "model": "test-model",
                 "choices": [
-                    {"index": 0, "delta": delta, "finish_reason": "stop" if i == 2 else None}
+                    {
+                        "index": 0,
+                        "delta": delta,
+                        "finish_reason": finish_reason if i == len(chunks) - 1 else None,
+                    }
                 ],
             }
             body += "data: " + json.dumps(data) + "\n\n"
@@ -38,18 +46,30 @@ def test_model_sse_is_emitted_as_text_deltas() -> None:
             {"base_url": "https://api.deepseek.com", "name": "test-model", "api_key": "test-only"}
         )
         runtime = AgentRuntime(settings, transport=httpx.MockTransport(handle))
-        events: list[dict[str, Any]] = []
+        events: list[tuple[str, dict[str, Any]]] = []
 
         async def sink(kind: str, data: dict[str, Any]) -> None:
-            if kind == "message.delta":
-                events.append(data)
+            events.append((kind, data))
 
         token = event_sink.set(sink)
         try:
-            result = await runtime.invoke("你好", stream=True)
-            assert result.reply == "你好"
-            assert "".join(item["text"] for item in events) == "你好"
-            assert "private-reasoning" not in json.dumps(events)
+            if finish_reason == "length":
+                with pytest.raises(AgentRunError, match="output_limit"):
+                    await runtime.invoke("你好", stream=True)
+                assert all(kind != "message.completed" for kind, _ in events)
+            else:
+                result = await runtime.invoke("你好", stream=True)
+                assert result.reply == "你好"
+                assert events[-1][0] == "message.completed"
+                assert events[-1][1]["text"] == "你好"
+                assert events[-1][1]["part_id"] == events[-2][1]["part_id"]
+            assert (
+                "".join(item["text"] for kind, item in events if kind == "message.delta") == "你好"
+            )
+            assert (
+                "".join(item["text"] for kind, item in events if kind == "reasoning.delta")
+                == "模型推理"
+            )
         finally:
             event_sink.reset(token)
             await runtime.aclose()

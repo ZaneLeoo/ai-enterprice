@@ -127,6 +127,7 @@ def create_app() -> FastAPI:
             "agent_step_limit": (422, "本次运行达到执行步数限制"),
             "model_unavailable": (502, "模型服务暂时不可用"),
             "empty_response": (502, "模型未返回有效回复"),
+            "output_limit": (502, "模型已达到输出上限，回复不完整"),
         }
         status, message = errors[exc.code]
         return error_response(status, exc.code, message)

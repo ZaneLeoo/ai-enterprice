@@ -59,10 +59,12 @@ test("工具失败和重复事件安全恢复", async ({ page }, testInfo) => {
     else await route.fulfill({ json: [] });
   });
   await page.goto("http://127.0.0.1:5174/?session=tool-error-session");
-  await expect(page.locator(".tool-card")).toHaveCount(1);
-  await expect(page.locator(".tool-card")).toContainText("失败");
-  await page.locator(".tool-card summary").click();
-  await expect(page.locator(".tool-card pre")).toHaveText("除零或数值无效");
+  await expect(page.getByRole("button", { name: "重试本次问题" })).toBeVisible();
+  await page.getByRole("button", { name: "1 次工具调用" }).click();
+  await expect(page.locator('[data-slot="tool-fallback-root"]')).toHaveCount(1);
+  await expect(page.locator('[data-slot="tool-fallback-root"]')).toContainText("失败");
+  await page.locator('[data-slot="tool-fallback-trigger"]').click();
+  await expect(page.locator('[data-slot="tool-fallback-result"] pre')).toHaveText("除零或数值无效");
   await expect(page.getByRole("button", { name: "重试本次问题" })).toBeVisible();
 });
 
@@ -144,8 +146,12 @@ test("代码块和不受信任 HTML 安全展示", async ({ page }, testInfo) =>
     else await route.fulfill({ json: [] });
   });
   await page.goto("http://127.0.0.1:5174/?session=render-session");
-  await expect(page.locator(".message-body pre")).toContainText("print('hello')");
-  await expect(page.locator(".message-body table")).toContainText("64%");
+  await expect(page.locator('[data-slot="aui_assistant-message-content"] pre')).toContainText(
+    "print('hello')",
+  );
+  await expect(page.locator('[data-slot="aui_assistant-message-content"] table')).toContainText(
+    "64%",
+  );
   expect(await page.evaluate(() => Object.hasOwn(window, "injected"))).toBe(false);
   await expect(page.locator('a[href^="javascript:"]')).toHaveCount(0);
 });

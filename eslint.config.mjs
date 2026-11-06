@@ -29,4 +29,21 @@ export default tseslint.config(
       "react-refresh/only-export-components": ["error", { allowConstantExport: true }],
     },
   },
+  {
+    // Registry files intentionally co-locate public components and their helpers.
+    files: [
+      "apps/chat/src/components/assistant-ui/**/*.tsx",
+      "apps/chat/src/components/ui/button.tsx",
+    ],
+    rules: { "react-refresh/only-export-components": "off" },
+  },
+  {
+    files: ["apps/chat/src/components/assistant-ui/elements/{image,tool-fallback.aui}.tsx"],
+    rules: { "no-empty": ["error", { allowEmptyCatch: true }] },
+  },
+  {
+    // Keep the registry's shallow prop memo and focus restoration behavior.
+    files: ["apps/chat/src/components/assistant-ui/elements/markdown-text.tsx"],
+    rules: { "react-hooks/refs": "off" },
+  },
 );

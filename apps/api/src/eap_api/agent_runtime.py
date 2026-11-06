@@ -18,6 +18,7 @@ from deepagents.backends import StateBackend
 from langchain.agents.middleware import ModelCallLimitMiddleware
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
 from langchain.agents.middleware.types import AgentMiddleware, ModelRequest, ModelResponse
+from langchain_core.language_models import LanguageModelInput
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
@@ -47,7 +48,13 @@ class AgentSettings(BaseSettings):
 class AgentRunError(Exception):
     def __init__(
         self,
-        code: Literal["agent_timeout", "agent_step_limit", "model_unavailable", "empty_response"],
+        code: Literal[
+            "agent_timeout",
+            "agent_step_limit",
+            "model_unavailable",
+            "empty_response",
+            "output_limit",
+        ],
     ) -> None:
         self.code = code
         super().__init__(code)
@@ -56,6 +63,23 @@ class AgentRunError(Exception):
 class AgentReply(BaseModel):
     reply: str
     model_calls: int
+
+
+class ThinkingDeepSeek(ChatDeepSeek):
+    """Keep DeepSeek's provider reasoning on assistant turns within a tool loop."""
+
+    def _get_request_payload(
+        self, input_: LanguageModelInput, *, stop: list[str] | None = None, **kwargs: Any
+    ) -> dict[str, Any]:
+        payload = cast(dict[str, Any], super()._get_request_payload(input_, stop=stop, **kwargs))  # pyright: ignore[reportUnknownMemberType]
+        for message, wire in zip(
+            self._convert_input(input_).to_messages(), payload["messages"], strict=True
+        ):
+            if isinstance(message, AIMessage):
+                reasoning = message.additional_kwargs.get("reasoning_content")
+                if isinstance(reasoning, str):
+                    wire["reasoning_content"] = reasoning
+        return payload
 
 
 class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
@@ -88,7 +112,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
                 status="error",
             )
         info = {"tool_call_id": request.tool_call["id"], "name": request.tool_call["name"]}
-        await emit_event("tool.started", info)
+        await emit_event("tool.started", {**info, "args": request.tool_call["args"]})
         try:
             result = await handler(request)
         except asyncio.CancelledError:
@@ -127,7 +151,8 @@ class AgentRuntime:
         self.settings = settings or AgentSettings()
         self.http_client = httpx.Client(follow_redirects=False)
         self.http_async_client = httpx.AsyncClient(follow_redirects=False, transport=transport)
-        model_class = ChatDeepSeek if model_settings.resolved_provider == "deepseek" else ChatOpenAI
+        deepseek = model_settings.resolved_provider == "deepseek"
+        model_class = ThinkingDeepSeek if deepseek else ChatOpenAI
         self.model = model_class(
             model=model_settings.name,
             api_key=model_settings.api_key,
@@ -138,6 +163,9 @@ class AgentRuntime:
             http_client=self.http_client,
             http_async_client=self.http_async_client,
             use_responses_api=False,
+            extra_body={"thinking": {"type": "enabled" if model_settings.thinking else "disabled"}}
+            if deepseek
+            else None,
             verbose=False,
         )
         # A profile is required: subagents=[] alone still installs a default GP agent.
@@ -217,11 +245,35 @@ class AgentRuntime:
                             elif mode == "messages":
                                 chunk, metadata = data
                                 if (
-                                    isinstance(chunk, AIMessageChunk)
+                                    isinstance(chunk, AIMessage)
                                     and metadata.get("langgraph_node") == "model"
-                                    and chunk.text
                                 ):
-                                    await emit_event("message.delta", {"text": chunk.text})
+                                    part_id = chunk.id or str(
+                                        metadata.get("langgraph_step", "model")
+                                    )
+                                    reasoning = chunk.additional_kwargs.get("reasoning_content")
+                                    if isinstance(reasoning, str) and reasoning:
+                                        await emit_event(
+                                            "reasoning.delta",
+                                            {"part_id": part_id, "text": reasoning},
+                                        )
+                                    elif isinstance(chunk, AIMessageChunk):
+                                        for block in chunk.content_blocks:
+                                            if block["type"] == "reasoning" and (
+                                                thought := block.get("reasoning")
+                                            ):
+                                                await emit_event(
+                                                    "reasoning.delta",
+                                                    {
+                                                        "part_id": part_id,
+                                                        "text": thought,
+                                                    },
+                                                )
+                                    if chunk.text:
+                                        await emit_event(
+                                            "message.delta",
+                                            {"part_id": part_id, "text": chunk.text},
+                                        )
                     else:
                         state = await self.graph.ainvoke(inputs, config=config)  # pyright: ignore[reportUnknownMemberType] -- upstream Command generic
         except (TimeoutError, APITimeoutError):
@@ -232,8 +284,12 @@ class AgentRuntime:
             raise AgentRunError("model_unavailable") from None
         messages = state["messages"]
         last = messages[-1] if messages else None
+        if isinstance(last, AIMessage) and last.response_metadata.get("finish_reason") == "length":
+            raise AgentRunError("output_limit")
         if not isinstance(last, AIMessage) or not last.text.strip() or last.tool_calls:
             raise AgentRunError("empty_response")
+        if stream:
+            await emit_event("message.completed", {"part_id": last.id, "text": last.text})
         return AgentReply(
             reply=last.text,
             model_calls=sum(isinstance(item, AIMessage) for item in messages)
