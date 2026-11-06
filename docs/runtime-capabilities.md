@@ -1,5 +1,9 @@
 # Phase 1 Runtime 能力核查
 
+Phase 2 更新：已接入 Deep Agents 官方 SkillsMiddleware，说明与参考资料从已绑定版本装入 StateBackend，按需读取。平台仅允许 `read_file` 访问这些精确路径，不挂载宿主文件系统，不开放目录枚举、写入或脚本执行。Harness Profile 的排除集合会在进程内累加合并，因此保持固定基础集合；每个 Run 的工具与路径范围由独立执行白名单控制。下文保留 Phase 1 核查历史。
+
+已发布 Agent 的模型/Skill/Tool 版本在新建 Run 的事务中固定；每次模型与工具调度边界重查资源状态。登记 MCP 在同一协议连接内先核对远端 Schema，再次检查开关后调用，接口漂移会拒绝执行。旧的无状态开发入口在启用数据库聊天时关闭。当前固定演示身份不代表 Phase 3 企业授权已完成。
+
 核查日期：2026-11-06。锁定 `deepagents==0.7.34`、`langchain-deepseek==1.1.1`，其余精确依赖见 `apps/api/uv.lock`。
 依据是该版本已安装源码和通过真实 graph 执行的回归测试；升级后必须重新核查，不以旧测试推断新版本安全边界。
 

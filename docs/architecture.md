@@ -4,11 +4,11 @@
 
 Phase 1 提供独立桌面聊天，assistant-ui Custom Runtime 对接 FastAPI Run/SSE。
 Deep Agents 使用用户配置的 DeepSeek 模型，调用安全内置工具及独立 Mock MES MCP，PostgreSQL 保存会话、规范消息、运行、事件和 Checkpoint。
-后台仍是 Phase 0 骨架；权限、知识库和 Generative UI 后续实现。
+Phase 2 提供管理员后台、模型库、Agent 草稿与发布版本、Skill 文档包和统一 Builtin/MCP 工具注册表。Chat 通过官方 model-selector 选择已发布 Agent；模型、Skill、工具按 Run 固定版本，紧急开关在实际调度前重查。企业权限、知识库和业务 Generative UI 后续实现。
 
 | 目录                   | 职责                                                                 |
 | ---------------------- | -------------------------------------------------------------------- |
-| apps/admin             | Vite、React、TypeScript、Ant Design 管理后台，基础路由与未知路径回退 |
+| apps/admin             | Ant Design 管理后台、模型/Agent/Skill/Tool/MCP 配置与版本操作        |
 | apps/chat              | assistant-ui、会话列表、消息、SSE 适配、工具状态、运行记录和错误恢复 |
 | apps/api               | FastAPI、Pydantic、配置、错误协议、Alembic 及后端测试                |
 | packages/chat-ui       | 预留共享聊天组件和 Runtime Adapter                                   |
@@ -24,6 +24,7 @@ Deep Agents 使用用户配置的 DeepSeek 模型，调用安全内置工具及�
 Compose 使用 admin、chat、api、mcp-mock、postgres、redis 六个服务。默认项目名 eap-dev；测试和生产命名约定分别为 eap-test 和 eap-prod，不能把名称切换等同于已达到生产就绪。
 
 PostgreSQL 存储 chat_sessions、chat_messages、chat_runs、chat_run_events；Checkpoint 使用官方 AsyncPostgresSaver 自身的迁移表。
+控制平面存储 control_models/model_versions、control_agents/agent_versions、control_skills/skill_versions、control_tools/tool_versions、control_mcp_servers；配置与文档版本不可变，启用状态与生效指针单独维护。Fernet 加密模型 Key 和 MCP Token，密钥由部署配置提供，不进入公开响应或 Run 快照。
 产品表通过 Alembic 管理。Redis 当前仅保留基础服务，不承担唯一持久化或运行真相来源。
 API 是单 worker，持有 PostgreSQL advisory lock 防止第二个运行管理器接管同一数据库。
 每次 Run 在 Session Thread 前缀下创建独立 Runtime Thread，固定配置快照，从成功消息重建上下文；不会恢复未知工具调用。
@@ -53,9 +54,10 @@ Pydantic 定义规范响应，FastAPI 自动生成 `/openapi.json`。测试验�
 
 ## 安全与未来扩展边界
 
-- Phase 0–2 限本地/测试环境。当前没有登录和业务授权，不公开暴露 API。
+- Phase 0–2 限本地/测试环境。管理后台已有独立管理员登录；Chat 仍使用固定测试身份，企业业务授权尚未实现，不公开暴露 API。
 - API、Nginx 以非 root 身份运行，根文件系统只读并移除 Linux capabilities；写入限制于临时目录。
-- 当前工具只有计算器、时间查询和只读 Mock MES 工单查询。任意代码执行与真实业务写操作不在本阶段范围。
+- 默认工具为计算器、时间查询和只读 Mock MES 工单查询。任意代码执行与真实业务写操作不在本阶段范围。
+- 可注册部署白名单内的外部只读 MCP；Skill 只含说明和参考资料，使用 StateBackend 按需读取绑定文档，不挂载宿主目录。统一工具管理不提供任意 HTTP 适配器或可执行代码上传。
 - 未来工具统一服务端调用，前端不持有模型或 MCP 密钥；写操作确认不替代业务系统审批。
 - V1 优先桌面浏览器。完整移动端、嵌入 SDK 和 Electron 后续评估；保留包边界以减少未来迁移。
 

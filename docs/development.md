@@ -130,14 +130,16 @@ DeepSeek 参数依据：[DeepSeek 官方文档](https://api-docs.deepseek.com/ap
 
 `POST /api/v1/agent/invoke` 接收 `{"message":"你好"}`，返回 `reply` 和 `model_calls`。
 这是开发/测试用的独立调用，每次无历史，不持久化，不提供 SSE；后续 Session/Run 接口在 1.5/1.6 接入。
-`EAP_ENVIRONMENT=prod` 时不注册此入口。当前固定本地测试使用，完整登录和业务授权在 Phase 3。
+`EAP_ENVIRONMENT=prod` 或 `EAP_CHAT_ENABLED=true` 时不注册此入口，避免绕过控制平面。完整聊天使用 Session/Run API；独立调试入口只供未启用数据库聊天的本地测试使用。完整业务授权在 Phase 3。
 
 配置好根 `.env` 后，通过 Compose 注入凭据并启动 API：
 
 ```powershell
 docker compose up -d --build --wait api
+$session = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/sessions -ContentType 'application/json' -Body '{}'
 $body = @{ message = '请用一句话介绍企业工作助手。' } | ConvertTo-Json
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/agent/invoke -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($body))
+$run = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/v1/sessions/$($session.id)/runs" -Headers @{ 'Idempotency-Key' = [guid]::NewGuid().ToString() } -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($body))
+Invoke-RestMethod "http://127.0.0.1:8000/api/v1/runs/$($run.id)"
 ```
 
 本地直接启动时可显式加 `--env-file .env`：
@@ -160,11 +162,11 @@ uv run --locked --project apps/api uvicorn eap_api.main:create_app --factory --e
 - 找不到 uv：检查 `.tools/bootstrap/Scripts` 或系统 uv 路径是否在当前 PATH。
 - 首次下载失败：检查网络并重新执行锁文件安装，不删除锁文件换版本。
 - 提交失败：阅读钩子输出，修复对应错误后重新提交，不使用跳过钩子的方式。
-- 管理后台构建有大包提示：当前包含 Ant Design，单个 JS 产物约 505 KB（gzip 约 167 KB）。这是体积提示，不是构建失败；后续按业务路由评估拆包。
+- 前端构建有大包提示：当前管理主 JS 约 1.21 MB（gzip 386 KB），Chat 约 1.06 MB（gzip 319 KB）。这是体积提示，不是构建失败；后续按业务路由评估拆包，尚未声明完成专项性能优化。
 
 ## 本地 Git 流程
 
-当前分支为 feat/phase-1-agent-chat，基于 Phase 0 已交付提交 ed0968a；main 仅含空白基线。每个任务独立提交；任务间可连续推进，跨 Phase 需负责人验收。未设置 origin，不虚构远程地址；远程 CI、自动部署、合并和发布 Tag 不属于当前自动执行范围。
+当前分支为 feat/phase-2-control-plane，基于已验收的 Phase 1 提交 6eef7ad；main 仅含空白基线。每个任务独立提交；任务间可连续推进，跨 Phase 需负责人验收。未设置 origin，不虚构远程地址；远程 CI、自动部署、合并和发布 Tag 不属于当前自动执行范围。
 
 ## Phase 1 完整聊天与验收
 
@@ -194,3 +196,21 @@ pwsh -NoProfile -File scripts/verify-restart.ps1
 
 当前上下文窗口取最近最多 12 轮成功对话并限制在 24000 字符；超出窗口的历史仍能在页面查看，但不自动发送给模型。
 不支持附件、聊天分支、知识库、真实业务写操作或正式登录。详见 [接口契约](run-api.md) 和 [验收记录](phase-1-acceptance.md)。
+
+## Phase 2 后台与配置验收
+
+首次使用后台执行 `pwsh -NoProfile -File scripts/init-admin.ps1`，在本机输入管理员密码；脚本保存 PBKDF2 哈希和资源加密密钥到忽略的 `.env`。随后 `docker compose up -d --force-recreate api` 使其生效。在 8080 登录后台后可导入本机模型或创建模型，再创建草稿、绑定 Skill/工具版本并发布 Agent。8081 聊天页会发现启用的已发布 Agent，无需重新部署 Runtime。
+
+模型主机通过 `EAP_MODEL_ALLOWED_HOSTS` 配置；外部 MCP 的精确 HTTPS 端点通过 `EAP_MCP_ALLOWED_URLS` 配置，多个值用逗号分隔。修改部署白名单需要重建 API 容器。MCP Server 和单个工具分别启用；发现新工具后先查看变化、确认 Schema，再启用和绑定。当前仅开放只读工具。
+
+加密资源依赖 `EAP_RESOURCE_KEY`，已有资源时保留该密钥。模型编辑留空保留原 Key；更换地址或供应商时重新提供 Key。后台登录会话仅存内存，API 重启需重新登录。固定聊天演示身份与此管理员登录分开，企业用户/角色授权仍属于 Phase 3。
+
+控制平面验收使用隔离临时数据库，结束后清理；浏览器脚本使用一次性管理员，不更改本机管理员配置：
+
+```powershell
+docker compose build api
+docker compose run --rm --no-deps -T -v "${PWD}/scripts:/checks:ro" api /app/.venv/bin/python /checks/verify-control-plane.py --live
+pwsh -NoProfile -File scripts/verify-control-browser.ps1
+```
+
+浏览器脚本临时占用 18000、5173、5174；需要已配置的真实模型及正常 Mock MCP。它覆盖后台普通操作、版本发布/回退，以及从官方 Agent 选择器发起真实查询。`EAP_API_PROXY` 仅用于 Vite 开发/隔离验收；默认仍为 8000。代理保留浏览器原始 Host，服务端同源检查保持生效。

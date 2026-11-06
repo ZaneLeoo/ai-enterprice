@@ -1,6 +1,6 @@
 # 企业 Agent 平台 EAP
 
-企业内部 Agent 平台。Phase 1 已实现桌面聊天、DeepSeek + Deep Agents、安全内置工具、Mock MES MCP、持久化会话、流式运行与恢复。知识库、后台资源管理和正式登录权限将在后续阶段实现。最新状态见 [开发进度](docs/progress.md)。
+企业内部 Agent 平台。已实现桌面聊天、DeepSeek + Deep Agents、流式运行与恢复，以及 Phase 2 后台模型/Agent/Skill/Tool/MCP 配置和版本管理。企业用户授权、知识库和业务 Generative UI 将在后续阶段实现。最新实现与验收状态见 [开发进度](docs/progress.md)。
 
 ## 快速查看
 
@@ -51,11 +51,13 @@ pwsh -NoProfile -File scripts/ci-check.ps1 -IncludeE2E -IncludeDocker
 - [架构说明](docs/architecture.md)：目录职责、API 与安全边界。
 - [Phase 0 验收记录](docs/phase-0-acceptance.md)：测试证据、提交清单与已知限制。
 - [Phase 1 验收记录](docs/phase-1-acceptance.md)：真实链路、重启恢复、检查命令与演示步骤。
+- [Phase 2 验收记录](docs/phase-2-acceptance.md)：后台配置、版本绑定、官方选择器和真实运行验收。
 - [Run 接口契约](docs/run-api.md)：会话、幂等、SSE、取消和重试。
 - [聊天组件来源](docs/assistant-ui.md)：官方 Chat Starter、默认主题和 EAP 接入边界。
+- [控制平面接口](docs/control-plane-api.md)：后台登录、资源配置、发布、版本绑定和 MCP 变化确认。
 - [需求快照](docs/requirements/README.md)：原 PRD、已确认补充与后续扩展。
 - [提交检查](docs/git-review-checklist.md)：任务级独立中文提交与审阅流程。
 
 模型接入配置与检查方法见 [开发指南：模型连通性检查](docs/development.md#模型连通性检查phase-1-任务-11)。
 
-V1 优先桌面浏览器，完整移动端适配后置到 V2/V3。远程 CI 和自动部署暂不建设。Phase 1 完成后须经负责人验收，再进入 Phase 2。
+V1 优先桌面浏览器，完整移动端适配后置到 V2/V3。远程 CI 和自动部署暂不建设。Phase 1 已获验收；Phase 2 完成后须经负责人验收，再进入 Phase 3。

@@ -13,7 +13,7 @@
 | GET /runs/{id}             | 状态、已产生文本、错误码、事件序号及不含凭据的配置快照     |
 | GET /runs/{id}/events      | SSE 重放/订阅，after 或 Last-Event-ID 为最后消费的整数序号 |
 | POST /runs/{id}/cancel     | 幂等停止请求；终态保持不变                                 |
-| POST /agent/invoke         | 1.2 调试接口，无会话/持久化，不用于聊天前端                |
+| POST /agent/invoke         | 仅未启用数据库聊天时注册的独立开发入口                     |
 
 创建 Run 的请求示例：
 
@@ -56,3 +56,7 @@ data: {"run_id":"...","seq":7,"kind":"tool.completed","data":{"name":"calculator
 
 错误包括 503 model_not_configured/chat_not_ready，404 session_not_found/run_not_found，409 session_busy/idempotency_conflict/retry_not_allowed。
 运行内部失败以 error_code 保存：agent_timeout、agent_step_limit、model_unavailable、runtime_error、empty_response、service_restarted。
+
+Phase 2 增加公开只读目录 `GET /agents`，返回启用 Agent 的已发布名称、说明和版本。`POST /sessions` 可传 `agent_id`，既有 Session 不切换 Agent；新建 Run 使用该 Agent 当时的发布版本，运行快照包含 Agent、模型、Skill 和工具版本引用。下一次 Run 重新解析生效版本。幂等请求重放直接返回原 Run，资源后续禁用或变更不影响查重结果。
+
+资源禁用或版本漂移可在提交时返回 409，也可在运行边界记录失败：`agent_unavailable`、`model_disabled`、`skill_disabled`、`tool_disabled`、`tool_version_unavailable`、`mcp_server_disabled`。前端显示受控错误并保留已有消息和事件。默认 Agent 使用部署模型配置，并遵守工具注册表开关；其模型来源与后台模型库记录分开。
