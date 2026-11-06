@@ -9,6 +9,11 @@ RUN pnpm --filter ${APP_NAME} build
 FROM nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
 ARG APP_NAME
 COPY infra/nginx.conf /etc/nginx/nginx.conf
+RUN if [ "$APP_NAME" = "chat" ]; then \
+      printf '%s\n' 'location ^~ /api/v1/admin { return 404; }' > /etc/nginx/eap-extra-locations.conf; \
+    else \
+      touch /etc/nginx/eap-extra-locations.conf; \
+    fi
 COPY --from=build /app/apps/${APP_NAME}/dist /usr/share/nginx/html
 USER nginx
 EXPOSE 8080

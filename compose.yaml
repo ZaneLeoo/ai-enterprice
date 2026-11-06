@@ -58,6 +58,9 @@ services:
       EAP_ENVIRONMENT: ${EAP_ENVIRONMENT:-dev}
       EAP_MCP_URL: http://mcp-mock:8010/mcp
       EAP_CHAT_ENABLED: "true"
+      EAP_ADMIN_USERNAME: ${EAP_ADMIN_USERNAME:-admin}
+      EAP_ADMIN_PASSWORD_HASH: ${EAP_ADMIN_PASSWORD_HASH:-}
+      EAP_ADMIN_COOKIE_SECURE: ${EAP_ADMIN_COOKIE_SECURE:-false}
       EAP_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-eap}:${POSTGRES_PASSWORD:?Run scripts/init-env.ps1 first}@postgres:5432/${POSTGRES_DB:-eap}
       EAP_MODEL_BASE_URL: ${EAP_MODEL_BASE_URL:-}
       EAP_MODEL_PROVIDER: ${EAP_MODEL_PROVIDER:-auto}

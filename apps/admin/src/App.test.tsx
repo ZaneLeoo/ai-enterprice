@@ -3,8 +3,8 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { App } from "./App";
 
-describe("管理后台路由骨架", () => {
-  it("首页渲染平台占位内容", () => {
+describe("管理后台基础布局", () => {
+  it("首页渲染管理员登录布局", () => {
     const html = renderToStaticMarkup(
       <MemoryRouter initialEntries={["/"]}>
         <App />

@@ -13,9 +13,13 @@ from starlette.exceptions import HTTPException
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import JSONResponse, Response
 
+from eap_api.admin_auth import ADMIN_PATH, AdminAuth
+from eap_api.admin_auth import protected as admin_router
+from eap_api.admin_auth import router as auth_router
 from eap_api.agent_routes import router as agent_router
 from eap_api.agent_runtime import AgentRunError, AgentRuntime
 from eap_api.config import get_settings
+from eap_api.control_errors import ControlError
 from eap_api.model_config import ModelConfigurationError
 from eap_api.routes import router
 from eap_api.run_manager import RunManager
@@ -77,6 +81,7 @@ def create_app() -> FastAPI:
             500: {"model": ErrorResponse},
         },
     )
+    app.state.admin_auth = AdminAuth(settings)
 
     @app.middleware("http")
     async def request_log(request: Request, call_next: RequestResponseEndpoint) -> Response:
@@ -88,6 +93,8 @@ def create_app() -> FastAPI:
             # Do not log exception strings: they may contain credentials or user input.
             response = error_response(500, "internal_error", "服务暂时不可用")
         response.headers["X-Request-ID"] = request_id
+        if request.url.path.startswith(ADMIN_PATH):
+            response.headers["Cache-Control"] = "no-store"
         logger.info(
             json.dumps(
                 {
@@ -136,8 +143,14 @@ def create_app() -> FastAPI:
     async def store_error(_request: Request, exc: StoreError) -> JSONResponse:
         return error_response(exc.status, exc.code, "请求无法完成，请检查会话或运行状态")
 
+    @app.exception_handler(ControlError)
+    async def control_error(_request: Request, exc: ControlError) -> JSONResponse:
+        return error_response(exc.status, exc.code, exc.message)
+
     app.include_router(router)
     if settings.environment != "prod":
+        app.include_router(auth_router)
+        app.include_router(admin_router)
         app.include_router(agent_router)
         app.include_router(session_router)
         app.include_router(run_router)

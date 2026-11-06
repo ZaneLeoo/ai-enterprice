@@ -7,14 +7,14 @@ EAP_PRD_v1.7_Decision_Supplement.md。后者的明确调整优先。V2 规划不
 
 ## 当前范围
 
-Phase 1 的 1.1–1.9 本地交付与验证已完成，见 docs/phase-1-acceptance.md。
-当前等待负责人验收，允许修复本阶段问题；未获准不得进入 Phase 2 或提前实现后续阶段业务。
+Phase 1 已获负责人验收，开始 Phase 2 控制平面（2.1–2.9）。
+Phase 2 完成后等待验收；不得提前实现 Phase 3 或后续业务。
 沿用固定 Monorepo、React/TypeScript/Vite/Ant Design、Python 3.12/uv/FastAPI、PostgreSQL/Redis 技术栈。
 
 ## 执行与提交
 
 - 按当前阶段编号顺序工作，一个任务一个逻辑提交；当前阶段内可以连续推进。
-- 当前在 feat/phase-1-agent-chat 分支开发，从 Phase 0 已交付提交派生；不直接向 main 添加实现。
+- 当前在 feat/phase-2-control-plane 分支开发，从 Phase 1 已交付提交派生；不直接向 main 添加实现。
 - 提交前执行当前已建立且适用的检查，检查 git status、git diff 和敏感文件。
 - 提交使用英文 type/scope 和简体中文描述，例如 chore(repo): 初始化仓库。
 - 不跳过失败检查，不虚构测试结果或远程地址，不写入密钥。
@@ -37,6 +37,7 @@ Docker Compose 项目名为 eap-dev/eap-test/eap-prod，不使用 container_name
 - 不打印完整 Compose 解析配置、凭据或敏感请求内容。`.env`、`.tools`、`.local` 不入库。
 - V1 桌面浏览器优先；不提前建设完整移动端交互，低成本响应式检查可以保留。
 - Chat 优先直接使用 assistant-ui 官方 Chat Starter/组件注册表及其默认黑白灰主题。已有标准组件不重复实现；EAP 自定义集中于数据适配、中文文案和确有业务需要的界面（例如工单 Generative UI）。
+- 管理后台直接组合 Ant Design 官方组件和默认样式；不重复开发通用布局、表单、表格、弹窗等组件。
 - 目录职责见 docs/architecture.md，复现命令见 docs/development.md。
 
 ## 进度维护
