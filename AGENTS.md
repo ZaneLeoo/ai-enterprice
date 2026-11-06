@@ -8,13 +8,13 @@ EAP_PRD_v1.7_Decision_Supplement.md。后者的明确调整优先。V2 规划不
 ## 当前范围
 
 Phase 1 已获负责人验收；Phase 2 控制平面（2.1–2.9）已获确认并完成本地交付。
-当前进入 Phase 3，先执行 3.1 身份、角色和资源授权边界；未授权不得提前实现 Phase 4 或后续业务。
+当前进入 Phase 3；3.1 身份与权限数据模型完成后，按 3.2 接入身份与资源授权；未授权不得提前实现 Phase 4 或后续业务。
 沿用固定 Monorepo、React/TypeScript/Vite/Ant Design、Python 3.12/uv/FastAPI、PostgreSQL/Redis 技术栈。
 
 ## 执行与提交
 
 - 按当前阶段编号顺序工作，一个任务一个逻辑提交；当前阶段内可以连续推进。
-- 当前在 feat/phase-2-control-plane 分支开发，从 Phase 1 已交付提交派生；不直接向 main 添加实现。
+- 当前在 feat/phase-3-governance 分支开发，从 Phase 2 收尾提交 `7521dc3` 派生；不直接向 main 添加实现。
 - 提交前执行当前已建立且适用的检查，检查 git status、git diff 和敏感文件。
 - 提交使用英文 type/scope 和简体中文描述，例如 chore(repo): 初始化仓库。
 - 不跳过失败检查，不虚构测试结果或远程地址，不写入密钥。

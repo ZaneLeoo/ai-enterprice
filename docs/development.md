@@ -184,6 +184,7 @@ docker compose up -d --wait --wait-timeout 120
 pwsh -NoProfile -File scripts/ci-check.ps1 -IncludeE2E -IncludeDocker
 Get-Content -Raw scripts/verify-runs.py | docker compose exec -T api /app/.venv/bin/python -
 Get-Content -Raw scripts/verify-migrations.py | docker compose exec -T api /app/.venv/bin/python -
+  Get-Content -Raw scripts/verify-identity.py | docker compose exec -T api /app/.venv/bin/python -
 uv run --locked --project apps/api python scripts/verify-live-chat.py
 pwsh -NoProfile -File scripts/verify-restart.ps1
 ```
