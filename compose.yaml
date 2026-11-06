@@ -57,6 +57,7 @@ services:
     environment:
       EAP_ENVIRONMENT: ${EAP_ENVIRONMENT:-dev}
       EAP_MCP_URL: http://mcp-mock:8010/mcp
+      EAP_MCP_ALLOWED_URLS: ${EAP_MCP_ALLOWED_URLS:-}
       EAP_CHAT_ENABLED: "true"
       EAP_ADMIN_USERNAME: ${EAP_ADMIN_USERNAME:-admin}
       EAP_ADMIN_PASSWORD_HASH: ${EAP_ADMIN_PASSWORD_HASH:-}

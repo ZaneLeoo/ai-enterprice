@@ -21,6 +21,8 @@ from eap_api.agent_runtime import AgentRunError, AgentRuntime
 from eap_api.config import get_settings
 from eap_api.control_agents import router as agents_router
 from eap_api.control_errors import ControlError
+from eap_api.control_mcp import router as mcp_router
+from eap_api.control_mcp import seed_mock_server
 from eap_api.control_models import router as models_router
 from eap_api.control_skills import router as skills_router
 from eap_api.control_tools import router as tools_router
@@ -62,6 +64,7 @@ def create_app() -> FastAPI:
                 manager = RunManager(store, settings)
                 await manager.open()
                 await seed_builtin_tools(store)
+                await seed_mock_server(store, settings)
                 app.state.run_manager = manager
             yield
         finally:
@@ -161,6 +164,7 @@ def create_app() -> FastAPI:
         app.include_router(agents_router)
         app.include_router(skills_router)
         app.include_router(tools_router)
+        app.include_router(mcp_router)
         app.include_router(agent_router)
         app.include_router(session_router)
         app.include_router(run_router)

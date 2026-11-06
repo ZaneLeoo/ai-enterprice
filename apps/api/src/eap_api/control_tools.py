@@ -98,6 +98,20 @@ async def active_tool(conn: Conn, ref: VersionRef) -> tuple[ToolView, ToolVersio
             f"工具 {tool.display_name} 的绑定版本不可用，请确认后重新绑定。",
         )
     version = await tool_version(conn, ref.id, ref.version)
+    if tool.server_id is not None:
+        server = await fetch_one(
+            conn,
+            "SELECT enabled,connection_version FROM control_mcp_servers WHERE id=%s",
+            (tool.server_id,),
+        )
+        if server is None or not server["enabled"]:
+            raise ControlError(
+                409, "mcp_server_disabled", f"工具 {tool.display_name} 的 MCP Server 已禁用。"
+            )
+        if version.spec.contract != f"connection:{server['connection_version']}":
+            raise ControlError(
+                409, "tool_version_unavailable", "MCP 连接配置已变更，请重新发现并绑定。"
+            )
     if not version.spec.read_only:
         raise ControlError(409, "tool_not_read_only", f"工具 {tool.display_name} 未声明只读。")
     return tool, version

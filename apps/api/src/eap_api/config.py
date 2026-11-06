@@ -12,6 +12,7 @@ class Settings(BaseSettings):
 
     environment: Literal["dev", "test", "prod"] = "dev"
     mcp_url: str = ""
+    mcp_allowed_urls: str = ""
     chat_enabled: bool = False
     admin_username: str = "admin"
     admin_password_hash: SecretStr = SecretStr("")

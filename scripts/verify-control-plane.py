@@ -20,7 +20,9 @@ from sqlalchemy.engine import make_url
 
 from eap_api.admin_auth import PBKDF_ROUNDS
 from eap_api.config import get_settings
+from eap_api.control_errors import ControlError
 from eap_api.main import create_app
+from eap_api.mcp_catalog import MOCK_ID, MOCK_TOOL, MOCK_TOOL_ID, McpCatalog
 from eap_api.model_probe import ProbeResult
 
 ADMIN = "/api/v1/admin"
@@ -159,6 +161,51 @@ def verify_tools(client, skill_endpoint, agent_endpoint, draft):
     check(client.patch(endpoint, json={**update, "enabled": True}))
     assert check(client.get(f"{endpoint}/versions")) == versions
     print("PASS: builtin code registration, schema history, enable/disable and explicit Agent allowlist")
+    return agent_endpoint, draft
+
+
+def verify_mcp(client, agent_endpoint, draft):
+    root = f"{ADMIN}/mcp-servers"
+    endpoint = f"{root}/{MOCK_ID}"
+    tool_endpoint = f"{ADMIN}/tools/{MOCK_TOOL_ID}"
+    check(client.post(root, json={"display_name": "blocked", "url": "http://169.254.169.254"}), 422)
+    assert check(client.get(endpoint))["has_token"] is False
+    assert check(client.post(f"{endpoint}/test"))["tool_count"] == 1
+    check(client.post(f"{endpoint}/sync"))
+    assert check(client.get(f"{endpoint}/changes")) == []
+    tool = check(client.get(tool_endpoint))
+    assert tool["source"] == "mcp" and tool["current_version"] == 1 and tool["enabled"]
+    before = check(client.get(f"{tool_endpoint}/versions"))[0]
+    from eap_api.control_tools import ToolSpec
+    changed = ToolSpec.model_validate({
+        **before["spec"], "input_schema": {**before["spec"]["input_schema"], "additionalProperties": False},
+    })
+    ref = {"id": MOCK_TOOL_ID, "version": 1}
+    draft = {**draft, "skills": [], "tools": [ref]}
+    check(client.put(agent_endpoint, json={"draft": draft}))
+    check(client.post(f"{agent_endpoint}/publish"), 201)
+    with patch("eap_api.control_mcp.discover_catalog", side_effect=ControlError(502, "mcp_unavailable", "failed")):
+        check(client.post(f"{endpoint}/sync"), 502)
+    assert check(client.get(tool_endpoint)) == tool
+    with patch("eap_api.control_mcp.discover_catalog", return_value=McpCatalog("Mock", "test", {MOCK_TOOL: changed})):
+        check(client.post(f"{endpoint}/sync"))
+        check(client.post(f"{endpoint}/sync"))
+    changes = check(client.get(f"{endpoint}/changes"))
+    assert len(changes) == 1 and changes[0]["approved"] == before
+    assert changes[0]["observed"]["version"] == 2
+    assert {binding["kind"] for binding in changes[0]["bindings"]} >= {"agent-draft", "agent"}
+    assert check(client.post(f"{agent_endpoint}/publish"), 409)["error"]["code"] == "tool_version_unavailable"
+    confirmation = f"{endpoint}/tools/{MOCK_TOOL_ID}/confirm"
+    check(client.post(f"{confirmation}/1"), 409)
+    check(client.post(f"{confirmation}/2"))
+    check(client.post(f"{agent_endpoint}/publish"), 409)
+    check(client.put(agent_endpoint, json={"draft": {**draft, "tools": [{**ref, "version": 2}]}}))
+    check(client.post(f"{agent_endpoint}/publish"), 201)
+    with patch("eap_api.control_mcp.discover_catalog", return_value=McpCatalog("Mock", "test", {})):
+        check(client.post(f"{endpoint}/sync"))
+    assert check(client.get(f"{endpoint}/changes"))[0]["observed"] is None
+    check(client.post(f"{agent_endpoint}/publish"), 409)
+    print("PASS: real MCP discovery, staged drift, impacted bindings, stale confirmation, failed sync and removal")
 
 
 def main():
@@ -185,7 +232,7 @@ def main():
                 check(client.get(f"{ADMIN}/models"), 401)
                 check(client.post(f"{ADMIN}/login", json={"username": "test-admin", "password": password}))
                 verify_models(client, db_url)
-                verify_tools(client, *verify_skills(client, *verify_agents(client)))
+                verify_mcp(client, *verify_tools(client, *verify_skills(client, *verify_agents(client))))
                 check(client.post(f"{ADMIN}/logout"), 204)
                 check(client.get(f"{ADMIN}/models"), 401)
         finally:
