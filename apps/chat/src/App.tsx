@@ -9,6 +9,7 @@ import {
   type ThreadMessageLike,
 } from "@assistant-ui/react";
 import { MarkdownTextPrimitive } from "@assistant-ui/react-markdown";
+import remarkGfm from "remark-gfm";
 import {
   ArrowUp,
   Bot,
@@ -22,6 +23,7 @@ import {
 } from "lucide-react";
 import { api, errorText, isActive, type Session } from "./api";
 import { useConversation } from "./useConversation";
+import { MessageFallback, RunHistory, RunOutcome, ToolActivity } from "./RunDetails";
 
 const suggestions = [
   {
@@ -44,7 +46,7 @@ const suggestions = [
   },
 ];
 function MarkdownText() {
-  return <MarkdownTextPrimitive smooth={false} />;
+  return <MarkdownTextPrimitive smooth={false} remarkPlugins={[remarkGfm]} />;
 }
 function AssistantMessage() {
   return (
@@ -168,13 +170,33 @@ function Conversation({
             </p>
           )}
           <div className="messages">
-            <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
+            <MessageFallback
+              key={sessionId ?? "new"}
+              text={threadMessages
+                .map((message) => (typeof message.content === "string" ? message.content : ""))
+                .join("\n\n")}
+            >
+              <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
+            </MessageFallback>
+            <ToolActivity
+              events={chat.events.filter((event) => event.run_id === chat.run?.id)}
+              active={running}
+            />
+            <RunOutcome
+              run={chat.run}
+              onRetry={() => {
+                if (chat.run) void chat.send(chat.run.input, chat.run.id);
+              }}
+              disabled={chat.sending}
+            />
+            <RunHistory runs={chat.runs} />
           </div>
         </ThreadPrimitive.Viewport>
         <div className="composer-area">
           {chat.error && (
             <div className="error-banner" role="alert">
               {chat.error}
+              {chat.requestId && <small className="trace-id">请求 ID：{chat.requestId}</small>}
               <button onClick={() => void chat.resend()}>重试请求</button>
             </div>
           )}

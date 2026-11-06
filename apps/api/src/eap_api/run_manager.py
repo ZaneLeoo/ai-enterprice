@@ -9,7 +9,7 @@ from eap_api.agent_runtime import AgentRunError, AgentRuntime, AgentSettings
 from eap_api.config import Settings
 from eap_api.events import event_sink
 from eap_api.mcp_client import mcp_tools
-from eap_api.model_config import load_model_settings
+from eap_api.model_config import ModelSettings, load_model_settings
 from eap_api.run_store import RunStore
 from eap_api.store import ChatStore, Identity, StoreError
 from eap_api.tools import builtin_tools
@@ -22,6 +22,7 @@ class RunManager:
         self.settings = settings
         self.tasks: dict[str, asyncio.Task[None]] = {}
         self.owner: AsyncConnection[dict[str, Any]] | None = None
+        self.stopping = False
 
     async def open(self) -> None:
         self.owner = await self.store.pool.getconn()
@@ -57,7 +58,9 @@ class RunManager:
             task.add_done_callback(lambda _task: self.tasks.pop(run["id"], None))
         return await self.runs.get(run["id"], identity)
 
-    async def execute(self, run: dict[str, Any], model: Any, limits: AgentSettings) -> None:
+    async def execute(
+        self, run: dict[str, Any], model: ModelSettings, limits: AgentSettings
+    ) -> None:
         runtime: AgentRuntime | None = None
 
         async def sink(kind: str, data: dict[str, Any]) -> None:
@@ -78,7 +81,11 @@ class RunManager:
                 )
                 await self.runs.finish(run["id"], "succeeded", fallback_output=reply.reply)
         except asyncio.CancelledError:
-            await self.runs.finish(run["id"], "cancelled")
+            await self.runs.finish(
+                run["id"],
+                "interrupted" if self.stopping else "cancelled",
+                "service_restarted" if self.stopping else None,
+            )
         except (TimeoutError, AgentRunError) as error:
             code = error.code if isinstance(error, AgentRunError) else "agent_timeout"
             await self.runs.finish(run["id"], "failed", code)
@@ -99,10 +106,14 @@ class RunManager:
         return await self.runs.get(run_id, identity)
 
     async def close(self) -> None:
+        self.stopping = True
+        run_ids = list(self.tasks)
         tasks = list(self.tasks.values())
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        for run_id in run_ids:
+            await self.runs.finish(run_id, "interrupted", "service_restarted")
         if self.owner:
             await self.owner.execute("SELECT pg_advisory_unlock(694230116)")
             await self.store.pool.putconn(self.owner)

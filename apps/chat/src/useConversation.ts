@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   api,
   errorText,
+  ApiError,
   isActive,
   type ChatMessage,
   type Run,
@@ -19,6 +20,7 @@ export function useConversation(
   const [run, setRun] = useState<Run | null>(null);
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [error, setError] = useState("");
+  const [requestId, setRequestId] = useState<string | null>(null);
   const [loading, setLoading] = useState(!!sessionId);
   const [sending, setSending] = useState(false);
   const [connected, setConnected] = useState(true);
@@ -29,6 +31,7 @@ export function useConversation(
     retryOf?: string | undefined;
   } | null>(null);
   const mounted = useRef(true);
+  const sendLock = useRef(false);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -106,9 +109,11 @@ export function useConversation(
     return () => source.close();
   }, [runId, load, onChanged]);
   async function send(message: string, retryOf?: string) {
-    if (sending || isActive(run)) return;
+    if (sendLock.current || isActive(run)) return;
+    sendLock.current = true;
     setSending(true);
     setError("");
+    setRequestId(null);
     try {
       const id =
         pending.current?.sessionId ??
@@ -133,8 +138,12 @@ export function useConversation(
       else await load();
       onChanged();
     } catch (failure) {
-      if (mounted.current) setError(errorText(failure));
+      if (mounted.current) {
+        setError(errorText(failure));
+        setRequestId(failure instanceof ApiError ? failure.requestId : null);
+      }
     } finally {
+      sendLock.current = false;
       if (mounted.current) setSending(false);
     }
   }
@@ -153,6 +162,7 @@ export function useConversation(
     run,
     events,
     error,
+    requestId,
     loading,
     sending,
     connected,

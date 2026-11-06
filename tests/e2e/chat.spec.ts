@@ -16,9 +16,11 @@ test("真实工单查询、流式完成、刷新和追问", async ({ page }, tes
   await expect(page.locator(".assistant-message")).toContainText("64", { timeout: 60000 });
   await expect(page.getByRole("button", { name: "停止生成" })).toHaveCount(0, { timeout: 60000 });
   await expect(page.locator(".assistant-message")).toHaveCount(1);
+  await expect(page.getByLabel("工具执行记录")).toContainText("工单查询");
   await page.reload();
   await expect(page.locator(".assistant-message")).toContainText("64", { timeout: 15000 });
   await expect(page.locator(".user-message")).toHaveCount(1);
+  await expect(page.getByLabel("工具执行记录")).toContainText("完成");
   await input.fill("那还剩多少件没有完成？");
   await input.press("Enter");
   await expect(page.locator(".assistant-message").last()).toContainText("180", { timeout: 60000 });
@@ -46,5 +48,13 @@ test("键盘换行和停止生成", async ({ page }, testInfo) => {
   await expect(stop).toBeVisible({ timeout: 10000 });
   await stop.click();
   await expect(stop).toHaveCount(0, { timeout: 10000 });
+  await expect(page.getByRole("button", { name: "重试本次问题" })).toBeVisible();
+  await page.getByRole("button", { name: "重试本次问题" }).click();
+  await expect(stop).toBeVisible({ timeout: 10000 });
+  await stop.click();
+  await expect(stop).toHaveCount(0, { timeout: 10000 });
+  await page.getByText("运行记录 · 2 次", { exact: true }).click();
+  await page.getByRole("button", { name: /第 1 次/ }).click();
+  await expect(page.locator(".trace-id")).toContainText("运行 ID");
   await expect(page.getByRole("textbox", { name: "发送给工作助手" })).toBeEnabled();
 });

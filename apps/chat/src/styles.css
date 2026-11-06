@@ -571,3 +571,115 @@ textarea:focus-visible {
     transition: none !important;
   }
 }
+
+.tool-activity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0;
+}
+.tool-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #f8faf9;
+  color: #456359;
+  max-width: 100%;
+  min-width: 210px;
+  font-size: 12px;
+}
+.tool-card summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+.tool-status {
+  margin-left: auto;
+  padding-left: 14px;
+  font-size: 11px;
+}
+.tool-card pre {
+  max-width: 100%;
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 0 12px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+.tool-error {
+  background: #fff5f1;
+  border-color: #e8c8b9;
+  color: #8e503c;
+}
+.run-outcome {
+  background: #fcf8f1;
+  border: 1px solid #e8decb;
+  border-radius: 10px;
+  padding: 16px;
+  margin: 16px 0;
+  font-size: 13px;
+  color: #746044;
+}
+.run-outcome p {
+  margin: 6px 0 12px;
+}
+.run-outcome button {
+  background: white;
+  border: 1px solid #cfbea6;
+  border-radius: 6px;
+  padding: 7px 12px;
+}
+.run-outcome > span {
+  font-size: 11px;
+  margin-left: 10px;
+}
+.run-history {
+  margin: 22px 0;
+  color: #63766a;
+  font-size: 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+.run-history > summary {
+  cursor: pointer;
+}
+.run-history-row {
+  margin-top: 8px;
+  border-bottom: 1px solid var(--border);
+  padding: 4px 0 10px;
+}
+.run-history-row > button {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 9px 0;
+  text-align: left;
+  font-size: 12px;
+}
+.trace-id {
+  overflow-wrap: anywhere;
+  font-family: Consolas, monospace;
+}
+.render-fallback pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.spinning {
+  animation: spin 1.2s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinning {
+    animation: none;
+  }
+}
