@@ -30,6 +30,7 @@ export type AgentDraft = {
   tools: VersionRef[];
   skills: VersionRef[];
   knowledge_bases: string[];
+  ui_components: VersionRef[];
 };
 export type Agent = {
   id: string;
@@ -105,8 +106,18 @@ export type Catalog = {
   tools: Tool[];
   mcp: McpServer[];
   knowledge: KnowledgeBase[];
+  uiComponents: UiComponent[];
 };
 export type KnowledgeBase = { id: string; name: string; description: string; enabled: boolean };
+export type UiComponent = {
+  id: string;
+  name: string;
+  display_name: string;
+  source: "assistant-ui" | "eap";
+  description: string;
+  enabled: boolean;
+  current_version: number | null;
+};
 export type Action = (
   key: string,
   job: () => Promise<unknown>,

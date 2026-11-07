@@ -7,6 +7,7 @@ from eap_api.control_errors import ControlError
 from eap_api.control_models import model_version
 from eap_api.control_skills import SkillVersion, skill_version
 from eap_api.control_tools import VersionRef, active_tool
+from eap_api.control_ui_components import active_component
 from eap_api.identity import Principal
 from eap_api.knowledge_permissions import validate_knowledge_bindings
 
@@ -33,6 +34,12 @@ async def authorize_agent_bindings(
             "knowledge_tenant_id"
         ) != principal.identity.tenant_id or not principal.allows("knowledge_base", base):
             raise forbidden("knowledge_base", base)
+    for ref in [
+        VersionRef.model_validate(item) for item in selected["config"].get("ui_components", [])
+    ]:
+        await active_component(conn, ref.id, ref.version)
+        if not principal.allows("ui_component", ref.id):
+            raise forbidden("ui_component", ref.id)
     for skill in selected["skills"]:
         if not principal.allows("skill", skill.skill_id):
             raise forbidden("skill", skill.skill_id)
@@ -61,7 +68,12 @@ async def public_agents(conn: Conn, principal: Principal) -> list[dict[str, Any]
             await authorize_agent_bindings(conn, selected, principal)
         except ControlError:
             continue
-        visible.append(dict(row))
+        visible.append(
+            {
+                **dict(row),
+                "ui_components": selected["config"].get("ui_components", []),
+            }
+        )
     return visible
 
 
@@ -107,6 +119,8 @@ async def resolve_agent_version(conn: Conn, agent_id: str, version: int) -> dict
     refs = [VersionRef.model_validate(item) for item in config.get("tools", [])]
     for ref in refs:
         await active_tool(conn, ref)
+    for ref in [VersionRef.model_validate(item) for item in config.get("ui_components", [])]:
+        await active_component(conn, ref.id, ref.version)
     skills: list[SkillVersion] = []
     for ref in [VersionRef.model_validate(item) for item in config.get("skills", [])]:
         skill = await skill_version(conn, ref.id, ref.version)

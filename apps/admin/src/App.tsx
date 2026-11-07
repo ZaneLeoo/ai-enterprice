@@ -22,6 +22,7 @@ import { ModelsPanel } from "./ModelsPanel";
 import { SkillsPanel } from "./SkillsPanel";
 import { ToolsPanel } from "./ToolsPanel";
 import { KnowledgePanel } from "./KnowledgePanel";
+import { UiComponentsPanel } from "./UiComponentsPanel";
 import type {
   Agent,
   Catalog,
@@ -31,6 +32,7 @@ import type {
   PanelProps,
   Skill,
   Tool,
+  UiComponent,
 } from "./catalog";
 
 type AdminSession = { configured: boolean; username: string | null };
@@ -54,6 +56,7 @@ function Resources({ onExpired }: { onExpired: () => void }) {
     tools: [],
     mcp: [],
     knowledge: [],
+    uiComponents: [],
   });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
@@ -66,15 +69,16 @@ function Resources({ onExpired }: { onExpired: () => void }) {
   async function load() {
     setLoading(true);
     try {
-      const [models, agents, skills, tools, mcp, knowledge] = await Promise.all([
+      const [models, agents, skills, tools, mcp, knowledge, uiComponents] = await Promise.all([
         adminApi<Model[]>("/models"),
         adminApi<Agent[]>("/agents"),
         adminApi<Skill[]>("/skills"),
         adminApi<Tool[]>("/tools"),
         adminApi<McpServer[]>("/mcp-servers"),
         adminApi<KnowledgeBase[]>("/knowledge-bases"),
+        adminApi<UiComponent[]>("/ui-components"),
       ]);
-      setData({ models, agents, skills, tools, mcp, knowledge });
+      setData({ models, agents, skills, tools, mcp, knowledge, uiComponents });
       setError("");
     } catch (error) {
       setError(failure(error));
@@ -123,6 +127,11 @@ function Resources({ onExpired }: { onExpired: () => void }) {
             { key: "tools", label: "Tool Registry", children: <ToolsPanel {...props} /> },
             { key: "mcp", label: "MCP Servers", children: <McpPanel {...props} /> },
             { key: "knowledge", label: "知识库", children: <KnowledgePanel {...props} /> },
+            {
+              key: "ui-components",
+              label: "Generative UI",
+              children: <UiComponentsPanel {...props} />,
+            },
           ]}
         />
       </Card>

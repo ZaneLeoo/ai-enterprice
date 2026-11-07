@@ -76,6 +76,10 @@ async def bootstrap(payload: BootstrapInput) -> dict[str, Any]:
             knowledge = await fetch_all(
                 conn, "SELECT id FROM knowledge_bases WHERE tenant_id=%s AND enabled", (tenant_id,)
             )
+            components = await fetch_all(
+                conn,
+                "SELECT id FROM control_ui_components WHERE enabled AND current_version IS NOT NULL",
+            )
             resources = [
                 *(ResourceGrant(resource_type="agent", resource_id=row["id"]) for row in agents),
                 *(ResourceGrant(resource_type="skill", resource_id=row["id"]) for row in skills),
@@ -83,6 +87,10 @@ async def bootstrap(payload: BootstrapInput) -> dict[str, Any]:
                 *(
                     ResourceGrant(resource_type="knowledge_base", resource_id=row["id"])
                     for row in knowledge
+                ),
+                *(
+                    ResourceGrant(resource_type="ui_component", resource_id=row["id"])
+                    for row in components
                 ),
             ]
             role = RoleInput(
@@ -94,6 +102,7 @@ async def bootstrap(payload: BootstrapInput) -> dict[str, Any]:
                     "skill.use",
                     "tool.use",
                     "knowledge_base.use",
+                    "ui_component.use",
                 ],
                 resources=resources,
             )
@@ -112,6 +121,7 @@ async def bootstrap(payload: BootstrapInput) -> dict[str, Any]:
                 "skills": len(skills),
                 "tools": len(tools),
                 "knowledge_bases": len(knowledge),
+                "ui_components": len(components),
             }
     finally:
         await store.close()

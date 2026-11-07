@@ -216,3 +216,9 @@ Chat 端同步完成接入：移除失败工具的 `attention` 外置分流，�
 - 后端 `process_adapter.py` 与 `agent_runtime.py` 在 `messages` 流式阶段新增 `maybe_emit_live_reasoning`，一旦首个思考中文句完成即刻发出 `reasoning_summary` 事件，检测到 `tool_calls` / `tool_call_chunks` 信号即刻发出 `before_tool` 事件；无工具 Agent 或已完成工具调用后的最终回答在无工具失败时直接按 Token 流式推送 `message.delta`。
 
 `pnpm check`（前端 3 项、后端 128 项）、桌面端 Playwright 全量 15 项 E2E 测试及 `api` / `chat` 容器重建健康检查全部通过。
+
+## IMP-023 受控 Generative UI Registry
+
+发现与补充阶段为 Phase 5.1（2026-11-07）。Generative UI 需要支持官方组件和 EAP 专有工单卡片，但不能让后台或模型上传、执行任意前端代码；组件启停也必须纳入 Agent 和用户授权。
+
+新增代码发布的组件身份、不可变 manifest 版本、数据 Schema、renderer key 和启停配置。后台只管理说明和启停，Agent 只绑定已登记版本；运行时要求 `ui_component.use` 与精确组件授权。首批登记 assistant-ui Spec Sheet/Data Table/Timeline/Job Progress 和 EAP work_order_card，具体 Chat 渲染接入留在 5.2。

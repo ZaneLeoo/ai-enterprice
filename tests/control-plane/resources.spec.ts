@@ -102,7 +102,7 @@ test("后台配置与版本管理 → 官方选择器 → 已发布 Agent 真实
   await selectOption(page, "工具与版本", "计算器 · v1");
   await selectOption(page, "工具与版本", "查询模拟工单 · v1");
   await selectOption(page, "Skills 与版本", "browser-skill · v1");
-  await dialog.getByRole("button", { name: "保存草稿", exact: true }).click();
+  await dialog.getByRole("button", { name: /保存草稿$/ }).click();
   row = page.getByRole("row").filter({ hasText: "浏览器验收助手" });
   await expect(row).toContainText("草稿");
   await row.getByRole("button", { name: "发布草稿" }).click();
@@ -113,7 +113,7 @@ test("后台配置与版本管理 → 官方选择器 → 已发布 Agent 真实
   await dialog
     .getByLabel("提示词", { exact: true })
     .fill("你是第二版助手，使用工具查询并说明 Mock 来源。");
-  await dialog.getByRole("button", { name: "保存草稿", exact: true }).click();
+  await dialog.getByRole("button", { name: /保存草稿$/ }).click();
   await row.getByRole("button", { name: "发布草稿" }).click();
   await page.getByRole("button", { name: confirmName }).last().click();
   await expect(row).toContainText("v2");

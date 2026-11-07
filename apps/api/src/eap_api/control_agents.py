@@ -16,6 +16,7 @@ from eap_api.control_errors import ControlError
 from eap_api.control_models import Label, model_version
 from eap_api.control_skills import skill_version
 from eap_api.control_tools import VersionRef, active_tool
+from eap_api.control_ui_components import active_component
 from eap_api.knowledge_contract import KNOWLEDGE_TOOL_ID
 from eap_api.knowledge_permissions import validate_knowledge_bindings
 
@@ -36,11 +37,12 @@ class AgentDraft(BaseModel):
     tools: list[VersionRef] = Field(default_factory=list[VersionRef], max_length=40)
     skills: list[VersionRef] = Field(default_factory=list[VersionRef], max_length=12)
     knowledge_bases: list[str] = Field(default_factory=list, max_length=20)
+    ui_components: list[VersionRef] = Field(default_factory=list[VersionRef], max_length=40)
     knowledge_tenant_id: str | None = None
 
     @model_validator(mode="after")
     def unique_bindings(self) -> "AgentDraft":
-        for refs in (self.tools, self.skills):
+        for refs in (self.tools, self.skills, self.ui_components):
             if len({ref.id for ref in refs}) != len(refs):
                 raise ValueError("同一资源只能绑定一个版本")
         if len(set(self.knowledge_bases)) != len(self.knowledge_bases):
@@ -96,6 +98,8 @@ async def validate_bindings(conn: Conn, draft: AgentDraft) -> None:
                 "skill_tools_not_allowed",
                 f"请先在 Agent 中显式绑定 Skill {skill.name} 引用的工具版本。",
             )
+    for ref in draft.ui_components:
+        await active_component(conn, ref.id, ref.version)
 
 
 def unknown_agent() -> ControlError:

@@ -28,6 +28,8 @@ from eap_api.control_models import router as models_router
 from eap_api.control_skills import router as skills_router
 from eap_api.control_tools import router as tools_router
 from eap_api.control_tools import seed_builtin_tools
+from eap_api.control_ui_components import router as ui_components_router
+from eap_api.control_ui_components import seed_ui_components
 from eap_api.identity_admin import router as identity_admin_router
 from eap_api.identity_auth import router as user_auth_router
 from eap_api.knowledge_base import recover_document_uploads
@@ -80,6 +82,7 @@ def create_app() -> FastAPI:
                 await index_worker.open()
                 app.state.index_worker = index_worker
                 await seed_builtin_tools(store)
+                await seed_ui_components(store)
                 await seed_mock_server(store, settings)
                 await seed_knowledge_server(store, settings)
                 app.state.run_manager = manager
@@ -190,6 +193,7 @@ def create_app() -> FastAPI:
         app.include_router(knowledge_retrieval_router)
         app.include_router(knowledge_permissions_router)
         app.include_router(models_router)
+        app.include_router(ui_components_router)
         app.include_router(agents_router)
         app.include_router(skills_router)
         app.include_router(tools_router)

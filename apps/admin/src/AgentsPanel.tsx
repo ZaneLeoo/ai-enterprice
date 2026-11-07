@@ -18,7 +18,11 @@ import { adminApi } from "./api";
 import { bindingOptions, readRefs, refValue } from "./catalog";
 import type { Agent, AgentDraft, AgentVersion, PanelProps } from "./catalog";
 
-type DraftFields = Omit<AgentDraft, "tools" | "skills"> & { tools: string[]; skills: string[] };
+type DraftFields = Omit<AgentDraft, "tools" | "skills" | "ui_components"> & {
+  tools: string[];
+  skills: string[];
+  ui_components: string[];
+};
 export function AgentsPanel({ data, loading, busy, action }: PanelProps) {
   const [editing, setEditing] = useState<Agent | "new" | null>(null);
   const [history, setHistory] = useState<{ agent: Agent; versions: AgentVersion[] } | null>(null);
@@ -30,6 +34,7 @@ export function AgentsPanel({ data, loading, busy, action }: PanelProps) {
         ...agent.draft,
         tools: agent.draft.tools.map(refValue),
         skills: agent.draft.skills.map(refValue),
+        ui_components: agent.draft.ui_components.map(refValue),
       });
     setEditing(agent);
   }
@@ -47,6 +52,7 @@ export function AgentsPanel({ data, loading, busy, action }: PanelProps) {
               description: values.description ?? "",
               tools: readRefs(values.tools),
               skills: readRefs(values.skills),
+              ui_components: readRefs(values.ui_components),
               knowledge_bases: values.knowledge_bases ?? [],
             },
           }),
@@ -172,6 +178,7 @@ export function AgentsPanel({ data, loading, busy, action }: PanelProps) {
             tools: [],
             skills: [],
             knowledge_bases: [],
+            ui_components: [],
             limits: {
               max_model_calls: 6,
               max_graph_steps: 64,
@@ -182,6 +189,28 @@ export function AgentsPanel({ data, loading, busy, action }: PanelProps) {
         >
           <Form.Item name="name" label="名称" rules={[{ required: true, whitespace: true }]}>
             <Input maxLength={100} />
+          </Form.Item>
+          <Form.Item
+            name="ui_components"
+            label="Generative UI 组件"
+            extra="组件实现和 Schema 随代码发布；这里仅选择已登记、启用的版本。"
+          >
+            <Select
+              aria-label="Generative UI 组件"
+              mode="multiple"
+              showSearch
+              optionFilterProp="label"
+              options={bindingOptions(
+                data.uiComponents
+                  .filter((component) => component.enabled && component.current_version !== null)
+                  .map((component) => ({
+                    id: component.id,
+                    label: component.display_name,
+                    version: component.current_version!,
+                  })),
+                bound?.ui_components,
+              )}
+            />
           </Form.Item>
           <Form.Item name="description" label="说明">
             <Input maxLength={500} />
