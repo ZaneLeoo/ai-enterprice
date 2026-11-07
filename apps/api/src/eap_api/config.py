@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     admin_password_hash: SecretStr = SecretStr("")
     admin_cookie_secure: bool = False
     identity_tenant_id: str = "demo-enterprise"
+    knowledge_storage_dir: str = ".local/knowledge"
     resource_key: SecretStr = SecretStr("")
     model_allowed_hosts: str = "api.deepseek.com,api.openai.com"
     database_url: SecretStr = SecretStr("postgresql+psycopg://eap@127.0.0.1:5432/eap")

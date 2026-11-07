@@ -12,7 +12,7 @@ COPY infra/nginx.conf /etc/nginx/nginx.conf
 RUN if [ "$APP_NAME" = "chat" ]; then \
       printf '%s\n' 'location ^~ /api/v1/admin { return 404; }' > /etc/nginx/eap-extra-locations.conf; \
     else \
-      touch /etc/nginx/eap-extra-locations.conf; \
+      printf '%s\n' 'client_max_body_size 21m;' > /etc/nginx/eap-extra-locations.conf; \
     fi
 COPY --from=build /app/apps/${APP_NAME}/dist /usr/share/nginx/html
 USER nginx

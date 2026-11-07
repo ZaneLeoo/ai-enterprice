@@ -30,6 +30,7 @@ from eap_api.control_tools import router as tools_router
 from eap_api.control_tools import seed_builtin_tools
 from eap_api.identity_admin import router as identity_admin_router
 from eap_api.identity_auth import router as user_auth_router
+from eap_api.knowledge_base import recover_document_uploads
 from eap_api.knowledge_base import router as knowledge_base_router
 from eap_api.model_config import ModelConfigurationError
 from eap_api.resource_public_routes import skill_router, tool_router
@@ -68,6 +69,7 @@ def create_app() -> FastAPI:
                 app.state.chat_store = store
                 manager = RunManager(store, settings)
                 await manager.open()
+                await recover_document_uploads(store)
                 await seed_builtin_tools(store)
                 await seed_mock_server(store, settings)
                 app.state.run_manager = manager

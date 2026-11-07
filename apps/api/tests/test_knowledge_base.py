@@ -1,7 +1,20 @@
+import asyncio
+from io import BytesIO
+from pathlib import Path
+
 import pytest
+from docx import Document
+from pypdf import PdfWriter
 
 from eap_api.control_errors import ControlError
-from eap_api.knowledge_base import DocumentMetadata, document_storage_key, validate_document_type
+from eap_api.knowledge_base import (
+    DocumentMetadata,
+    document_storage_key,
+    extracted_storage_key,
+    validate_document_type,
+)
+from eap_api.knowledge_parser import MAX_DOCUMENT_BYTES, MAX_EXTRACTED_CHARS, parse_document
+from eap_api.knowledge_storage import KnowledgeStorage
 
 
 def test_document_storage_key_is_server_owned_and_path_safe() -> None:
@@ -11,6 +24,9 @@ def test_document_storage_key_is_server_owned_and_path_safe() -> None:
     )
     with pytest.raises(ControlError, match="invalid_storage_scope"):
         document_storage_key("../tenant", "kb-1", "doc-1", 1)
+    assert extracted_storage_key("source", "source", "source", 1) == (
+        "tenants/source/knowledge-bases/source/documents/source/v1/extracted.txt"
+    )
 
 
 def test_document_metadata_and_supported_types() -> None:
@@ -25,3 +41,104 @@ def test_document_metadata_and_supported_types() -> None:
     assert validate_document_type("application/pdf") == "application/pdf"
     with pytest.raises(ControlError, match="unsupported_document_type"):
         validate_document_type("application/zip")
+
+
+def test_parse_text_and_docx_documents() -> None:
+    assert parse_document("manual.txt", "text/plain", "纯文本内容".encode()).text == "纯文本内容"
+    assert (
+        parse_document("manual.md", "text/markdown", "# Markdown\n\n内容".encode()).text
+        == "# Markdown\n\n内容"
+    )
+    document = Document()
+    document.add_paragraph("DOCX 内容")
+    table = document.add_table(rows=1, cols=2)
+    table.cell(0, 0).text = "计划"
+    table.cell(0, 1).text = "500"
+    document.add_paragraph("已完成 320")
+    buffer = BytesIO()
+    document.save(buffer)
+    assert (
+        parse_document(
+            "manual.docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            buffer.getvalue(),
+        ).text
+        == "DOCX 内容\n\n计划 | 500\n\n已完成 320"
+    )
+
+
+def test_parse_pdf_and_reject_mismatched_documents() -> None:
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        b"<< /Length 49 >>\nstream\nBT /F1 12 Tf 72 720 Td (PDF parser text) Tj ET\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    pdf = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for index, obj in enumerate(objects, 1):
+        offsets.append(len(pdf))
+        pdf.extend(f"{index} 0 obj\n".encode())
+        pdf.extend(obj)
+        pdf.extend(b"\nendobj\n")
+    xref = len(pdf)
+    pdf.extend(f"xref\n0 {len(objects) + 1}\n".encode())
+    pdf.extend(b"0000000000 65535 f \n")
+    for offset in offsets[1:]:
+        pdf.extend(f"{offset:010d} 00000 n \n".encode())
+    pdf.extend(
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    )
+    parsed = parse_document("manual.pdf", "application/pdf", bytes(pdf))
+    assert parsed.text == "PDF parser text" and parsed.page_count == 1
+    with pytest.raises(ControlError, match="document_extension_mismatch"):
+        parse_document("manual.pdf", "text/plain", b"text")
+
+
+def test_reject_pdf_without_text_and_encrypted_pdf() -> None:
+    writer = PdfWriter()
+    writer.add_blank_page(width=300, height=300)
+    buffer = BytesIO()
+    writer.write(buffer)
+    with pytest.raises(ControlError, match="document_no_text"):
+        parse_document("scan.pdf", "application/pdf", buffer.getvalue())
+    writer.encrypt("test-password")
+    buffer = BytesIO()
+    writer.write(buffer)
+    with pytest.raises(ControlError, match="document_encrypted"):
+        parse_document("locked.pdf", "application/pdf", buffer.getvalue())
+
+
+@pytest.mark.parametrize(
+    "extension,media_type",
+    [
+        ("pdf", "application/pdf"),
+        ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    ],
+)
+def test_reject_corrupt_documents(extension: str, media_type: str) -> None:
+    with pytest.raises(ControlError, match="document_parse_failed"):
+        parse_document(f"broken.{extension}", media_type, b"not a document")
+
+
+def test_reject_empty_oversize_and_invalid_text() -> None:
+    cases = [
+        (b"", "document_empty"),
+        (b"x" * (MAX_DOCUMENT_BYTES + 1), "document_upload_too_large"),
+        (b"x" * (MAX_EXTRACTED_CHARS + 1), "document_text_too_large"),
+        (b" \n\t", "document_no_text"),
+        (b"\xff", "document_encoding_invalid"),
+        (b"hello\x00", "document_encoding_invalid"),
+    ]
+    for data, error_code in cases:
+        with pytest.raises(ControlError, match=error_code):
+            parse_document("manual.txt", "text/plain", data)
+
+
+def test_knowledge_storage_writes_inside_root(tmp_path: Path) -> None:
+    storage = KnowledgeStorage(str(tmp_path))
+    asyncio.run(storage.write("tenants/demo/source.txt", b"content"))
+    assert (tmp_path / "tenants/demo/source.txt").read_bytes() == b"content"
+    with pytest.raises(ControlError, match="invalid_storage_scope"):
+        storage.path_for("../outside")

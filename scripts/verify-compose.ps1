@@ -28,7 +28,7 @@ try {
         }
     }
     docker network inspect "$($config.name)_default" --format '{{.Name}}'
-    docker volume inspect "$($config.name)_postgres-data" "$($config.name)_redis-data" --format '{{.Name}}'
+    docker volume inspect "$($config.name)_postgres-data" "$($config.name)_redis-data" "$($config.name)_knowledge-data" --format '{{.Name}}'
     foreach ($service in @('admin', 'chat', 'api')) {
         $port = $config.services.$service.ports[0].published
         $path = if ($service -eq 'api') { '/api/v1/health' } else { '/' }

@@ -8,7 +8,7 @@ EAP_PRD_v1.7_Decision_Supplement.md。后者的明确调整优先。V2 规划不
 ## 当前范围
 
 Phase 1 已获负责人验收；Phase 2 控制平面（2.1–2.9）已获确认并完成本地交付。
-当前进入 Phase 3；3.1 身份与权限数据模型完成后，按 3.2 接入身份与资源授权；未授权不得提前实现 Phase 4 或后续业务。
+Phase 3 已完成 3.1–3.3，负责人决定暂停 3.4–3.8，先连续推进 Phase 4；当前 4.1 已完成，按 4.2–4.7 顺序交付，涉及需要负责人选择的外部服务和业务验收资料时先沟通。
 沿用固定 Monorepo、React/TypeScript/Vite/Ant Design、Python 3.12/uv/FastAPI、PostgreSQL/Redis 技术栈。
 
 ## 执行与提交

@@ -196,7 +196,7 @@ pwsh -NoProfile -File scripts/verify-restart.ps1
 浏览器业务测试现在需要本地 API 和有效模型配置；窄屏仅测基本布局，完整移动交互跳过。
 
 当前上下文窗口取最近最多 12 轮成功对话并限制在 24000 字符；超出窗口的历史仍能在页面查看，但不自动发送给模型。
-尚不支持聊天附件、知识库文档上传/解析/检索、聊天分支或真实业务写操作；Phase 4.1 已建立知识库元数据模型，本地账号登录和 Agent/Skill/Tool 服务端授权已在 Phase 3.2 接通，Chat 登录页仍由前端接入。详见 [Phase 4.1 验收记录](phase-4-1-acceptance.md)、[接口契约](run-api.md)和[身份模型](identity-and-permissions.md)。
+Phase 4.2 已接入管理员文档上传、解析、状态查询与受控存储，接口和格式限制见 [Phase 4.2 验收记录](phase-4-2-acceptance.md)。知识库切片、向量化和检索从 4.3 继续实现。本地账号登录和 Agent/Skill/Tool 服务端授权已在 Phase 3.2 接通，Chat 登录页已由 Gemini 接入。聊天附件、聊天分支和真实业务写操作仍待对应阶段，详见[接口契约](run-api.md)和[身份模型](identity-and-permissions.md)。
 
 ## Phase 2 后台与配置验收
 

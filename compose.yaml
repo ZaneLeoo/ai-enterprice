@@ -50,6 +50,8 @@ services:
       dockerfile: infra/api.Dockerfile
     read_only: true
     cap_drop: [ALL]
+    volumes:
+      - knowledge-data:/var/lib/eap/knowledge
     tmpfs:
       - /tmp:size=32m,mode=1777
     ports:
@@ -62,6 +64,8 @@ services:
       EAP_ADMIN_USERNAME: ${EAP_ADMIN_USERNAME:-admin}
       EAP_ADMIN_PASSWORD_HASH: ${EAP_ADMIN_PASSWORD_HASH:-}
       EAP_ADMIN_COOKIE_SECURE: ${EAP_ADMIN_COOKIE_SECURE:-false}
+      EAP_IDENTITY_TENANT_ID: ${EAP_IDENTITY_TENANT_ID:-demo-enterprise}
+      EAP_KNOWLEDGE_STORAGE_DIR: /var/lib/eap/knowledge
       EAP_RESOURCE_KEY: ${EAP_RESOURCE_KEY:-}
       EAP_MODEL_ALLOWED_HOSTS: ${EAP_MODEL_ALLOWED_HOSTS:-api.deepseek.com,api.openai.com}
       EAP_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-eap}:${POSTGRES_PASSWORD:?Run scripts/init-env.ps1 first}@postgres:5432/${POSTGRES_DB:-eap}
@@ -148,5 +152,6 @@ services:
       retries: 5
 
 volumes:
+  knowledge-data:
   postgres-data:
   redis-data:
