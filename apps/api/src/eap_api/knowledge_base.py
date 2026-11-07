@@ -16,6 +16,7 @@ from eap_api.admin_auth import ADMIN_PATH, require_admin
 from eap_api.config import get_settings
 from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
+from eap_api.knowledge_index import enqueue_index
 from eap_api.knowledge_parser import (
     EXTENSION_TYPES,
     MAX_DOCUMENT_BYTES,
@@ -75,6 +76,7 @@ class KnowledgeDocumentView(DocumentMetadata):
     updated_at: datetime
     deleted_at: datetime | None
     last_error: str | None
+    active_index_job_id: str | None = None
 
 
 def document_storage_key(
@@ -329,6 +331,9 @@ async def upload_document(
                 (tenant_id(), document_id),
             )
             assert version_row is not None
+            settings = get_settings()
+            if settings.embedding_api_key.get_secret_value():
+                await enqueue_index(conn, settings, tenant_id(), document_id)
             return KnowledgeDocumentView.model_validate({**row, **version_row})
     except ControlError as error:
         if inserted:

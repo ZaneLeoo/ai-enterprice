@@ -38,3 +38,12 @@ class KnowledgeStorage:
             raise ControlError(
                 507, "knowledge_storage_unavailable", "知识库文件存储暂时不可用。"
             ) from None
+
+    async def read_text(self, storage_key: str) -> str:
+        target = self.path_for(storage_key)
+        try:
+            return await asyncio.to_thread(target.read_text, encoding="utf-8")
+        except (OSError, UnicodeError):
+            raise ControlError(
+                503, "knowledge_content_unavailable", "文档解析内容暂时不可用。"
+            ) from None

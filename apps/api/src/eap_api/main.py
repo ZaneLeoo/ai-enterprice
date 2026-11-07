@@ -32,6 +32,8 @@ from eap_api.identity_admin import router as identity_admin_router
 from eap_api.identity_auth import router as user_auth_router
 from eap_api.knowledge_base import recover_document_uploads
 from eap_api.knowledge_base import router as knowledge_base_router
+from eap_api.knowledge_index import IndexWorker
+from eap_api.knowledge_index import router as knowledge_index_router
 from eap_api.model_config import ModelConfigurationError
 from eap_api.resource_public_routes import skill_router, tool_router
 from eap_api.routes import router
@@ -62,6 +64,7 @@ def create_app() -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         store: ChatStore | None = None
         manager: RunManager | None = None
+        index_worker: IndexWorker | None = None
         try:
             if settings.chat_enabled and settings.environment != "prod":
                 store = ChatStore(settings.database_url.get_secret_value())
@@ -70,11 +73,16 @@ def create_app() -> FastAPI:
                 manager = RunManager(store, settings)
                 await manager.open()
                 await recover_document_uploads(store)
+                index_worker = IndexWorker(store, settings)
+                await index_worker.open()
+                app.state.index_worker = index_worker
                 await seed_builtin_tools(store)
                 await seed_mock_server(store, settings)
                 app.state.run_manager = manager
             yield
         finally:
+            if index_worker is not None:
+                await index_worker.close()
             if manager is not None:
                 await manager.close()
             runtime: AgentRuntime | None = getattr(app.state, "agent_runtime", None)
@@ -173,6 +181,7 @@ def create_app() -> FastAPI:
         app.include_router(admin_router)
         app.include_router(identity_admin_router)
         app.include_router(knowledge_base_router)
+        app.include_router(knowledge_index_router)
         app.include_router(models_router)
         app.include_router(agents_router)
         app.include_router(skills_router)

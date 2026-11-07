@@ -8,7 +8,7 @@ EAP_PRD_v1.7_Decision_Supplement.md。后者的明确调整优先。V2 规划不
 ## 当前范围
 
 Phase 1 已获负责人验收；Phase 2 控制平面（2.1–2.9）已获确认并完成本地交付。
-Phase 3 已完成 3.1–3.3，负责人决定暂停 3.4–3.8，先连续推进 Phase 4；当前 4.1 已完成，按 4.2–4.7 顺序交付，涉及需要负责人选择的外部服务和业务验收资料时先沟通。
+Phase 3 已完成 3.1–3.3，负责人决定暂停 3.4–3.8，先连续推进 Phase 4；当前 4.1–4.2 已完成，按 4.3–4.7 顺序交付。负责人已提供硅基流动凭据并授权选择 Qwen Embedding；真实企业文档与业务评测集尚待提供。Chat UI 交由 Gemini，不修改 apps/chat。
 沿用固定 Monorepo、React/TypeScript/Vite/Ant Design、Python 3.12/uv/FastAPI、PostgreSQL/Redis 技术栈。
 
 ## 执行与提交

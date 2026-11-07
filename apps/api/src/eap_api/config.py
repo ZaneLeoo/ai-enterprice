@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     admin_cookie_secure: bool = False
     identity_tenant_id: str = "demo-enterprise"
     knowledge_storage_dir: str = ".local/knowledge"
+    embedding_base_url: str = "https://api.siliconflow.cn/v1"
+    embedding_model: str = "Qwen/Qwen3-Embedding-4B"
+    embedding_dimensions: int = Field(default=1024, ge=1024, le=1024)
+    embedding_api_key: SecretStr = SecretStr("")
     resource_key: SecretStr = SecretStr("")
     model_allowed_hosts: str = "api.deepseek.com,api.openai.com"
     database_url: SecretStr = SecretStr("postgresql+psycopg://eap@127.0.0.1:5432/eap")

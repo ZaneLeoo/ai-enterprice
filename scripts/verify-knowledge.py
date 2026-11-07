@@ -187,6 +187,7 @@ def main() -> None:
                 EAP_ADMIN_USERNAME="test-admin",
                 EAP_ADMIN_PASSWORD_HASH=f"pbkdf2-sha256${salt.hex()}${digest}",
                 EAP_KNOWLEDGE_STORAGE_DIR=root,
+                EAP_EMBEDDING_API_KEY="",
             )
             get_settings.cache_clear()
             command.upgrade(Config("alembic.ini"), "head")

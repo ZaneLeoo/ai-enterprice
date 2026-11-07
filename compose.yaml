@@ -66,6 +66,10 @@ services:
       EAP_ADMIN_COOKIE_SECURE: ${EAP_ADMIN_COOKIE_SECURE:-false}
       EAP_IDENTITY_TENANT_ID: ${EAP_IDENTITY_TENANT_ID:-demo-enterprise}
       EAP_KNOWLEDGE_STORAGE_DIR: /var/lib/eap/knowledge
+      EAP_EMBEDDING_BASE_URL: ${EAP_EMBEDDING_BASE_URL:-https://api.siliconflow.cn/v1}
+      EAP_EMBEDDING_MODEL: ${EAP_EMBEDDING_MODEL:-Qwen/Qwen3-Embedding-4B}
+      EAP_EMBEDDING_DIMENSIONS: ${EAP_EMBEDDING_DIMENSIONS:-1024}
+      EAP_EMBEDDING_API_KEY: ${EAP_EMBEDDING_API_KEY:-}
       EAP_RESOURCE_KEY: ${EAP_RESOURCE_KEY:-}
       EAP_MODEL_ALLOWED_HOSTS: ${EAP_MODEL_ALLOWED_HOSTS:-api.deepseek.com,api.openai.com}
       EAP_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-eap}:${POSTGRES_PASSWORD:?Run scripts/init-env.ps1 first}@postgres:5432/${POSTGRES_DB:-eap}
@@ -125,7 +129,10 @@ services:
 
   postgres:
     <<: *service
-    image: postgres:17-alpine@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac
+    image: eap/postgres:${EAP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: infra/postgres.Dockerfile
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-eap}
       POSTGRES_USER: ${POSTGRES_USER:-eap}

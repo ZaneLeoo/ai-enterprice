@@ -215,3 +215,7 @@ pwsh -NoProfile -File scripts/verify-control-browser.ps1
 ```
 
 浏览器脚本临时占用 18000、5173、5174；需要已配置的真实模型及正常 Mock MCP。它覆盖后台普通操作、版本发布/回退，以及从官方 Agent 选择器发起真实查询。`EAP_API_PROXY` 仅用于 Vite 开发/隔离验收；默认仍为 8000。代理保留浏览器原始 Host，服务端同源检查保持生效。
+
+# Phase 4 Embedding 与索引
+
+本地 `.env` 配置 `EAP_EMBEDDING_BASE_URL`、`EAP_EMBEDDING_MODEL`、`EAP_EMBEDDING_API_KEY`；当前采用硅基流动 Qwen/Qwen3-Embedding-4B，`EAP_EMBEDDING_DIMENSIONS=1024`。只向 API 注入凭据。`docker compose up -d --build postgres api` 保留原卷并安装 pgvector。配置成功后文档上传会自动入队，任务状态通过管理员文档的 `/index-jobs` 查询，失败任务使用 `/{job}/retry` 显式重试。切换模型或地址须重建索引。详见 [4.3 验收记录](phase-4-3-acceptance.md)。
