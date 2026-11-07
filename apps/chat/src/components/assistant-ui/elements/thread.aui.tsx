@@ -17,6 +17,7 @@ import {
   ReasoningTrigger,
 } from "./reasoning.aui";
 import { RunActivity, type RunActivityEntry, type RunActivityStatus } from "./run-activity";
+import { paper } from "./surfaces";
 import { ToolFallback } from "./tool-fallback.aui";
 import { ToolGroupContent, ToolGroupRoot, ToolGroupTrigger } from "./tool-group.aui";
 import { TooltipIconButton } from "./tooltip-icon-button";
@@ -485,9 +486,12 @@ const ThreadScrollToBottom: FC = () => {
 
 const ThreadWelcome: FC = () => {
   return (
-    <div className="aui-thread-welcome-root mb-6 flex flex-col px-2">
-      <p className="aui-thread-welcome-message-inner fade-in slide-in-from-bottom-1 animate-in fill-mode-both text-2xl font-medium tracking-tight duration-200">
+    <div className="aui-thread-welcome-root mb-6 flex flex-col gap-1.5 px-2">
+      <p className="aui-thread-welcome-message-inner fade-in slide-in-from-bottom-1 animate-in fill-mode-both text-2xl font-semibold tracking-tight duration-200">
         今天想做什么？
+      </p>
+      <p className="text-muted-foreground fade-in slide-in-from-bottom-1 animate-in fill-mode-both text-sm duration-300">
+        选择下方快捷指令，或直接输入工单查询、计算与业务问题
       </p>
     </div>
   );
@@ -495,7 +499,7 @@ const ThreadWelcome: FC = () => {
 
 const ThreadSuggestions: FC = () => {
   return (
-    <div className="aui-thread-welcome-suggestions flex w-full flex-col">
+    <div className="aui-thread-welcome-suggestions grid w-full grid-cols-1 gap-2 sm:grid-cols-3">
       <ThreadPrimitive.Suggestions>{() => <ThreadSuggestionItem />}</ThreadPrimitive.Suggestions>
     </div>
   );
@@ -507,18 +511,21 @@ const ThreadSuggestionItem: FC = () => {
       <SuggestionPrimitive.Trigger send asChild>
         <button
           type="button"
-          className="aui-thread-welcome-suggestion group hover:bg-foreground/[0.03] focus-visible:ring-ring/50 flex w-full items-baseline gap-2.5 rounded-md px-2 py-2 text-start text-sm transition-colors outline-none focus-visible:ring-1 motion-reduce:transition-none"
+          className={cn(
+            paper,
+            "aui-thread-welcome-suggestion group hover:bg-foreground/[0.03] hover:border-foreground/20 focus-visible:ring-ring/50 flex w-full flex-col gap-1 rounded-2xl px-3.5 py-3 text-start text-sm transition-all outline-none hover:-translate-y-px focus-visible:ring-1 active:scale-[0.98] motion-reduce:transition-none",
+          )}
         >
-          <span
-            aria-hidden
-            className="text-muted-foreground/60 group-hover:text-foreground font-mono text-xs transition-colors motion-reduce:transition-none"
-          >
-            {">"}
-          </span>
-          <span className="min-w-0 flex-1 truncate">
-            <SuggestionPrimitive.Title className="aui-thread-welcome-suggestion-text-1 text-foreground" />{" "}
-            <SuggestionPrimitive.Description className="aui-thread-welcome-suggestion-text-2 text-muted-foreground empty:hidden" />
-          </span>
+          <div className="flex w-full items-center justify-between gap-2">
+            <SuggestionPrimitive.Title className="aui-thread-welcome-suggestion-text-1 text-foreground truncate font-medium" />
+            <span
+              aria-hidden
+              className="text-muted-foreground/60 group-hover:text-foreground font-mono text-xs transition-colors motion-reduce:transition-none"
+            >
+              {"→"}
+            </span>
+          </div>
+          <SuggestionPrimitive.Description className="aui-thread-welcome-suggestion-text-2 text-muted-foreground truncate text-xs empty:hidden" />
         </button>
       </SuggestionPrimitive.Trigger>
     </div>
@@ -531,7 +538,7 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
       <ComposerPrimitive.AttachmentDropzone asChild>
         <div
           data-slot="aui_composer-shell"
-          className="border-foreground/10 focus-within:border-foreground/25 data-[dragging=true]:border-ring flex w-full cursor-text flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) transition-[border-color] data-[dragging=true]:border-dashed data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))]"
+          className="border-foreground/12 focus-within:border-foreground/25 focus-within:ring-foreground/[0.04] data-[dragging=true]:border-ring flex w-full cursor-text flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) shadow-xs transition-[border-color,box-shadow] focus-within:ring-4 data-[dragging=true]:border-dashed data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))]"
         >
           <ComposerAttachments />
           <ComposerPrimitive.Input
@@ -787,6 +794,7 @@ const ActivityAssistantPartsContent: FC<{
         return {
           id,
           kind: entry?.kind ?? "attention",
+          subkind: entry?.subkind,
           label: entry?.label ?? "其他执行信息",
           attention,
           content: (
@@ -808,6 +816,7 @@ const ActivityAssistantPartsContent: FC<{
           {
             id: part.id,
             kind: part.kind,
+            subkind: part.subkind,
             label: part.label,
             content: part.attention ? <p>{part.label} · 详情见下方</p> : part.content,
           },
@@ -831,6 +840,7 @@ const ActivityAssistantPartsContent: FC<{
         status={status}
         statusLabel={activityStatusLabel(status, toolCount)}
         durationLabel={duration}
+        timing={timing}
         entries={entries}
         open={open}
         onOpenChange={onOpenChange}

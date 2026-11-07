@@ -1,6 +1,9 @@
 import { Component, useState, type ReactNode } from "react";
+import { AlertTriangleIcon, HistoryIcon, RotateCcwIcon } from "lucide-react";
 import { controlErrors, isActive, type Run } from "./api";
+import { field, mono, paper } from "./components/assistant-ui/elements/surfaces";
 import { Button } from "./components/ui/button";
+import { cn } from "./lib/utils";
 
 const statuses: Record<string, string> = {
   queued: "等待执行",
@@ -26,32 +29,44 @@ export function RunHistory({ runs }: { runs: Run[] }) {
   const [expanded, setExpanded] = useState<string | null>(null);
   if (!runs.length) return null;
   return (
-    <details className="text-muted-foreground border-t py-1 text-xs">
-      <summary className="cursor-pointer py-1">运行记录 · {runs.length} 次</summary>
-      {runs.map((run, index) => (
-        <div key={run.id}>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="w-full justify-between"
-            onClick={() => setExpanded(expanded === run.id ? null : run.id)}
-            aria-expanded={expanded === run.id}
-          >
-            第 {index + 1} 次 · {statuses[run.status] ?? run.status}
-            <span>
-              {new Date(run.created_at).toLocaleTimeString("zh-CN", {
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
-            </span>
-          </Button>
-          {expanded === run.id && (
-            <p className="trace-id px-2 font-mono wrap-anywhere">
-              运行 ID：{run.id} · 事件：{run.seq}
-            </p>
-          )}
-        </div>
-      ))}
+    <details className="text-muted-foreground group border-border/60 border-t pt-1.5 text-xs">
+      <summary className="hover:text-foreground flex cursor-pointer list-none items-center gap-1.5 py-1 transition-colors select-none">
+        <HistoryIcon aria-hidden="true" className="size-3.5 shrink-0 opacity-70" />
+        <span>运行记录 · {runs.length} 次</span>
+      </summary>
+      <div className="mt-1 flex flex-col gap-1 pb-1">
+        {runs.map((run, index) => (
+          <div key={run.id} className={cn(field, "rounded-xl px-1.5 py-1")}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 w-full justify-between px-2 text-xs font-normal"
+              onClick={() => setExpanded(expanded === run.id ? null : run.id)}
+              aria-expanded={expanded === run.id}
+            >
+              <span>
+                第 {index + 1} 次 · {statuses[run.status] ?? run.status}
+              </span>
+              <span className={cn(mono, "text-muted-foreground tabular-nums")}>
+                {new Date(run.created_at).toLocaleTimeString("zh-CN", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </span>
+            </Button>
+            {expanded === run.id && (
+              <p
+                className={cn(
+                  mono,
+                  "trace-id text-muted-foreground px-2 pt-0.5 pb-1 wrap-anywhere",
+                )}
+              >
+                运行 ID：{run.id} · 事件：{run.seq}
+              </p>
+            )}
+          </div>
+        ))}
+      </div>
     </details>
   );
 }
@@ -67,13 +82,32 @@ export function RunOutcome({
 }) {
   if (!run || isActive(run) || run.status === "succeeded") return null;
   return (
-    <div className="bg-muted mb-2 space-y-1 rounded-md p-2" role="status">
-      <strong>{statuses[run.status] ?? "运行已结束"}</strong>
-      <p>{errors[run.error_code ?? ""] ?? "本次运行已停止。已产生的内容和工具结果已保留。"}</p>
-      <Button onClick={onRetry} disabled={disabled} variant="outline" size="sm">
-        重试本次问题
-      </Button>
-      <span className="text-muted-foreground ml-2 text-xs">会创建一次新的运行</span>
+    <div
+      className={cn(paper, "mb-2 flex flex-col gap-2 rounded-2xl px-4 py-3 text-sm")}
+      role="status"
+    >
+      <div className="flex items-center gap-2">
+        <AlertTriangleIcon aria-hidden="true" className="size-4 shrink-0 text-amber-500" />
+        <strong className="text-[13.5px] font-medium">
+          {statuses[run.status] ?? "运行已结束"}
+        </strong>
+      </div>
+      <p className="text-muted-foreground text-[13px] leading-relaxed">
+        {errors[run.error_code ?? ""] ?? "本次运行已停止。已产生的内容和工具结果已保留。"}
+      </p>
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        <Button
+          onClick={onRetry}
+          disabled={disabled}
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1.5 rounded-full px-3 text-xs"
+        >
+          <RotateCcwIcon aria-hidden="true" className="size-3" />
+          重试本次问题
+        </Button>
+        <span className="text-muted-foreground text-xs">会创建一次新的运行</span>
+      </div>
     </div>
   );
 }

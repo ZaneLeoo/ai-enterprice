@@ -36,6 +36,8 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "./collapsible-root";
+import { SpecSheet, type SpecRow } from "./spec-sheet";
+import { field, mono } from "./surfaces";
 import { Button } from "../../ui/button";
 import { Textarea } from "../../ui/textarea";
 
@@ -113,27 +115,81 @@ const statusIconMap: Record<ToolStatus, React.ElementType> = {
 };
 
 const formatToolDuration = (ms: number) => {
-  if (ms < 1000) return "<1s";
+  if (ms < 1000) return `${Math.max(1, Math.round(ms))}ms`;
   const seconds = ms / 1000;
   if (seconds < 10) return `${(Math.floor(seconds * 10) / 10).toFixed(1)}s`;
   if (seconds < 60) return `${Math.floor(seconds)}s`;
   return `${Math.floor(seconds / 60)}m ${Math.floor(seconds % 60)}s`;
 };
 
-function ToolFallbackDuration({ className, ...props }: React.ComponentProps<"span">) {
+function parseJsonObject(value: unknown): Record<string, unknown> | null {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return null;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function summarizeToolInline(
+  toolName: string,
+  args?: ToolCallMessagePart["args"],
+  result?: unknown,
+  isRunning?: boolean,
+): string | null {
+  const parsed = parseJsonObject(result);
+  if (parsed) {
+    if (typeof parsed.error === "string") return parsed.error;
+    if (typeof parsed.work_order_id === "string") {
+      const parts = [parsed.work_order_id];
+      if (typeof parsed.status === "string") parts.push(parsed.status);
+      if (typeof parsed.progress_percent === "number") parts.push(`${parsed.progress_percent}%`);
+      return parts.join(" · ");
+    }
+  }
+  if (typeof result === "string" && result.trim()) {
+    const text = result.trim();
+    if (toolName === "calculator" && text.length <= 32) return `= ${text}`;
+    if (toolName === "get_current_time" && text.length <= 40) return text;
+    const progressMatch = /计划\s*\d+\s*件.*已完成\s*\d+\s*件/.exec(text);
+    if (progressMatch) return progressMatch[0];
+  }
+  if (isRunning && args) {
+    if (typeof args.work_order_id === "string") return args.work_order_id;
+    if (typeof args.expression === "string") return args.expression;
+  }
+  return null;
+}
+
+function ToolFallbackDuration({
+  durationMs,
+  className,
+  ...props
+}: React.ComponentProps<"span"> & { durationMs?: number | undefined }) {
   const elapsedMs = useToolCallElapsed();
-  if (elapsedMs === undefined) return null;
+  const resolved = durationMs ?? elapsedMs;
+  if (resolved === undefined) return null;
 
   return (
     <span
+      aria-hidden="true"
       data-slot="tool-fallback-duration"
       className={cn(
+        mono,
         "aui-tool-fallback-duration text-muted-foreground text-xs tabular-nums",
         className,
       )}
       {...props}
     >
-      {formatToolDuration(elapsedMs)}
+      {formatToolDuration(resolved)}
     </span>
   );
 }
@@ -141,6 +197,8 @@ function ToolFallbackDuration({ className, ...props }: React.ComponentProps<"spa
 function ToolFallbackTrigger({
   toolName,
   args,
+  result,
+  durationMs,
   status,
   responseDeliveryStatus,
   className,
@@ -148,6 +206,8 @@ function ToolFallbackTrigger({
 }: React.ComponentProps<typeof CollapsibleTrigger> & {
   toolName: string;
   args?: ToolCallMessagePart["args"];
+  result?: unknown;
+  durationMs?: number | undefined;
   status?: ToolCallMessagePartStatus;
   responseDeliveryStatus?: ToolCallMessagePart["responseDeliveryStatus"];
 }) {
@@ -178,6 +238,7 @@ function ToolFallbackTrigger({
     : (toolLabels[toolName] ?? toolName);
 
   const Icon = statusIconMap[statusType];
+  const inlineSummary = skillRead ? null : summarizeToolInline(toolName, args, result, isRunning);
   const label =
     responseDeliveryStatus === "queued"
       ? "待发送"
@@ -217,7 +278,20 @@ function ToolFallbackTrigger({
         {skillRead ? " · " : "："}
         <b>{displayName}</b>
       </span>
-      <ToolFallbackDuration />
+      {inlineSummary && (
+        <span
+          aria-hidden="true"
+          data-slot="tool-fallback-summary"
+          className={cn(
+            field,
+            mono,
+            "text-foreground/75 max-w-60 shrink-0 truncate rounded-md px-1.5 py-0.5",
+          )}
+        >
+          {inlineSummary}
+        </span>
+      )}
+      <ToolFallbackDuration durationMs={durationMs} />
       <ChevronDownIcon
         data-slot="tool-fallback-trigger-chevron"
         className={cn(
@@ -314,12 +388,63 @@ function ToolFallbackResult({
 }) {
   if (result === undefined) return null;
 
+  const parsed = parseJsonObject(result);
+  const isWorkOrder =
+    parsed !== null && typeof parsed.work_order_id === "string" && typeof parsed.error !== "string";
+  const workOrderRows: SpecRow[] = isWorkOrder
+    ? [
+        ...(typeof parsed.product === "string"
+          ? [{ label: "产品名称", value: parsed.product, emphasis: true }]
+          : []),
+        ...(typeof parsed.quantity === "number" && typeof parsed.completed === "number"
+          ? [
+              {
+                label: "完成数量",
+                value: `${parsed.completed} / ${parsed.quantity} 件（剩余 ${Math.max(0, parsed.quantity - parsed.completed)} 件）`,
+                emphasis: true,
+              },
+            ]
+          : []),
+        ...(typeof parsed.line === "string" ? [{ label: "生产产线", value: parsed.line }] : []),
+        ...(typeof parsed.expected_finish === "string"
+          ? [{ label: "预计完工", value: parsed.expected_finish }]
+          : []),
+        ...(typeof parsed.source === "string" ? [{ label: "数据来源", value: parsed.source }] : []),
+      ]
+    : [];
+
   return (
     <div
       data-slot="tool-fallback-result"
       className={cn("aui-tool-fallback-result", className)}
       {...props}
     >
+      {isWorkOrder && (
+        <SpecSheet
+          aria-hidden="true"
+          className="mb-2"
+          title={`工单 ${String(parsed.work_order_id)}`}
+          subtitle={typeof parsed.product === "string" ? parsed.product : undefined}
+          progressPercent={
+            typeof parsed.progress_percent === "number" ? parsed.progress_percent : undefined
+          }
+          badge={
+            typeof parsed.status === "string" ? (
+              <span
+                className={cn(
+                  field,
+                  mono,
+                  "text-foreground/85 shrink-0 rounded-full px-2.5 py-0.5 font-medium",
+                )}
+              >
+                {parsed.status}
+              </span>
+            ) : undefined
+          }
+          rows={workOrderRows}
+          visibleCount={workOrderRows.length}
+        />
+      )}
       <p className="aui-tool-fallback-result-header text-muted-foreground text-xs font-medium">
         结果
       </p>
@@ -1132,7 +1257,7 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
 }) => {
   // The runtime's part status says whether delivery finished. A delivered
   // error still has status "complete"; render the tool's execution outcome.
-  const toolEvent = artifact as { eapToolEvent?: string } | undefined;
+  const toolEvent = artifact as { eapToolEvent?: string; durationMs?: number } | undefined;
   const isCancelled =
     toolEvent?.eapToolEvent === "tool.cancelled" ||
     (status?.type === "incomplete" && status.reason === "cancelled");
@@ -1179,6 +1304,8 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
       <ToolFallbackTrigger
         toolName={toolName}
         args={args}
+        result={result}
+        durationMs={toolEvent?.durationMs}
         status={displayStatus}
         responseDeliveryStatus={responseDeliveryStatus}
       />

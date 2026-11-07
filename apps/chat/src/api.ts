@@ -40,6 +40,7 @@ export type RunEvent = {
     name?: string;
     tool_call_id?: string;
     summary?: string;
+    duration_ms?: number;
   };
   created_at: string;
 };

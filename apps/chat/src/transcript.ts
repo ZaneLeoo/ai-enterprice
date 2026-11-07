@@ -7,7 +7,14 @@ export type ActivityKind = "commentary" | "tool" | "pending" | "answer" | "atten
 
 export type ActivityPresentation = {
   timing?: { startedAt: number; completedAt?: number };
-  entries: Record<string, { kind: ActivityKind; label: string }>;
+  entries: Record<
+    string,
+    {
+      kind: ActivityKind;
+      label: string;
+      subkind?: "reasoning" | "commentary" | "tool" | undefined;
+    }
+  >;
 };
 
 export function mergeEvents(current: RunEvent[], incoming: RunEvent[]) {
@@ -61,6 +68,7 @@ function assistantParts(
         entries[`reasoning:${partId}`] = {
           kind: "commentary",
           label: hasTool || reasoningCount > 1 ? "继续分析" : "分析请求",
+          subkind: "reasoning",
         };
       }
     } else if (
@@ -77,21 +85,39 @@ function assistantParts(
       if (kind === "message.completed")
         entries[`text:${partId}`] = { kind: "answer", label: "最终回答" };
       else if (kind === "message.segment.completed" && data.purpose === "commentary")
-        entries[`text:${partId}`] = { kind: "commentary", label: "执行说明" };
+        entries[`text:${partId}`] = {
+          kind: "commentary",
+          label: "执行说明",
+          subkind: "commentary",
+        };
       else entries[`text:${partId}`] ??= { kind: "pending", label: "正在生成" };
     } else if (kind.startsWith("tool.") && data.tool_call_id) {
       const id = data.tool_call_id;
       hasTool = true;
       update(`tool:${id}`, (previous) => {
         const prior = previous?.type === "tool-call" ? previous : undefined;
+        const priorArtifact = (prior?.artifact ?? {}) as {
+          eapToolEvent?: string;
+          durationMs?: number;
+        };
         const failed = kind === "tool.failed";
         const ended = kind !== "tool.started";
         return {
           type: "tool-call",
           toolCallId: id,
           toolName: data.name ?? prior?.toolName ?? "工具",
+          args: (data.args ?? prior?.args ?? {}) as NonNullable<
+            Extract<Part, { type: "tool-call" }>["args"]
+          >,
           argsText: data.args ? JSON.stringify(data.args, null, 2) : (prior?.argsText ?? ""),
-          artifact: { eapToolEvent: kind },
+          artifact: {
+            eapToolEvent: kind,
+            ...(typeof data.duration_ms === "number"
+              ? { durationMs: data.duration_ms }
+              : typeof priorArtifact.durationMs === "number"
+                ? { durationMs: priorArtifact.durationMs }
+                : {}),
+          },
           ...(ended
             ? {
                 result: data.summary ?? (kind === "tool.cancelled" ? "工具执行已停止" : ""),
@@ -103,6 +129,7 @@ function assistantParts(
       entries[`tool-call:${id}`] ??= {
         kind: "tool",
         label: toolActivityLabel(data.name ?? "工具", data.args),
+        subkind: "tool",
       };
     }
   }
