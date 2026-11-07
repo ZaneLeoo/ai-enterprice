@@ -48,7 +48,7 @@ data: {"run_id":"...","seq":7,"kind":"tool.completed","data":{"name":"calculator
 
 ```
 
-事件种类包括 run.queued、run.started、reasoning.delta、message.delta、message.segment.completed、message.completed、tool.started、tool.completed、tool.failed、tool.cancelled、run.cancelling、run.finished。
+事件种类包括 run.queued、run.started、reasoning.delta、message.delta、message.segment.completed、message.completed、tool.started、tool.completed、tool.failed、tool.cancelled、run.cancelling、run.finished。`tool.completed`、`tool.failed` 和 `tool.cancelled` 的 `data.duration_ms` 为服务端工具边界耗时，单位为毫秒。
 每个 Run 内 seq 单调且唯一；text delta 与累计 output 同事务持久化。重连可重复收到事件，客户端按 Run ID + seq 去重。
 每批最多读取 200 条，追赶后继续监听；终态且补齐全部事件后断开。游标非法或超前返回 400。
 运行 ID 关联完整 Trace，X-Request-ID 关联一次 HTTP 请求。模型明确返回的 reasoning 增量单独存储与展示，不并入正文或应用日志。凭据不会进入事件。

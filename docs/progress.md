@@ -205,3 +205,4 @@ git log --oneline --reverse ed0968a..HEAD
 - IMP-010 验证与交付：`pnpm check` 通过，前端 3 项、后端 96 项；完整桌面 Playwright 15 项通过，包含真实 DeepSeek 工单查询、刷新、追问和停止。Chat 生产镜像构建通过并更新本地 8081，六服务检查通过；实际 8081 使用既有长历史回答验证输入区、页面高度、内部滚动、回到最新消息、缩小窗口与刷新，浏览器无脚本错误。截图已核对。Chat 仍有既存包体提示；3.2 尚未开始，下一步接通认证与服务端资源授权。
 - 3.2（2026-11-07）：服务端接入本地账号 HttpOnly 会话、角色和资源授权解析；管理员可通过受保护接口管理用户、角色、权限点和 Agent/Skill/Tool 精确资源关系。`GET /agents`、Session、Run、运行边界和工具调用前按“用户授权 ∩ Agent 发布绑定 ∩ 启用资源”拒绝越权；知识库权限点保留但实体与检索留在 Phase 4。Chat 登录页面尚未接入，由前端后续完成。
 - 3.2 验证：`pnpm check` 的前端/后端静态检查与 96 项后端测试通过；API 容器重建、六服务检查通过；未登录目录/聊天/管理员接口均返回 401；`scripts/verify-permissions.py` 在真实 PostgreSQL 上验证登录、角色推导、目录访问、会话所有权和凭据撤销后拒绝。下一步为 3.3。
+- 3.2 前端衔接补充：新增 `scripts/init-user.ps1`，本地用户默认获得 `chat.use` 和当前发布/启用资源授权；认证契约已固定为 `/api/v1/auth/session`、`/login`、`/logout`。工具事件新增 `duration_ms`，默认及自定义 Agent 提示词增加简洁中文分析引导；未修改 `apps/chat`，等待 Gemini 接入登录页和账号状态。

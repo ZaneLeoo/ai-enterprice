@@ -14,7 +14,13 @@ from eap_api.tools import calculator
 @pytest.mark.parametrize("finish_reason", ["stop", "length"])
 def test_model_sse_preserves_reasoning_and_authoritative_reply(finish_reason: str) -> None:
     def handle(request: httpx.Request) -> httpx.Response:
-        assert json.loads(request.content)["stream"] is True
+        payload = json.loads(request.content)
+        assert payload["stream"] is True
+        assert any(
+            "内部分析请尽量使用简洁中文" in item["content"]
+            for item in payload["messages"]
+            if item["role"] == "system"
+        )
         chunks = [
             {"role": "assistant", "reasoning_content": "模型"},
             {"reasoning_content": "推理"},
@@ -168,6 +174,13 @@ def test_tool_loop_classifies_pre_tool_text_before_final_answer() -> None:
             assert events[-1][0] == "message.completed"
             assert events[-1][1]["part_id"] != classified[0]["part_id"]
             assert events[-1][1]["text"] == result.reply
+            tool_events = [
+                data
+                for kind, data in events
+                if kind in {"tool.completed", "tool.failed", "tool.cancelled"}
+            ]
+            if tool_events:
+                assert all(isinstance(data["duration_ms"], int) for data in tool_events)
         finally:
             event_sink.reset(token)
             await runtime.aclose()

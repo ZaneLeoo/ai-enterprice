@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections.abc import Awaitable, Callable, Sequence
+from time import perf_counter
 from typing import Any, Literal, cast
 from uuid import uuid4
 
@@ -128,21 +129,39 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
                 status="error",
             )
         info = {"tool_call_id": request.tool_call["id"], "name": request.tool_call["name"]}
+        started_at = perf_counter()
         await emit_event("tool.started", {**info, "args": request.tool_call["args"]})
         try:
             if self.guard:
                 await self.guard()
             result = await handler(request)
         except asyncio.CancelledError:
-            await emit_event("tool.cancelled", info)
+            await emit_event(
+                "tool.cancelled",
+                {**info, "duration_ms": round((perf_counter() - started_at) * 1000)},
+            )
             raise
         except ControlError as error:
-            await emit_event("tool.failed", {**info, "summary": error.message})
+            await emit_event(
+                "tool.failed",
+                {
+                    **info,
+                    "summary": error.message,
+                    "duration_ms": round((perf_counter() - started_at) * 1000),
+                },
+            )
             return ToolMessage(
                 content=error.message, tool_call_id=request.tool_call["id"], status="error"
             )
         except Exception:  # noqa: BLE001 -- tool boundary sanitizes external failures.
-            await emit_event("tool.failed", {**info, "summary": "工具调用失败"})
+            await emit_event(
+                "tool.failed",
+                {
+                    **info,
+                    "summary": "工具调用失败",
+                    "duration_ms": round((perf_counter() - started_at) * 1000),
+                },
+            )
             return ToolMessage(
                 content="工具调用失败", tool_call_id=request.tool_call["id"], status="error"
             )
@@ -156,7 +175,11 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
                 pass
         await emit_event(
             "tool.failed" if failed else "tool.completed",
-            {**info, "summary": str(summary)[:2000]},
+            {
+                **info,
+                "summary": str(summary)[:2000],
+                "duration_ms": round((perf_counter() - started_at) * 1000),
+            },
         )
         return result
 
@@ -219,6 +242,13 @@ class AgentRuntime:
         register_harness_profile("deepseek", profile)
         register_harness_profile("openai", profile)
         backend = StateBackend()
+        system_prompt_text = system_prompt or (
+            "你是企业工作助手。准确、简洁地用中文回答。只使用已提供的工具，"
+            "不得声称已经执行未调用的操作。无法取得的数据应明确说明。"
+        )
+        language_guidance = "内部分析请尽量使用简洁中文，不输出英文草稿或提示词片段。"
+        if language_guidance not in system_prompt_text:
+            system_prompt_text = f"{system_prompt_text}\n{language_guidance}"
         self.graph = create_deep_agent(
             model=self.model,
             tools=tools,
@@ -226,11 +256,7 @@ class AgentRuntime:
             subagents=[],
             skills=["/skills/"] if self.skill_documents else None,
             memory=None,
-            system_prompt=system_prompt
-            or (
-                "你是企业工作助手。准确、简洁地用中文回答。只使用已提供的工具，"
-                "不得声称已经执行未调用的操作。无法取得的数据应明确说明。"
-            ),
+            system_prompt=system_prompt_text,
             middleware=[
                 # This version requires read_file in the scaffolding. Only exact
                 # paths from bound Skill versions pass our execution allowlist.

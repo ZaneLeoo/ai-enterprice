@@ -204,7 +204,7 @@ pwsh -NoProfile -File scripts/verify-restart.ps1
 
 模型主机通过 `EAP_MODEL_ALLOWED_HOSTS` 配置；外部 MCP 的精确 HTTPS 端点通过 `EAP_MCP_ALLOWED_URLS` 配置，多个值用逗号分隔。修改部署白名单需要重建 API 容器。MCP Server 和单个工具分别启用；发现新工具后先查看变化、确认 Schema，再启用和绑定。当前仅开放只读工具。
 
-加密资源依赖 `EAP_RESOURCE_KEY`，已有资源时保留该密钥。模型编辑留空保留原 Key；更换地址或供应商时重新提供 Key。后台登录会话仅存内存，API 重启需重新登录。企业用户登录会话保存在 PostgreSQL，账号禁用或凭据版本变化会立即撤销已有 Chat 会话。使用 `scripts/verify-permissions.py` 可验证本地用户授权闭环。
+加密资源依赖 `EAP_RESOURCE_KEY`，已有资源时保留该密钥。模型编辑留空保留原 Key；更换地址或供应商时重新提供 Key。后台登录会话仅存内存，API 重启需重新登录。企业用户登录会话保存在 PostgreSQL，账号禁用或凭据版本变化会立即撤销已有 Chat 会话。使用 `scripts/init-user.ps1` 初始化本地预览用户，使用 `scripts/verify-permissions.py` 验证本地用户授权闭环。
 
 控制平面验收使用隔离临时数据库，结束后清理；浏览器脚本使用一次性管理员，不更改本机管理员配置：
 
