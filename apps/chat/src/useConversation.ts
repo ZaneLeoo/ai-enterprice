@@ -39,6 +39,12 @@ export function useConversation(
   const mounted = useRef(true);
   const sendLock = useRef(false);
   const cancelRequested = useRef(false);
+  const onAuthRequiredRef = useRef(onAuthRequired);
+  const onChangedRef = useRef(onChanged);
+  useEffect(() => {
+    onAuthRequiredRef.current = onAuthRequired;
+    onChangedRef.current = onChanged;
+  }, [onAuthRequired, onChanged]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -71,7 +77,7 @@ export function useConversation(
       } catch (failure) {
         if (mounted.current) {
           if (failure instanceof ApiError && failure.code === "user_auth_required") {
-            onAuthRequired?.();
+            onAuthRequiredRef.current?.();
             setLoading(false);
             return;
           }
@@ -80,19 +86,23 @@ export function useConversation(
         }
       }
     },
-    [authBlocked, onAuthRequired, sessionId],
+    [authBlocked, sessionId],
   );
   useEffect(() => {
     if (authBlocked) return;
     // load only updates state after network responses; it does not synchronously derive state.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
-    const timer = window.setInterval(() => void load(false), 5000);
-    return () => window.clearInterval(timer);
   }, [authBlocked, load]);
   const runId = run?.id;
+  const runActive = isActive(run);
   useEffect(() => {
-    if (!runId || runId === "optimistic-run" || authBlocked) return;
+    if (authBlocked || !sessionId || !runActive || runId === "optimistic-run") return;
+    const timer = window.setInterval(() => void load(false), 5000);
+    return () => window.clearInterval(timer);
+  }, [authBlocked, sessionId, runActive, runId, load]);
+  useEffect(() => {
+    if (!runId || runId === "optimistic-run" || !runActive || authBlocked) return;
     const source = new EventSource(`/api/v1/runs/${runId}/events`);
     source.onopen = () => setConnected(true);
     source.onerror = () => setConnected(false);
@@ -127,11 +137,11 @@ export function useConversation(
         source.close();
         setConnected(true);
         void load();
-        onChanged();
+        onChangedRef.current();
       }
     });
     return () => source.close();
-  }, [authBlocked, runId, load, onChanged]);
+  }, [authBlocked, runId, runActive, load]);
   async function send(message: string, retryOf?: string) {
     if (sendLock.current || isActive(run)) return;
     sendLock.current = true;

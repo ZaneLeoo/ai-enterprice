@@ -57,7 +57,7 @@ test("真实工单查询、流式完成、刷新和追问", async ({ page }, tes
   await expect(page.locator('[data-slot="aui_assistant-message-root"]')).toHaveCount(1);
   const activity = page.getByRole("button", { name: /已完成.*工具调用/ }).first();
   await activity.click();
-  const tool = page.getByRole("button", { name: /完成.*工单查询/ });
+  const tool = page.getByRole("button", { name: /完成.*(工单查询|查询模拟工单)/ });
   await expect(tool).toBeVisible();
   await expect(page.locator('[data-slot="tool-fallback-summary"]').first()).toContainText(
     "WO-20261106-001",
@@ -79,8 +79,8 @@ test("真实工单查询、流式完成、刷新和追问", async ({ page }, tes
   const hasCommentary = events.some(
     (event) =>
       Boolean(event.data.text) &&
-      (event.kind === "reasoning.delta" ||
-        (event.kind === "message.segment.completed" && event.data.purpose === "commentary")),
+      event.kind === "message.segment.completed" &&
+      event.data.purpose === "commentary",
   );
   if (hasCommentary) {
     await expect(

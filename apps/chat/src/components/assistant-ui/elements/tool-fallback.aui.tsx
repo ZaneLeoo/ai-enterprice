@@ -98,12 +98,6 @@ function ToolFallbackRoot({
   );
 }
 
-const toolLabels: Record<string, string> = {
-  calculator: "计算器",
-  get_current_time: "时间查询",
-  mes_get_work_order: "工单查询 · 模拟 MES",
-};
-
 type ToolStatus = ToolCallMessagePartStatus["type"];
 
 const statusIconMap: Record<ToolStatus, React.ElementType> = {
@@ -195,6 +189,9 @@ function ToolFallbackDuration({
 
 function ToolFallbackTrigger({
   toolName,
+  category,
+  displayName: providedDisplayName,
+  skillPath,
   args,
   result,
   durationMs,
@@ -204,6 +201,9 @@ function ToolFallbackTrigger({
   ...props
 }: React.ComponentProps<typeof CollapsibleTrigger> & {
   toolName: string;
+  category?: "tool" | "skill" | undefined;
+  displayName?: string | undefined;
+  skillPath?: string | undefined;
   args?: ToolCallMessagePart["args"];
   result?: unknown;
   durationMs?: number | undefined;
@@ -214,11 +214,8 @@ function ToolFallbackTrigger({
   const isRunning = statusType === "running";
   const isError = status?.type === "incomplete" && status.reason === "error";
   const isCancelled = status?.type === "incomplete" && status.reason === "cancelled";
-  const skillRead =
-    toolName === "read_file" && typeof args?.file_path === "string"
-      ? /^\/skills\/([a-z0-9]+(?:-[a-z0-9]+)*)\/(SKILL\.md|references\/.+)$/.exec(args.file_path)
-      : null;
-  const subject = skillRead?.[2] === "SKILL.md" ? "技能" : "技能参考资料";
+  const isSkill = category === "skill";
+  const subject = !skillPath || skillPath === "SKILL.md" ? "技能" : "技能参考资料";
   const skillLabels: Record<ToolStatus, string> = {
     running: `正在读取${subject}`,
     complete: `已读取${subject}`,
@@ -231,20 +228,18 @@ function ToolFallbackTrigger({
     incomplete: "失败",
     "requires-action": "等待工具",
   };
-  const displayName = skillRead
-    ? skillRead[2] === "SKILL.md"
-      ? skillRead[1]
-      : `${skillRead[1]} / ${skillRead[2]}`
-    : (toolLabels[toolName] ?? toolName);
+  const baseName = providedDisplayName ?? toolName;
+  const displayName =
+    isSkill && skillPath && skillPath !== "SKILL.md" ? `${baseName} / ${skillPath}` : baseName;
 
   const Icon = statusIconMap[statusType];
-  const inlineSummary = skillRead ? null : summarizeToolInline(toolName, args, result, isRunning);
+  const inlineSummary = isSkill ? null : summarizeToolInline(toolName, args, result, isRunning);
   const label =
     responseDeliveryStatus === "queued"
       ? "待发送"
       : isCancelled
         ? "已停止"
-        : skillRead
+        : isSkill
           ? skillLabels[statusType]
           : toolStatusLabels[statusType];
 
@@ -277,7 +272,7 @@ function ToolFallbackTrigger({
         )}
       >
         {label}
-        {skillRead ? " · " : "："}
+        {isSkill ? " · " : "："}
         <b>{displayName}</b>
       </span>
       {inlineSummary && (
@@ -1209,7 +1204,15 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
 }) => {
   // The runtime's part status says whether delivery finished. A delivered
   // error still has status "complete"; render the tool's execution outcome.
-  const toolEvent = artifact as { eapToolEvent?: string; durationMs?: number } | undefined;
+  const toolEvent = artifact as
+    | {
+        eapToolEvent?: string;
+        durationMs?: number;
+        category?: "tool" | "skill";
+        displayName?: string;
+        skillPath?: string;
+      }
+    | undefined;
   const isCancelled =
     toolEvent?.eapToolEvent === "tool.cancelled" ||
     (status?.type === "incomplete" && status.reason === "cancelled");
@@ -1255,6 +1258,9 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
     <ToolFallbackRoot open={open} onOpenChange={setOpen}>
       <ToolFallbackTrigger
         toolName={toolName}
+        category={toolEvent?.category}
+        displayName={toolEvent?.displayName}
+        skillPath={toolEvent?.skillPath}
         args={args}
         result={result}
         durationMs={toolEvent?.durationMs}

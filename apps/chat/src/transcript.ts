@@ -25,18 +25,14 @@ export function mergeEvents(current: RunEvent[], incoming: RunEvent[]) {
   return [...events.values()];
 }
 
-function toolActivityLabel(name: string, args?: Record<string, unknown>) {
-  if (name === "mes_get_work_order") return "查询工单进度";
-  if (name === "calculator") return "计算结果";
-  if (name === "get_current_time") return "查询当前时间";
-  if (name === "read_file" && typeof args?.file_path === "string") {
-    const skill = /^\/skills\/([a-z0-9]+(?:-[a-z0-9]+)*)\/(SKILL\.md|references\/.+)$/.exec(
-      args.file_path,
-    );
-    if (skill)
-      return skill[2] === "SKILL.md" ? `读取技能 · ${skill[1]}` : `读取技能资料 · ${skill[1]}`;
+function toolActivityLabel(data: RunEvent["data"]) {
+  const displayName = data.display_name ?? data.name ?? "工具";
+  if (data.category === "skill") {
+    return data.skill_path === "SKILL.md" || !data.skill_path
+      ? `读取技能 · ${displayName}`
+      : `读取技能资料 · ${displayName}`;
   }
-  return `执行工具 · ${name}`;
+  return `执行工具 · ${displayName}`;
 }
 
 function assistantParts(
@@ -69,22 +65,7 @@ function assistantParts(
     }
   }
   for (const { kind, data } of events.sort((a, b) => a.seq - b.seq)) {
-    if (kind === "reasoning.delta" && data.text) {
-      const partId = data.part_id ?? "legacy";
-      update(`reasoning:${partId}`, (previous) => ({
-        type: "reasoning",
-        id: partId,
-        text: (previous?.type === "reasoning" ? previous.text : "") + data.text,
-      }));
-      if (!entries[`reasoning:${partId}`]) {
-        reasoningCount += 1;
-        entries[`reasoning:${partId}`] = {
-          kind: "commentary",
-          label: hasTool || reasoningCount > 1 ? "继续分析" : "分析请求",
-          subkind: "reasoning",
-        };
-      }
-    } else if (
+    if (
       ["message.delta", "message.segment.completed", "message.completed"].includes(kind) &&
       data.text
     ) {
@@ -121,7 +102,13 @@ function assistantParts(
           eapToolEvent?: string;
           durationMs?: number;
           uiComponents?: UiComponentRef[];
+          category?: "tool" | "skill";
+          displayName?: string;
+          skillPath?: string;
         };
+        const category = data.category ?? priorArtifact.category;
+        const displayName = data.display_name ?? priorArtifact.displayName;
+        const skillPath = data.skill_path ?? priorArtifact.skillPath;
         return {
           type: "tool-call",
           toolCallId: id,
@@ -132,6 +119,9 @@ function assistantParts(
           argsText: data.args ? JSON.stringify(data.args, null, 2) : (prior?.argsText ?? ""),
           artifact: {
             eapToolEvent: kind,
+            ...(category ? { category } : {}),
+            ...(displayName ? { displayName } : {}),
+            ...(skillPath ? { skillPath } : {}),
             ...(componentRefs(data.ui_components)
               ? { uiComponents: componentRefs(data.ui_components) }
               : priorArtifact.uiComponents
@@ -153,8 +143,7 @@ function assistantParts(
       });
       entries[`tool-call:${id}`] = {
         kind: "tool",
-        label:
-          entries[`tool-call:${id}`]?.label ?? toolActivityLabel(data.name ?? "工具", data.args),
+        label: entries[`tool-call:${id}`]?.label ?? toolActivityLabel(data),
         subkind: "tool",
         isError: ended ? failed : entries[`tool-call:${id}`]?.isError,
       };

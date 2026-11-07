@@ -55,6 +55,9 @@ export type RunEvent = {
     status?: string;
     error_code?: string;
     name?: string;
+    category?: "tool" | "skill";
+    display_name?: string;
+    skill_path?: string;
     tool_call_id?: string;
     summary?: string;
     duration_ms?: number;

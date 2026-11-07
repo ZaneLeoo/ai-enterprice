@@ -13,7 +13,13 @@ import {
 } from "./work-order-schema";
 
 type WorkOrderArgs = { work_order_id?: string };
-type ToolArtifact = { durationMs?: number; eapToolEvent?: string };
+type ToolArtifact = {
+  durationMs?: number;
+  eapToolEvent?: string;
+  category?: "tool" | "skill";
+  displayName?: string;
+  skillPath?: string;
+};
 
 function rowsFor(data: WorkOrderCardData): SpecRow[] {
   return [
@@ -47,6 +53,9 @@ const WorkOrderCardRenderer: ToolCallMessagePartComponent<WorkOrderArgs, unknown
     <ToolFallback.Root open={open} onOpenChange={setOpen}>
       <ToolFallback.Trigger
         toolName={part.toolName}
+        category={artifact?.category}
+        displayName={artifact?.displayName}
+        skillPath={artifact?.skillPath}
         args={part.args}
         result={part.result}
         durationMs={artifact?.durationMs}

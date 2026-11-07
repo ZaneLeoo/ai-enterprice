@@ -82,7 +82,13 @@ test("长回答流式生成、展开过程和停止时输入区始终可见", as
   try {
     await page.goto(`http://127.0.0.1:5174/?session=${run.session_id}`);
     await expect.poll(() => !!client).toBe(true);
-    emit("reasoning.delta", { part_id: "analysis", text: "先梳理生产管理各个环节。" });
+    emit("message.segment.completed", {
+      part_id: "analysis",
+      text: "先梳理生产管理各个环节。",
+      purpose: "commentary",
+      source: "reasoning_summary",
+      stage: "before_tool",
+    });
     run.output = longAnswer;
     emit("message.delta", { part_id: "answer", text: longAnswer });
     await expect(page.getByText("末尾验收标记。", { exact: true })).toHaveCount(1);
@@ -96,7 +102,13 @@ test("长回答流式生成、展开过程和停止时输入区始终可见", as
     await expectComposerInViewport(page);
     await viewport.evaluate((el) => el.scrollTo({ top: 0, behavior: "instant" }));
     await page.getByRole("button", { name: "执行中", exact: true }).click();
-    emit("reasoning.delta", { part_id: "analysis", text: "核对流程与职责。".repeat(500) });
+    emit("message.segment.completed", {
+      part_id: "analysis",
+      text: "核对流程与职责。".repeat(500),
+      purpose: "commentary",
+      source: "reasoning_summary",
+      stage: "before_tool",
+    });
     await expect(page.locator('[data-activity-kind="commentary"]')).toContainText("核对流程与职责");
     await expectComposerInViewport(page);
     const stop = page.getByRole("button", { name: "停止生成", exact: true });

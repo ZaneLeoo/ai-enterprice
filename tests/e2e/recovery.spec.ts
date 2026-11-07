@@ -16,6 +16,7 @@ test("流式说明、工具、继续分析和答案按顺序展示并恢复", as
     finished_at: null as string | null,
   };
   const events: { run_id: string; seq: number; kind: string; data: object }[] = [];
+  let transcriptFetchCount = 0;
   let client: ServerResponse | undefined;
   const server = createServer((_request, response) => {
     client = response;
@@ -42,8 +43,10 @@ test("流式说明、工具、继续分析和答案按顺序展示并恢复", as
         status: 307,
         headers: { Location: `http://127.0.0.1:${port}/events` },
       });
-    else if (url.endsWith("/transcript-events")) await route.fulfill({ json: events });
-    else if (url.endsWith("/runs")) await route.fulfill({ json: [run] });
+    else if (url.endsWith("/transcript-events")) {
+      transcriptFetchCount += 1;
+      await route.fulfill({ json: events });
+    } else if (url.endsWith("/runs")) await route.fulfill({ json: [run] });
     else if (url.endsWith(`/${run.session_id}`))
       await route.fulfill({
         json: {
@@ -59,7 +62,13 @@ test("流式说明、工具、继续分析和答案按顺序展示并恢复", as
     const execution = page.locator('[data-slot="run-activity"]');
     await expect(execution).toContainText("执行中");
     await expect.poll(() => !!client).toBe(true);
-    emit("reasoning.delta", { part_id: "model-1", text: "先核对数量。" });
+    emit("message.segment.completed", {
+      part_id: "thought-1",
+      text: "先核对数量。",
+      purpose: "commentary",
+      source: "reasoning_summary",
+      stage: "before_tool",
+    });
     await expect(execution.locator('[data-slot="run-activity-live-preview"]')).toContainText(
       "先核对数量。",
     );
@@ -71,10 +80,29 @@ test("流式说明、工具、继续分析和答案按顺序展示并恢复", as
       part_id: "model-1",
       text: "我来计算剩余数量。",
       purpose: "commentary",
+      source: "model_commentary",
+      stage: "before_tool",
     });
-    emit("tool.started", { tool_call_id: "calc-1", name: "calculator" });
-    emit("tool.completed", { tool_call_id: "calc-1", name: "calculator", summary: "180" });
-    emit("reasoning.delta", { part_id: "model-2", text: "根据计算结果回答。" });
+    emit("tool.started", {
+      tool_call_id: "calc-1",
+      category: "tool",
+      name: "calculator",
+      display_name: "计算器",
+    });
+    emit("tool.completed", {
+      tool_call_id: "calc-1",
+      category: "tool",
+      name: "calculator",
+      display_name: "计算器",
+      summary: "180",
+    });
+    emit("message.segment.completed", {
+      part_id: "thought-2",
+      text: "根据计算结果回答。",
+      purpose: "commentary",
+      source: "reasoning_summary",
+      stage: "before_tool",
+    });
     emit("message.delta", { part_id: "model-2", text: "还剩 " });
     await expect(page.getByText("还剩", { exact: true })).toBeVisible();
     emit("message.delta", { part_id: "model-2", text: "180 件。" });
@@ -85,6 +113,9 @@ test("流式说明、工具、继续分析和答案按顺序展示并恢复", as
     run.finished_at = "2026-11-07T00:00:04Z";
     emit("run.finished", { status: "succeeded" });
     await expect(execution.getByRole("button", { name: /已完成.*1 次工具调用/ })).toBeVisible();
+    const settledFetchCount = transcriptFetchCount;
+    await page.waitForTimeout(400);
+    expect(transcriptFetchCount).toBe(settledFetchCount);
     const steps = execution.locator("ol > li");
     await expect(steps).toHaveCount(4);
     await expect(steps.nth(0)).toContainText("先核对数量。");
@@ -132,14 +163,25 @@ test("一次运行合并工具前后的连续过程", async ({ page }, testInfo)
     {
       run_id: run.id,
       seq: 1,
-      kind: "reasoning.delta",
-      data: { part_id: "thought-1", text: "先查询库存，再解释结果。" },
+      kind: "message.segment.completed",
+      data: {
+        part_id: "thought-1",
+        text: "先查询库存，再解释结果。",
+        purpose: "commentary",
+        source: "reasoning_summary",
+        stage: "before_tool",
+      },
     },
     {
       run_id: run.id,
       seq: 2,
       kind: "tool.started",
-      data: { tool_call_id: "inventory-1", name: "mes_get_work_order" },
+      data: {
+        tool_call_id: "inventory-1",
+        category: "tool",
+        name: "mes_get_work_order",
+        display_name: "工单查询 · 模拟 MES",
+      },
     },
     {
       run_id: run.id,
@@ -147,15 +189,23 @@ test("一次运行合并工具前后的连续过程", async ({ page }, testInfo)
       kind: "tool.completed",
       data: {
         tool_call_id: "inventory-1",
+        category: "tool",
         name: "mes_get_work_order",
+        display_name: "工单查询 · 模拟 MES",
         summary: "计划 500 件，已完成 320 件",
       },
     },
     {
       run_id: run.id,
       seq: 4,
-      kind: "reasoning.delta",
-      data: { part_id: "thought-2", text: "根据查询结果计算剩余数量。" },
+      kind: "message.segment.completed",
+      data: {
+        part_id: "thought-2",
+        text: "根据查询结果计算剩余数量。",
+        purpose: "commentary",
+        source: "reasoning_summary",
+        stage: "before_tool",
+      },
     },
     {
       run_id: run.id,
@@ -208,24 +258,57 @@ test("推理、工具失败和重复事件安全恢复", async ({ page }, testIn
   const events = [
     {
       seq: 1,
-      kind: "reasoning.delta",
-      data: { part_id: "thought-1", text: "先检查表达式，再调用计算器。" },
+      kind: "message.segment.completed",
+      data: {
+        part_id: "thought-1",
+        text: "先检查表达式，再调用计算器。",
+        purpose: "commentary",
+        source: "reasoning_summary",
+        stage: "before_tool",
+      },
     },
-    { seq: 2, kind: "tool.started", data: { tool_call_id: "calc-1", name: "calculator" } },
+    {
+      seq: 2,
+      kind: "tool.started",
+      data: {
+        tool_call_id: "calc-1",
+        category: "tool",
+        name: "calculator",
+        display_name: "计算器",
+      },
+    },
     {
       seq: 3,
       kind: "tool.failed",
-      data: { tool_call_id: "calc-1", name: "calculator", summary: "除零或数值无效" },
+      data: {
+        tool_call_id: "calc-1",
+        category: "tool",
+        name: "calculator",
+        display_name: "计算器",
+        summary: "除零或数值无效",
+      },
     },
     {
       seq: 4,
-      kind: "reasoning.delta",
-      data: { part_id: "thought-2", text: "工具返回失败，继续给出可恢复的说明。" },
+      kind: "message.segment.completed",
+      data: {
+        part_id: "thought-2",
+        text: "工具返回失败，继续给出可恢复的说明。",
+        purpose: "commentary",
+        source: "reasoning_summary",
+        stage: "before_tool",
+      },
     },
     {
       seq: 3,
       kind: "tool.failed",
-      data: { tool_call_id: "calc-1", name: "calculator", summary: "除零或数值无效" },
+      data: {
+        tool_call_id: "calc-1",
+        category: "tool",
+        name: "calculator",
+        display_name: "计算器",
+        summary: "除零或数值无效",
+      },
     },
     { seq: 5, kind: "run.finished", data: { status: "failed", error_code: "runtime_error" } },
   ].map((event) => ({ ...event, run_id: run.id }));

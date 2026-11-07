@@ -488,6 +488,25 @@ export function App() {
     setSelected(id);
     window.history.replaceState(null, "", `?session=${encodeURIComponent(id)}`);
   }, []);
+  const reportError = useCallback(
+    (failure: unknown) => {
+      if (!handleAuthFailure(failure)) setError(errorText(failure));
+    },
+    [handleAuthFailure],
+  );
+  const handleLoggedIn = useCallback(
+    (session: UserSession) => {
+      setUser(session);
+      setAuthRequired(false);
+      setError("");
+      loadCatalogAndSessions();
+    },
+    [loadCatalogAndSessions],
+  );
+  const handleAuthRequired = useCallback(() => {
+    setAuthRequired(true);
+    setUser(null);
+  }, []);
   useEffect(() => {
     refresh();
   }, [refresh]);
@@ -522,22 +541,12 @@ export function App() {
       setSelectedAgent={setSelectedAgent}
       create={create}
       sidebarError={error}
-      reportError={(failure) => {
-        if (!handleAuthFailure(failure)) setError(errorText(failure));
-      }}
+      reportError={reportError}
       user={user}
       authRequired={authRequired}
-      onLoggedIn={(session) => {
-        setUser(session);
-        setAuthRequired(false);
-        setError("");
-        loadCatalogAndSessions();
-      }}
+      onLoggedIn={handleLoggedIn}
       onLogout={() => void logout()}
-      onAuthRequired={() => {
-        setAuthRequired(true);
-        setUser(null);
-      }}
+      onAuthRequired={handleAuthRequired}
     />
   );
 }
