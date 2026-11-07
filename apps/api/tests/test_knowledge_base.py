@@ -142,3 +142,19 @@ def test_knowledge_storage_writes_inside_root(tmp_path: Path) -> None:
     assert (tmp_path / "tenants/demo/source.txt").read_bytes() == b"content"
     with pytest.raises(ControlError, match="invalid_storage_scope"):
         storage.path_for("../outside")
+
+
+def test_document_cleanup_preserves_siblings_and_rejects_invalid_scopes(tmp_path: Path) -> None:
+    storage = KnowledgeStorage(str(tmp_path))
+    deleted = document_storage_key("tenant", "kb", "removed", 1)
+    retained = document_storage_key("tenant", "kb", "retained", 1)
+    asyncio.run(storage.write(deleted, b"old"))
+    asyncio.run(storage.write(retained, b"keep"))
+    asyncio.run(storage.remove_document("tenant", "kb", "removed"))
+    asyncio.run(storage.remove_document("tenant", "kb", "removed"))
+    assert not (tmp_path / deleted).exists()
+    assert (tmp_path / retained).read_bytes() == b"keep"
+    for scope in ("", "..", "a/b", "C:\\", "../tenant"):
+        with pytest.raises(ControlError, match="invalid_storage_scope"):
+            asyncio.run(storage.remove_document(scope, "kb", "retained"))
+    assert (tmp_path / retained).exists()

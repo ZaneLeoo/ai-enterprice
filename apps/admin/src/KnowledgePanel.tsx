@@ -8,6 +8,7 @@ import {
   Form,
   Input,
   Modal,
+  Popconfirm,
   Progress,
   Select,
   Space,
@@ -34,6 +35,7 @@ type DocumentRow = {
   index_completed_chunks: number | null;
   index_chunk_count: number | null;
   index_error: string | null;
+  cleanup_pending: boolean;
 };
 type IndexJob = {
   id: string;
@@ -72,6 +74,7 @@ export function KnowledgePanel({ data, busy, action }: PanelProps) {
   const [documents, setDocuments] = useState<DocumentRow[]>([]);
   const [editing, setEditing] = useState<KnowledgeBase | "new" | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [replacing, setReplacing] = useState<DocumentRow | null>(null);
   const [grantDocument, setGrantDocument] = useState<DocumentRow | null>(null);
   const [baseGrants, setBaseGrants] = useState<string[] | null>(null);
   const [roles, setRoles] = useState<Role[]>([]);
@@ -103,7 +106,9 @@ export function KnowledgePanel({ data, busy, action }: PanelProps) {
   useEffect(() => {
     if (
       !selected ||
-      !documents.some((doc) => ["queued", "running"].includes(doc.index_status ?? ""))
+      !documents.some(
+        (doc) => doc.cleanup_pending || ["queued", "running"].includes(doc.index_status ?? ""),
+      )
     )
       return;
     const timer = window.setInterval(() => {
@@ -113,6 +118,7 @@ export function KnowledgePanel({ data, busy, action }: PanelProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, documents, busy]);
   async function perform(key: string, job: () => Promise<unknown>, success?: string) {
+    setResult(null);
     const ok = await action(key, job, success);
     if (ok) await loadDocuments();
     return ok;
@@ -202,6 +208,7 @@ export function KnowledgePanel({ data, busy, action }: PanelProps) {
             disabled={!base.enabled || !!busy}
             onClick={() => {
               uploadForm.resetFields();
+              setReplacing(null);
               setUploading(true);
             }}
           >
@@ -228,6 +235,7 @@ export function KnowledgePanel({ data, busy, action }: PanelProps) {
                 render: (_, doc) => (
                   <Space orientation="vertical" size={0}>
                     <Tag>{statusLabels[doc.status] ?? doc.status}</Tag>
+                    {doc.cleanup_pending && <Tag>文件清理中</Tag>}
                     {doc.last_error && (
                       <Typography.Text type="danger">{doc.last_error}</Typography.Text>
                     )}
@@ -265,6 +273,19 @@ export function KnowledgePanel({ data, busy, action }: PanelProps) {
                 title: "操作",
                 render: (_, doc) => (
                   <Space wrap>
+                    <Button
+                      disabled={
+                        !!busy || !base.enabled || ["deleted", "processing"].includes(doc.status)
+                      }
+                      onClick={() => {
+                        uploadForm.resetFields();
+                        uploadForm.setFieldsValue({ title: doc.title });
+                        setReplacing(doc);
+                        setUploading(true);
+                      }}
+                    >
+                      更新文档
+                    </Button>
                     <Button
                       disabled={!!busy || doc.status === "deleted"}
                       onClick={() => void showGrants(doc)}
@@ -304,8 +325,26 @@ export function KnowledgePanel({ data, busy, action }: PanelProps) {
                         )
                       }
                     >
-                      {doc.index_status === "failed" ? "重试索引" : "生成索引"}
+                      {doc.index_status === "failed" ? "重试索引" : "重建索引"}
                     </Button>
+                    <Popconfirm
+                      title="删除此文档及所有版本文件？"
+                      description="立即停止检索并取消索引任务；文件随后自动清理。"
+                      onConfirm={() =>
+                        perform(
+                          "knowledge-delete",
+                          () => adminApi(`${path}/documents/${doc.id}`, { method: "DELETE" }),
+                          "文档已删除",
+                        )
+                      }
+                    >
+                      <Button
+                        danger
+                        disabled={!!busy || ["deleted", "processing"].includes(doc.status)}
+                      >
+                        删除文档
+                      </Button>
+                    </Popconfirm>
                   </Space>
                 ),
               },
@@ -386,7 +425,7 @@ export function KnowledgePanel({ data, busy, action }: PanelProps) {
         </Form>
       </Modal>
       <Modal
-        title="上传知识文档"
+        title={replacing ? `更新文档 · v${replacing.current_version + 1}` : "上传知识文档"}
         open={uploading}
         onCancel={() => setUploading(false)}
         onOk={() => uploadForm.submit()}
@@ -402,12 +441,17 @@ export function KnowledgePanel({ data, busy, action }: PanelProps) {
             if (!file) return;
             const body = new FormData();
             body.set("title", values.title);
-            body.set("access_level", values.access_level);
+            if (replacing) body.set("expected_version", String(replacing.current_version));
+            else body.set("access_level", values.access_level);
             body.set("file", file);
             if (
               await perform(
                 "knowledge-upload",
-                () => adminApi(`${path}/documents`, { method: "POST", body }),
+                () =>
+                  adminApi(`${path}/documents${replacing ? `/${replacing.id}/versions` : ""}`, {
+                    method: "POST",
+                    body,
+                  }),
                 "文档已上传",
               )
             )
@@ -417,7 +461,15 @@ export function KnowledgePanel({ data, busy, action }: PanelProps) {
           <Form.Item name="title" label="文档标题" rules={[{ required: true, whitespace: true }]}>
             <Input maxLength={100} />
           </Form.Item>
-          <Form.Item name="access_level" label="初始文档权限">
+          {replacing && (
+            <Alert
+              type="info"
+              showIcon
+              title="保留文档授权，旧版本立即停止检索"
+              description="新版本解析或索引失败时需重新上传或重试，不会自动使用旧内容回答。"
+            />
+          )}
+          <Form.Item name="access_level" label="初始文档权限" hidden={!!replacing}>
             <Select
               options={[
                 { value: "restricted", label: "受限（上传后指定用户或角色）" },

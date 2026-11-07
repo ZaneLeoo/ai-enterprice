@@ -54,9 +54,15 @@ ScopeLoader = Callable[[], Awaitable[KnowledgeScope]]
 
 
 async def visible_documents(conn: Conn, settings: Settings, scope: KnowledgeScope) -> list[str]:
+    return [row[0] for row in await visible_versions(conn, settings, scope)]
+
+
+async def visible_versions(
+    conn: Conn, settings: Settings, scope: KnowledgeScope
+) -> list[tuple[str, str, int]]:
     rows = await fetch_all(
         conn,
-        "SELECT d.id FROM knowledge_documents d JOIN knowledge_bases k "
+        "SELECT d.id,d.active_index_job_id,d.current_version FROM knowledge_documents d JOIN knowledge_bases k "
         "ON k.tenant_id=d.tenant_id AND k.id=d.knowledge_base_id "
         "JOIN knowledge_index_jobs j ON j.tenant_id=d.tenant_id AND j.id=d.active_index_job_id "
         "AND j.document_id=d.id AND j.document_version=d.current_version "
@@ -75,7 +81,7 @@ async def visible_documents(conn: Conn, settings: Settings, scope: KnowledgeScop
             list(scope.role_ids),
         ),
     )
-    return [row["id"] for row in rows]
+    return [(row["id"], row["active_index_job_id"], row["current_version"]) for row in rows]
 
 
 def search_result(sources: list[KnowledgeSource]) -> SearchResult:
@@ -126,13 +132,13 @@ async def search(
     latest = await load_scope()
     async with store.pool.connection() as conn:
         still_visible = (
-            set(await visible_documents(conn, settings, latest))
+            set(await visible_versions(conn, settings, latest))
             if latest.tenant_id == scope.tenant_id
-            else set[str]()
+            else set[tuple[str, str, int]]()
         )
     sources: list[KnowledgeSource] = []
     for row in rows:
-        if row["document_id"] not in still_visible:
+        if (row["document_id"], row["job_id"], row["document_version"]) not in still_visible:
             continue
         citation = f"KB:{row['document_id']}:v{row['document_version']}:c{row['ordinal']}"
         url = f"/api/v1/knowledge-bases/{row['knowledge_base_id']}/sources/{row['job_id']}/{row['ordinal']}"

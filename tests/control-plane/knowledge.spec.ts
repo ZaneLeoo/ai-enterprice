@@ -85,6 +85,23 @@ test("知识库管理：上传索引、权限、检索来源和 Agent 绑定", a
     animations: "disabled",
   });
 
+  await row.getByRole("button", { name: "更新文档", exact: true }).click();
+  modal = page.getByRole("dialog");
+  await modal.locator('input[type="file"]').setInputFiles({
+    name: "mes-reporting-v2.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("# MES 报工复核\n报工数量差异超过五件时，由质量主管复核。"),
+  });
+  await modal.getByRole("button", { name: confirmName }).click();
+  await expect(row).toContainText("v2");
+  await expect(row).toContainText("已索引", { timeout: 60000 });
+  await row.getByRole("button", { name: "重建索引", exact: true }).click();
+  await expect(row).toContainText("已索引", { timeout: 60000 });
+  await row.getByRole("button", { name: "删除文档", exact: true }).click();
+  await page.getByRole("button", { name: confirmName }).last().click();
+  await expect(row).toContainText("已删除");
+  await expect(row.getByRole("button", { name: "更新文档", exact: true })).toBeDisabled();
+
   const modelResponse = await page.request.post("http://127.0.0.1:5173/api/v1/admin/models", {
     data: {
       display_name: "知识绑定合同模型",

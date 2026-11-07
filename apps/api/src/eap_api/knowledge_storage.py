@@ -2,6 +2,8 @@
 
 import asyncio
 import os
+import re
+import shutil
 from pathlib import Path
 from uuid import uuid4
 
@@ -46,4 +48,27 @@ class KnowledgeStorage:
         except (OSError, UnicodeError):
             raise ControlError(
                 503, "knowledge_content_unavailable", "文档解析内容暂时不可用。"
+            ) from None
+
+    async def remove_document(self, tenant: str, knowledge_base: str, document: str) -> None:
+        """Only a server-derived document subtree may be removed, never the storage root."""
+        if any(
+            not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", value)
+            for value in (tenant, knowledge_base, document)
+        ):
+            raise ControlError(422, "invalid_storage_scope", "文档存储范围标识无效。")
+        key = f"tenants/{tenant}/knowledge-bases/{knowledge_base}/documents/{document}"
+        target = self.path_for(key)
+        if target != self.root.resolve() / key:
+            raise ControlError(422, "invalid_storage_scope", "文档清理路径不能包含符号链接。")
+
+        def remove() -> None:
+            if target.exists():
+                shutil.rmtree(target)
+
+        try:
+            await asyncio.to_thread(remove)
+        except OSError:
+            raise ControlError(
+                503, "knowledge_cleanup_unavailable", "原文件清理暂未完成，将自动重试。"
             ) from None

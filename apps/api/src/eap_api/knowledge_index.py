@@ -163,6 +163,12 @@ class IndexWorker:
             await asyncio.sleep(2)
 
     async def run_next(self) -> bool:
+        try:
+            if await self.cleanup_deleted():
+                return True
+        except ControlError:
+            # A storage outage must not block unrelated documents from being indexed.
+            logger.warning("knowledge.cleanup_pending")
         async with self.store.pool.connection() as conn, conn.transaction():
             job = await fetch_one(
                 conn,
@@ -186,6 +192,26 @@ class IndexWorker:
             await self.fail(job, error.code, error.message)
         except Exception:  # noqa: BLE001 -- persisted errors must not contain source or secrets.
             await self.fail(job, "index_failed", "索引生成失败，请检查服务后重试。")
+        return True
+
+    async def cleanup_deleted(self) -> bool:
+        async with self.store.pool.connection() as conn:
+            document = await fetch_one(
+                conn,
+                "SELECT tenant_id,knowledge_base_id,id FROM knowledge_documents "
+                "WHERE status='deleted' AND cleanup_pending ORDER BY updated_at,id LIMIT 1",
+            )
+        if document is None:
+            return False
+        await KnowledgeStorage().remove_document(
+            document["tenant_id"], document["knowledge_base_id"], document["id"]
+        )
+        async with self.store.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE knowledge_documents SET cleanup_pending=false,updated_at=now() "
+                "WHERE tenant_id=%s AND id=%s AND status='deleted'",
+                (document["tenant_id"], document["id"]),
+            )
         return True
 
     async def fail(self, job: dict[str, Any], code: str, message: str) -> None:

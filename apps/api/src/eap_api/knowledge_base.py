@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Form, UploadFile
+from fastapi import APIRouter, Depends, Form, Response, UploadFile
 from psycopg.errors import UniqueViolation
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -82,6 +82,7 @@ class KnowledgeDocumentView(DocumentMetadata):
     index_completed_chunks: int | None = None
     index_chunk_count: int | None = None
     index_error: str | None = None
+    cleanup_pending: bool = False
 
 
 def document_storage_key(
@@ -261,6 +262,78 @@ async def upload_document(
     title: Annotated[KnowledgeName, Form()],
     access_level: Annotated[DocumentAccessLevel, Form()] = "restricted",
 ) -> KnowledgeDocumentView:
+    return await ingest_document(knowledge_base_id, db, file, title, access_level)
+
+
+@router.post("/{knowledge_base_id}/documents/{document_id}/versions", status_code=201)
+async def replace_document(
+    knowledge_base_id: str,
+    document_id: str,
+    db: ControlDB,
+    file: UploadFile,
+    title: Annotated[KnowledgeName, Form()],
+    expected_version: Annotated[int, Form(gt=0)],
+) -> KnowledgeDocumentView:
+    return await ingest_document(
+        knowledge_base_id, db, file, title, "restricted", document_id, expected_version
+    )
+
+
+async def invalidate_indexes(conn: Conn, document_id: str) -> None:
+    # Call under the document row lock, matching IndexWorker.check_current lock order.
+    await conn.execute(
+        "UPDATE knowledge_documents SET active_index_job_id=NULL WHERE tenant_id=%s AND id=%s",
+        (tenant_id(), document_id),
+    )
+    await conn.execute(
+        "UPDATE knowledge_index_jobs SET status='cancelled',error_code='index_superseded',"
+        "error_message='文档已更新或删除，任务停止。',finished_at=now() "
+        "WHERE tenant_id=%s AND document_id=%s AND status IN ('queued','running')",
+        (tenant_id(), document_id),
+    )
+    await conn.execute(
+        "DELETE FROM knowledge_chunks WHERE tenant_id=%s AND document_id=%s",
+        (tenant_id(), document_id),
+    )
+
+
+@router.delete("/{knowledge_base_id}/documents/{document_id}", status_code=204)
+async def delete_document(knowledge_base_id: str, document_id: str, db: ControlDB) -> Response:
+    async with db.pool.connection() as conn, conn.transaction():
+        document = await fetch_one(
+            conn,
+            "SELECT * FROM knowledge_documents WHERE tenant_id=%s AND knowledge_base_id=%s "
+            "AND id=%s FOR UPDATE",
+            (tenant_id(), knowledge_base_id, document_id),
+        )
+        if document is None:
+            raise ControlError(404, "knowledge_document_not_found", "文档不存在。")
+        if document["status"] == "deleted":
+            return Response(status_code=204)
+        if document["status"] == "processing":
+            raise ControlError(409, "document_processing", "文档正在解析，请稍后重试。")
+        await invalidate_indexes(conn, document_id)
+        await conn.execute(
+            "UPDATE knowledge_documents SET status='deleted',deleted_at=now(),updated_at=now(),"
+            "cleanup_pending=true WHERE tenant_id=%s AND id=%s",
+            (tenant_id(), document_id),
+        )
+        await conn.execute(
+            "UPDATE knowledge_document_versions SET status='deleted' WHERE tenant_id=%s AND document_id=%s",
+            (tenant_id(), document_id),
+        )
+    return Response(status_code=204)
+
+
+async def ingest_document(
+    knowledge_base_id: str,
+    db: ChatStore,
+    file: UploadFile,
+    title: str,
+    access_level: DocumentAccessLevel,
+    replacing_id: str | None = None,
+    expected_version: int | None = None,
+) -> KnowledgeDocumentView:
     filename = (file.filename or "").strip()
     if not filename or len(filename) > 255:
         raise ControlError(422, "document_filename_invalid", "文档文件名须为 1 至 255 个字符。")
@@ -283,10 +356,8 @@ async def upload_document(
     if len(data) > MAX_DOCUMENT_BYTES:
         raise ControlError(413, "document_upload_too_large", "单个知识库文档不得超过 20 MiB。")
     digest = hashlib.sha256(data).hexdigest()
-    document_id = str(uuid4())
+    document_id = replacing_id or str(uuid4())
     version = 1
-    source_key = document_storage_key(tenant_id(), knowledge_base_id, document_id, version)
-    extracted_key = extracted_storage_key(tenant_id(), knowledge_base_id, document_id, version)
     storage = KnowledgeStorage()
     inserted = False
     try:
@@ -294,27 +365,64 @@ async def upload_document(
             base = await _require_knowledge_base(conn, knowledge_base_id)
             if not base["enabled"]:
                 raise ControlError(409, "knowledge_base_disabled", "知识库已停用。")
-            await conn.execute(
-                "INSERT INTO knowledge_documents(tenant_id,id,knowledge_base_id,title,original_filename,"
-                "media_type,size_bytes,storage_key,sha256,status,access_level,current_version) "
-                "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,'processing',%s,1)",
-                (
-                    tenant_id(),
-                    document_id,
-                    knowledge_base_id,
-                    title.strip(),
-                    filename,
-                    media_type,
-                    len(data),
-                    source_key,
-                    digest,
-                    access_level,
-                ),
+            if replacing_id:
+                prior = await fetch_one(
+                    conn,
+                    "SELECT * FROM knowledge_documents WHERE tenant_id=%s AND knowledge_base_id=%s "
+                    "AND id=%s AND status<>'deleted' FOR UPDATE",
+                    (tenant_id(), knowledge_base_id, document_id),
+                )
+                if prior is None:
+                    raise ControlError(404, "knowledge_document_not_found", "文档不存在。")
+                if prior["current_version"] != expected_version or prior["status"] == "processing":
+                    raise ControlError(
+                        409, "document_version_conflict", "文档已变化或正在解析，请刷新后重试。"
+                    )
+                version = prior["current_version"] + 1
+                await invalidate_indexes(conn, document_id)
+            source_key = document_storage_key(tenant_id(), knowledge_base_id, document_id, version)
+            extracted_key = extracted_storage_key(
+                tenant_id(), knowledge_base_id, document_id, version
             )
+            if replacing_id:
+                await conn.execute(
+                    "UPDATE knowledge_documents SET title=%s,original_filename=%s,media_type=%s,"
+                    "size_bytes=%s,storage_key=%s,sha256=%s,status='processing',current_version=%s,"
+                    "last_error=NULL,updated_at=now() WHERE tenant_id=%s AND id=%s",
+                    (
+                        title.strip(),
+                        filename,
+                        media_type,
+                        len(data),
+                        source_key,
+                        digest,
+                        version,
+                        tenant_id(),
+                        document_id,
+                    ),
+                )
+            else:
+                await conn.execute(
+                    "INSERT INTO knowledge_documents(tenant_id,id,knowledge_base_id,title,original_filename,"
+                    "media_type,size_bytes,storage_key,sha256,status,access_level,current_version) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,'processing',%s,1)",
+                    (
+                        tenant_id(),
+                        document_id,
+                        knowledge_base_id,
+                        title.strip(),
+                        filename,
+                        media_type,
+                        len(data),
+                        source_key,
+                        digest,
+                        access_level,
+                    ),
+                )
             await conn.execute(
                 "INSERT INTO knowledge_document_versions(tenant_id,document_id,version,media_type,"
-                "size_bytes,storage_key,sha256,status) VALUES(%s,%s,1,%s,%s,%s,%s,'processing')",
-                (tenant_id(), document_id, media_type, len(data), source_key, digest),
+                "size_bytes,storage_key,sha256,status) VALUES(%s,%s,%s,%s,%s,%s,%s,'processing')",
+                (tenant_id(), document_id, version, media_type, len(data), source_key, digest),
             )
         inserted = True
         await storage.write(source_key, data)
@@ -323,8 +431,15 @@ async def upload_document(
         async with db.pool.connection() as conn, conn.transaction():
             await conn.execute(
                 "UPDATE knowledge_document_versions SET status='ready',extracted_storage_key=%s,"
-                "extracted_char_count=%s,page_count=%s WHERE tenant_id=%s AND document_id=%s AND version=1",
-                (extracted_key, len(parsed.text), parsed.page_count, tenant_id(), document_id),
+                "extracted_char_count=%s,page_count=%s WHERE tenant_id=%s AND document_id=%s AND version=%s",
+                (
+                    extracted_key,
+                    len(parsed.text),
+                    parsed.page_count,
+                    tenant_id(),
+                    document_id,
+                    version,
+                ),
             )
             row = await fetch_one(
                 conn,
@@ -336,8 +451,8 @@ async def upload_document(
             version_row = await fetch_one(
                 conn,
                 "SELECT extracted_storage_key,extracted_char_count,page_count "
-                "FROM knowledge_document_versions WHERE tenant_id=%s AND document_id=%s AND version=1",
-                (tenant_id(), document_id),
+                "FROM knowledge_document_versions WHERE tenant_id=%s AND document_id=%s AND version=%s",
+                (tenant_id(), document_id, version),
             )
             assert version_row is not None
             settings = get_settings()
@@ -354,8 +469,8 @@ async def upload_document(
                 )
                 await conn.execute(
                     "UPDATE knowledge_document_versions SET status='failed',error_message=%s "
-                    "WHERE tenant_id=%s AND document_id=%s AND version=1",
-                    (error.message, tenant_id(), document_id),
+                    "WHERE tenant_id=%s AND document_id=%s AND version=%s",
+                    (error.message, tenant_id(), document_id, version),
                 )
         raise
 
