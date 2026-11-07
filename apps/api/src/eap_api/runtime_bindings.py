@@ -13,6 +13,7 @@ from eap_api.config import Settings
 from eap_api.control_db import Conn, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_tools import VersionRef, active_tool, builtin_spec
+from eap_api.identity import Principal
 from eap_api.mcp_catalog import (
     MOCK_TOOL_ID,
     McpConnection,
@@ -24,7 +25,9 @@ from eap_api.store import ChatStore, Identity
 from eap_api.tools import builtin_tools
 
 
-async def default_refs(store_conn: Conn, settings: Settings) -> list[VersionRef]:
+async def default_refs(
+    store_conn: Conn, settings: Settings, principal: Principal | None = None
+) -> list[VersionRef]:
     """The deployment Agent is subject to the same registry switches as other Agents."""
     rows = await fetch_all(
         store_conn,
@@ -35,6 +38,8 @@ async def default_refs(store_conn: Conn, settings: Settings) -> list[VersionRef]
     refs: list[VersionRef] = []
     for row in rows:
         ref = VersionRef(id=row["id"], version=row["current_version"])
+        if principal is not None and not principal.allows("tool", ref.id):
+            continue
         try:
             await active_tool(store_conn, ref)
         except ControlError:

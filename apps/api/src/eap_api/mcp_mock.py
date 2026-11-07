@@ -38,7 +38,7 @@ WORK_ORDERS = {
 @server.tool(annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False))
 def mes_get_work_order(work_order_id: str, tenant_id: str, user_id: str) -> dict[str, Any]:
     """查询模拟 MES 工单和当前进度，只读。"""
-    if tenant_id != "demo-enterprise" or user_id != "demo-user":
+    if tenant_id != "demo-enterprise" or not user_id:
         return {"error": "scope_denied"}
     return WORK_ORDERS.get(work_order_id, {"error": "work_order_not_found", "source": "Mock MES"})
 

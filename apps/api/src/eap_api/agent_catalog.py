@@ -7,9 +7,35 @@ from eap_api.control_errors import ControlError
 from eap_api.control_models import model_version
 from eap_api.control_skills import SkillVersion, skill_version
 from eap_api.control_tools import VersionRef, active_tool
+from eap_api.identity import Principal
 
 
-async def public_agents(conn: Conn) -> list[dict[str, Any]]:
+def forbidden(resource_type: str, resource_id: str) -> ControlError:
+    labels = {"agent": "Agent", "skill": "Skill", "tool": "工具"}
+    return ControlError(
+        403,
+        "resource_forbidden",
+        f"当前账号没有使用{labels.get(resource_type, resource_type)} {resource_id} 的权限。",
+    )
+
+
+async def authorize_agent_bindings(
+    conn: Conn, selected: dict[str, Any], principal: Principal
+) -> None:
+    if not principal.allows("agent", selected["id"]):
+        raise forbidden("agent", selected["id"])
+    for ref in selected["tool_refs"]:
+        if not principal.allows("tool", ref.id):
+            raise forbidden("tool", ref.id)
+    for skill in selected["skills"]:
+        if not principal.allows("skill", skill.skill_id):
+            raise forbidden("skill", skill.skill_id)
+        for ref in skill.tools:
+            if not principal.allows("tool", ref.id):
+                raise forbidden("tool", ref.id)
+
+
+async def public_agents(conn: Conn, principal: Principal) -> list[dict[str, Any]]:
     rows = await (
         await conn.execute(
             "SELECT a.id,v.config->>'name' AS name,v.config->>'description' AS description,"
@@ -18,7 +44,19 @@ async def public_agents(conn: Conn) -> list[dict[str, Any]]:
             "ORDER BY name,id"
         )
     ).fetchall()
-    return [dict(row) for row in rows]
+    visible: list[dict[str, Any]] = []
+    for row in rows:
+        if not principal.allows("agent", row["id"]):
+            continue
+        try:
+            selected = await resolve_agent(conn, row["id"])
+            if selected is None:
+                continue
+            await authorize_agent_bindings(conn, selected, principal)
+        except ControlError:
+            continue
+        visible.append(dict(row))
+    return visible
 
 
 async def resolve_agent(conn: Conn, agent_id: str | None) -> dict[str, Any] | None:
@@ -30,6 +68,16 @@ async def resolve_agent(conn: Conn, agent_id: str | None) -> dict[str, Any] | No
     if pointer is None or pointer["published_version"] is None:
         raise ControlError(409, "agent_unavailable", "请选择仍处于启用状态的已发布 Agent。")
     return await resolve_agent_version(conn, agent_id, pointer["published_version"])
+
+
+async def resolve_agent_for_principal(
+    conn: Conn, agent_id: str | None, principal: Principal
+) -> dict[str, Any] | None:
+    selected = await resolve_agent(conn, agent_id)
+    if selected is None:
+        return None
+    await authorize_agent_bindings(conn, selected, principal)
+    return selected
 
 
 async def resolve_agent_version(conn: Conn, agent_id: str, version: int) -> dict[str, Any]:
@@ -58,3 +106,11 @@ async def resolve_agent_version(conn: Conn, agent_id: str, version: int) -> dict
             raise ControlError(409, "skill_tools_not_allowed", "Skill 工具不在 Agent 绑定范围内。")
         skills.append(skill)
     return {**row, "model": model, "tool_refs": refs, "skills": skills}
+
+
+async def resolve_agent_version_for_principal(
+    conn: Conn, agent_id: str, version: int, principal: Principal
+) -> dict[str, Any]:
+    selected = await resolve_agent_version(conn, agent_id, version)
+    await authorize_agent_bindings(conn, selected, principal)
+    return selected

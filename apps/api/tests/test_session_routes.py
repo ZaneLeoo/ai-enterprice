@@ -5,6 +5,8 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
+from eap_api.identity import Principal
+from eap_api.identity_auth import get_principal
 from eap_api.main import create_app
 from eap_api.session_routes import get_store
 from eap_api.store import Identity
@@ -50,7 +52,16 @@ class FakeStore:
 def test_thread_list_session_actions() -> None:
     app = create_app()
     store = FakeStore()
+    principal = Principal(
+        identity=Identity(),
+        username="operator",
+        display_name="操作员",
+        role_ids=frozenset(),
+        permissions=frozenset({"chat.use"}),
+        resources=frozenset(),
+    )
     app.dependency_overrides[get_store] = lambda: store
+    app.dependency_overrides[get_principal] = lambda: principal
     with TestClient(app) as client:
         assert (
             client.patch("/api/v1/sessions/session-1", json={"title": "新标题"}).status_code == 200

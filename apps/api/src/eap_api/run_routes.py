@@ -10,9 +10,10 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.responses import StreamingResponse
 
+from eap_api.identity_auth import PrincipalDep
 from eap_api.run_manager import RunManager, require_manager
 from eap_api.run_store import TERMINAL
-from eap_api.session_routes import IdentityDep
+from eap_api.session_routes import ensure_session_access
 from eap_api.store import StoreError
 
 router = APIRouter(prefix="/api/v1", tags=["runs"])
@@ -43,38 +44,45 @@ async def create_run(
     session_id: str,
     payload: RunInput,
     manager: ManagerDep,
-    identity: IdentityDep,
+    principal: PrincipalDep,
     idempotency_key: Annotated[
         str, Header(min_length=8, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
     ],
 ) -> dict[str, Any]:
+    await ensure_session_access(manager.store, principal, session_id)
     return await manager.submit(
-        session_id, identity, payload.message, idempotency_key, payload.retry_of
+        session_id, principal, payload.message, idempotency_key, payload.retry_of
     )
 
 
 @router.get("/sessions/{session_id}/runs")
 async def list_runs(
-    session_id: str, manager: ManagerDep, identity: IdentityDep
+    session_id: str, manager: ManagerDep, principal: PrincipalDep
 ) -> list[dict[str, Any]]:
-    return await manager.runs.list_runs(session_id, identity)
+    await ensure_session_access(manager.store, principal, session_id)
+    return await manager.runs.list_runs(session_id, principal.identity)
 
 
 @router.get("/runs/{run_id}")
-async def get_run(run_id: str, manager: ManagerDep, identity: IdentityDep) -> dict[str, Any]:
-    return await manager.runs.get(run_id, identity)
+async def get_run(run_id: str, manager: ManagerDep, principal: PrincipalDep) -> dict[str, Any]:
+    run = await manager.runs.get(run_id, principal.identity)
+    await ensure_session_access(manager.store, principal, run["session_id"])
+    return run
 
 
 @router.get("/sessions/{session_id}/transcript-events")
 async def transcript_events(
-    session_id: str, manager: ManagerDep, identity: IdentityDep
+    session_id: str, manager: ManagerDep, principal: PrincipalDep
 ) -> list[dict[str, Any]]:
-    return await manager.runs.transcript_events(session_id, identity)
+    await ensure_session_access(manager.store, principal, session_id)
+    return await manager.runs.transcript_events(session_id, principal.identity)
 
 
 @router.post("/runs/{run_id}/cancel")
-async def cancel_run(run_id: str, manager: ManagerDep, identity: IdentityDep) -> dict[str, Any]:
-    return await manager.cancel(run_id, identity)
+async def cancel_run(run_id: str, manager: ManagerDep, principal: PrincipalDep) -> dict[str, Any]:
+    run = await manager.runs.get(run_id, principal.identity)
+    await ensure_session_access(manager.store, principal, run["session_id"])
+    return await manager.cancel(run_id, principal.identity)
 
 
 @router.get("/runs/{run_id}/events")
@@ -82,11 +90,12 @@ async def events(
     run_id: str,
     request: Request,
     manager: ManagerDep,
-    identity: IdentityDep,
+    principal: PrincipalDep,
     after: Annotated[int, Query(ge=0)] = 0,
     last_event_id: Annotated[str | None, Header()] = None,
 ) -> StreamingResponse:
-    run = await manager.runs.get(run_id, identity)
+    run = await manager.runs.get(run_id, principal.identity)
+    await ensure_session_access(manager.store, principal, run["session_id"])
     try:
         cursor = max(after, int(last_event_id or "0"))
     except ValueError:
@@ -103,7 +112,7 @@ async def events(
                 current = event["seq"]
                 payload = json.dumps(jsonable_encoder(event), ensure_ascii=False)
                 yield f"id: {current}\nevent: run_event\ndata: {payload}\n\n"
-            state = await manager.runs.get(run_id, identity)
+            state = await manager.runs.get(run_id, principal.identity)
             if state["status"] in TERMINAL and current >= state["seq"]:
                 return
             idle += 1

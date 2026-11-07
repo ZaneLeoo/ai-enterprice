@@ -5,8 +5,9 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends
 
 from eap_api.agent_catalog import public_agents
-from eap_api.session_routes import get_store
+from eap_api.identity_auth import PrincipalDep
 from eap_api.store import ChatStore
+from eap_api.store_dependencies import get_store
 
 router = APIRouter(prefix="/api/v1/agents", tags=["agents"])
 
@@ -14,6 +15,7 @@ router = APIRouter(prefix="/api/v1/agents", tags=["agents"])
 @router.get("")
 async def list_public_agents(
     store: Annotated[ChatStore, Depends(get_store)],
+    principal: PrincipalDep,
 ) -> list[dict[str, Any]]:
     async with store.pool.connection() as conn:
-        return await public_agents(conn)
+        return await public_agents(conn, principal)

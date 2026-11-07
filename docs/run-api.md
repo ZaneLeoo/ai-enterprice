@@ -1,7 +1,6 @@
 # Phase 1 会话与 Run 接口契约
 
-仅限本地/测试环境。服务端固定身份 `tenant_id=demo-enterprise`、`user_id=demo-user`；客户端不能传入身份或审批角色。
-所有会话/Run 查询和操作均检查归属，越权返回 404。完整认证在 Phase 3；当前 `prod` 环境不注册聊天接口。
+仅限本地/测试环境。聊天接口使用本地账号登录，服务端从 HttpOnly `eap_user_session` Cookie 解析 `tenant_id`、`user_id` 和当前角色；客户端不能传入身份或审批角色。所有会话/Run 查询和操作均检查归属及当前资源授权，越权会隐藏为 404；缺少登录或 `chat.use` 返回 401/403。当前 `prod` 环境不注册聊天接口。
 
 | 方法与路径（前缀 /api/v1）    | 行为                                                       |
 | ----------------------------- | ---------------------------------------------------------- |
@@ -63,7 +62,7 @@ data: {"run_id":"...","seq":7,"kind":"tool.completed","data":{"name":"calculator
 错误包括 503 model_not_configured/chat_not_ready，404 session_not_found/run_not_found，409 session_busy/idempotency_conflict/retry_not_allowed。
 运行内部失败以 error_code 保存：agent_timeout、agent_step_limit、model_unavailable、runtime_error、empty_response、service_restarted。
 
-Phase 2 增加公开只读目录 `GET /agents`，返回启用 Agent 的已发布名称、说明和版本。`POST /sessions` 可传 `agent_id`，既有 Session 不切换 Agent；新建 Run 使用该 Agent 当时的发布版本，运行快照包含 Agent、模型、Skill 和工具版本引用。下一次 Run 重新解析生效版本。幂等请求重放直接返回原 Run，资源后续禁用或变更不影响查重结果。
+Phase 2 增加公开只读目录 `GET /agents`，Phase 3.2 起只返回当前账号同时拥有 `agent.use`、Agent 精确授权、其绑定 Skill/Tool 授权且资源仍启用的已发布 Agent。`POST /sessions` 可传 `agent_id`，既有 Session 不切换 Agent；新建 Run 使用该 Agent 当时的发布版本，运行快照包含 Agent、模型、Skill 和工具版本引用。下一次 Run 重新解析生效版本。幂等请求重放直接返回原 Run，资源后续禁用或变更不影响查重结果，但新的运行边界和每次工具调用前会重新校验授权。
 
-资源禁用或版本漂移可在提交时返回 409，也可在运行边界记录失败：`agent_unavailable`、`model_disabled`、`skill_disabled`、`tool_disabled`、`tool_version_unavailable`、`mcp_server_disabled`。前端显示受控错误并保留已有消息和事件。默认 Agent 使用部署模型配置，并遵守工具注册表开关；其模型来源与后台模型库记录分开。
+资源禁用或版本漂移可在提交时返回 409，也可在运行边界记录失败：`agent_unavailable`、`resource_forbidden`、`model_disabled`、`skill_disabled`、`tool_disabled`、`tool_version_unavailable`、`mcp_server_disabled`。前端显示受控错误并保留已有消息和事件。默认 Agent 使用部署模型配置，并遵守工具注册表开关；其模型来源与后台模型库记录分开。
 会话列表返回 status 字段，值为 regular 或 archived。删除会话前服务端拒绝仍有活动 Run 的请求；删除完成的会话会一并清理其 Run 事件和 Runtime Checkpoint。Phase 3 审计记录独立于聊天删除策略，当前阶段尚未建立完整审计表。

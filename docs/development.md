@@ -196,7 +196,7 @@ pwsh -NoProfile -File scripts/verify-restart.ps1
 浏览器业务测试现在需要本地 API 和有效模型配置；窄屏仅测基本布局，完整移动交互跳过。
 
 当前上下文窗口取最近最多 12 轮成功对话并限制在 24000 字符；超出窗口的历史仍能在页面查看，但不自动发送给模型。
-不支持附件、聊天分支、知识库、真实业务写操作或正式登录。详见 [接口契约](run-api.md) 和 [验收记录](phase-1-acceptance.md)。
+不支持附件、聊天分支、知识库或真实业务写操作；本地账号登录和 Agent/Skill/Tool 服务端授权已在 Phase 3.2 接通，Chat 登录页仍由前端接入。详见 [接口契约](run-api.md)、[身份模型](identity-and-permissions.md)和 [Phase 3.2 验收记录](phase-3-2-acceptance.md)。
 
 ## Phase 2 后台与配置验收
 
@@ -204,7 +204,7 @@ pwsh -NoProfile -File scripts/verify-restart.ps1
 
 模型主机通过 `EAP_MODEL_ALLOWED_HOSTS` 配置；外部 MCP 的精确 HTTPS 端点通过 `EAP_MCP_ALLOWED_URLS` 配置，多个值用逗号分隔。修改部署白名单需要重建 API 容器。MCP Server 和单个工具分别启用；发现新工具后先查看变化、确认 Schema，再启用和绑定。当前仅开放只读工具。
 
-加密资源依赖 `EAP_RESOURCE_KEY`，已有资源时保留该密钥。模型编辑留空保留原 Key；更换地址或供应商时重新提供 Key。后台登录会话仅存内存，API 重启需重新登录。固定聊天演示身份与此管理员登录分开，企业用户/角色授权仍属于 Phase 3。
+加密资源依赖 `EAP_RESOURCE_KEY`，已有资源时保留该密钥。模型编辑留空保留原 Key；更换地址或供应商时重新提供 Key。后台登录会话仅存内存，API 重启需重新登录。企业用户登录会话保存在 PostgreSQL，账号禁用或凭据版本变化会立即撤销已有 Chat 会话。使用 `scripts/verify-permissions.py` 可验证本地用户授权闭环。
 
 控制平面验收使用隔离临时数据库，结束后清理；浏览器脚本使用一次性管理员，不更改本机管理员配置：
 

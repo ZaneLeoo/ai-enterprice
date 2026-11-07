@@ -13,6 +13,10 @@ def test_mock_work_order_scope_and_not_found() -> None:
     )
     assert mes_get_work_order("WO-20261106-001", "other", "demo-user")["error"] == "scope_denied"
     assert (
+        mes_get_work_order("WO-20261106-001", "demo-enterprise", "other-user")["progress_percent"]
+        == 64
+    )
+    assert (
         mes_get_work_order("missing", "demo-enterprise", "demo-user")["error"]
         == "work_order_not_found"
     )

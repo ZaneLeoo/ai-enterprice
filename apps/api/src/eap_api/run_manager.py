@@ -5,13 +5,14 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from eap_api.agent_catalog import resolve_agent, resolve_agent_version
+from eap_api.agent_catalog import resolve_agent_for_principal, resolve_agent_version_for_principal
 from eap_api.agent_runtime import AgentRunError, AgentRuntime, AgentSettings
 from eap_api.config import Settings
 from eap_api.control_errors import ControlError
 from eap_api.control_models import ModelConfig
 from eap_api.control_tools import VersionRef, active_tool
 from eap_api.events import event_sink
+from eap_api.identity import Principal, resolve_principal
 from eap_api.model_config import ModelSettings, load_model_settings
 from eap_api.run_store import RunStore
 from eap_api.runtime_bindings import bound_tools, default_refs
@@ -39,7 +40,12 @@ class RunManager:
         await self.runs.recover()
 
     async def submit(
-        self, session_id: str, identity: Identity, message: str, key: str, retry_of: str | None
+        self,
+        session_id: str,
+        principal: Principal,
+        message: str,
+        key: str,
+        retry_of: str | None,
     ) -> dict[str, Any]:
         prepared: tuple[ModelSettings, AgentSettings] | None = None
 
@@ -47,11 +53,11 @@ class RunManager:
             conn: AsyncConnection[dict[str, Any]], session: dict[str, Any]
         ) -> dict[str, Any]:
             nonlocal prepared
-            selected = await resolve_agent(conn, session.get("agent_id"))
+            selected = await resolve_agent_for_principal(conn, session.get("agent_id"), principal)
             if selected is None:
                 model = load_model_settings()
                 limits = AgentSettings()
-                refs = await default_refs(conn, self.settings)
+                refs = await default_refs(conn, self.settings, principal)
             else:
                 model_row = selected["model"]
                 model = ModelConfig.model_validate(model_row["config"]).runtime_settings(
@@ -72,11 +78,14 @@ class RunManager:
                 "model_version": selected["model_version"] if selected else None,
                 "tool_refs": [ref.model_dump() for ref in refs],
                 "skill_refs": selected["config"].get("skills", []) if selected else [],
-                "identity": {"tenant_id": identity.tenant_id, "user_id": identity.user_id},
+                "identity": {
+                    "tenant_id": principal.identity.tenant_id,
+                    "user_id": principal.identity.user_id,
+                },
             }
 
         run, created = await self.runs.create(
-            session_id, identity, message, key, retry_of, snapshot
+            session_id, principal.identity, message, key, retry_of, snapshot
         )
         if created:
             assert prepared is not None
@@ -86,7 +95,7 @@ class RunManager:
             )
             self.tasks[run["id"]] = task
             task.add_done_callback(lambda _task: self.tasks.pop(run["id"], None))
-        return await self.runs.get(run["id"], identity)
+        return await self.runs.get(run["id"], principal.identity)
 
     async def execute(
         self, run: dict[str, Any], model: ModelSettings, limits: AgentSettings
@@ -103,30 +112,43 @@ class RunManager:
             async with asyncio.timeout(limits.timeout_seconds):
                 snapshot = run["snapshot"]
                 refs = [VersionRef.model_validate(ref) for ref in snapshot.get("tool_refs", [])]
+                identity = Identity(**snapshot["identity"])
 
                 async def guard() -> None:
                     async with self.store.pool.connection() as conn:
+                        current = await resolve_principal(conn, identity)
                         if snapshot.get("agent_id"):
-                            await resolve_agent_version(
-                                conn, snapshot["agent_id"], snapshot["agent_version"]
+                            await resolve_agent_version_for_principal(
+                                conn,
+                                snapshot["agent_id"],
+                                snapshot["agent_version"],
+                                current,
                             )
                         else:
                             for ref in refs:
+                                if not current.allows("tool", ref.id):
+                                    raise ControlError(
+                                        403,
+                                        "resource_forbidden",
+                                        f"当前账号没有使用工具 {ref.id} 的权限。",
+                                    )
                                 await active_tool(conn, ref)
 
                 await guard()
                 documents: dict[str, str] = {}
                 if snapshot.get("agent_id"):
                     async with self.store.pool.connection() as conn:
-                        selected = await resolve_agent_version(
-                            conn, snapshot["agent_id"], snapshot["agent_version"]
+                        current = await resolve_principal(conn, identity)
+                        selected = await resolve_agent_version_for_principal(
+                            conn,
+                            snapshot["agent_id"],
+                            snapshot["agent_version"],
+                            current,
                         )
                     for skill in selected["skills"]:
                         for path, content in skill.documents.items():
                             documents[f"/skills/{skill.name}/{path}"] = content
-                tools = await bound_tools(
-                    self.store, self.settings, refs, Identity(**snapshot["identity"]), guard
-                )
+                tools = await bound_tools(self.store, self.settings, refs, identity, guard)
                 runtime = AgentRuntime(
                     model,
                     limits,

@@ -1,28 +1,20 @@
 """Fixed development identity; client-controlled identity headers are not accepted."""
 
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
-from eap_api.store import ChatStore, Identity, StoreError
+from eap_api.agent_catalog import resolve_agent_for_principal
+from eap_api.control_errors import ControlError
+from eap_api.identity import Principal
+from eap_api.identity_auth import PrincipalDep, require_permission
+from eap_api.store import ChatStore, StoreError
+from eap_api.store_dependencies import StoreDep, get_store
+
+__all__ = ["get_store", "router"]
 
 router = APIRouter(prefix="/api/v1/sessions", tags=["sessions"])
-
-
-def get_identity() -> Identity:
-    return Identity()
-
-
-def get_store(request: Request) -> ChatStore:
-    store: ChatStore | None = getattr(request.app.state, "chat_store", None)
-    if store is None:
-        raise StoreError("chat_not_ready", 503)
-    return store
-
-
-StoreDep = Annotated[ChatStore, Depends(get_store)]
-IdentityDep = Annotated[Identity, Depends(get_identity)]
 
 
 class SessionInput(BaseModel):
@@ -38,48 +30,81 @@ class SessionTitle(BaseModel):
 
 @router.post("", status_code=201)
 async def create_session(
-    payload: SessionInput, store: StoreDep, identity: IdentityDep
+    payload: SessionInput, store: StoreDep, principal: PrincipalDep
 ) -> dict[str, Any]:
+    require_permission(principal, "chat.use")
     if payload.agent_id is not None:
-        from eap_api.agent_catalog import resolve_agent
-
         async with store.pool.connection() as conn:
-            await resolve_agent(conn, payload.agent_id)
-    return await store.create_session(identity, payload.title, payload.agent_id)
+            await resolve_agent_for_principal(conn, payload.agent_id, principal)
+    return await store.create_session(principal.identity, payload.title, payload.agent_id)
 
 
 @router.get("")
-async def list_sessions(store: StoreDep, identity: IdentityDep) -> list[dict[str, Any]]:
-    return await store.list_sessions(identity)
+async def list_sessions(store: StoreDep, principal: PrincipalDep) -> list[dict[str, Any]]:
+    require_permission(principal, "chat.use")
+    sessions = await store.list_sessions(principal.identity)
+    visible: list[dict[str, Any]] = []
+    for session in sessions:
+        try:
+            await ensure_session_access(store, principal, session["id"], session=session)
+        except StoreError:
+            continue
+        visible.append(session)
+    return visible
+
+
+async def ensure_session_access(
+    store: ChatStore,
+    principal: Principal,
+    session_id: str,
+    *,
+    session: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    require_permission(principal, "chat.use")
+    current = session or await store.session(session_id, principal.identity)
+    if current.get("agent_id") is None:
+        return current
+    try:
+        async with store.pool.connection() as conn:
+            await resolve_agent_for_principal(conn, current["agent_id"], principal)
+    except ControlError as error:
+        raise StoreError("session_not_found", 404) from error
+    return current
 
 
 @router.get("/{session_id}")
-async def session_detail(session_id: str, store: StoreDep, identity: IdentityDep) -> dict[str, Any]:
-    session = await store.session(session_id, identity)
-    return {**session, "messages": await store.messages(session_id, identity)}
+async def session_detail(
+    session_id: str, store: StoreDep, principal: PrincipalDep
+) -> dict[str, Any]:
+    session = await ensure_session_access(store, principal, session_id)
+    return {**session, "messages": await store.messages(session_id, principal.identity)}
 
 
 @router.patch("/{session_id}")
 async def rename_session(
-    session_id: str, payload: SessionTitle, store: StoreDep, identity: IdentityDep
+    session_id: str, payload: SessionTitle, store: StoreDep, principal: PrincipalDep
 ) -> dict[str, Any]:
-    return await store.rename_session(session_id, identity, payload.title)
+    await ensure_session_access(store, principal, session_id)
+    return await store.rename_session(session_id, principal.identity, payload.title)
 
 
 @router.post("/{session_id}/archive")
 async def archive_session(
-    session_id: str, store: StoreDep, identity: IdentityDep
+    session_id: str, store: StoreDep, principal: PrincipalDep
 ) -> dict[str, Any]:
-    return await store.archive_session(session_id, identity)
+    await ensure_session_access(store, principal, session_id)
+    return await store.archive_session(session_id, principal.identity)
 
 
 @router.post("/{session_id}/unarchive")
 async def unarchive_session(
-    session_id: str, store: StoreDep, identity: IdentityDep
+    session_id: str, store: StoreDep, principal: PrincipalDep
 ) -> dict[str, Any]:
-    return await store.unarchive_session(session_id, identity)
+    await ensure_session_access(store, principal, session_id)
+    return await store.unarchive_session(session_id, principal.identity)
 
 
 @router.delete("/{session_id}", status_code=204)
-async def delete_session(session_id: str, store: StoreDep, identity: IdentityDep) -> None:
-    await store.delete_session(session_id, identity)
+async def delete_session(session_id: str, store: StoreDep, principal: PrincipalDep) -> None:
+    await ensure_session_access(store, principal, session_id)
+    await store.delete_session(session_id, principal.identity)
