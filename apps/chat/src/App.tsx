@@ -20,6 +20,7 @@ import { ErrorState } from "./components/assistant-ui/elements/error-state";
 import { paper } from "./components/assistant-ui/elements/surfaces";
 import { Thread } from "./components/assistant-ui/elements/thread.aui";
 import { ThreadListSidebar } from "./components/assistant-ui/elements/threadlist-sidebar.aui";
+import { WorkOrderCardToolUI } from "./components/assistant-ui/elements/work-order-card.aui";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "./components/ui/sidebar";
@@ -331,6 +332,7 @@ function Workspace({
       }}
     >
       <AssistantRuntimeProvider runtime={runtime}>
+        <WorkOrderCardToolUI />
         <SidebarProvider className="h-dvh min-h-0 overflow-hidden">
           <ThreadListSidebar user={user} onLogout={onLogout} />
           <SidebarInset>

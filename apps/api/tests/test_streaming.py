@@ -149,6 +149,7 @@ def test_tool_loop_classifies_pre_tool_text_before_final_answer() -> None:
             ),
             tools=[calculator],
             transport=httpx.MockTransport(handle),
+            ui_components=[{"id": "eap:work-order-card", "version": 1}],
         )
         events: list[tuple[str, dict[str, Any]]] = []
 
@@ -183,6 +184,9 @@ def test_tool_loop_classifies_pre_tool_text_before_final_answer() -> None:
             ]
             if tool_events:
                 assert all(isinstance(data["duration_ms"], int) for data in tool_events)
+                assert tool_events[0]["ui_components"] == [
+                    {"id": "eap:work-order-card", "version": 1}
+                ]
         finally:
             event_sink.reset(token)
             await runtime.aclose()

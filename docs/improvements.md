@@ -222,3 +222,9 @@ Chat 端同步完成接入：移除失败工具的 `attention` 外置分流，�
 发现与补充阶段为 Phase 5.1（2026-11-07）。Generative UI 需要支持官方组件和 EAP 专有工单卡片，但不能让后台或模型上传、执行任意前端代码；组件启停也必须纳入 Agent 和用户授权。
 
 新增代码发布的组件身份、不可变 manifest 版本、数据 Schema、renderer key 和启停配置。后台只管理说明和启停，Agent 只绑定已登记版本；运行时要求 `ui_component.use` 与精确组件授权。首批登记 assistant-ui Spec Sheet/Data Table/Timeline/Job Progress 和 EAP work_order_card，具体 Chat 渲染接入留在 5.2。
+
+## IMP-024 受控工单 Generative UI renderer
+
+发现与补充阶段为 Phase 5.2（2026-11-07）。仅有组件 Registry 和 Agent 绑定还不能保证 Chat 按权限渲染；同时，旧版 ToolFallback 曾按返回字段自动显示工单卡片，绕过了组件绑定边界。
+
+Run 快照现在保存允许的组件版本，工具事件携带该列表；Chat 使用 assistant-ui 官方 `makeAssistantToolUI` 注册入口，只有授权版本和固定 `work_order_card` Schema 同时满足时才使用官方 `SpecSheet` 展示，其他结果安全回退为 ToolFallback。Schema 不接受错误结果、缺失必填字段或越界进度。

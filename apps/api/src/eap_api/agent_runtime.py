@@ -81,6 +81,8 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         tools: Sequence[BaseTool],
         documents: dict[str, str] | None = None,
         guard: Callable[[], Awaitable[None]] | None = None,
+        *,
+        ui_components: Sequence[dict[str, Any]] = (),
     ) -> None:
         self.documents = documents or {}
         self.allowed = frozenset(
@@ -88,6 +90,11 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         )
         self.guard = guard
         self.failure_state = ToolFailureState()
+        self.ui_components = [
+            {"id": str(item["id"]), "version": int(item["version"])}
+            for item in ui_components
+            if isinstance(item.get("id"), str) and isinstance(item.get("version"), int)
+        ]
 
     async def awrap_model_call(
         self,
@@ -117,7 +124,11 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
                 tool_call_id=request.tool_call["id"],
                 status="error",
             )
-        info = {"tool_call_id": request.tool_call["id"], "name": request.tool_call["name"]}
+        info = {
+            "tool_call_id": request.tool_call["id"],
+            "name": request.tool_call["name"],
+            "ui_components": self.ui_components,
+        }
         started_at = perf_counter()
         await emit_event("tool.started", {**info, "args": request.tool_call["args"]})
         try:
@@ -181,6 +192,7 @@ class AgentRuntime:
         guard: Callable[[], Awaitable[None]] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         checkpointer: BaseCheckpointSaver[Any] | None = None,
+        ui_components: Sequence[dict[str, Any]] = (),
     ) -> None:
         self.settings = settings or AgentSettings()
         self.skill_documents = skill_documents or {}
@@ -222,7 +234,9 @@ class AgentRuntime:
         if PROCESS_GUIDANCE not in system_prompt_text:
             system_prompt_text = f"{system_prompt_text}\n{PROCESS_GUIDANCE}"
         self.has_tools = bool(tools or self.skill_documents)
-        self.tool_middleware = AllowedToolsMiddleware(tools, self.skill_documents, guard)
+        self.tool_middleware = AllowedToolsMiddleware(
+            tools, self.skill_documents, guard, ui_components=ui_components
+        )
         self.graph = create_deep_agent(
             model=self.model,
             tools=tools,

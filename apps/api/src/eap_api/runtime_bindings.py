@@ -13,6 +13,7 @@ from eap_api.config import Settings
 from eap_api.control_db import Conn, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_tools import VersionRef, active_tool, builtin_spec
+from eap_api.control_ui_components import active_component
 from eap_api.identity import Principal
 from eap_api.knowledge_contract import KNOWLEDGE_MCP_URL, KNOWLEDGE_TOOL_ID
 from eap_api.mcp_catalog import (
@@ -47,6 +48,29 @@ async def default_refs(
         except ControlError:
             continue
         refs.append(ref)
+    return refs
+
+
+async def default_ui_components(
+    store_conn: Conn, principal: Principal | None = None
+) -> list[dict[str, int | str]]:
+    """Expose enabled code-published renderers to the implicit deployment Agent."""
+    rows = await fetch_all(
+        store_conn,
+        "SELECT id,current_version FROM control_ui_components "
+        "WHERE enabled=true AND current_version IS NOT NULL ORDER BY id",
+    )
+    refs: list[dict[str, int | str]] = []
+    for row in rows:
+        component_id = str(row["id"])
+        version = int(row["current_version"])
+        if principal is not None and not principal.allows("ui_component", component_id):
+            continue
+        try:
+            await active_component(store_conn, component_id, version)
+        except ControlError:
+            continue
+        refs.append({"id": component_id, "version": version})
     return refs
 
 

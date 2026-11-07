@@ -18,7 +18,7 @@ from eap_api.knowledge_contract import KNOWLEDGE_GUIDANCE, KNOWLEDGE_TOOL_ID
 from eap_api.mcp_policy import check_mcp_scope
 from eap_api.model_config import ModelSettings, load_model_settings
 from eap_api.run_store import RunStore
-from eap_api.runtime_bindings import bound_tools, default_refs
+from eap_api.runtime_bindings import bound_tools, default_refs, default_ui_components
 from eap_api.secret_vault import unseal
 from eap_api.store import ChatStore, Identity, StoreError
 
@@ -61,6 +61,7 @@ class RunManager:
                 model = load_model_settings()
                 limits = AgentSettings()
                 refs = await default_refs(conn, self.settings, principal)
+                ui_components = await default_ui_components(conn, principal)
             else:
                 model_row = selected["model"]
                 model = ModelConfig.model_validate(model_row["config"]).runtime_settings(
@@ -68,6 +69,7 @@ class RunManager:
                 )
                 limits = AgentSettings.model_validate(selected["config"].get("limits", {}))
                 refs = selected["tool_refs"]
+                ui_components = selected["config"].get("ui_components", [])
             prepared = (model, limits)
             return {
                 "model": model.name,
@@ -81,6 +83,7 @@ class RunManager:
                 "model_version": selected["model_version"] if selected else None,
                 "tool_refs": [ref.model_dump() for ref in refs],
                 "skill_refs": selected["config"].get("skills", []) if selected else [],
+                "ui_components": ui_components,
                 "identity": {
                     "tenant_id": principal.identity.tenant_id,
                     "user_id": principal.identity.user_id,
@@ -190,6 +193,7 @@ class RunManager:
                     skill_documents=documents,
                     guard=guard,
                     checkpointer=self.store.checkpointer,
+                    ui_components=snapshot.get("ui_components", []),
                 )
                 history = await self.runs.history(run["session_id"])
                 reply = await runtime.invoke(

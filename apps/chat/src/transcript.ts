@@ -1,5 +1,5 @@
 import type { ThreadMessageLike } from "@assistant-ui/react";
-import { isActive, type ChatMessage, type Run, type RunEvent } from "./api";
+import { isActive, type ChatMessage, type Run, type RunEvent, type UiComponentRef } from "./api";
 
 type Part = Exclude<ThreadMessageLike["content"], string>[number];
 
@@ -14,6 +14,7 @@ export type ActivityPresentation = {
       label: string;
       subkind?: "reasoning" | "commentary" | "tool" | undefined;
       isError?: boolean | undefined;
+      uiComponents?: UiComponentRef[] | undefined;
     }
   >;
 };
@@ -48,6 +49,17 @@ function assistantParts(
   const entries: ActivityPresentation["entries"] = {};
   let reasoningCount = 0;
   let hasTool = false;
+  function componentRefs(value: unknown): UiComponentRef[] | undefined {
+    if (!Array.isArray(value)) return undefined;
+    const refs = value.filter(
+      (ref): ref is UiComponentRef =>
+        !!ref &&
+        typeof ref === "object" &&
+        typeof (ref as { id?: unknown }).id === "string" &&
+        Number.isInteger((ref as { version?: unknown }).version),
+    );
+    return refs.length ? refs : undefined;
+  }
   function update(key: string, make: (previous: Part | undefined) => Part) {
     const index = indexes.get(key);
     if (index !== undefined) parts[index] = make(parts[index]);
@@ -108,6 +120,7 @@ function assistantParts(
         const priorArtifact = (prior?.artifact ?? {}) as {
           eapToolEvent?: string;
           durationMs?: number;
+          uiComponents?: UiComponentRef[];
         };
         return {
           type: "tool-call",
@@ -119,6 +132,11 @@ function assistantParts(
           argsText: data.args ? JSON.stringify(data.args, null, 2) : (prior?.argsText ?? ""),
           artifact: {
             eapToolEvent: kind,
+            ...(componentRefs(data.ui_components)
+              ? { uiComponents: componentRefs(data.ui_components) }
+              : priorArtifact.uiComponents
+                ? { uiComponents: priorArtifact.uiComponents }
+                : {}),
             ...(typeof data.duration_ms === "number"
               ? { durationMs: data.duration_ms }
               : typeof priorArtifact.durationMs === "number"

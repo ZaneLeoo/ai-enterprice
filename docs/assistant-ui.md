@@ -17,6 +17,8 @@ EAP 在 SidebarProvider 组合入口设置 `h-dvh min-h-0 overflow-hidden`，使
 
 [`RunActivity`](https://www.assistant-ui.com/elements/run-activity) 是 props 驱动的官方展示元素，不负责执行工具或推断答案。EAP 按[官方 external-store 示例](https://github.com/assistant-ui/assistant-ui/blob/main/apps/docs/components/demo/elements/run-activity.tsx)在外部状态适配层给每个运行 part 做显式分类：供应商推理和已确认的执行说明为 `commentary`，工具调用为 `tool`，最终回答为 `answer`，失败、取消、确认和中断等需处理的内容放入 `attention`。未分类文本暂为 `pending` 并实时显示；服务端通过 `message.segment.completed` 确认工具前说明，通过 `message.completed` 确认最终回答，不根据位置猜测。
 
+Phase 5.2 的 `work_order_card` 使用 assistant-ui 官方 `makeAssistantToolUI` 注册入口。后端在 Run 快照中固定 Agent 允许的组件版本，并将 `ui_components` 随工具事件传给 Chat；renderer 同时校验组件版本授权和固定工单 Schema。通过校验时使用官方 `SpecSheet` 展示工单，未授权、失败、旧事件或字段不完整时回到官方 `ToolFallback` 的安全文本结果，不按工具名称无条件渲染业务卡片。
+
 一次运行的过程按 SSE 顺序进入同一折叠区，最终回答单独显示；需要处理的工具详细内容保留在折叠区外，过程内保留其顺序提示。不能只依赖 `GroupedParts` 的相邻分组表达跨工具的连续过程。运行中通过 `useTaskElapsed` 展示实时秒表，展开后按时间轴区分推理草稿与执行说明；工具折叠头部展示单行结果摘要与 `duration_ms` 耗时，MES 工单结构化结果使用官方 `SpecSheet` 渲染并保留原始 JSON 明细。后续知识库使用真实 tool/data 片段和注册渲染器接入，不按工具名称里的 search 等词推断来源。元素保留官方结构与主题，仅将新版折叠状态样式适配为本仓库已有的 Radix `data-state` 和动画；使用官方 `useScrollLock` 处理展开滚动。
 
 DeepSeek 默认启用 thinking；可在 API 服务配置 `EAP_MODEL_THINKING=false`。后端过程适配层不再把供应商原始 reasoning 直接展示给用户：只提取模型工具前说明或 thinking 首句，缺失时让工具卡片自描述，不生成硬编码套话。工具前文本由后端按回合缓冲，避免从正文跳到 commentary。旧 `reasoning.delta` 仅用于历史回放兼容。工具失败详情由工具卡片展示，最终回答由后端静默清除重复错误 JSON。完整字段见 [过程适配层联调说明](process-adapter.md)。

@@ -44,11 +44,11 @@ SSE 示例：
 ```text
 id: 7
 event: run_event
-data: {"run_id":"...","seq":7,"kind":"tool.completed","data":{"name":"calculator","tool_call_id":"...","summary":"300"},"created_at":"..."}
+data: {"run_id":"...","seq":7,"kind":"tool.completed","data":{"name":"calculator","tool_call_id":"...","summary":"300","ui_components":[]},"created_at":"..."}
 
 ```
 
-事件种类包括 run.queued、run.started、reasoning.delta、message.delta、message.segment.completed、message.completed、tool.started、tool.completed、tool.failed、tool.cancelled、run.cancelling、run.finished。`tool.completed`、`tool.failed` 和 `tool.cancelled` 的 `data.duration_ms` 为服务端工具边界耗时，单位为毫秒。每个 `tool_call_id` 在一次 Run 中最多产生一个终态工具事件。
+事件种类包括 run.queued、run.started、reasoning.delta、message.delta、message.segment.completed、message.completed、tool.started、tool.completed、tool.failed、tool.cancelled、run.cancelling、run.finished。`tool.completed`、`tool.failed` 和 `tool.cancelled` 的 `data.duration_ms` 为服务端工具边界耗时，单位为毫秒。工具事件的 `data.ui_components` 是该 Run 快照允许的代码发布组件版本列表，前端只能据此选择已注册 renderer；空列表表示使用安全文本回退。每个 `tool_call_id` 在一次 Run 中最多产生一个终态工具事件。
 每个 Run 内 seq 单调且唯一；text delta 与累计 output 同事务持久化。重连可重复收到事件，客户端按 Run ID + seq 去重。
 每批最多读取 200 条，追赶后继续监听；终态且补齐全部事件后断开。游标非法或超前返回 400。
 运行 ID 关联完整 Trace，X-Request-ID 关联一次 HTTP 请求。新运行不把供应商原始 reasoning 增量发送到用户事件；旧 `reasoning.delta` 仅为历史回放兼容。凭据不会进入事件。

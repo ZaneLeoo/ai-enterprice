@@ -5,7 +5,14 @@ export type Session = {
   agent_id: string | null;
   status?: "regular" | "archived";
 };
-export type Agent = { id: string; name: string; description: string; published_version: number };
+export type UiComponentRef = { id: string; version: number };
+export type Agent = {
+  id: string;
+  name: string;
+  description: string;
+  published_version: number;
+  ui_components?: UiComponentRef[];
+};
 export type UserSession = {
   authenticated: boolean;
   tenant_id?: string | null;
@@ -51,6 +58,7 @@ export type RunEvent = {
     tool_call_id?: string;
     summary?: string;
     duration_ms?: number;
+    ui_components?: UiComponentRef[];
   };
   created_at: string;
 };

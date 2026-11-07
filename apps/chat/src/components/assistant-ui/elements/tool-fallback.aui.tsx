@@ -36,7 +36,6 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "./collapsible-root";
-import { SpecSheet, type SpecRow } from "./spec-sheet";
 import { field, mono } from "./surfaces";
 import { Button } from "../../ui/button";
 import { Textarea } from "../../ui/textarea";
@@ -392,63 +391,12 @@ function ToolFallbackResult({
 }) {
   if (result === undefined) return null;
 
-  const parsed = parseJsonObject(result);
-  const isWorkOrder =
-    parsed !== null && typeof parsed.work_order_id === "string" && typeof parsed.error !== "string";
-  const workOrderRows: SpecRow[] = isWorkOrder
-    ? [
-        ...(typeof parsed.product === "string"
-          ? [{ label: "产品名称", value: parsed.product, emphasis: true }]
-          : []),
-        ...(typeof parsed.quantity === "number" && typeof parsed.completed === "number"
-          ? [
-              {
-                label: "完成数量",
-                value: `${parsed.completed} / ${parsed.quantity} 件（剩余 ${Math.max(0, parsed.quantity - parsed.completed)} 件）`,
-                emphasis: true,
-              },
-            ]
-          : []),
-        ...(typeof parsed.line === "string" ? [{ label: "生产产线", value: parsed.line }] : []),
-        ...(typeof parsed.expected_finish === "string"
-          ? [{ label: "预计完工", value: parsed.expected_finish }]
-          : []),
-        ...(typeof parsed.source === "string" ? [{ label: "数据来源", value: parsed.source }] : []),
-      ]
-    : [];
-
   return (
     <div
       data-slot="tool-fallback-result"
       className={cn("aui-tool-fallback-result", className)}
       {...props}
     >
-      {isWorkOrder && (
-        <SpecSheet
-          aria-hidden="true"
-          className="mb-2"
-          title={`工单 ${String(parsed.work_order_id)}`}
-          subtitle={typeof parsed.product === "string" ? parsed.product : undefined}
-          progressPercent={
-            typeof parsed.progress_percent === "number" ? parsed.progress_percent : undefined
-          }
-          badge={
-            typeof parsed.status === "string" ? (
-              <span
-                className={cn(
-                  field,
-                  mono,
-                  "text-foreground/85 shrink-0 rounded-full px-2.5 py-0.5 font-medium",
-                )}
-              >
-                {parsed.status}
-              </span>
-            ) : undefined
-          }
-          rows={workOrderRows}
-          visibleCount={workOrderRows.length}
-        />
-      )}
       <p className="aui-tool-fallback-result-header text-muted-foreground text-xs font-medium">
         结果
       </p>
