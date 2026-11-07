@@ -127,6 +127,39 @@ services:
       retries: 5
       start_period: 10s
 
+  mcp-knowledge:
+    <<: *service
+    image: eap/api:${EAP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: infra/api.Dockerfile
+    command: [/app/.venv/bin/python, -m, eap_api.mcp_knowledge]
+    environment:
+      MCP_HOST: 0.0.0.0
+      EAP_RESOURCE_KEY: ${EAP_RESOURCE_KEY:-}
+      EAP_EMBEDDING_BASE_URL: ${EAP_EMBEDDING_BASE_URL:-https://api.siliconflow.cn/v1}
+      EAP_EMBEDDING_MODEL: ${EAP_EMBEDDING_MODEL:-Qwen/Qwen3-Embedding-4B}
+      EAP_EMBEDDING_DIMENSIONS: ${EAP_EMBEDDING_DIMENSIONS:-1024}
+      EAP_EMBEDDING_API_KEY: ${EAP_EMBEDDING_API_KEY:-}
+      EAP_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-eap}:${POSTGRES_PASSWORD:?Run scripts/init-env.ps1 first}@postgres:5432/${POSTGRES_DB:-eap}
+    read_only: true
+    cap_drop: [ALL]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          CMD,
+          /app/.venv/bin/python,
+          -c,
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8011/healthz', timeout=2)",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
   postgres:
     <<: *service
     image: eap/postgres:${EAP_IMAGE_TAG:-dev}

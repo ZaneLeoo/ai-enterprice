@@ -21,7 +21,7 @@ Phase 2 提供管理员后台、模型库、Agent 草稿与发布版本、Skill 
 
 ## 数据与服务
 
-Compose 使用 admin、chat、api、mcp-mock、postgres、redis 六个服务。默认项目名 eap-dev；测试和生产命名约定分别为 eap-test 和 eap-prod，不能把名称切换等同于已达到生产就绪。
+Compose 使用 admin、chat、api、mcp-mock、mcp-knowledge、postgres、redis 七个服务。知识 MCP 独立进程，通过受保护运行凭证和当前授权读取 pgvector 资料。默认项目名 eap-dev；测试和生产命名约定分别为 eap-test 和 eap-prod，不能把名称切换等同于已达到生产就绪。
 
 PostgreSQL 存储 chat_sessions、chat_messages、chat_runs、chat_run_events；Checkpoint 使用官方 AsyncPostgresSaver 自身的迁移表。
 控制平面存储 control_models/model_versions、control_agents/agent_versions、control_skills/skill_versions、control_tools/tool_versions、control_mcp_servers；知识库元数据存储 knowledge_bases、knowledge_documents、knowledge_document_versions 及文档授权关系。配置与文档版本不可变，启用状态与生效指针单独维护。Fernet 加密模型 Key 和 MCP Token，密钥由部署配置提供，不进入公开响应或 Run 快照。

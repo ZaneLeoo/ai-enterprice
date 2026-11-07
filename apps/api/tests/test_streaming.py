@@ -17,7 +17,9 @@ def test_model_sse_preserves_reasoning_and_authoritative_reply(finish_reason: st
         payload = json.loads(request.content)
         assert payload["stream"] is True
         assert any(
-            "内部分析请尽量使用简洁中文" in item["content"]
+            "内部分析" in item["content"]
+            and ("中文" in item["content"] or "禁止输出英文" in item["content"])
+            and "草稿" in item["content"]
             for item in payload["messages"]
             if item["role"] == "system"
         )
