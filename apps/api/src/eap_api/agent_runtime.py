@@ -276,16 +276,22 @@ class AgentRuntime:
                             mode, data = cast(tuple[str, Any], event)
                             if mode == "values":
                                 state = data
-                                # A model may speak before invoking a tool. Only a
-                                # completed model step can classify that text;
-                                # streaming deltas alone do not imply an answer.
                                 for item in state.get("messages", []):
-                                    if isinstance(item, AIMessage) and item.id and item.tool_calls:
-                                        await process.before_tools(
-                                            item.id,
-                                            item.text,
-                                            [call["name"] for call in item.tool_calls],
-                                        )
+                                    if not isinstance(item, AIMessage) or not item.id:
+                                        continue
+                                    reasoning = item.additional_kwargs.get("reasoning_content")
+                                    if isinstance(reasoning, str) and reasoning:
+                                        process.observe_reasoning(item.id, reasoning)
+                                    if item.tool_calls:
+                                        process.take_text(item.id)
+                                        await process.before_tools(item.id, item.text)
+                                    else:
+                                        text = process.take_text(item.id)
+                                        if text:
+                                            await emit_event(
+                                                "message.delta",
+                                                {"part_id": item.id, "text": text},
+                                            )
                             elif mode == "messages":
                                 chunk, metadata = data
                                 if (
@@ -295,13 +301,19 @@ class AgentRuntime:
                                     part_id = chunk.id or str(
                                         metadata.get("langgraph_step", "model")
                                     )
-                                    if chunk.text and process.after_tool_pending:
-                                        await process.after_tools(part_id)
+                                    reasoning = chunk.additional_kwargs.get("reasoning_content")
+                                    if isinstance(reasoning, str) and reasoning:
+                                        process.observe_reasoning(part_id, reasoning)
+                                    for block in getattr(chunk, "content_blocks", ()):
+                                        if not isinstance(block, dict):
+                                            continue
+                                        typed_block = cast(dict[str, Any], block)
+                                        if typed_block.get("type") == "reasoning":
+                                            thought = typed_block.get("reasoning")
+                                            if isinstance(thought, str) and thought:
+                                                process.observe_reasoning(part_id, thought)
                                     if chunk.text:
-                                        await emit_event(
-                                            "message.delta",
-                                            {"part_id": part_id, "text": chunk.text},
-                                        )
+                                        process.buffer_text(part_id, chunk.text)
                     else:
                         state = await self.graph.ainvoke(inputs, config=config)  # pyright: ignore[reportUnknownMemberType] -- upstream Command generic
         except (TimeoutError, APITimeoutError):
@@ -321,7 +333,9 @@ class AgentRuntime:
         )
         if stream:
             part_id = last.id or "answer"
-            await process.finish_after_tools(part_id)
+            pending_text = process.take_text(part_id)
+            if pending_text:
+                await emit_event("message.delta", {"part_id": part_id, "text": pending_text})
             completed: dict[str, Any] = {"part_id": part_id, "text": final_text}
             if redacted_tool_errors:
                 completed["redacted_tool_errors"] = redacted_tool_errors

@@ -162,21 +162,16 @@ def test_tool_loop_classifies_pre_tool_text_before_final_answer() -> None:
             assert result.reply == "还剩 180 件。"
             kinds = [kind for kind, _ in events]
             assert kinds.index("message.segment.completed") < kinds.index("tool.started")
+            assert all(kind != "message.delta" for kind in kinds[: kinds.index("tool.started")])
             classified = [data for kind, data in events if kind == "message.segment.completed"]
             assert classified[0] == {
-                "part_id": events[1][1]["part_id"],
+                "part_id": classified[0]["part_id"],
                 "text": "我来计算剩余数量。",
                 "purpose": "commentary",
                 "source": "model_commentary",
                 "stage": "before_tool",
             }
-            assert classified[1] == {
-                "part_id": events[-2][1]["part_id"],
-                "text": "正在整理工具返回结果。",
-                "purpose": "commentary",
-                "source": "generated",
-                "stage": "after_tool",
-            }
+            assert len(classified) == 1
             assert all(kind != "reasoning.delta" for kind, _ in events)
             assert events[-1][0] == "message.completed"
             assert events[-1][1]["part_id"] != classified[0]["part_id"]
@@ -203,7 +198,7 @@ def test_process_adapter_replaces_missing_or_rambling_commentary() -> None:
     )
     assert count == 1
     assert "invalid_expression" not in cleaned
-    assert "工具错误详情已在执行过程展示" in cleaned
+    assert cleaned == "工具失败："
 
 
 def test_failed_tool_json_is_removed_from_authoritative_answer() -> None:
@@ -283,7 +278,7 @@ def test_failed_tool_json_is_removed_from_authoritative_answer() -> None:
         try:
             result = await runtime.invoke("计算 1/0", stream=True)
             assert "invalid_expression" not in result.reply
-            assert "工具错误详情已在执行过程展示" in result.reply
+            assert result.reply == "计算器调用失败。"
             failures = [data for kind, data in events if kind == "tool.failed"]
             assert len(failures) == 1
             completed = [data for kind, data in events if kind == "message.completed"]

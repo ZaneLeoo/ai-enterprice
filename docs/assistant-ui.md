@@ -19,4 +19,4 @@ EAP 在 SidebarProvider 组合入口设置 `h-dvh min-h-0 overflow-hidden`，使
 
 一次运行的过程按 SSE 顺序进入同一折叠区，最终回答单独显示；需要处理的工具详细内容保留在折叠区外，过程内保留其顺序提示。不能只依赖 `GroupedParts` 的相邻分组表达跨工具的连续过程。运行中通过 `useTaskElapsed` 展示实时秒表，展开后按时间轴区分推理草稿与执行说明；工具折叠头部展示单行结果摘要与 `duration_ms` 耗时，MES 工单结构化结果使用官方 `SpecSheet` 渲染并保留原始 JSON 明细。后续知识库使用真实 tool/data 片段和注册渲染器接入，不按工具名称里的 search 等词推断来源。元素保留官方结构与主题，仅将新版折叠状态样式适配为本仓库已有的 Radix `data-state` 和动画；使用官方 `useScrollLock` 处理展开滚动。
 
-DeepSeek 默认启用 thinking；可在 API 服务配置 `EAP_MODEL_THINKING=false`。后端过程适配层不再把供应商原始 reasoning 直接展示给用户，统一使用带 `source`/`stage` 的 `message.segment.completed` commentary；普通模型没有 thinking 时也能得到工具前/后的标准步骤。旧 `reasoning.delta` 仅用于历史回放兼容。工具失败详情由工具卡片展示，最终回答由后端清除重复错误 JSON。完整字段见 [过程适配层联调说明](process-adapter.md)。
+DeepSeek 默认启用 thinking；可在 API 服务配置 `EAP_MODEL_THINKING=false`。后端过程适配层不再把供应商原始 reasoning 直接展示给用户：只提取模型工具前说明或 thinking 首句，缺失时让工具卡片自描述，不生成硬编码套话。工具前文本由后端按回合缓冲，避免从正文跳到 commentary。旧 `reasoning.delta` 仅用于历史回放兼容。工具失败详情由工具卡片展示，最终回答由后端静默清除重复错误 JSON。完整字段见 [过程适配层联调说明](process-adapter.md)。

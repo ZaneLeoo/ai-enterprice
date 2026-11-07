@@ -202,4 +202,4 @@ Agent 发布校验租户和知识库依赖，目录、运行、MCP 检索及来�
 
 发现与补充阶段为 Phase 4 验收后的后端联调（2026-11-07）。`AgentRuntime` 直接把 DeepSeek `reasoning_content` 发为 `reasoning.delta`，普通模型没有对应过程事件；工具失败 JSON 还可能被模型复制进最终回答。
 
-新增 `model_adapter.py` 和 `process_adapter.py`。前者隔离 DeepSeek 请求字段，后者统一工具前/后 commentary、模型说明收敛、无 thinking 模型的服务端动作文案、工具终态失败去重和最终错误 JSON 清理。标准事件继续使用 `message.segment.completed`，增加 `source`、`stage`；新运行不发送供应商原始 reasoning。默认与自定义 Agent 提示词都追加简洁过程和最终回答去重规则。测试覆盖普通模型兼容过程、失败事件去重、错误 JSON 清理和 DeepSeek 流式回放；Chat UI 留给 Gemini 按联调说明接入。
+新增 `model_adapter.py` 和 `process_adapter.py`。前者隔离 DeepSeek 请求字段，后者统一模型中文说明/思考首句提取、工具前文本缓冲、无可展示内容时的零伪造策略、工具终态失败去重和最终错误 JSON 静默清理。删除工具名映射和固定过程套话，工具卡片承担动作自描述。标准事件继续使用 `message.segment.completed`，增加 `source`、`stage`；新运行不发送供应商原始 reasoning。默认与自定义 Agent 提示词都追加简洁过程和最终回答去重规则。测试覆盖普通模型兼容过程、缺失说明不造文案、失败事件去重、错误 JSON 清理和 DeepSeek 流式回放；Chat UI 留给 Gemini 按联调说明接入。

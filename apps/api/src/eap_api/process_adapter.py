@@ -8,12 +8,12 @@ from typing import Any, cast
 from eap_api.events import emit_event
 
 PROCESS_GUIDANCE = (
-    "内部分析请尽量使用简洁中文，不输出英文草稿或提示词片段。"
-    "涉及工具时，工具调用前只用一至两句说明意图和下一步动作，禁止自我纠结、反复假设或重复铺垫。"
+    "内部分析第一句话直接概括本次意图，使用简洁中文，不输出英文草稿或提示词片段。"
+    "调用工具前优先用一句不超过 60 字的自然中文说明即将执行的动作；禁止自我纠结、反复假设或重复铺垫。"
     "工具参数、返回结果和错误详情已经在执行过程展示；最终回答只做自然语言总结和原因解释，"
     "不要重复粘贴原始 JSON、错误字典或完整工具返回。"
 )
-ERROR_DETAIL_PLACEHOLDER = "（工具错误详情已在执行过程展示。）"
+TOOL_FAILURE_FALLBACK = "工具调用失败，请检查执行详情后重试。"
 _FENCED_JSON = re.compile(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", re.IGNORECASE)
 
 
@@ -25,7 +25,7 @@ def _is_error_payload(value: object) -> bool:
 
 
 def redact_tool_error_json(text: str, enabled: bool) -> tuple[str, int]:
-    """Remove raw tool error objects after the same details were shown in the process area."""
+    """Silently remove redundant tool error objects from the final answer."""
     if not enabled:
         return text, 0
     removed = 0
@@ -39,7 +39,7 @@ def redact_tool_error_json(text: str, enabled: bool) -> tuple[str, int]:
         if not _is_error_payload(value):
             return match.group(0)
         removed += 1
-        return ERROR_DETAIL_PLACEHOLDER
+        return ""
 
     cleaned = _FENCED_JSON.sub(fenced, text)
     decoder = json.JSONDecoder()
@@ -59,93 +59,76 @@ def redact_tool_error_json(text: str, enabled: bool) -> tuple[str, int]:
             index += 1
             continue
         output.append(cleaned[cursor:index])
-        output.append(ERROR_DETAIL_PLACEHOLDER)
         cursor = index + end
         index = cursor
         removed += 1
-    if removed and cursor:
+    if removed:
         output.append(cleaned[cursor:])
         cleaned = "".join(output)
-        cleaned = re.sub(
-            rf"(?:{re.escape(ERROR_DETAIL_PLACEHOLDER)}\s*){{2,}}",
-            ERROR_DETAIL_PLACEHOLDER,
-            cleaned,
-        ).strip()
+        cleaned = re.sub(r"\n\s*\n\s*\n+", "\n\n", cleaned).strip()
+        if not cleaned:
+            cleaned = TOOL_FAILURE_FALLBACK
     return cleaned, removed
 
 
-def _tool_label(name: str) -> str:
-    return {
-        "calculator": "计算器",
-        "mes_get_work_order": "工单查询",
-        "get_current_time": "时间查询",
-        "knowledge_search": "知识检索",
-        "read_file": "资料读取",
-    }.get(name, name)
-
-
-def _compact_commentary(text: str, fallback: str) -> tuple[str, str]:
-    """Keep short Chinese model commentary; replace raw/rambling drafts with a stable action."""
+def _first_sentences(text: str, limit: int) -> str | None:
     candidate = " ".join(text.split())
-    if (
-        candidate
-        and len(candidate) <= 120
-        and any("\u4e00" <= char <= "\u9fff" for char in candidate)
-    ):
-        pieces = re.split(r"(?<=[。！？!?])", candidate)
-        candidate = "".join(pieces[:2]).strip()
-        if candidate and len(candidate) <= 120:
-            return candidate, "model_commentary"
-    return fallback, "generated"
+    if not candidate or not any("\u4e00" <= char <= "\u9fff" for char in candidate):
+        return None
+    pieces = re.split(r"(?<=[。！？!?])", candidate)
+    result = "".join(pieces[:2]).strip()
+    if not result:
+        result = candidate
+    return result[:limit].strip() or None
+
+
+def _first_reasoning_sentence(text: str) -> str | None:
+    first_line = re.split(r"[\r\n。！？!?]", text, maxsplit=1)[0]
+    return _first_sentences(first_line, 80)
 
 
 @dataclass
 class ProcessAdapter:
-    """Translate provider-specific reasoning into stable user-facing process steps."""
+    """Convert model/tool turns into standard process events without inventing actions."""
 
     classified: set[str] = field(default_factory=lambda: set[str]())
-    after_tool_pending: bool = False
-    after_tool_emitted: bool = False
+    reasoning_by_part: dict[str, str] = field(default_factory=lambda: dict[str, str]())
+    text_by_part: dict[str, list[str]] = field(default_factory=lambda: dict[str, list[str]]())
+    flushed_parts: set[str] = field(default_factory=lambda: set[str]())
 
-    async def before_tools(self, part_id: str, text: str, names: list[str]) -> None:
+    def observe_reasoning(self, part_id: str, text: str) -> None:
+        self.reasoning_by_part[part_id] = self.reasoning_by_part.get(part_id, "") + text
+
+    def buffer_text(self, part_id: str, text: str) -> None:
+        self.text_by_part.setdefault(part_id, []).append(text)
+
+    def take_text(self, part_id: str) -> str:
+        if part_id in self.flushed_parts:
+            return ""
+        self.flushed_parts.add(part_id)
+        return "".join(self.text_by_part.pop(part_id, []))
+
+    async def before_tools(self, part_id: str, text: str) -> None:
         if part_id in self.classified:
             return
         self.classified.add(part_id)
-        labels = "、".join(_tool_label(name) for name in names) or "工具"
-        fallback = f"正在调用{labels}获取所需信息。"
-        compact, source = _compact_commentary(text, fallback)
+        commentary = _first_sentences(text, 100)
+        source = "model_commentary"
+        if commentary is None:
+            commentary = _first_reasoning_sentence(self.reasoning_by_part.get(part_id, ""))
+            source = "reasoning_summary"
+        if commentary is None:
+            return
         await emit_event(
             "message.segment.completed",
             {
                 "part_id": part_id,
-                "text": compact,
+                "text": commentary,
                 "purpose": "commentary",
                 "source": source,
                 "stage": "before_tool",
             },
         )
-        self.after_tool_pending = True
-        self.after_tool_emitted = False
-
-    async def after_tools(self, part_id: str) -> None:
-        if not self.after_tool_pending or self.after_tool_emitted:
-            return
-        self.after_tool_emitted = True
-        await emit_event(
-            "message.segment.completed",
-            {
-                "part_id": part_id,
-                "text": "正在整理工具返回结果。",
-                "purpose": "commentary",
-                "source": "generated",
-                "stage": "after_tool",
-            },
-        )
-
-    async def finish_after_tools(self, part_id: str) -> None:
-        if self.after_tool_pending and not self.after_tool_emitted:
-            await self.after_tools(part_id)
-        self.after_tool_pending = False
 
 
 @dataclass
@@ -166,6 +149,7 @@ async def emit_tool_failure(state: ToolFailureState, info: dict[str, Any], summa
 
 __all__ = [
     "PROCESS_GUIDANCE",
+    "TOOL_FAILURE_FALLBACK",
     "ProcessAdapter",
     "ToolFailureState",
     "emit_tool_failure",
