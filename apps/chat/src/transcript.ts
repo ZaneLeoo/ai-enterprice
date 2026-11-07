@@ -13,6 +13,7 @@ export type ActivityPresentation = {
       kind: ActivityKind;
       label: string;
       subkind?: "reasoning" | "commentary" | "tool" | undefined;
+      isError?: boolean | undefined;
     }
   >;
 };
@@ -84,24 +85,30 @@ function assistantParts(
       }));
       if (kind === "message.completed")
         entries[`text:${partId}`] = { kind: "answer", label: "最终回答" };
-      else if (kind === "message.segment.completed" && data.purpose === "commentary")
+      else if (kind === "message.segment.completed" && data.purpose === "commentary") {
+        const isReasoningSummary = data.source === "reasoning_summary";
+        if (isReasoningSummary) reasoningCount += 1;
         entries[`text:${partId}`] = {
           kind: "commentary",
-          label: "执行说明",
-          subkind: "commentary",
+          label: isReasoningSummary
+            ? hasTool || reasoningCount > 1
+              ? "继续分析"
+              : "分析请求"
+            : "执行说明",
+          subkind: isReasoningSummary ? "reasoning" : "commentary",
         };
-      else entries[`text:${partId}`] ??= { kind: "pending", label: "正在生成" };
+      } else entries[`text:${partId}`] ??= { kind: "pending", label: "正在生成" };
     } else if (kind.startsWith("tool.") && data.tool_call_id) {
       const id = data.tool_call_id;
       hasTool = true;
+      const failed = kind === "tool.failed";
+      const ended = kind !== "tool.started";
       update(`tool:${id}`, (previous) => {
         const prior = previous?.type === "tool-call" ? previous : undefined;
         const priorArtifact = (prior?.artifact ?? {}) as {
           eapToolEvent?: string;
           durationMs?: number;
         };
-        const failed = kind === "tool.failed";
-        const ended = kind !== "tool.started";
         return {
           type: "tool-call",
           toolCallId: id,
@@ -126,10 +133,12 @@ function assistantParts(
             : {}),
         };
       });
-      entries[`tool-call:${id}`] ??= {
+      entries[`tool-call:${id}`] = {
         kind: "tool",
-        label: toolActivityLabel(data.name ?? "工具", data.args),
+        label:
+          entries[`tool-call:${id}`]?.label ?? toolActivityLabel(data.name ?? "工具", data.args),
         subkind: "tool",
+        isError: ended ? failed : entries[`tool-call:${id}`]?.isError,
       };
     }
   }

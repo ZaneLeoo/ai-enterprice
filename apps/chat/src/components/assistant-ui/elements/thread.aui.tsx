@@ -114,8 +114,6 @@ function needsAttention(part: PartState) {
   return (
     part.type === "tool-call" &&
     (part.status.type === "requires-action" ||
-      part.status.type === "incomplete" ||
-      part.isError ||
       (part.approval && !part.approval.isAutomatic) ||
       part.interrupt)
   );
@@ -795,6 +793,7 @@ const ActivityAssistantPartsContent: FC<{
           id,
           kind: entry?.kind ?? "attention",
           subkind: entry?.subkind,
+          isError: part.type === "tool-call" && Boolean(part.isError),
           label: entry?.label ?? "其他执行信息",
           attention,
           content: (
@@ -817,6 +816,7 @@ const ActivityAssistantPartsContent: FC<{
             id: part.id,
             kind: part.kind,
             subkind: part.subkind,
+            isError: part.isError,
             label: part.label,
             content: part.attention ? <p>{part.label} · 详情见下方</p> : part.content,
           },

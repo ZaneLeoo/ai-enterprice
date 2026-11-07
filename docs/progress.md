@@ -238,3 +238,4 @@ git log --oneline --reverse ed0968a..HEAD
 - 4.7（2026-11-07）：三篇模拟企业资料与六题评测集，实际 Qwen 检索 top-1 和 recall@5 均 4/4，无关拒答 2/2；返回来源精度 4/6，阈值待企业集校准。已发布 Agent、实际 Qwen 聊天模型、独立 MCP、Embedding、流式答案和受保护 v1 来源通过；删除后新会话实际检索得到资料不足，撤权后来源与 Agent/KB 目录拒绝。
 - 4.7 外部服务：本轮 DeepSeek 上游不可用，未将其知识链路计为通过；显式一次性测试选择硅基流动 Qwen/Qwen3-30B-A3B-Instruct-2507，未改默认部署配置。加强检索前置提示，并记录模型跳过工具的可靠性限制。
 - 4.7 回归：后台知识库浏览器 1 项、旧资源发布/官方选择器/登录/实际工单查询 1 项通过（后者使用 Qwen）；桌面确定性交互 13 项通过。两端构建、更新 API/知识 MCP/后台和七服务验证通过；Chat 代码与 Chat 镜像未改。完整门禁在阶段提交执行，业务质量及正式性能验收另行补充。
+- IMP-021 Chat 过程适配与失败工具内聚（2026-11-07，后端提交 `4d4a74f`）：`thread.aui.tsx` 移除失败工具与未完成工具的 `attention` 外置分流，失败工具统一收在 `RunActivity` 时间轴内部展示，消除过程块外重复挂工具卡片的问题；`run-activity.tsx` 与 `tool-fallback.aui.tsx` 对失败工具使用红色时间轴节点、红色图标/标题与淡红错误码摘要胶囊明确标出；`transcript.ts` 与 `api.ts` 对接 `message.segment.completed` 的 `source`（`model_commentary` / `reasoning_summary`）与 `stage`（`before_tool`）事件契约。`pnpm check`（前端 3 项、后端 127 项）与桌面 Playwright 15 项 E2E 测试全部通过，Chat 容器重建并验证 `8081`。

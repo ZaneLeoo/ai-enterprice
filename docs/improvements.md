@@ -202,4 +202,6 @@ Agent 发布校验租户和知识库依赖，目录、运行、MCP 检索及来�
 
 发现与补充阶段为 Phase 4 验收后的后端联调（2026-11-07）。`AgentRuntime` 直接把 DeepSeek `reasoning_content` 发为 `reasoning.delta`，普通模型没有对应过程事件；工具失败 JSON 还可能被模型复制进最终回答。
 
-新增 `model_adapter.py` 和 `process_adapter.py`。前者隔离 DeepSeek 请求字段，后者统一模型中文说明/思考首句提取、工具前文本缓冲、无可展示内容时的零伪造策略、工具终态失败去重和最终错误 JSON 静默清理。删除工具名映射和固定过程套话，工具卡片承担动作自描述。标准事件继续使用 `message.segment.completed`，增加 `source`、`stage`；新运行不发送供应商原始 reasoning。默认与自定义 Agent 提示词都追加简洁过程和最终回答去重规则。测试覆盖普通模型兼容过程、缺失说明不造文案、失败事件去重、错误 JSON 清理和 DeepSeek 流式回放；Chat UI 留给 Gemini 按联调说明接入。
+新增 `model_adapter.py` 和 `process_adapter.py`（`4d4a74f`）。前者隔离 DeepSeek 请求字段，后者统一模型中文说明/思考首句提取、工具前文本缓冲、无可展示内容时的零伪造策略、工具终态失败去重和最终错误 JSON 静默清理。删除工具名映射和固定过程套话，工具卡片承担动作自描述。标准事件继续使用 `message.segment.completed`，增加 `source`、`stage`；新运行不发送供应商原始 reasoning。默认与自定义 Agent 提示词都追加简洁过程和最终回答去重规则。
+
+Chat 端同步完成接入：移除失败工具的 `attention` 外置分流，将失败工具统一收敛在 `RunActivity` 时间轴内部，并用红色节点、错误图标与淡红错误摘要胶囊明确标出；`transcript.ts` 根据 `source: "model_commentary" | "reasoning_summary"` 区分 `执行说明` 与 `分析请求 / 继续分析` 卡片层级。`pnpm check`（前端 3 项、后端 127 项）、桌面 Playwright 15 项 E2E 及本地 `8081` 容器验证全部通过。

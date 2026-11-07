@@ -213,6 +213,7 @@ function ToolFallbackTrigger({
 }) {
   const statusType = status?.type ?? "complete";
   const isRunning = statusType === "running";
+  const isError = status?.type === "incomplete" && status.reason === "error";
   const isCancelled = status?.type === "incomplete" && status.reason === "cancelled";
   const skillRead =
     toolName === "read_file" && typeof args?.file_path === "string"
@@ -254,6 +255,7 @@ function ToolFallbackTrigger({
       data-tool-status={statusType}
       className={cn(
         "aui-tool-fallback-trigger group/trigger text-muted-foreground hover:text-foreground flex min-h-10 w-full max-w-full origin-left items-center gap-2 rounded-md px-2 py-2 text-sm transition-[background-color,color,scale] active:scale-[0.98] hover:bg-muted/50",
+        isError && "text-destructive hover:text-destructive",
         className,
       )}
       {...props}
@@ -262,6 +264,7 @@ function ToolFallbackTrigger({
         data-slot="tool-fallback-trigger-icon"
         className={cn(
           "aui-tool-fallback-trigger-icon size-4 shrink-0",
+          isError && "text-destructive",
           isCancelled && "text-muted-foreground",
           isRunning && "animate-spin [animation-duration:0.6s]",
         )}
@@ -286,6 +289,7 @@ function ToolFallbackTrigger({
             field,
             mono,
             "text-foreground/75 max-w-60 shrink-0 truncate rounded-md px-1.5 py-0.5",
+            isError && "border-destructive/20 bg-destructive/10 text-destructive",
           )}
         >
           {inlineSummary}

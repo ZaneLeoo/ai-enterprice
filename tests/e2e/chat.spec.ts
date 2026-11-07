@@ -72,9 +72,17 @@ test("真实工单查询、流式完成、刷新和追问", async ({ page }, tes
   const transcript = await page.request.get(
     `http://127.0.0.1:5174/api/v1/sessions/${sessionId}/transcript-events`,
   );
-  const events = (await transcript.json()) as { kind: string; data: { text?: string } }[];
-  const hasReasoning = events.some((event) => event.kind === "reasoning.delta" && event.data.text);
-  if (hasReasoning) {
+  const events = (await transcript.json()) as {
+    kind: string;
+    data: { text?: string; purpose?: string };
+  }[];
+  const hasCommentary = events.some(
+    (event) =>
+      Boolean(event.data.text) &&
+      (event.kind === "reasoning.delta" ||
+        (event.kind === "message.segment.completed" && event.data.purpose === "commentary")),
+  );
+  if (hasCommentary) {
     await expect(
       page.locator('[data-slot="run-activity"] [data-activity-kind="commentary"]').first(),
     ).not.toBeEmpty();
@@ -92,7 +100,7 @@ test("真实工单查询、流式完成、刷新和追问", async ({ page }, tes
     .first()
     .click();
   await expect(tool).toBeVisible();
-  if (hasReasoning)
+  if (hasCommentary)
     await expect(
       page.locator('[data-slot="run-activity"] [data-activity-kind="commentary"]').first(),
     ).not.toBeEmpty();

@@ -258,13 +258,17 @@ test("推理、工具失败和重复事件安全恢复", async ({ page }, testIn
   });
   await page.goto("http://127.0.0.1:5174/?session=tool-error-session");
   await expect(page.getByRole("button", { name: "重试本次问题" })).toBeVisible();
+  await expect(page.locator('[data-slot="tool-fallback-root"]')).toBeHidden();
   const activity = page.getByRole("button", { name: /执行失败/ }).first();
   await activity.click();
   const commentary = page.locator('[data-slot="run-activity"] [data-activity-kind="commentary"]');
   await expect(commentary).toHaveCount(2);
   await expect(commentary.first()).toContainText("先检查表达式，再调用计算器。");
   await expect(commentary.last()).toContainText("工具返回失败，继续给出可恢复的说明。");
-  await expect(page.locator('[data-slot="tool-fallback-root"]')).toHaveCount(1);
+  await expect(
+    page.locator('[data-slot="run-activity"] [data-slot="tool-fallback-root"]'),
+  ).toHaveCount(1);
+  await expect(page.locator('[data-slot="tool-fallback-root"]')).toBeVisible();
   await expect(page.locator('[data-slot="tool-fallback-root"]')).toContainText("失败");
   await page.locator('[data-slot="tool-fallback-trigger"]').click();
   await expect(page.locator('[data-slot="tool-fallback-result"] pre')).toHaveText("除零或数值无效");

@@ -27,6 +27,7 @@ export type RunActivityEntry = {
   id: string;
   kind: "commentary" | "tool";
   subkind?: "reasoning" | "commentary" | "tool" | undefined;
+  isError?: boolean | undefined;
   label: string;
   content: ReactNode;
 };
@@ -125,11 +126,13 @@ export function RunActivity({
                     aria-hidden="true"
                     className={cn(
                       "bg-background ring-border absolute -start-[21px] top-2 flex size-2.5 items-center justify-center rounded-full ring-2",
-                      entry.kind === "tool"
-                        ? "bg-foreground/70"
-                        : entry.subkind === "reasoning"
-                          ? "bg-muted-foreground/45"
-                          : "bg-blue-500/70",
+                      entry.kind === "tool" && entry.isError
+                        ? "bg-destructive"
+                        : entry.kind === "tool"
+                          ? "bg-foreground/70"
+                          : entry.subkind === "reasoning"
+                            ? "bg-muted-foreground/45"
+                            : "bg-blue-500/70",
                     )}
                   />
                   {entry.subkind === "reasoning" ? (

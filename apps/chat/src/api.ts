@@ -41,6 +41,9 @@ export type RunEvent = {
     text?: string;
     part_id?: string;
     purpose?: "commentary";
+    source?: "model_commentary" | "reasoning_summary";
+    stage?: "before_tool";
+    redacted_tool_errors?: number;
     args?: Record<string, unknown>;
     status?: string;
     error_code?: string;
