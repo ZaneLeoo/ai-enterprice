@@ -31,6 +31,7 @@ from eap_api.control_tools import seed_builtin_tools
 from eap_api.identity_admin import router as identity_admin_router
 from eap_api.identity_auth import router as user_auth_router
 from eap_api.model_config import ModelConfigurationError
+from eap_api.resource_public_routes import skill_router, tool_router
 from eap_api.routes import router
 from eap_api.run_manager import RunManager
 from eap_api.run_routes import router as run_router
@@ -161,6 +162,8 @@ def create_app() -> FastAPI:
 
     app.include_router(router)
     app.include_router(public_agents_router)
+    app.include_router(tool_router)
+    app.include_router(skill_router)
     if settings.environment != "prod":
         app.include_router(user_auth_router)
         app.include_router(auth_router)

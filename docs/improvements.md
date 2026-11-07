@@ -18,6 +18,7 @@
 | IMP-010 | Phase 3.1 后聊天试用  | Phase 3 期间补充，关联 2.8–2.9 | 约束聊天页面高度，保持长回答中的输入区可见     | 已完成           | 本条所在提交         |
 | IMP-011 | Phase 3.2 实现        | Phase 3，3.2                   | 将固定演示身份替换为服务端认证和资源级默认拒绝 | 已完成           | 本条所在提交         |
 | IMP-012 | Gemini 前端接手前联调 | Phase 3.2，Chat 前后端衔接     | 提供本地用户种子、工具耗时和中文分析提示       | 已完成           | 本条所在提交         |
+| IMP-013 | Phase 3.3 实现        | Phase 3，3.3                   | MCP 调用前租户/Scope 复核和身份目录过滤        | 已完成           | 本条所在提交         |
 
 ## IMP-001 官方聊天组件与流式消息
 
@@ -133,3 +134,13 @@ git log -G 'IMP-003|IMP-004|IMP-005' --oneline -- docs/improvements.md
 Phase 3.2 接入认证后，旧的 `demo-user` 已不能直接用于 8081 和真实 Playwright 验收。新增 `scripts/init-user.ps1` 及容器内初始化模块：创建或重置本地用户，赋予 `chat.use` 和当前已发布/启用 Agent、Skill、Tool 的精确授权，方便本地预览和测试用户准备。认证接口契约同步写入 Phase 3.2 验收文档。
 
 工具完成、失败和取消事件补充服务端 `duration_ms`；Deep Agents 默认及自定义 system prompt 追加简洁中文分析提示。耗时字段和提示词均有后端测试覆盖；语言提示只影响模型引导，不保证供应商 reasoning 的输出语言。未修改 `apps/chat` UI 组件。
+
+## IMP-013 MCP 调度与身份目录隔离
+
+发现与补充日期为 2026-11-07，属于 Phase 3.3。
+
+MCP 适配器原先只对 Mock 工具注入固定租户/用户字段，通用远端 Schema 可能允许模型提交同名范围参数；聊天目录也没有独立的 Tool/Skill 当前身份过滤入口。
+
+统一移除远端 Schema 中由服务端管理的 `tenant_id`、`user_id` 输入并注入认证身份；远端发现后和真正 `call_tool` 前复核当前 Tool 授权、版本、MCP Server 状态及 Scope Policy。新增 `/api/v1/tools`、`/api/v1/skills`，与已有 Agent 目录一起过滤无授权、依赖不完整或已禁用资源。Mock MES 校验租户和工单标识，组件目录继续留在 Phase 5。
+
+后端静态检查、Scope/Schema/远端变化测试、真实 API 目录合同和六服务验证通过；未修改 `apps/chat`。

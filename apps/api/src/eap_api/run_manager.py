@@ -13,6 +13,7 @@ from eap_api.control_models import ModelConfig
 from eap_api.control_tools import VersionRef, active_tool
 from eap_api.events import event_sink
 from eap_api.identity import Principal, resolve_principal
+from eap_api.mcp_policy import check_mcp_scope
 from eap_api.model_config import ModelSettings, load_model_settings
 from eap_api.run_store import RunStore
 from eap_api.runtime_bindings import bound_tools, default_refs
@@ -134,6 +135,19 @@ class RunManager:
                                     )
                                 await active_tool(conn, ref)
 
+                async def scope_guard(
+                    tool_id: str, tool_name: str, arguments: dict[str, Any]
+                ) -> None:
+                    async with self.store.pool.connection() as conn:
+                        current = await resolve_principal(conn, identity)
+                        if not current.allows("tool", tool_id):
+                            raise ControlError(
+                                403,
+                                "resource_forbidden",
+                                f"当前账号没有使用工具 {tool_id} 的权限。",
+                            )
+                        check_mcp_scope(identity, tool_id, tool_name, arguments)
+
                 await guard()
                 documents: dict[str, str] = {}
                 if snapshot.get("agent_id"):
@@ -148,7 +162,9 @@ class RunManager:
                     for skill in selected["skills"]:
                         for path, content in skill.documents.items():
                             documents[f"/skills/{skill.name}/{path}"] = content
-                tools = await bound_tools(self.store, self.settings, refs, identity, guard)
+                tools = await bound_tools(
+                    self.store, self.settings, refs, identity, guard, scope_guard
+                )
                 runtime = AgentRuntime(
                     model,
                     limits,

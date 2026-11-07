@@ -21,6 +21,7 @@ from eap_api.mcp_catalog import (
     mcp_session,
     remote_tools,
 )
+from eap_api.mcp_policy import check_mcp_scope
 from eap_api.store import ChatStore, Identity
 from eap_api.tools import builtin_tools
 
@@ -54,6 +55,7 @@ async def bound_tools(
     refs: list[VersionRef],
     identity: Identity,
     guard: Callable[[], Awaitable[None]],
+    scope_guard: Callable[[str, str, dict[str, Any]], Awaitable[None]] | None = None,
 ) -> list[BaseTool]:
     builtins = {f"builtin:{tool.name}": tool for tool in builtin_tools()}
     tools: list[BaseTool] = []
@@ -72,7 +74,15 @@ async def bound_tools(
             assert row is not None
             target = connection(row, settings)
             tools.append(
-                remote_tool(target, tool.name, ref, version.spec.model_dump(), identity, guard)
+                remote_tool(
+                    target,
+                    tool.name,
+                    ref,
+                    version.spec.model_dump(),
+                    identity,
+                    guard,
+                    scope_guard,
+                )
             )
     return tools
 
@@ -84,24 +94,27 @@ def remote_tool(
     spec: dict[str, Any],
     identity: Identity,
     guard: Callable[[], Awaitable[None]],
+    scope_guard: Callable[[str, str, dict[str, Any]], Awaitable[None]] | None = None,
 ) -> BaseTool:
     schema = deepcopy(spec["input_schema"])
-    scoped = ref.id == MOCK_TOOL_ID
-    if scoped:
-        for field in ("tenant_id", "user_id"):
-            schema.get("properties", {}).pop(field, None)
-        schema["required"] = [
-            field for field in schema.get("required", []) if field not in {"tenant_id", "user_id"}
-        ]
-    # Model-supplied arguments never override the server-owned Mock identity.
+    scoped_fields = {
+        field for field in ("tenant_id", "user_id") if field in schema.get("properties", {})
+    }
+    for field in scoped_fields:
+        schema.get("properties", {}).pop(field, None)
+    schema["required"] = [
+        field for field in schema.get("required", []) if field not in scoped_fields
+    ]
+    # Model-supplied tenant/user values are never accepted for any remote MCP tool.
     schema["additionalProperties"] = False
 
     async def invoke(**kwargs: Any) -> str:
         Draft202012Validator(schema).validate(kwargs)  # pyright: ignore[reportUnknownMemberType] -- upstream validator signature
-        arguments = {
-            **kwargs,
-            **({"tenant_id": identity.tenant_id, "user_id": identity.user_id} if scoped else {}),
-        }
+        arguments = {**kwargs}
+        if "tenant_id" in scoped_fields:
+            arguments["tenant_id"] = identity.tenant_id
+        if "user_id" in scoped_fields:
+            arguments["user_id"] = identity.user_id
         async with mcp_session(target) as client:
             observed = (await remote_tools(client, target)).get(name)
             if observed is None or observed.model_dump() != spec:
@@ -112,6 +125,10 @@ def remote_tool(
             # Discovery is remote I/O; recheck emergency switches after it and
             # immediately before issuing the operation on the same MCP session.
             await guard()
+            if scope_guard is not None:
+                await scope_guard(ref.id, name, arguments)
+            else:
+                check_mcp_scope(identity, ref.id, name, arguments)
             result = await client.call_tool(name, arguments)
             if result.is_error:
                 raise ControlError(502, "mcp_tool_failed", "MCP 工具调用失败。")

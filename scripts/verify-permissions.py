@@ -53,6 +53,10 @@ def main() -> None:
             assert current.status_code == 200 and current.json()["user_id"] == user_id
             agents = client.get("/agents")
             assert agents.status_code == 200 and isinstance(agents.json(), list)
+            tools = client.get("/tools")
+            skills = client.get("/skills")
+            assert tools.status_code == 200 and isinstance(tools.json(), list)
+            assert skills.status_code == 200 and isinstance(skills.json(), list)
             created = client.post("/sessions", json={"title": "Phase 3.2 授权合同"})
             assert created.status_code == 201, created.text
             session_id = created.json()["id"]
