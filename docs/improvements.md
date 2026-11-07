@@ -197,3 +197,9 @@ Agent 发布校验租户和知识库依赖，目录、运行、MCP 检索及来�
 发现与补充阶段为 Phase 4.7（2026-11-07）。旧控制平面浏览器用例未适应登录与多个 MCP Server，本地账号种子也未包含知识库。新增隔离用户/角色及 Chat 登录，定位具体 MCP 行，种子加入启用知识库授权但保留文档 ACL。Ant Design 按钮定位兼容加载图标，避免名称导致验收不稳定。
 
 建立三篇模拟资料与六题预期集，真实 Agent/知识 MCP/Qwen 验证回答、来源、资料不足和删除/撤权，修正文档中的旧演示身份及“知识库未实现”描述。DeepSeek 故障时显式测试选项可在一次性库用 Qwen，不切换实际部署模型；不把替代供应商结果当作 DeepSeek 成功。检索提示补充不得跳过检索直接声称不足，同时记录提示不等于强制保证，业务质量待企业集验收。
+
+## IMP-021 多模型过程适配与失败回答去重
+
+发现与补充阶段为 Phase 4 验收后的后端联调（2026-11-07）。`AgentRuntime` 直接把 DeepSeek `reasoning_content` 发为 `reasoning.delta`，普通模型没有对应过程事件；工具失败 JSON 还可能被模型复制进最终回答。
+
+新增 `model_adapter.py` 和 `process_adapter.py`。前者隔离 DeepSeek 请求字段，后者统一工具前/后 commentary、模型说明收敛、无 thinking 模型的服务端动作文案、工具终态失败去重和最终错误 JSON 清理。标准事件继续使用 `message.segment.completed`，增加 `source`、`stage`；新运行不发送供应商原始 reasoning。默认与自定义 Agent 提示词都追加简洁过程和最终回答去重规则。测试覆盖普通模型兼容过程、失败事件去重、错误 JSON 清理和 DeepSeek 流式回放；Chat UI 留给 Gemini 按联调说明接入。

@@ -5,7 +5,7 @@ from typing import Any
 import httpx
 import pytest
 
-from eap_api.agent_runtime import AgentRunError, AgentRuntime
+from eap_api.agent_runtime import AgentRunError, AgentRuntime, redact_tool_error_json
 from eap_api.events import event_sink
 from eap_api.model_config import ModelSettings
 from eap_api.tools import calculator
@@ -75,10 +75,7 @@ def test_model_sse_preserves_reasoning_and_authoritative_reply(finish_reason: st
             assert (
                 "".join(item["text"] for kind, item in events if kind == "message.delta") == "你好"
             )
-            assert (
-                "".join(item["text"] for kind, item in events if kind == "reasoning.delta")
-                == "模型推理"
-            )
+            assert all(kind != "reasoning.delta" for kind, _ in events)
         finally:
             event_sink.reset(token)
             await runtime.aclose()
@@ -166,13 +163,21 @@ def test_tool_loop_classifies_pre_tool_text_before_final_answer() -> None:
             kinds = [kind for kind, _ in events]
             assert kinds.index("message.segment.completed") < kinds.index("tool.started")
             classified = [data for kind, data in events if kind == "message.segment.completed"]
-            assert classified == [
-                {
-                    "part_id": events[1][1]["part_id"],
-                    "text": "我来计算剩余数量。",
-                    "purpose": "commentary",
-                }
-            ]
+            assert classified[0] == {
+                "part_id": events[1][1]["part_id"],
+                "text": "我来计算剩余数量。",
+                "purpose": "commentary",
+                "source": "model_commentary",
+                "stage": "before_tool",
+            }
+            assert classified[1] == {
+                "part_id": events[-2][1]["part_id"],
+                "text": "正在整理工具返回结果。",
+                "purpose": "commentary",
+                "source": "generated",
+                "stage": "after_tool",
+            }
+            assert all(kind != "reasoning.delta" for kind, _ in events)
             assert events[-1][0] == "message.completed"
             assert events[-1][1]["part_id"] != classified[0]["part_id"]
             assert events[-1][1]["text"] == result.reply
@@ -183,6 +188,106 @@ def test_tool_loop_classifies_pre_tool_text_before_final_answer() -> None:
             ]
             if tool_events:
                 assert all(isinstance(data["duration_ms"], int) for data in tool_events)
+        finally:
+            event_sink.reset(token)
+            await runtime.aclose()
+
+    asyncio.run(check())
+
+
+def test_process_adapter_replaces_missing_or_rambling_commentary() -> None:
+    assert redact_tool_error_json("正常回答", False) == ("正常回答", 0)
+    cleaned, count = redact_tool_error_json(
+        '工具失败：\n```json\n{"error":"invalid_expression","message":"除零"}\n```',
+        True,
+    )
+    assert count == 1
+    assert "invalid_expression" not in cleaned
+    assert "工具错误详情已在执行过程展示" in cleaned
+
+
+def test_failed_tool_json_is_removed_from_authoritative_answer() -> None:
+    calls = 0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        payload = json.loads(request.content)
+        if calls == 1:
+            deltas: list[dict[str, Any]] = [
+                {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "failed-calculation",
+                            "type": "function",
+                            "function": {
+                                "name": "calculator",
+                                "arguments": '{"expression":"1/0"}',
+                            },
+                        }
+                    ]
+                }
+            ]
+            finish = "tool_calls"
+        else:
+            assert any(item["role"] == "tool" for item in payload["messages"])
+            deltas = [
+                {
+                    "content": (
+                        "计算器调用失败。\n```json\n"
+                        '{"error":"invalid_expression","message":"除零"}\n```'
+                    )
+                }
+            ]
+            finish = "stop"
+        body = ""
+        for index, delta in enumerate([*deltas, {}]):
+            body += (
+                "data: "
+                + json.dumps(
+                    {
+                        "id": f"failure-step-{calls}",
+                        "object": "chat.completion.chunk",
+                        "created": 0,
+                        "model": "test-model",
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": delta,
+                                "finish_reason": finish if index == len(deltas) else None,
+                            }
+                        ],
+                    }
+                )
+                + "\n\n"
+            )
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, text=body + "data: [DONE]\n\n"
+        )
+
+    async def check() -> None:
+        runtime = AgentRuntime(
+            ModelSettings.model_validate(
+                {"base_url": "https://api.deepseek.com", "name": "test", "api_key": "test-only"}
+            ),
+            tools=[calculator],
+            transport=httpx.MockTransport(handle),
+        )
+        events: list[tuple[str, dict[str, Any]]] = []
+
+        async def sink(kind: str, data: dict[str, Any]) -> None:
+            events.append((kind, data))
+
+        token = event_sink.set(sink)
+        try:
+            result = await runtime.invoke("计算 1/0", stream=True)
+            assert "invalid_expression" not in result.reply
+            assert "工具错误详情已在执行过程展示" in result.reply
+            failures = [data for kind, data in events if kind == "tool.failed"]
+            assert len(failures) == 1
+            completed = [data for kind, data in events if kind == "message.completed"]
+            assert completed[0]["redacted_tool_errors"] == 1
         finally:
             event_sink.reset(token)
             await runtime.aclose()

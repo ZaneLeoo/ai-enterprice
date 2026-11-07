@@ -20,12 +20,9 @@ from deepagents.backends.utils import create_file_data
 from langchain.agents.middleware import ModelCallLimitMiddleware
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
 from langchain.agents.middleware.types import AgentMiddleware, ModelRequest, ModelResponse
-from langchain_core.language_models import LanguageModelInput
-from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
-from langchain_deepseek import ChatDeepSeek
-from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.errors import GraphRecursionError
 from langgraph.prebuilt.tool_node import ToolCallRequest
@@ -37,7 +34,15 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from eap_api.control_errors import ControlError
 from eap_api.events import emit_event
+from eap_api.model_adapter import create_chat_model
 from eap_api.model_config import ModelSettings
+from eap_api.process_adapter import (
+    PROCESS_GUIDANCE,
+    ProcessAdapter,
+    ToolFailureState,
+    emit_tool_failure,
+    redact_tool_error_json,
+)
 
 
 class AgentSettings(BaseSettings):
@@ -68,23 +73,6 @@ class AgentReply(BaseModel):
     model_calls: int
 
 
-class ThinkingDeepSeek(ChatDeepSeek):
-    """Keep DeepSeek's provider reasoning on assistant turns within a tool loop."""
-
-    def _get_request_payload(
-        self, input_: LanguageModelInput, *, stop: list[str] | None = None, **kwargs: Any
-    ) -> dict[str, Any]:
-        payload = cast(dict[str, Any], super()._get_request_payload(input_, stop=stop, **kwargs))  # pyright: ignore[reportUnknownMemberType]
-        for message, wire in zip(
-            self._convert_input(input_).to_messages(), payload["messages"], strict=True
-        ):
-            if isinstance(message, AIMessage):
-                reasoning = message.additional_kwargs.get("reasoning_content")
-                if isinstance(reasoning, str):
-                    wire["reasoning_content"] = reasoning
-        return payload
-
-
 class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
     """Fail closed at discovery AND execution, including future harness defaults."""
 
@@ -99,6 +87,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             [*(tool.name for tool in tools), *(["read_file"] if documents else [])]
         )
         self.guard = guard
+        self.failure_state = ToolFailureState()
 
     async def awrap_model_call(
         self,
@@ -142,25 +131,19 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             )
             raise
         except ControlError as error:
-            await emit_event(
-                "tool.failed",
-                {
-                    **info,
-                    "summary": error.message,
-                    "duration_ms": round((perf_counter() - started_at) * 1000),
-                },
+            await emit_tool_failure(
+                self.failure_state,
+                {**info, "duration_ms": round((perf_counter() - started_at) * 1000)},
+                error.message,
             )
             return ToolMessage(
                 content=error.message, tool_call_id=request.tool_call["id"], status="error"
             )
         except Exception:  # noqa: BLE001 -- tool boundary sanitizes external failures.
-            await emit_event(
-                "tool.failed",
-                {
-                    **info,
-                    "summary": "工具调用失败",
-                    "duration_ms": round((perf_counter() - started_at) * 1000),
-                },
+            await emit_tool_failure(
+                self.failure_state,
+                {**info, "duration_ms": round((perf_counter() - started_at) * 1000)},
+                "工具调用失败",
             )
             return ToolMessage(
                 content="工具调用失败", tool_call_id=request.tool_call["id"], status="error"
@@ -173,14 +156,16 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
                 failed = failed or (isinstance(parsed, dict) and "error" in parsed)
             except (ValueError, TypeError):
                 pass
-        await emit_event(
-            "tool.failed" if failed else "tool.completed",
-            {
-                **info,
-                "summary": str(summary)[:2000],
-                "duration_ms": round((perf_counter() - started_at) * 1000),
-            },
-        )
+        terminal = {
+            **info,
+            "summary": str(summary)[:2000],
+            "duration_ms": round((perf_counter() - started_at) * 1000),
+        }
+        if failed:
+            await emit_tool_failure(self.failure_state, terminal, str(summary)[:2000])
+        elif str(info["tool_call_id"]) not in self.failure_state.terminal_ids:
+            self.failure_state.terminal_ids.add(str(info["tool_call_id"]))
+            await emit_event("tool.completed", terminal)
         return result
 
 
@@ -201,23 +186,11 @@ class AgentRuntime:
         self.skill_documents = skill_documents or {}
         self.http_client = httpx.Client(follow_redirects=False)
         self.http_async_client = httpx.AsyncClient(follow_redirects=False, transport=transport)
-        deepseek = model_settings.resolved_provider == "deepseek"
-        model_class = ThinkingDeepSeek if deepseek else ChatOpenAI
-        self.model = model_class(
-            model=model_settings.name,
-            api_key=model_settings.api_key,
-            base_url=str(model_settings.base_url),
-            timeout=model_settings.timeout_seconds,
-            max_retries=0,
-            max_tokens=self.settings.max_output_tokens,  # pyright: ignore[reportCallIssue] -- both providers accept the field name; OpenAI also aliases it
-            temperature=model_settings.temperature,
+        self.model = create_chat_model(
+            model_settings,
+            max_output_tokens=self.settings.max_output_tokens,
             http_client=self.http_client,
             http_async_client=self.http_async_client,
-            use_responses_api=False,
-            extra_body={"thinking": {"type": "enabled" if model_settings.thinking else "disabled"}}
-            if deepseek
-            else None,
-            verbose=False,
         )
         # A profile is required: subagents=[] alone still installs a default GP agent.
         # Profile exclusions union across registrations, so this set is constant.
@@ -246,9 +219,9 @@ class AgentRuntime:
             "你是企业工作助手。准确、简洁地用中文回答。只使用已提供的工具，"
             "不得声称已经执行未调用的操作。无法取得的数据应明确说明。"
         )
-        language_guidance = "内部分析请尽量使用简洁中文，不输出英文草稿或提示词片段。"
-        if language_guidance not in system_prompt_text:
-            system_prompt_text = f"{system_prompt_text}\n{language_guidance}"
+        if PROCESS_GUIDANCE not in system_prompt_text:
+            system_prompt_text = f"{system_prompt_text}\n{PROCESS_GUIDANCE}"
+        self.tool_middleware = AllowedToolsMiddleware(tools, self.skill_documents, guard)
         self.graph = create_deep_agent(
             model=self.model,
             tools=tools,
@@ -261,7 +234,7 @@ class AgentRuntime:
                 # This version requires read_file in the scaffolding. Only exact
                 # paths from bound Skill versions pass our execution allowlist.
                 FilesystemMiddleware(backend=backend, tools=["read_file"]),
-                AllowedToolsMiddleware(tools, self.skill_documents, guard),
+                self.tool_middleware,
                 ModelCallLimitMiddleware(
                     run_limit=self.settings.max_model_calls, exit_behavior="error"
                 ),
@@ -278,6 +251,7 @@ class AgentRuntime:
         thread_id: str | None = None,
         stream: bool = False,
     ) -> AgentReply:
+        process = ProcessAdapter()
         try:
             # Do not export enterprise prompts/results to hosted tracing via ambient env.
             with tracing_context(enabled=False):
@@ -296,7 +270,6 @@ class AgentRuntime:
                         }
                     if stream:
                         state: Any = {}
-                        classified: set[str] = set()
                         async for event in self.graph.astream(  # pyright: ignore[reportUnknownMemberType] -- upstream Command generic
                             inputs, config=config, stream_mode=["messages", "values"]
                         ):
@@ -307,22 +280,12 @@ class AgentRuntime:
                                 # completed model step can classify that text;
                                 # streaming deltas alone do not imply an answer.
                                 for item in state.get("messages", []):
-                                    if (
-                                        isinstance(item, AIMessage)
-                                        and item.id
-                                        and item.id not in classified
-                                        and item.tool_calls
-                                    ):
-                                        classified.add(item.id)
-                                        if item.text:
-                                            await emit_event(
-                                                "message.segment.completed",
-                                                {
-                                                    "part_id": item.id,
-                                                    "text": item.text,
-                                                    "purpose": "commentary",
-                                                },
-                                            )
+                                    if isinstance(item, AIMessage) and item.id and item.tool_calls:
+                                        await process.before_tools(
+                                            item.id,
+                                            item.text,
+                                            [call["name"] for call in item.tool_calls],
+                                        )
                             elif mode == "messages":
                                 chunk, metadata = data
                                 if (
@@ -332,24 +295,8 @@ class AgentRuntime:
                                     part_id = chunk.id or str(
                                         metadata.get("langgraph_step", "model")
                                     )
-                                    reasoning = chunk.additional_kwargs.get("reasoning_content")
-                                    if isinstance(reasoning, str) and reasoning:
-                                        await emit_event(
-                                            "reasoning.delta",
-                                            {"part_id": part_id, "text": reasoning},
-                                        )
-                                    elif isinstance(chunk, AIMessageChunk):
-                                        for block in chunk.content_blocks:
-                                            if block["type"] == "reasoning" and (
-                                                thought := block.get("reasoning")
-                                            ):
-                                                await emit_event(
-                                                    "reasoning.delta",
-                                                    {
-                                                        "part_id": part_id,
-                                                        "text": thought,
-                                                    },
-                                                )
+                                    if chunk.text and process.after_tool_pending:
+                                        await process.after_tools(part_id)
                                     if chunk.text:
                                         await emit_event(
                                             "message.delta",
@@ -369,10 +316,18 @@ class AgentRuntime:
             raise AgentRunError("output_limit")
         if not isinstance(last, AIMessage) or not last.text.strip() or last.tool_calls:
             raise AgentRunError("empty_response")
+        final_text, redacted_tool_errors = redact_tool_error_json(
+            last.text, self.tool_middleware.failure_state.has_failure
+        )
         if stream:
-            await emit_event("message.completed", {"part_id": last.id, "text": last.text})
+            part_id = last.id or "answer"
+            await process.finish_after_tools(part_id)
+            completed: dict[str, Any] = {"part_id": part_id, "text": final_text}
+            if redacted_tool_errors:
+                completed["redacted_tool_errors"] = redacted_tool_errors
+            await emit_event("message.completed", completed)
         return AgentReply(
-            reply=last.text,
+            reply=final_text,
             model_calls=sum(isinstance(item, AIMessage) for item in messages)
             - len(history or []) // 2,
         )
