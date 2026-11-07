@@ -44,15 +44,15 @@ SSE 示例：
 ```text
 id: 7
 event: run_event
-data: {"run_id":"...","seq":7,"kind":"tool.completed","data":{"name":"calculator","tool_call_id":"...","summary":"300","ui_components":[]},"created_at":"..."}
+data: {"run_id":"...","seq":7,"kind":"tool.completed","data":{"name":"calculator","display_name":"计算器","category":"tool","tool_call_id":"...","summary":"300","ui_components":[]},"created_at":"..."}
 
 ```
 
-事件种类包括 run.queued、run.started、reasoning.delta、message.delta、message.segment.completed、message.completed、tool.started、tool.completed、tool.failed、tool.cancelled、run.cancelling、run.finished。`tool.completed`、`tool.failed` 和 `tool.cancelled` 的 `data.duration_ms` 为服务端工具边界耗时，单位为毫秒。工具事件的 `data.ui_components` 是该 Run 快照允许的代码发布组件版本列表，前端只能据此选择已注册 renderer；空列表表示使用安全文本回退。每个 `tool_call_id` 在一次 Run 中最多产生一个终态工具事件。
+事件种类包括 run.queued、run.started、message.delta、message.segment.completed、message.completed、tool.started、tool.completed、tool.failed、tool.cancelled、run.cancelling、run.finished。所有 `tool.*` 事件的 `data.category` 为 `tool` 或 `skill`，`data.display_name` 是可展示名称；Skill 读取事件的 `data.skill_path` 是相对 Skill 路径。`tool.completed`、`tool.failed` 和 `tool.cancelled` 的 `data.duration_ms` 为服务端工具边界耗时，单位为毫秒。工具事件的 `data.ui_components` 是该 Run 快照允许的代码发布组件版本列表，前端只能据此选择已注册 renderer；空列表表示使用安全文本回退。每个 `tool_call_id` 在一次 Run 中最多产生一个终态工具事件。
 每个 Run 内 seq 单调且唯一；text delta 与累计 output 同事务持久化。重连可重复收到事件，客户端按 Run ID + seq 去重。
 每批最多读取 200 条，追赶后继续监听；终态且补齐全部事件后断开。游标非法或超前返回 400。
-运行 ID 关联完整 Trace，X-Request-ID 关联一次 HTTP 请求。新运行不把供应商原始 reasoning 增量发送到用户事件；旧 `reasoning.delta` 仅为历史回放兼容。凭据不会进入事件。
-`GET /sessions/{id}/transcript-events` 返回有归属限制的消息和工具事件，用于恢复历史消息中的推理、工具和正文。正文与推理按模型片段 ID 合并，工具按调用 ID 合并；最终文本以 `message.completed` 为准。
+运行 ID 关联完整 Trace，X-Request-ID 关联一次 HTTP 请求。新旧回放都不把供应商原始 reasoning 作为 `reasoning.delta` 事件发送到用户；凭据不会进入事件。
+`GET /sessions/{id}/transcript-events` 返回有归属限制的消息和工具事件，用于恢复历史消息中的过程说明、工具和正文。正文按模型片段 ID 合并，工具按调用 ID 合并；最终文本以 `message.completed` 为准。
 
 模型在工具调用前输出的普通文本由 `message.segment.completed`（`part_id`、完整 `text`、`purpose=commentary`、`source`、`stage=before_tool`）明确归类为执行说明；`source=model_commentary` 表示取模型中文说明首句，`source=reasoning_summary` 表示取 thinking 首句。两者都没有时不生成伪造 commentary，直接展示工具事件。后端会先缓冲工具前文本，确认回合是否产生 tool call 后再发正文或 commentary，避免同一文本从主区跳入过程区。工具返回后不额外生成整理套话。`message.completed` 才确认最终回答并覆盖该片段全文；工具失败后其 `data.redacted_tool_errors` 可表示最终文本静默清理了多少个错误 JSON。未分类的历史或未完成文本继续显示，不通过“最后一段文本”等规则猜测最终答案。分类事件与正文事件共同持久化、去重和回放。
 

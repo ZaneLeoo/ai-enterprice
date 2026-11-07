@@ -46,9 +46,9 @@ message.completed          最终自然语言回答
 
 当模型没有原生 thinking 时，只有模型在工具前输出了可展示的中文说明才会有 `before_tool`；没有说明时直接展示工具卡片。工具完成后不额外生成过程套话，没有工具调用的普通回答也不强行增加过程卡片。
 
-## reasoning.delta 的兼容规则
+## reasoning.delta 已移除
 
-新运行不再由后端产生供应商原始 `reasoning.delta`。`reasoning.delta` 作为旧事件回放兼容类型保留，历史事件可以继续渲染；前端新逻辑应优先处理 `message.segment.completed`，不要等待 `reasoning.delta` 才显示过程。
+`reasoning.delta` 已从新旧 `transcript-events` 回放契约移除。新运行和历史回放统一使用 `message.segment.completed` 表达可展示的过程说明；服务端不会把供应商原始 reasoning 作为事件重新暴露。前端不应再为 `reasoning.delta` 保留回放分支。
 
 Gemini 可以将 `message.segment.completed` 映射到 assistant-ui `RunActivity` 的 commentary 节点：当前 `stage=before_tool` 表示工具前说明，`source` 可作为调试信息，不需要展示给终端用户。现有 `message.delta` 仍表示已确认用途的正文增量，`message.completed` 仍是最终答案权威版本。
 
@@ -61,12 +61,29 @@ Gemini 可以将 `message.segment.completed` 映射到 assistant-ui `RunActivity
   "kind": "tool.failed",
   "data": {
     "tool_call_id": "calc-1",
+    "category": "tool",
     "name": "calculator",
+    "display_name": "计算器",
     "summary": "{\"error\":\"invalid_expression\",\"message\":\"除零\"}",
     "duration_ms": 9
   }
 }
 ```
+
+每个 `tool.started`、`tool.completed`、`tool.failed` 和 `tool.cancelled` 都包含 `category`、`name` 和 `display_name`。普通内置工具或 MCP 工具的 `category` 为 `tool`，`display_name` 来自控制平面的工具注册表；直接实例化运行时且没有注册表元数据时，服务端使用内置工具默认中文名或工具名。
+
+平台虚拟 Skill 文档读取仍保留 `name=read_file` 以兼容工具协议，但 `category` 为 `skill`，并额外包含 Skill 名称和相对路径：
+
+```json
+{
+  "category": "skill",
+  "name": "read_file",
+  "display_name": "browser-skill",
+  "skill_path": "references/guide.md"
+}
+```
+
+前端应根据 `category` 渲染 Skill 读取或普通工具，不能再通过 `read_file` 和宿主路径正则猜测语义。
 
 同一个 `tool_call_id` 最多产生一个终态失败事件。最终回答经过后端静默清理：当本次运行发生工具失败时，错误 JSON 代码块和错误字典直接移除，并在 `message.completed.data.redacted_tool_errors` 给出清理数量。若清理后没有正文，后端只保留通用失败说明。Gemini 不需要在 Chat 端再次做正则清理。
 
@@ -87,9 +104,8 @@ Gemini 可以将 `message.segment.completed` 映射到 assistant-ui `RunActivity
 - `message.segment.completed` 且 `purpose=commentary`：进入 RunActivity commentary。
 - `stage=before_tool`：显示工具意图。
 - 工具完成后：继续展示工具卡片和最终回答，不增加额外整理步骤。
-- `reasoning.delta`：仅兼容历史，不为新运行设计新的原始 reasoning UI。
 - `message.completed`：使用其 `text` 覆盖同一 part 的临时正文。
-- `tool.failed`：按 `tool_call_id` 合并；服务端已经保证同一次运行不重复发终态失败。
+- `tool.*`：按 `tool_call_id` 合并，使用 `category`、`display_name` 和可选 `skill_path` 展示；服务端已经保证同一次运行不重复发终态事件。
 - `redacted_tool_errors`：可作为调试数据，不需要额外展示。
 
-本次后端改造没有修改 `apps/chat`，也没有改变 SSE 游标、`transcript-events` 路径、Run ID 或工具耗时字段。
+本次后端改造没有修改 `apps/chat`，也没有改变 SSE 游标、`transcript-events` 路径、Run ID 或工具耗时字段；只是移除了 `reasoning.delta` 回放，并补充了工具显示元数据。

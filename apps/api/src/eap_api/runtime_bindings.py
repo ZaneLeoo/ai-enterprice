@@ -92,6 +92,11 @@ async def bound_tools(
                 implementation = builtins.get(ref.id)
                 if implementation is None or builtin_spec(implementation) != version.spec:
                     raise ControlError(409, "tool_version_unavailable", "内置工具版本不兼容。")
+                implementation.metadata = {
+                    **(implementation.metadata or {}),
+                    "eap_display_name": tool.display_name,
+                    "eap_tool_id": ref.id,
+                }
                 tools.append(implementation)
                 continue
             row = await fetch_one(
@@ -99,18 +104,22 @@ async def bound_tools(
             )
             assert row is not None
             target = connection(row, settings)
-            tools.append(
-                remote_tool(
-                    target,
-                    tool.name,
-                    ref,
-                    version.spec.model_dump(),
-                    identity,
-                    guard,
-                    scope_guard,
-                    knowledge_ticket,
-                )
+            implementation = remote_tool(
+                target,
+                tool.name,
+                ref,
+                version.spec.model_dump(),
+                identity,
+                guard,
+                scope_guard,
+                knowledge_ticket,
             )
+            implementation.metadata = {
+                **(implementation.metadata or {}),
+                "eap_display_name": tool.display_name,
+                "eap_tool_id": ref.id,
+            }
+            tools.append(implementation)
     return tools
 
 

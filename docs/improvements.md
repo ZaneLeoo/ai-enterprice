@@ -228,3 +228,9 @@ Chat 端同步完成接入：移除失败工具的 `attention` 外置分流，�
 发现与补充阶段为 Phase 5.2（2026-11-07）。仅有组件 Registry 和 Agent 绑定还不能保证 Chat 按权限渲染；同时，旧版 ToolFallback 曾按返回字段自动显示工单卡片，绕过了组件绑定边界。
 
 Run 快照现在保存允许的组件版本，工具事件携带该列表；Chat 使用 assistant-ui 官方 `makeAssistantToolUI` 注册入口，只有授权版本和固定 `work_order_card` Schema 同时满足时才使用官方 `SpecSheet` 展示，其他结果安全回退为 ToolFallback。Schema 不接受错误结果、缺失必填字段或越界进度。
+
+## IMP-025 工具事件显示元数据与历史契约清理
+
+发现与补充阶段为 Phase 5.2 后端联调（2026-11-07）。工具事件此前只有英文工具名，Chat 只能维护名称字典并通过 `read_file` 路径正则猜测 Skill 读取；`transcript-events` 还保留了已废弃的 `reasoning.delta` 回放分支。
+
+后端现在从控制平面工具注册表传递 `display_name`，所有 `tool.*` 事件补充 `category`，Skill 虚拟文档读取补充 `skill_path`；普通工具和 Skill 的事件语义由服务端明确声明。历史回放移除 `reasoning.delta`，并同步更新过程适配、Run 和 assistant-ui 契约文档及后端测试。该提交不修改 Chat 和前端 E2E，Gemini 可直接按新字段接入。

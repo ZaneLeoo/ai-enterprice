@@ -4,8 +4,15 @@ from typing import Any
 
 import httpx
 import pytest
+from langchain_core.messages import ToolMessage
+from langgraph.prebuilt.tool_node import ToolCallRequest
 
-from eap_api.agent_runtime import AgentRunError, AgentRuntime, redact_tool_error_json
+from eap_api.agent_runtime import (
+    AgentRunError,
+    AgentRuntime,
+    AllowedToolsMiddleware,
+    redact_tool_error_json,
+)
 from eap_api.events import event_sink
 from eap_api.model_config import ModelSettings
 from eap_api.tools import calculator
@@ -143,11 +150,14 @@ def test_tool_loop_classifies_pre_tool_text_before_final_answer() -> None:
         )
 
     async def check() -> None:
+        registered_calculator = calculator.model_copy(
+            update={"metadata": {"eap_display_name": "后台计算器"}}
+        )
         runtime = AgentRuntime(
             ModelSettings.model_validate(
                 {"base_url": "https://api.deepseek.com", "name": "test", "api_key": "test-only"}
             ),
-            tools=[calculator],
+            tools=[registered_calculator],
             transport=httpx.MockTransport(handle),
             ui_components=[{"id": "eap:work-order-card", "version": 1}],
         )
@@ -184,12 +194,54 @@ def test_tool_loop_classifies_pre_tool_text_before_final_answer() -> None:
             ]
             if tool_events:
                 assert all(isinstance(data["duration_ms"], int) for data in tool_events)
+                assert tool_events[0]["category"] == "tool"
+                assert tool_events[0]["display_name"] == "后台计算器"
                 assert tool_events[0]["ui_components"] == [
                     {"id": "eap:work-order-card", "version": 1}
                 ]
         finally:
             event_sink.reset(token)
             await runtime.aclose()
+
+    asyncio.run(check())
+
+
+def test_skill_document_tool_events_have_explicit_skill_metadata() -> None:
+    async def check() -> None:
+        middleware = AllowedToolsMiddleware(
+            [],
+            {"/skills/browser-skill/references/guide.md": "说明"},
+        )
+        events: list[tuple[str, dict[str, Any]]] = []
+
+        async def sink(kind: str, data: dict[str, Any]) -> None:
+            events.append((kind, data))
+
+        async def handler(_request: ToolCallRequest) -> ToolMessage:
+            return ToolMessage(content="说明", tool_call_id="skill-read")
+
+        request = ToolCallRequest(
+            tool_call={
+                "name": "read_file",
+                "args": {"file_path": "/skills/browser-skill/references/guide.md"},
+                "id": "skill-read",
+                "type": "tool_call",
+            },
+            tool=None,
+            state={},
+            runtime=None,  # type: ignore[arg-type]
+        )
+        token = event_sink.set(sink)
+        try:
+            await middleware.awrap_tool_call(request, handler)
+        finally:
+            event_sink.reset(token)
+        assert [kind for kind, _ in events] == ["tool.started", "tool.completed"]
+        for _, data in events:
+            assert data["category"] == "skill"
+            assert data["display_name"] == "browser-skill"
+            assert data["skill_path"] == "references/guide.md"
+            assert data["name"] == "read_file"
 
     asyncio.run(check())
 

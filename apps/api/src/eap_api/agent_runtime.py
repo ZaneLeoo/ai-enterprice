@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from time import perf_counter
 from typing import Any, Literal, cast
 from uuid import uuid4
@@ -33,6 +33,7 @@ from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from eap_api.control_errors import ControlError
+from eap_api.control_tools import BUILTIN_LABELS
 from eap_api.events import emit_event
 from eap_api.model_adapter import create_chat_model
 from eap_api.model_config import ModelSettings
@@ -90,11 +91,38 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         )
         self.guard = guard
         self.failure_state = ToolFailureState()
+        self.display_names = {
+            tool.name: str(
+                (tool.metadata or {}).get(
+                    "eap_display_name", BUILTIN_LABELS.get(tool.name, tool.name)
+                )
+            )
+            for tool in tools
+        }
         self.ui_components = [
             {"id": str(item["id"]), "version": int(item["version"])}
             for item in ui_components
             if isinstance(item.get("id"), str) and isinstance(item.get("version"), int)
         ]
+
+    def _tool_info(self, tool_call: Mapping[str, Any]) -> dict[str, Any]:
+        name = str(tool_call["name"])
+        args = cast(dict[str, Any], tool_call.get("args", {}))
+        file_path = args.get("file_path")
+        if name == "read_file" and isinstance(file_path, str) and file_path in self.documents:
+            prefix = "/skills/"
+            relative = file_path[len(prefix) :] if file_path.startswith(prefix) else ""
+            skill_name, separator, skill_path = relative.partition("/")
+            if separator and skill_name and skill_path:
+                return {
+                    "category": "skill",
+                    "display_name": skill_name,
+                    "skill_path": skill_path,
+                }
+        return {
+            "category": "tool",
+            "display_name": self.display_names.get(name, BUILTIN_LABELS.get(name, name)),
+        }
 
     async def awrap_model_call(
         self,
@@ -127,6 +155,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         info = {
             "tool_call_id": request.tool_call["id"],
             "name": request.tool_call["name"],
+            **self._tool_info(request.tool_call),
             "ui_components": self.ui_components,
         }
         started_at = perf_counter()
