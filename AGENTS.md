@@ -14,7 +14,7 @@ Phase 3 已完成 3.1–3.3，负责人决定暂停 3.4–3.8，先连续推进 
 ## 执行与提交
 
 - 按当前阶段编号顺序工作，一个任务一个逻辑提交；当前阶段内可以连续推进。
-- 当前在 feat/phase-3-governance 分支开发，从 Phase 2 收尾提交 `7521dc3` 派生；不直接向 main 添加实现。
+- Phase 4.4 起在独立 worktree 的 feat/phase-4-knowledge 分支开发，基于 Phase 4.3 的 `5ab0775`；原 feat/phase-3-governance 工作区保留 Gemini 并行改动，不直接向 main 添加实现。
 - 提交前执行当前已建立且适用的检查，检查 git status、git diff 和敏感文件。
 - 提交使用英文 type/scope 和简体中文描述，例如 chore(repo): 初始化仓库。
 - 不跳过失败检查，不虚构测试结果或远程地址，不写入密钥。

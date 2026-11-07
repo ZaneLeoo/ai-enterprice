@@ -1,3 +1,5 @@
+param([string]$Spec = '')
+
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 . (Join-Path $PSScriptRoot 'activate-tools.ps1')
@@ -21,7 +23,9 @@ try {
     if (-not $ready) { throw 'Disposable browser-test API did not become ready.' }
     $env:EAP_API_PROXY = 'http://127.0.0.1:18000'
     $env:EAP_CONTROL_CREDENTIALS = Join-Path $testDir 'credentials.json'
-    pnpm exec playwright test --config playwright.control.config.ts
+    $testArgs = @('exec', 'playwright', 'test', '--config', 'playwright.control.config.ts')
+    if ($Spec) { $testArgs += $Spec }
+    & pnpm @testArgs
 } finally {
     docker stop --time 15 $testName | Out-Null
     Remove-Item Env:EAP_API_PROXY -ErrorAction SilentlyContinue

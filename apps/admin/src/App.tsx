@@ -21,7 +21,17 @@ import { McpPanel } from "./McpPanel";
 import { ModelsPanel } from "./ModelsPanel";
 import { SkillsPanel } from "./SkillsPanel";
 import { ToolsPanel } from "./ToolsPanel";
-import type { Agent, Catalog, McpServer, Model, PanelProps, Skill, Tool } from "./catalog";
+import { KnowledgePanel } from "./KnowledgePanel";
+import type {
+  Agent,
+  Catalog,
+  KnowledgeBase,
+  McpServer,
+  Model,
+  PanelProps,
+  Skill,
+  Tool,
+} from "./catalog";
 
 type AdminSession = { configured: boolean; username: string | null };
 type LoginFields = { username: string; password: string };
@@ -43,6 +53,7 @@ function Resources({ onExpired }: { onExpired: () => void }) {
     skills: [],
     tools: [],
     mcp: [],
+    knowledge: [],
   });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
@@ -55,14 +66,15 @@ function Resources({ onExpired }: { onExpired: () => void }) {
   async function load() {
     setLoading(true);
     try {
-      const [models, agents, skills, tools, mcp] = await Promise.all([
+      const [models, agents, skills, tools, mcp, knowledge] = await Promise.all([
         adminApi<Model[]>("/models"),
         adminApi<Agent[]>("/agents"),
         adminApi<Skill[]>("/skills"),
         adminApi<Tool[]>("/tools"),
         adminApi<McpServer[]>("/mcp-servers"),
+        adminApi<KnowledgeBase[]>("/knowledge-bases"),
       ]);
-      setData({ models, agents, skills, tools, mcp });
+      setData({ models, agents, skills, tools, mcp, knowledge });
       setError("");
     } catch (error) {
       setError(failure(error));
@@ -110,6 +122,7 @@ function Resources({ onExpired }: { onExpired: () => void }) {
             { key: "skills", label: "Skills", children: <SkillsPanel {...props} /> },
             { key: "tools", label: "Tool Registry", children: <ToolsPanel {...props} /> },
             { key: "mcp", label: "MCP Servers", children: <McpPanel {...props} /> },
+            { key: "knowledge", label: "知识库", children: <KnowledgePanel {...props} /> },
           ]}
         />
       </Card>

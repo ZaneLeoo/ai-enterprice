@@ -10,11 +10,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from eap_api.admin_auth import ADMIN_PATH, require_admin
 from eap_api.agent_runtime import AgentSettings
+from eap_api.config import get_settings
 from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_models import Label, model_version
 from eap_api.control_skills import skill_version
 from eap_api.control_tools import VersionRef, active_tool
+from eap_api.knowledge_contract import KNOWLEDGE_TOOL_ID
+from eap_api.knowledge_permissions import validate_knowledge_bindings
 
 router = APIRouter(
     prefix=f"{ADMIN_PATH}/agents", dependencies=[Depends(require_admin)], tags=["admin-agents"]
@@ -32,12 +35,16 @@ class AgentDraft(BaseModel):
     limits: AgentSettings = Field(default_factory=AgentSettings)
     tools: list[VersionRef] = Field(default_factory=list[VersionRef], max_length=40)
     skills: list[VersionRef] = Field(default_factory=list[VersionRef], max_length=12)
+    knowledge_bases: list[str] = Field(default_factory=list, max_length=20)
+    knowledge_tenant_id: str | None = None
 
     @model_validator(mode="after")
     def unique_bindings(self) -> "AgentDraft":
         for refs in (self.tools, self.skills):
             if len({ref.id for ref in refs}) != len(refs):
                 raise ValueError("同一资源只能绑定一个版本")
+        if len(set(self.knowledge_bases)) != len(self.knowledge_bases):
+            raise ValueError("知识库不能重复绑定")
         return self
 
 
@@ -64,6 +71,11 @@ class AgentVersion(BaseModel):
 
 
 async def validate_bindings(conn: Conn, draft: AgentDraft) -> None:
+    await validate_knowledge_bindings(
+        conn, get_settings().identity_tenant_id, draft.knowledge_bases
+    )
+    if draft.knowledge_bases and not any(ref.id == KNOWLEDGE_TOOL_ID for ref in draft.tools):
+        raise ControlError(409, "knowledge_tool_required", "请同时绑定已启用的知识检索 MCP 工具。")
     names: set[str] = set()
     for ref in draft.tools:
         tool, _ = await active_tool(conn, ref)
@@ -198,6 +210,13 @@ async def publish(agent_id: str, db: ControlDB) -> AgentVersion:
         if row is None:
             raise unknown_agent()
         draft = AgentDraft.model_validate(row["draft"])
+        draft = draft.model_copy(
+            update={
+                "knowledge_tenant_id": get_settings().identity_tenant_id
+                if draft.knowledge_bases
+                else None
+            }
+        )
         await conn.execute("SELECT id FROM control_models WHERE id=%s FOR SHARE", (draft.model_id,))
         model = await model_version(conn, draft.model_id)
         if not model["enabled"]:

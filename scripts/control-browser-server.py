@@ -39,6 +39,7 @@ def main():
                 EAP_DATABASE_URL=base.set(database=target).render_as_string(hide_password=False),
                 EAP_ADMIN_PASSWORD_HASH=f"pbkdf2-sha256${salt.hex()}${digest}",
                 EAP_ADMIN_COOKIE_SECURE="false", EAP_RESOURCE_KEY=Fernet.generate_key().decode(),
+                EAP_KNOWLEDGE_STORAGE_DIR="/eap-e2e/knowledge",
             )
             get_settings.cache_clear()
             command.upgrade(Config("alembic.ini"), "head")

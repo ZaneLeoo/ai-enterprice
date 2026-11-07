@@ -14,6 +14,7 @@ from eap_api.control_db import Conn, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_tools import VersionRef, active_tool, builtin_spec
 from eap_api.identity import Principal
+from eap_api.knowledge_contract import KNOWLEDGE_MCP_URL, KNOWLEDGE_TOOL_ID
 from eap_api.mcp_catalog import (
     MOCK_TOOL_ID,
     McpConnection,
@@ -56,6 +57,7 @@ async def bound_tools(
     identity: Identity,
     guard: Callable[[], Awaitable[None]],
     scope_guard: Callable[[str, str, dict[str, Any]], Awaitable[None]] | None = None,
+    knowledge_ticket: str | None = None,
 ) -> list[BaseTool]:
     builtins = {f"builtin:{tool.name}": tool for tool in builtin_tools()}
     tools: list[BaseTool] = []
@@ -82,6 +84,7 @@ async def bound_tools(
                     identity,
                     guard,
                     scope_guard,
+                    knowledge_ticket,
                 )
             )
     return tools
@@ -95,11 +98,16 @@ def remote_tool(
     identity: Identity,
     guard: Callable[[], Awaitable[None]],
     scope_guard: Callable[[str, str, dict[str, Any]], Awaitable[None]] | None = None,
+    knowledge_ticket: str | None = None,
 ) -> BaseTool:
     schema = deepcopy(spec["input_schema"])
     scoped_fields = {
         field for field in ("tenant_id", "user_id") if field in schema.get("properties", {})
     }
+    if ref.id == KNOWLEDGE_TOOL_ID and target.url == KNOWLEDGE_MCP_URL:
+        if not knowledge_ticket:
+            raise ControlError(403, "knowledge_context_denied", "知识检索缺少运行凭证。")
+        scoped_fields.add("context_token")
     for field in scoped_fields:
         schema.get("properties", {}).pop(field, None)
     schema["required"] = [
@@ -115,6 +123,8 @@ def remote_tool(
             arguments["tenant_id"] = identity.tenant_id
         if "user_id" in scoped_fields:
             arguments["user_id"] = identity.user_id
+        if "context_token" in scoped_fields:
+            arguments["context_token"] = knowledge_ticket
         async with mcp_session(target) as client:
             observed = (await remote_tools(client, target)).get(name)
             if observed is None or observed.model_dump() != spec:

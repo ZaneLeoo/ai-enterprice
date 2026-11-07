@@ -10,6 +10,7 @@ from mcp.types import CallToolResult, TextContent
 
 from eap_api.control_errors import ControlError
 from eap_api.control_tools import ToolSpec, VersionRef
+from eap_api.knowledge_contract import KNOWLEDGE_MCP_URL, KNOWLEDGE_TOOL_ID
 from eap_api.mcp_catalog import McpConnection
 from eap_api.runtime_bindings import remote_tool
 from eap_api.store import Identity
@@ -126,3 +127,58 @@ def test_remote_mcp_scope_fields_are_server_owned(monkeypatch: pytest.MonkeyPatc
             },
         }
     ]
+
+
+def test_knowledge_runtime_ticket_is_hidden_and_injected(monkeypatch: pytest.MonkeyPatch) -> None:
+    from jsonschema.exceptions import ValidationError
+
+    target = McpConnection("knowledge", KNOWLEDGE_MCP_URL, 1)
+    spec = ToolSpec(
+        description="知识检索",
+        input_schema={
+            "type": "object",
+            "properties": {"query": {"type": "string"}, "context_token": {"type": "string"}},
+            "required": ["query", "context_token"],
+        },
+        read_only=True,
+        contract="connection:1",
+    )
+    calls: list[dict[str, Any]] = []
+
+    class Client:
+        async def call_tool(self, name: str, arguments: dict[str, Any]) -> CallToolResult:
+            calls.append(arguments)
+            return CallToolResult(content=[TextContent(type="text", text="ok")])
+
+    @asynccontextmanager
+    async def session(_target: McpConnection) -> AsyncGenerator[Any]:
+        yield Client()
+
+    async def remote(_client: Any, _target: McpConnection) -> dict[str, ToolSpec]:
+        return {"knowledge_search": spec}
+
+    monkeypatch.setattr("eap_api.runtime_bindings.mcp_session", session)
+    monkeypatch.setattr("eap_api.runtime_bindings.remote_tools", remote)
+    tool = remote_tool(
+        target,
+        "knowledge_search",
+        VersionRef(id=KNOWLEDGE_TOOL_ID, version=1),
+        spec.model_dump(),
+        Identity(),
+        lambda: asyncio.sleep(0),
+        knowledge_ticket="server-ticket",
+    )
+    assert set(tool.args) == {"query"}
+    assert asyncio.run(tool.ainvoke({"query": "MES 规范"})) == "ok"
+    assert calls == [{"query": "MES 规范", "context_token": "server-ticket"}]
+    with pytest.raises(ValidationError):
+        asyncio.run(tool.ainvoke({"query": "MES", "context_token": "model-ticket"}))
+    with pytest.raises(ControlError, match="knowledge_context_denied"):
+        remote_tool(
+            target,
+            "knowledge_search",
+            VersionRef(id=KNOWLEDGE_TOOL_ID, version=1),
+            spec.model_dump(),
+            Identity(),
+            lambda: asyncio.sleep(0),
+        )

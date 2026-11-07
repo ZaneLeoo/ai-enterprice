@@ -59,6 +59,7 @@ services:
     environment:
       EAP_ENVIRONMENT: ${EAP_ENVIRONMENT:-dev}
       EAP_MCP_URL: http://mcp-mock:8010/mcp
+      EAP_KNOWLEDGE_MCP_ENABLED: "true"
       EAP_MCP_ALLOWED_URLS: ${EAP_MCP_ALLOWED_URLS:-}
       EAP_CHAT_ENABLED: "true"
       EAP_ADMIN_USERNAME: ${EAP_ADMIN_USERNAME:-admin}
@@ -90,6 +91,8 @@ services:
       redis:
         condition: service_healthy
       mcp-mock:
+        condition: service_healthy
+      mcp-knowledge:
         condition: service_healthy
     healthcheck:
       test:
@@ -137,6 +140,7 @@ services:
     environment:
       MCP_HOST: 0.0.0.0
       EAP_RESOURCE_KEY: ${EAP_RESOURCE_KEY:-}
+      EAP_KNOWLEDGE_MCP_ENABLED: "true"
       EAP_EMBEDDING_BASE_URL: ${EAP_EMBEDDING_BASE_URL:-https://api.siliconflow.cn/v1}
       EAP_EMBEDDING_MODEL: ${EAP_EMBEDDING_MODEL:-Qwen/Qwen3-Embedding-4B}
       EAP_EMBEDDING_DIMENSIONS: ${EAP_EMBEDDING_DIMENSIONS:-1024}

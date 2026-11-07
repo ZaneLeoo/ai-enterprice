@@ -20,6 +20,7 @@ from pydantic import SecretStr
 from eap_api.config import Settings
 from eap_api.control_errors import ControlError
 from eap_api.control_tools import ToolSpec
+from eap_api.knowledge_contract import KNOWLEDGE_MCP_URL
 from eap_api.secret_vault import unseal
 
 MOCK_ID = "mock-mes"
@@ -64,6 +65,8 @@ def approved_url(url: str, settings: Settings) -> str:
         raise ControlError(422, "mcp_url_denied", "MCP 地址无效。") from None
     if url == MOCK_URL and settings.mcp_url == MOCK_URL:
         return url
+    if url == KNOWLEDGE_MCP_URL and settings.knowledge_mcp_enabled:
+        return url
     endpoints = {entry.strip() for entry in settings.mcp_allowed_urls.split(",") if entry.strip()}
     if (
         url not in endpoints
@@ -97,21 +100,38 @@ async def mcp_session(target: McpConnection) -> AsyncGenerator[Client]:
             raise ValueError("MCP endpoint redirects are not allowed")
 
     headers = {"Authorization": f"Bearer {target.token.get_secret_value()}"} if target.token else {}
-    async with (
-        asyncio.timeout(12),
-        httpx2.AsyncClient(
-            headers=headers,
-            trust_env=False,
-            follow_redirects=False,
-            event_hooks={"request": [keep_endpoint]},
-            timeout=10,
-        ) as http,
-        Client(
-            streamable_http_client(target.url, http_client=http, max_sse_event_size=128 * 1024),
-            read_timeout_seconds=10,
-        ) as client,
-    ):
-        yield client
+    timeout = 55 if target.url == KNOWLEDGE_MCP_URL else 12
+    try:
+        async with (
+            asyncio.timeout(timeout),
+            httpx2.AsyncClient(
+                headers=headers,
+                trust_env=False,
+                follow_redirects=False,
+                event_hooks={"request": [keep_endpoint]},
+                timeout=timeout - 2,
+            ) as http,
+            Client(
+                streamable_http_client(target.url, http_client=http, max_sse_event_size=128 * 1024),
+                read_timeout_seconds=timeout - 2,
+            ) as client,
+        ):
+            yield client
+    except ExceptionGroup as group:
+        # AnyIO wraps exceptions raised by the caller inside its task groups.
+        # Preserve our safe policy errors so Run status retains the actual code.
+        pending: list[Exception] = [group]
+        leaves: list[Exception] = []
+        while pending:
+            error = pending.pop()
+            if isinstance(error, ExceptionGroup):
+                nested = cast(ExceptionGroup[Exception], error)
+                pending.extend(nested.exceptions)
+            else:
+                leaves.append(error)
+        if leaves and all(isinstance(error, ControlError) for error in leaves):
+            raise leaves[0] from None
+        raise ControlError(502, "mcp_unavailable", "MCP 连接或工具调用失败。") from None
 
 
 def bounded_schema(schema: dict[str, Any]) -> None:

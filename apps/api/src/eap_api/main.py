@@ -23,7 +23,7 @@ from eap_api.config import get_settings
 from eap_api.control_agents import router as agents_router
 from eap_api.control_errors import ControlError
 from eap_api.control_mcp import router as mcp_router
-from eap_api.control_mcp import seed_mock_server
+from eap_api.control_mcp import seed_knowledge_server, seed_mock_server
 from eap_api.control_models import router as models_router
 from eap_api.control_skills import router as skills_router
 from eap_api.control_tools import router as tools_router
@@ -34,6 +34,8 @@ from eap_api.knowledge_base import recover_document_uploads
 from eap_api.knowledge_base import router as knowledge_base_router
 from eap_api.knowledge_index import IndexWorker
 from eap_api.knowledge_index import router as knowledge_index_router
+from eap_api.knowledge_permissions import admin_router as knowledge_permissions_router
+from eap_api.knowledge_permissions import public_router as knowledge_public_router
 from eap_api.knowledge_retrieval import router as knowledge_retrieval_router
 from eap_api.model_config import ModelConfigurationError
 from eap_api.resource_public_routes import skill_router, tool_router
@@ -79,6 +81,7 @@ def create_app() -> FastAPI:
                 app.state.index_worker = index_worker
                 await seed_builtin_tools(store)
                 await seed_mock_server(store, settings)
+                await seed_knowledge_server(store, settings)
                 app.state.run_manager = manager
             yield
         finally:
@@ -176,6 +179,7 @@ def create_app() -> FastAPI:
     app.include_router(public_agents_router)
     app.include_router(tool_router)
     app.include_router(skill_router)
+    app.include_router(knowledge_public_router)
     if settings.environment != "prod":
         app.include_router(user_auth_router)
         app.include_router(auth_router)
@@ -184,6 +188,7 @@ def create_app() -> FastAPI:
         app.include_router(knowledge_base_router)
         app.include_router(knowledge_index_router)
         app.include_router(knowledge_retrieval_router)
+        app.include_router(knowledge_permissions_router)
         app.include_router(models_router)
         app.include_router(agents_router)
         app.include_router(skills_router)

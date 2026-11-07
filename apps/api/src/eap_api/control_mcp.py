@@ -15,6 +15,12 @@ from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_models import Label, SettingsDep
 from eap_api.control_tools import ToolVersion, ToolView, append_tool_version, tool_row, tool_version
+from eap_api.knowledge_contract import (
+    KNOWLEDGE_MCP_ID,
+    KNOWLEDGE_MCP_URL,
+    KNOWLEDGE_TOOL_ID,
+    KNOWLEDGE_TOOL_NAME,
+)
 from eap_api.mcp_catalog import (
     MOCK_ID,
     MOCK_TOOL,
@@ -120,7 +126,7 @@ async def get_server(server_id: str, db: ControlDB) -> ServerView:
 @router.post("", status_code=201)
 async def register_server(payload: ServerWrite, db: ControlDB, settings: SettingsDep) -> ServerView:
     url = approved_url(payload.url, settings)
-    if url == MOCK_URL:
+    if url in {MOCK_URL, KNOWLEDGE_MCP_URL}:
         raise duplicate()
     try:
         async with db.pool.connection() as conn:
@@ -258,6 +264,18 @@ async def store_discovery(
                     "UPDATE control_tools SET current_version=%s,enabled=true,display_name='查询模拟工单' WHERE id=%s",
                     (version, tool_id),
                 )
+            if (
+                bootstrap
+                and tool_id == KNOWLEDGE_TOOL_ID
+                and old is None
+                and spec.read_only
+                and set(spec.input_schema.get("properties", {})) == {"query", "context_token"}
+                and set(spec.input_schema.get("required", [])) == {"query", "context_token"}
+            ):
+                await conn.execute(
+                    "UPDATE control_tools SET current_version=%s,enabled=true,display_name='知识检索' WHERE id=%s",
+                    (version, tool_id),
+                )
         for tool in prior:
             if tool["name"] not in catalog.tools and tool["observed_version"] is not None:
                 await conn.execute(
@@ -293,6 +311,25 @@ async def seed_mock_server(db: ChatStore, settings: Settings) -> None:
                 await store_discovery(db, row, catalog, bootstrap=True)
         except ControlError:
             # Existing chat and admin stay available when the optional demo server is down.
+            return
+
+
+async def seed_knowledge_server(db: ChatStore, settings: Settings) -> None:
+    if not settings.knowledge_mcp_enabled:
+        return
+    async with db.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO control_mcp_servers(id,display_name,url) VALUES(%s,'企业知识检索',%s) "
+            "ON CONFLICT(id) DO NOTHING",
+            (KNOWLEDGE_MCP_ID, KNOWLEDGE_MCP_URL),
+        )
+        row = await server_row(conn, KNOWLEDGE_MCP_ID)
+    if not row["sync_revision"] and row["enabled"]:
+        try:
+            catalog = await discover_catalog(connection(row, settings))
+            if KNOWLEDGE_TOOL_NAME in catalog.tools:
+                await store_discovery(db, row, catalog, bootstrap=True)
+        except ControlError:
             return
 
 

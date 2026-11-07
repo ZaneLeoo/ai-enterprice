@@ -1,0 +1,111 @@
+import { expect, test, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+
+const credentialFile = process.env.EAP_CONTROL_CREDENTIALS;
+if (!credentialFile)
+  throw new Error("Run scripts/verify-control-browser.ps1 -Spec knowledge.spec.ts");
+const credentials = JSON.parse(readFileSync(credentialFile, "utf8")) as {
+  username: string;
+  password: string;
+};
+const confirmName = /^确\s*定$/;
+
+async function option(page: Page, label: string, text: string) {
+  await page.getByRole("combobox", { name: label, exact: true }).click();
+  await page.locator(".ant-select-dropdown:visible").getByText(text, { exact: true }).click();
+  await page.keyboard.press("Escape");
+}
+
+test("知识库管理：上传索引、权限、检索来源和 Agent 绑定", async ({ page }, testInfo) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto("http://127.0.0.1:5173");
+  await page.getByLabel("管理员账号").fill(credentials.username);
+  await page.getByLabel("密码", { exact: true }).fill(credentials.password);
+  await page.getByRole("button", { name: /^登\s*录$/ }).click();
+  await page.getByRole("tab", { name: "知识库", exact: true }).click();
+  await page.getByRole("button", { name: "新建知识库", exact: true }).click();
+  let modal = page.getByRole("dialog");
+  await modal.getByLabel("知识库名称", { exact: true }).fill("浏览器 MES 规范");
+  await modal.getByRole("button", { name: confirmName }).click();
+  await expect(page.getByRole("button", { name: "上传文档", exact: true })).toBeVisible();
+  const bases = await page.request.get("http://127.0.0.1:5173/api/v1/admin/knowledge-bases");
+  const base = ((await bases.json()) as { id: string; name: string }[]).find(
+    (row) => row.name === "浏览器 MES 规范",
+  )!;
+  const roleResponse = await page.request.post(
+    "http://127.0.0.1:5173/api/v1/admin/identity/roles",
+    { data: { name: "浏览器资料读者", permissions: ["chat.use"] } },
+  );
+  expect(roleResponse.ok()).toBeTruthy();
+  const role = (await roleResponse.json()) as { id: string };
+  await page.getByRole("button", { name: "知识库角色授权", exact: true }).click();
+  await option(page, "知识库授权角色", "浏览器资料读者");
+  await page.getByRole("dialog").getByRole("button", { name: confirmName }).click();
+  const grants = await page.request.get(
+    `http://127.0.0.1:5173/api/v1/admin/knowledge-bases/${base.id}/roles`,
+  );
+  expect(((await grants.json()) as { role_ids: string[] }).role_ids).toEqual([role.id]);
+
+  await page.getByRole("button", { name: "上传文档", exact: true }).click();
+  modal = page.getByRole("dialog");
+  await modal.getByLabel("文档标题", { exact: true }).fill("MES 报工复核规范");
+  await modal.locator('input[type="file"]').setInputFiles({
+    name: "mes-reporting.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("# MES 报工复核\n报工数量差异超过五件时，提交班组长复核后才能结算。"),
+  });
+  await modal.getByRole("button", { name: confirmName }).click();
+  const row = page.getByRole("row").filter({ hasText: "MES 报工复核规范" });
+  await expect(row).toContainText("已索引", { timeout: 60000 });
+  await row.getByRole("button", { name: "文档授权", exact: true }).click();
+  modal = page.getByRole("dialog");
+  await modal.getByLabel("授权角色", { exact: true }).click();
+  await page
+    .locator(".ant-select-dropdown:visible")
+    .getByText("浏览器资料读者", { exact: true })
+    .click();
+  await page.keyboard.press("Escape");
+  await modal.getByRole("button", { name: confirmName }).click();
+  await page.getByLabel("问题", { exact: true }).fill("报工数量差异超过五件，谁负责复核？");
+  await page.getByRole("button", { name: /^检\s*索$/ }).click();
+  const results = page
+    .locator(".ant-card")
+    .filter({ has: page.getByText("检索测试（管理员视角）", { exact: true }) })
+    .last();
+  await expect(results).toContainText("班组长", { timeout: 45000 });
+  await expect(results).toContainText("MES 报工复核规范 · v1");
+  await row.getByRole("button", { name: "索引记录", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("Qwen/Qwen3-Embedding-4B");
+  await page.getByRole("button", { name: "关闭", exact: true }).click();
+  await page.screenshot({
+    path: testInfo.outputPath("knowledge-admin.png"),
+    fullPage: true,
+    animations: "disabled",
+  });
+
+  const modelResponse = await page.request.post("http://127.0.0.1:5173/api/v1/admin/models", {
+    data: {
+      display_name: "知识绑定合同模型",
+      api_key: "offline-contract",
+      config: { base_url: "https://api.deepseek.com", model_name: "offline-contract" },
+    },
+  });
+  expect(modelResponse.ok()).toBeTruthy();
+  await page.getByRole("button", { name: /刷\s*新$/ }).click();
+  await page.getByRole("tab", { name: "Agents", exact: true }).click();
+  await page.getByRole("button", { name: "新建 Agent", exact: true }).click();
+  modal = page.getByRole("dialog");
+  await modal.getByLabel("名称", { exact: true }).fill("浏览器知识助手");
+  await option(page, "模型", "知识绑定合同模型");
+  await option(page, "工具与版本", "知识检索 · v1");
+  await option(page, "知识库", "浏览器 MES 规范");
+  await modal.getByRole("button", { name: "保存草稿", exact: true }).click();
+  const agents = await page.request.get("http://127.0.0.1:5173/api/v1/admin/agents");
+  const agent = (
+    (await agents.json()) as { draft: { name: string; knowledge_bases: string[] } }[]
+  ).find((item) => item.draft.name === "浏览器知识助手")!;
+  expect(agent.draft.knowledge_bases).toEqual([base.id]);
+  expect(errors).toEqual([]);
+});

@@ -29,6 +29,7 @@ export type AgentDraft = {
   };
   tools: VersionRef[];
   skills: VersionRef[];
+  knowledge_bases: string[];
 };
 export type Agent = {
   id: string;
@@ -103,7 +104,9 @@ export type Catalog = {
   skills: Skill[];
   tools: Tool[];
   mcp: McpServer[];
+  knowledge: KnowledgeBase[];
 };
+export type KnowledgeBase = { id: string; name: string; description: string; enabled: boolean };
 export type Action = (
   key: string,
   job: () => Promise<unknown>,

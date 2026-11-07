@@ -8,6 +8,7 @@ from eap_api.control_models import model_version
 from eap_api.control_skills import SkillVersion, skill_version
 from eap_api.control_tools import VersionRef, active_tool
 from eap_api.identity import Principal
+from eap_api.knowledge_permissions import validate_knowledge_bindings
 
 
 def forbidden(resource_type: str, resource_id: str) -> ControlError:
@@ -27,6 +28,11 @@ async def authorize_agent_bindings(
     for ref in selected["tool_refs"]:
         if not principal.allows("tool", ref.id):
             raise forbidden("tool", ref.id)
+    for base in selected["config"].get("knowledge_bases", []):
+        if selected["config"].get(
+            "knowledge_tenant_id"
+        ) != principal.identity.tenant_id or not principal.allows("knowledge_base", base):
+            raise forbidden("knowledge_base", base)
     for skill in selected["skills"]:
         if not principal.allows("skill", skill.skill_id):
             raise forbidden("skill", skill.skill_id)
@@ -94,6 +100,10 @@ async def resolve_agent_version(conn: Conn, agent_id: str, version: int) -> dict
     if not model["enabled"]:
         raise ControlError(409, "model_disabled", "Agent 所绑定的模型已禁用。")
     config = row["config"]
+    if config.get("knowledge_bases"):
+        await validate_knowledge_bindings(
+            conn, config.get("knowledge_tenant_id", ""), config["knowledge_bases"]
+        )
     refs = [VersionRef.model_validate(item) for item in config.get("tools", [])]
     for ref in refs:
         await active_tool(conn, ref)

@@ -77,6 +77,11 @@ class KnowledgeDocumentView(DocumentMetadata):
     deleted_at: datetime | None
     last_error: str | None
     active_index_job_id: str | None = None
+    index_job_id: str | None = None
+    index_status: str | None = None
+    index_completed_chunks: int | None = None
+    index_chunk_count: int | None = None
+    index_error: str | None = None
 
 
 def document_storage_key(
@@ -217,9 +222,13 @@ async def list_documents(knowledge_base_id: str, db: ControlDB) -> list[Knowledg
         await _require_knowledge_base(conn, knowledge_base_id)
         rows = await fetch_all(
             conn,
-            "SELECT d.*,v.extracted_storage_key,v.extracted_char_count,v.page_count "
+            "SELECT d.*,v.extracted_storage_key,v.extracted_char_count,v.page_count,"
+            "j.id AS index_job_id,j.status AS index_status,j.completed_chunks AS index_completed_chunks,"
+            "j.chunk_count AS index_chunk_count,j.error_message AS index_error "
             "FROM knowledge_documents d JOIN knowledge_document_versions v "
             "ON v.tenant_id=d.tenant_id AND v.document_id=d.id AND v.version=d.current_version "
+            "LEFT JOIN LATERAL (SELECT * FROM knowledge_index_jobs j WHERE j.tenant_id=d.tenant_id "
+            "AND j.document_id=d.id ORDER BY j.created_at DESC,j.id DESC LIMIT 1) j ON true "
             "WHERE d.tenant_id=%s AND d.knowledge_base_id=%s ORDER BY d.created_at DESC,d.id",
             (tenant_id(), knowledge_base_id),
         )

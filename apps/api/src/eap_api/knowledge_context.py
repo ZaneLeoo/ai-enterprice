@@ -12,14 +12,10 @@ from eap_api.control_db import fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_tools import VersionRef, active_tool
 from eap_api.identity import resolve_principal
+from eap_api.knowledge_contract import KNOWLEDGE_TOOL_ID
 from eap_api.knowledge_retrieval import KnowledgeScope
 from eap_api.secret_vault import cipher, seal
 from eap_api.store import ChatStore, Identity
-
-KNOWLEDGE_MCP_ID = "knowledge"
-KNOWLEDGE_MCP_URL = "http://mcp-knowledge:8011/mcp"
-KNOWLEDGE_TOOL_NAME = "knowledge_search"
-KNOWLEDGE_TOOL_ID = f"mcp:{KNOWLEDGE_MCP_ID}:{KNOWLEDGE_TOOL_NAME}"
 
 
 def runtime_ticket(settings: Settings, run_id: str) -> str:

@@ -47,6 +47,7 @@ export function AgentsPanel({ data, loading, busy, action }: PanelProps) {
               description: values.description ?? "",
               tools: readRefs(values.tools),
               skills: readRefs(values.skills),
+              knowledge_bases: values.knowledge_bases ?? [],
             },
           }),
         }),
@@ -170,6 +171,7 @@ export function AgentsPanel({ data, loading, busy, action }: PanelProps) {
             prompt: "你是企业工作助手，请准确、简洁地用中文回答。",
             tools: [],
             skills: [],
+            knowledge_bases: [],
             limits: {
               max_model_calls: 6,
               max_graph_steps: 64,
@@ -234,6 +236,23 @@ export function AgentsPanel({ data, loading, busy, action }: PanelProps) {
                   .map((s) => ({ id: s.id, label: s.name, version: s.current_version })),
                 bound?.skills,
               )}
+            />
+          </Form.Item>
+          <Form.Item
+            name="knowledge_bases"
+            label="知识库"
+            extra="同时绑定知识检索工具；使用者还需要对应知识库授权。"
+          >
+            <Select
+              aria-label="知识库"
+              mode="multiple"
+              showSearch
+              optionFilterProp="label"
+              options={data.knowledge.map((base) => ({
+                value: base.id,
+                label: base.name,
+                disabled: !base.enabled,
+              }))}
             />
           </Form.Item>
           <Space wrap align="start">

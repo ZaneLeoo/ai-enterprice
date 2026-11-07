@@ -19,7 +19,7 @@ from sqlalchemy.engine import make_url
 
 from eap_api.admin_auth import PBKDF_ROUNDS
 from eap_api.config import get_settings
-from eap_api.knowledge_context import KNOWLEDGE_MCP_URL
+from eap_api.knowledge_contract import KNOWLEDGE_MCP_URL
 from eap_api.knowledge_index import IndexWorker
 from eap_api.main import create_app
 from eap_api.mcp_catalog import McpConnection, mcp_session, remote_tools

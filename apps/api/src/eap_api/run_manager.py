@@ -13,6 +13,8 @@ from eap_api.control_models import ModelConfig
 from eap_api.control_tools import VersionRef, active_tool
 from eap_api.events import event_sink
 from eap_api.identity import Principal, resolve_principal
+from eap_api.knowledge_context import runtime_ticket
+from eap_api.knowledge_contract import KNOWLEDGE_GUIDANCE, KNOWLEDGE_TOOL_ID
 from eap_api.mcp_policy import check_mcp_scope
 from eap_api.model_config import ModelSettings, load_model_settings
 from eap_api.run_store import RunStore
@@ -163,13 +165,28 @@ class RunManager:
                         for path, content in skill.documents.items():
                             documents[f"/skills/{skill.name}/{path}"] = content
                 tools = await bound_tools(
-                    self.store, self.settings, refs, identity, guard, scope_guard
+                    self.store,
+                    self.settings,
+                    refs,
+                    identity,
+                    guard,
+                    scope_guard,
+                    runtime_ticket(self.settings, run["id"])
+                    if any(ref.id == KNOWLEDGE_TOOL_ID for ref in refs)
+                    else None,
                 )
+                prompt = snapshot.get("prompt")
+                if any(ref.id == KNOWLEDGE_TOOL_ID for ref in refs):
+                    prompt = (
+                        (prompt or "你是企业工作助手，准确、简洁地用中文回答。")
+                        + "\n"
+                        + KNOWLEDGE_GUIDANCE
+                    )
                 runtime = AgentRuntime(
                     model,
                     limits,
                     tools,
-                    system_prompt=snapshot.get("prompt"),
+                    system_prompt=prompt,
                     skill_documents=documents,
                     guard=guard,
                     checkpointer=self.store.checkpointer,
