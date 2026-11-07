@@ -21,7 +21,7 @@ Phase 3.2 已接通服务端本地账号登录、会话解析、资源目录过�
 | 资源授权 | `(tenant_id, role_id, resource_type, resource_id)` | 精确资源 ID；无隐式通配或管理员业务资源豁免    |
 | 登录会话 | `token_hash`、所有者、凭据版本、到期时间           | 3.2 使用 HttpOnly 本地登录；不存原始登录令牌   |
 
-初始权限点包括 `chat.use`、`agent.use`、`skill.use`、`tool.use`、`knowledge_base.use`、`ui_component.use`、`console.manage`、`usage.read` 和 `audit.read`。知识库与组件只是权限类型的预留，不表示已提前实现 Phase 4/5。
+初始权限点包括 `chat.use`、`agent.use`、`skill.use`、`tool.use`、`knowledge_base.use`、`ui_component.use`、`console.manage`、`usage.read` 和 `audit.read`。知识库授权已在 Phase 4 接通，组件授权随 Phase 5 实现。
 
 `Principal` 由服务端使用经过认证的 `Identity` 解析，包含当前启用角色、权限点和精确资源授权。多角色授权取并集；具体资源使用必须同时具备对应的 `.use` 权限点和该资源的授权。例如，拥有 `tool.use` 仍不能调用未授权的工具，拥有 `console.manage` 也不会自动获得全部企业业务资源。
 
@@ -44,6 +44,12 @@ Phase 3.2 已接通服务端本地账号登录、会话解析、资源目录过�
 `GET /api/v1/agents` 只返回当前账号可完整使用的已发布 Agent。创建 Session、创建 Run、读取既有绑定 Agent 的 Session，以及运行启动和工具调度边界都会检查 Agent、Skill、Tool 的启用状态、发布版本和当前账号授权。没有授权的 Agent 不会出现在目录中，直接提交也会被拒绝；知识库权限点已经登记，但知识库实体和检索能力仍留在 Phase 4。
 
 Phase 3.2 的服务端真实合同验证位于 `scripts/verify-permissions.py`，覆盖登录、角色权限推导、目录访问、Session 所有权和凭据撤销。前端 Chat 登录页尚未在本任务中实现，由前端后续接入这些接口。
+
+## Phase 4 知识权限
+
+知识库必须同时具备 `knowledge_base.use` 和该知识库精确资源授权。发布 Agent 绑定知识库后，用户也需完整获该 Agent、工具与全部绑定知识库授权。文档访问范围为知识库授权内共享或受限；受限文档还要求用户授权或当前角色授权。默认上传为受限。
+
+后台知识库角色授权可维护 KB 精确授权，文档授权独立维护用户/角色。管理员检索使用管理视角，业务用户通过受保护的运行凭证调用知识 MCP。查询及来源 URL 每次复核当前授权和当前有效文档版本，撤权、换版、删除后来源不可访问。`scripts/verify-knowledge-permissions.py` 验证实际 PostgreSQL 和 MCP 的隔离闭环。
 
 ## 验证
 

@@ -136,10 +136,13 @@ DeepSeek 参数依据：[DeepSeek 官方文档](https://api-docs.deepseek.com/ap
 
 ```powershell
 docker compose up -d --build --wait api
-$session = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/sessions -ContentType 'application/json' -Body '{}'
+$credential = Get-Credential -UserName 'local-user' -Message '输入本地 Chat 账号'
+$loginBody = @{ username = $credential.UserName; password = $credential.GetNetworkCredential().Password } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/auth/login -ContentType 'application/json' -Body $loginBody -SessionVariable chatLogin | Out-Null
+$session = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/sessions -WebSession $chatLogin -ContentType 'application/json' -Body '{}'
 $body = @{ message = '请用一句话介绍企业工作助手。' } | ConvertTo-Json
-$run = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/v1/sessions/$($session.id)/runs" -Headers @{ 'Idempotency-Key' = [guid]::NewGuid().ToString() } -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($body))
-Invoke-RestMethod "http://127.0.0.1:8000/api/v1/runs/$($run.id)"
+$run = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/v1/sessions/$($session.id)/runs" -WebSession $chatLogin -Headers @{ 'Idempotency-Key' = [guid]::NewGuid().ToString() } -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($body))
+Invoke-RestMethod "http://127.0.0.1:8000/api/v1/runs/$($run.id)" -WebSession $chatLogin
 ```
 
 本地直接启动时可显式加 `--env-file .env`：
@@ -166,7 +169,7 @@ uv run --locked --project apps/api uvicorn eap_api.main:create_app --factory --e
 
 ## 本地 Git 流程
 
-当前分支为 feat/phase-2-control-plane，基于已验收的 Phase 1 提交 6eef7ad；main 仅含空白基线。每个任务独立提交；任务间可连续推进，跨 Phase 需负责人验收。未设置 origin，不虚构远程地址；远程 CI、自动部署、合并和发布 Tag 不属于当前自动执行范围。
+Phase 4.4 起使用独立 worktree 分支 feat/phase-4-knowledge，避免覆盖 Gemini 的 Chat 并行修改；实际交付与同步状态见进度。每个任务独立提交；跨 Phase 需负责人验收。未设置 origin，不虚构远程地址；远程 CI、自动部署、合并 main 和发布 Tag 不属于当前自动执行范围。
 
 ## Phase 1 完整聊天与验收
 
@@ -191,12 +194,12 @@ pwsh -NoProfile -File scripts/verify-restart.ps1
 
 `verify-runs.py` 使用真实 PostgreSQL，验证并发幂等、单活动 Run、归属、事件顺序、取消竞争和重试隔离；模型数据为确定性模拟。
 `verify-migrations.py` 创建带唯一前缀的临时数据库，验证升级/回退/再升级并清理该临时库，不更改现有业务库。
-`verify-live-chat.py` 使用真实模型和真实 MCP 协议查询模拟工单，再验证追问、SSE 重连与停止。
+`verify-live-chat.py` 提示本地 Chat 用户密码（可通过 `EAP_TEST_USERNAME` / `EAP_TEST_PASSWORD` 注入），登录后使用真实模型和真实 MCP 查询模拟工单，再验证追问、SSE 重连与停止。
 `verify-restart.ps1` 创建确定性的完成/未完成运行，重启 API 后检查恢复；若已有真实模型验收记录，也核查其消息未丢失。
 浏览器业务测试现在需要本地 API 和有效模型配置；窄屏仅测基本布局，完整移动交互跳过。
 
 当前上下文窗口取最近最多 12 轮成功对话并限制在 24000 字符；超出窗口的历史仍能在页面查看，但不自动发送给模型。
-Phase 4.2 已接入管理员文档上传、解析、状态查询与受控存储，接口和格式限制见 [Phase 4.2 验收记录](phase-4-2-acceptance.md)。知识库切片、向量化和检索从 4.3 继续实现。本地账号登录和 Agent/Skill/Tool 服务端授权已在 Phase 3.2 接通，Chat 登录页已由 Gemini 接入。聊天附件、聊天分支和真实业务写操作仍待对应阶段，详见[接口契约](run-api.md)和[身份模型](identity-and-permissions.md)。
+Phase 4 已接入知识文档上传、解析、索引、授权检索、引用、换版和删除，见 [Phase 4 验收记录](phase-4-acceptance.md)。Chat 登录页由 Gemini 维护。聊天附件、聊天分支和真实业务写操作仍待对应阶段，详见[接口契约](run-api.md)和[身份模型](identity-and-permissions.md)。
 
 ## Phase 2 后台与配置验收
 
@@ -216,6 +219,22 @@ pwsh -NoProfile -File scripts/verify-control-browser.ps1
 
 浏览器脚本临时占用 18000、5173、5174；需要已配置的真实模型及正常 Mock MCP。它覆盖后台普通操作、版本发布/回退，以及从官方 Agent 选择器发起真实查询。`EAP_API_PROXY` 仅用于 Vite 开发/隔离验收；默认仍为 8000。代理保留浏览器原始 Host，服务端同源检查保持生效。
 
-# Phase 4 Embedding 与索引
+## Phase 4 Embedding 与索引
 
-本地 `.env` 配置 `EAP_EMBEDDING_BASE_URL`、`EAP_EMBEDDING_MODEL`、`EAP_EMBEDDING_API_KEY`；当前采用硅基流动 Qwen/Qwen3-Embedding-4B，`EAP_EMBEDDING_DIMENSIONS=1024`。只向 API 注入凭据。`docker compose up -d --build postgres api` 保留原卷并安装 pgvector。配置成功后文档上传会自动入队，任务状态通过管理员文档的 `/index-jobs` 查询，失败任务使用 `/{job}/retry` 显式重试。切换模型或地址须重建索引。详见 [4.3 验收记录](phase-4-3-acceptance.md)。
+本地 `.env` 配置 `EAP_EMBEDDING_BASE_URL`、`EAP_EMBEDDING_MODEL`、`EAP_EMBEDDING_API_KEY`；当前采用硅基流动 Qwen/Qwen3-Embedding-4B，`EAP_EMBEDDING_DIMENSIONS=1024`。凭据仅注入 API 和独立知识 MCP。启动七服务后，后台“知识库”页新建资料库、上传文档、指定角色和文档授权；Agent 同时绑定知识库和“知识检索”工具并发布。已获 Agent/Tool/KB 授权的用户可在 Chat 中提问。受限文档还需单独指定用户或角色。
+
+配置成功后文档上传会自动入队；后台可查看进度和失败原因、重试、更新文档、重建及删除。模型或地址变化需要重建索引。`init-user.ps1` 为本地开发用户授权当前启用知识库，保留受限文档 ACL；正式用户使用后台角色与文档授权，不运行开发种子脚本。
+
+隔离验收（真实供应商调用会消耗额度，临时数据库结束后自动清理）：
+
+```powershell
+Get-Content -Raw scripts/verify-knowledge-lifecycle.py | docker compose run --rm --no-deps -T api /app/.venv/bin/python -
+Get-Content -Raw scripts/verify-knowledge-permissions.py | docker compose run --rm --no-deps -T api /app/.venv/bin/python -
+New-Item -ItemType Directory -Path .local/phase-4-results -Force | Out-Null
+$fixtureDir = (Resolve-Path tests/fixtures/knowledge).Path
+$resultDir = (Resolve-Path .local/phase-4-results).Path
+Get-Content -Raw scripts/verify-knowledge-live.py | docker compose run --rm --no-deps -T -v "${fixtureDir}:/fixtures:ro" -v "${resultDir}:/results" api /app/.venv/bin/python -
+pwsh -NoProfile -File scripts/verify-control-browser.ps1
+```
+
+DeepSeek 暂不可用时，真实链路脚本可显式追加 `--siliconflow-chat`，浏览器脚本可加 `-SiliconFlowChat`，仅在一次性测试库中使用 Qwen/Qwen3-30B-A3B-Instruct-2507，不修改 `.env` 或项目默认模型。报告位于忽略的 `.local/phase-4-results/knowledge-live.json`。模拟企业样本的成功不能替代真实企业业务验收；详见阶段验收中的质量范围。

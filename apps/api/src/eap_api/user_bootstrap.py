@@ -73,15 +73,28 @@ async def bootstrap(payload: BootstrapInput) -> dict[str, Any]:
                 "SELECT id FROM control_tools WHERE enabled AND current_version IS NOT NULL "
                 "AND current_version=observed_version",
             )
+            knowledge = await fetch_all(
+                conn, "SELECT id FROM knowledge_bases WHERE tenant_id=%s AND enabled", (tenant_id,)
+            )
             resources = [
                 *(ResourceGrant(resource_type="agent", resource_id=row["id"]) for row in agents),
                 *(ResourceGrant(resource_type="skill", resource_id=row["id"]) for row in skills),
                 *(ResourceGrant(resource_type="tool", resource_id=row["id"]) for row in tools),
+                *(
+                    ResourceGrant(resource_type="knowledge_base", resource_id=row["id"])
+                    for row in knowledge
+                ),
             ]
             role = RoleInput(
                 name="本地 Chat 用户",
                 description="由 init-user.ps1 创建的本地测试角色",
-                permissions=["chat.use", "agent.use", "skill.use", "tool.use"],
+                permissions=[
+                    "chat.use",
+                    "agent.use",
+                    "skill.use",
+                    "tool.use",
+                    "knowledge_base.use",
+                ],
                 resources=resources,
             )
             role_exists = await fetch_one(
@@ -98,6 +111,7 @@ async def bootstrap(payload: BootstrapInput) -> dict[str, Any]:
                 "agents": len(agents),
                 "skills": len(skills),
                 "tools": len(tools),
+                "knowledge_bases": len(knowledge),
             }
     finally:
         await store.close()

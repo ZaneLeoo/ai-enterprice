@@ -17,7 +17,7 @@ try {
         ConvertTo-Json -Compress
     $payload | docker compose exec -T api /app/.venv/bin/python -m eap_api.user_bootstrap
     if ($LASTEXITCODE -ne 0) { throw '用户初始化失败，请确认 API 容器已启动且数据库迁移已完成。' }
-    Write-Host "本地 Chat 用户 $Username 已启用。该用户获得 chat.use，并授权当前已发布/启用的 Agent、Skill 和 Tool。"
+    Write-Host "本地 Chat 用户 $Username 已启用。已授权当前已发布/启用的 Agent、Skill、Tool 和本租户知识库；受限文档仍须单独授权。"
 } finally {
     if ($buffer -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($buffer) }
     $plain = $null

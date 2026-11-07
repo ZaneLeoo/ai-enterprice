@@ -10,7 +10,7 @@ const credentials = JSON.parse(readFileSync(credentialsPath, "utf8")) as {
   password: string;
 };
 const skillZip = join(dirname(credentialsPath), "skill.zip");
-const confirmName = /^确\s*定$/;
+const confirmName = /确\s*定$/;
 
 async function selectOption(page: Page, label: string, text: string) {
   await page.getByRole("combobox", { name: label, exact: true }).click();
@@ -60,7 +60,11 @@ test("后台配置与版本管理 → 官方选择器 → 已发布 Agent 真实
   await expect(page.getByText("模型连接成功", { exact: true })).toBeVisible({ timeout: 15000 });
 
   await page.getByRole("tab", { name: "MCP Servers", exact: true }).click();
-  await page.getByRole("button", { name: "刷新工具", exact: true }).click();
+  await page
+    .getByRole("row")
+    .filter({ hasText: "Mock MES" })
+    .getByRole("button", { name: "刷新工具", exact: true })
+    .click();
   await expect(page.getByText("没有待确认变化", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "关闭", exact: true }).click();
   await page.getByRole("tab", { name: "Tool Registry", exact: true }).click();
@@ -131,9 +135,61 @@ test("后台配置与版本管理 → 官方选择器 → 已发布 Agent 真实
     animations: "disabled",
   });
 
+  const agentRows = await page.request.get("http://127.0.0.1:5173/api/v1/admin/agents");
+  const selectedAgent = (
+    (await agentRows.json()) as {
+      id: string;
+      draft: { name: string; tools: { id: string }[]; skills: { id: string }[] };
+    }[]
+  ).find((item) => item.draft.name === "浏览器验收助手")!;
+  const userResponse = await page.request.post(
+    "http://127.0.0.1:5173/api/v1/admin/identity/users",
+    {
+      data: {
+        username: "browser-chat-reader",
+        display_name: "浏览器验收用户",
+        password: credentials.password,
+      },
+    },
+  );
+  expect(userResponse.ok()).toBeTruthy();
+  const user = (await userResponse.json()) as { id: string };
+  const roleResponse = await page.request.post(
+    "http://127.0.0.1:5173/api/v1/admin/identity/roles",
+    {
+      data: {
+        name: "浏览器运行角色",
+        permissions: ["chat.use", "agent.use", "tool.use", "skill.use"],
+        resources: [
+          { resource_type: "agent", resource_id: selectedAgent.id },
+          ...selectedAgent.draft.tools.map((ref) => ({
+            resource_type: "tool",
+            resource_id: ref.id,
+          })),
+          ...selectedAgent.draft.skills.map((ref) => ({
+            resource_type: "skill",
+            resource_id: ref.id,
+          })),
+        ],
+      },
+    },
+  );
+  expect(roleResponse.ok()).toBeTruthy();
+  const role = (await roleResponse.json()) as { id: string };
+  expect(
+    (
+      await page.request.put(`http://127.0.0.1:5173/api/v1/admin/identity/users/${user.id}/roles`, {
+        data: { role_ids: [role.id] },
+      })
+    ).ok(),
+  ).toBeTruthy();
+
   const chat = await context.newPage();
   chat.on("pageerror", (error) => errors.push(error.message));
   await chat.goto("http://127.0.0.1:5174");
+  await chat.getByRole("textbox", { name: "用户名", exact: true }).fill("browser-chat-reader");
+  await chat.getByLabel("密码", { exact: true }).fill(credentials.password);
+  await chat.getByRole("button", { name: "登录", exact: true }).click();
   const selector = chat.getByRole("combobox", { name: "选择 Agent", exact: true });
   await selector.click();
   await chat.getByPlaceholder("Search models...").fill("浏览器验收");

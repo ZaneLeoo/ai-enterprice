@@ -8,7 +8,7 @@ const credentials = JSON.parse(readFileSync(credentialFile, "utf8")) as {
   username: string;
   password: string;
 };
-const confirmName = /^确\s*定$/;
+const confirmName = /确\s*定$/;
 
 async function option(page: Page, label: string, text: string) {
   await page.getByRole("combobox", { name: label, exact: true }).click();

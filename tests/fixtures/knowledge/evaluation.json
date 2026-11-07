@@ -1,0 +1,28 @@
+[
+  {
+    "id": "mes-reviewer",
+    "query": "报工数量差异超过五件时谁复核？",
+    "source": "mes-reporting.md",
+    "answer_contains": "班组长"
+  },
+  {
+    "id": "mes-small",
+    "query": "报工差异不超过五件时应由谁处理？",
+    "source": "mes-reporting.md",
+    "answer_contains": "报工操作员"
+  },
+  {
+    "id": "equipment-interval",
+    "query": "数控机床运行多久要做一级保养？",
+    "source": "equipment-care.md",
+    "answer_contains": "四十小时"
+  },
+  {
+    "id": "inventory-day",
+    "query": "月度仓库盘点安排在哪一天？",
+    "source": "wms-counting.md",
+    "answer_contains": "最后一个工作日"
+  },
+  { "id": "unrelated-space", "query": "火星探测器采用哪个型号的火箭发动机？", "source": null },
+  { "id": "unrelated-music", "query": "贝多芬第九交响曲首演于哪一年？", "source": null }
+]
