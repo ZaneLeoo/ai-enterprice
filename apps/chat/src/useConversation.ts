@@ -38,6 +38,7 @@ export function useConversation(
   } | null>(null);
   const mounted = useRef(true);
   const sendLock = useRef(false);
+  const cancelRequested = useRef(false);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -91,7 +92,7 @@ export function useConversation(
   }, [authBlocked, load]);
   const runId = run?.id;
   useEffect(() => {
-    if (!runId || authBlocked) return;
+    if (!runId || runId === "optimistic-run" || authBlocked) return;
     const source = new EventSource(`/api/v1/runs/${runId}/events`);
     source.onopen = () => setConnected(true);
     source.onerror = () => setConnected(false);
@@ -134,9 +135,25 @@ export function useConversation(
   async function send(message: string, retryOf?: string) {
     if (sendLock.current || isActive(run)) return;
     sendLock.current = true;
+    cancelRequested.current = false;
     setSending(true);
     setError("");
     setRequestId(null);
+    if (!retryOf && mounted.current) {
+      const now = new Date().toISOString();
+      setRun({
+        id: "optimistic-run",
+        session_id: sessionId ?? "optimistic-session",
+        user_message_id: `optimistic-user-${Date.now()}`,
+        input: message,
+        output: "",
+        status: "running",
+        error_code: null,
+        seq: 0,
+        created_at: now,
+        finished_at: null,
+      });
+    }
     try {
       const id =
         pending.current?.sessionId ??
@@ -161,11 +178,20 @@ export function useConversation(
       if (mounted.current) {
         setRun(created);
       }
+      if (cancelRequested.current) {
+        cancelRequested.current = false;
+        await api(`/runs/${created.id}/cancel`, { method: "POST" });
+        if (id !== sessionId) onSelect(id);
+        else await load();
+        onChanged();
+        return;
+      }
       if (id !== sessionId) onSelect(id);
-      else await load();
+      else void load();
       onChanged();
     } catch (failure) {
       if (mounted.current) {
+        setRun((current) => (current?.id === "optimistic-run" ? null : current));
         if (failure instanceof ApiError && failure.code === "user_auth_required") {
           onAuthRequired?.();
           return;
@@ -175,11 +201,16 @@ export function useConversation(
       }
     } finally {
       sendLock.current = false;
+      cancelRequested.current = false;
       if (mounted.current) setSending(false);
     }
   }
   async function cancel() {
     if (!run) return;
+    if (run.id === "optimistic-run") {
+      cancelRequested.current = true;
+      return;
+    }
     try {
       await api(`/runs/${run.id}/cancel`, { method: "POST" });
       await load();

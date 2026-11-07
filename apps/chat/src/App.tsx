@@ -184,6 +184,7 @@ function ChatLoginCard({ onLoggedIn }: { onLoggedIn: (session: UserSession) => v
 function Workspace({
   sessionId,
   select,
+  switchSession,
   refresh,
   sessions,
   create,
@@ -200,6 +201,7 @@ function Workspace({
 }: {
   sessionId: string | null;
   select: (id: string) => void;
+  switchSession: (id: string) => void;
   refresh: () => void;
   sessions: Session[];
   create: () => Promise<void>;
@@ -256,7 +258,7 @@ function Workspace({
         await api("/sessions/" + id + "/unarchive", { method: "POST" });
         await refresh();
       }
-      await select(id);
+      switchSession(id);
     },
     onRename: async (id, title) => {
       try {
@@ -417,7 +419,11 @@ export function App() {
       : new URLSearchParams(window.location.search).get("session"),
   );
   const [error, setError] = useState("");
-  const [newThread, setNewThread] = useState(0);
+  const [workspaceKey, setWorkspaceKey] = useState<string>(() =>
+    typeof window === "undefined"
+      ? "new-0"
+      : (new URLSearchParams(window.location.search).get("session") ?? "new-0"),
+  );
   const handleAuthFailure = useCallback((failure: unknown) => {
     if (failure instanceof ApiError && failure.code === "user_auth_required") {
       setAuthRequired(true);
@@ -473,6 +479,11 @@ export function App() {
   }, [handleAuthFailure, loadCatalogAndSessions]);
   const select = useCallback((id: string) => {
     setSelected(id);
+    setWorkspaceKey(id);
+    window.history.replaceState(null, "", `?session=${encodeURIComponent(id)}`);
+  }, []);
+  const promoteSession = useCallback((id: string) => {
+    setSelected(id);
     window.history.replaceState(null, "", `?session=${encodeURIComponent(id)}`);
   }, []);
   useEffect(() => {
@@ -480,7 +491,7 @@ export function App() {
   }, [refresh]);
   async function create() {
     setSelected(null);
-    setNewThread((value) => value + 1);
+    setWorkspaceKey(`new-${Date.now()}`);
     window.history.replaceState(null, "", window.location.pathname);
   }
   async function logout() {
@@ -498,9 +509,10 @@ export function App() {
   }
   return (
     <Workspace
-      key={selected ?? `new-${newThread}`}
+      key={workspaceKey}
       sessionId={selected}
-      select={select}
+      select={promoteSession}
+      switchSession={select}
       refresh={refresh}
       sessions={sessions}
       agents={agents}

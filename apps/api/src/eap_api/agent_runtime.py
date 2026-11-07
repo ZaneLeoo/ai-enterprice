@@ -221,6 +221,7 @@ class AgentRuntime:
         )
         if PROCESS_GUIDANCE not in system_prompt_text:
             system_prompt_text = f"{system_prompt_text}\n{PROCESS_GUIDANCE}"
+        self.has_tools = bool(tools or self.skill_documents)
         self.tool_middleware = AllowedToolsMiddleware(tools, self.skill_documents, guard)
         self.graph = create_deep_agent(
             model=self.model,
@@ -281,7 +282,7 @@ class AgentRuntime:
                                         continue
                                     reasoning = item.additional_kwargs.get("reasoning_content")
                                     if isinstance(reasoning, str) and reasoning:
-                                        process.observe_reasoning(item.id, reasoning)
+                                        process.set_reasoning(item.id, reasoning)
                                     if item.tool_calls:
                                         process.take_text(item.id)
                                         await process.before_tools(item.id, item.text)
@@ -301,19 +302,42 @@ class AgentRuntime:
                                     part_id = chunk.id or str(
                                         metadata.get("langgraph_step", "model")
                                     )
+                                    has_tool_signal = bool(
+                                        chunk.tool_calls or getattr(chunk, "tool_call_chunks", None)
+                                    )
                                     reasoning = chunk.additional_kwargs.get("reasoning_content")
                                     if isinstance(reasoning, str) and reasoning:
                                         process.observe_reasoning(part_id, reasoning)
-                                    for block in getattr(chunk, "content_blocks", ()):
-                                        if not isinstance(block, dict):
-                                            continue
-                                        typed_block = cast(dict[str, Any], block)
-                                        if typed_block.get("type") == "reasoning":
-                                            thought = typed_block.get("reasoning")
-                                            if isinstance(thought, str) and thought:
-                                                process.observe_reasoning(part_id, thought)
+                                        if self.has_tools:
+                                            await process.maybe_emit_live_reasoning(part_id)
+                                    else:
+                                        for block in getattr(chunk, "content_blocks", ()):
+                                            if not isinstance(block, dict):
+                                                continue
+                                            typed_block = cast(dict[str, Any], block)
+                                            if typed_block.get("type") == "reasoning":
+                                                thought = typed_block.get("reasoning")
+                                                if isinstance(thought, str) and thought:
+                                                    process.observe_reasoning(part_id, thought)
+                                                    if self.has_tools:
+                                                        await process.maybe_emit_live_reasoning(
+                                                            part_id
+                                                        )
+                                    if has_tool_signal:
+                                        buffered = process.take_text(part_id)
+                                        await process.before_tools(part_id, buffered or chunk.text)
                                     if chunk.text:
-                                        process.buffer_text(part_id, chunk.text)
+                                        if (
+                                            (not self.has_tools or process.seen_tool_turn)
+                                            and not has_tool_signal
+                                            and not self.tool_middleware.failure_state.has_failure
+                                        ):
+                                            await emit_event(
+                                                "message.delta",
+                                                {"part_id": part_id, "text": chunk.text},
+                                            )
+                                        elif not has_tool_signal:
+                                            process.buffer_text(part_id, chunk.text)
                     else:
                         state = await self.graph.ainvoke(inputs, config=config)  # pyright: ignore[reportUnknownMemberType] -- upstream Command generic
         except (TimeoutError, APITimeoutError):

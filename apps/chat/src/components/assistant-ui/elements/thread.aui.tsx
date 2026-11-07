@@ -824,8 +824,15 @@ const ActivityAssistantPartsContent: FC<{
       : [],
   );
   const toolCount = parts.filter((part) => part.kind === "tool").length;
+  const hasAnswerText = parts.some(
+    (part) => (part.kind === "answer" || part.kind === "pending") && !part.attention,
+  );
 
-  if (!entries.length && !parts.some((part) => part.attention))
+  if (
+    !entries.length &&
+    !parts.some((part) => part.attention) &&
+    (status !== "running" || hasAnswerText)
+  )
     return <>{parts.map((part) => part.content)}</>;
 
   const timing = presentation.timing;

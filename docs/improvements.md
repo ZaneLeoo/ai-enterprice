@@ -205,3 +205,14 @@ Agent 发布校验租户和知识库依赖，目录、运行、MCP 检索及来�
 新增 `model_adapter.py` 和 `process_adapter.py`（`4d4a74f`）。前者隔离 DeepSeek 请求字段，后者统一模型中文说明/思考首句提取、工具前文本缓冲、无可展示内容时的零伪造策略、工具终态失败去重和最终错误 JSON 静默清理。删除工具名映射和固定过程套话，工具卡片承担动作自描述。标准事件继续使用 `message.segment.completed`，增加 `source`、`stage`；新运行不发送供应商原始 reasoning。默认与自定义 Agent 提示词都追加简洁过程和最终回答去重规则。
 
 Chat 端同步完成接入：移除失败工具的 `attention` 外置分流，将失败工具统一收敛在 `RunActivity` 时间轴内部，并用红色节点、错误图标与淡红错误摘要胶囊明确标出；`transcript.ts` 根据 `source: "model_commentary" | "reasoning_summary"` 区分 `执行说明` 与 `分析请求 / 继续分析` 卡片层级。`pnpm check`（前端 3 项、后端 127 项）、桌面 Playwright 15 项 E2E 及本地 `8081` 容器验证全部通过。
+
+## IMP-022 运行中步骤实时展开与发送零空白反馈
+
+发现与补充阶段为 Phase 4 验收后的交互体验优化（2026-11-07）。执行多步工具调用时，折叠态 `RunActivity` 仅展示单行简略文案而未实时展开完整步骤时间轴；同时新对话首次发送消息时，因 `Workspace` 组件 `key` 随会话 ID 切换重挂载、过程节点到达前 `ActivityAssistantPartsContent` 返回空片段，以及后端等待整轮 `values` 完成才推送首句思考与答案，导致发送后存在约 2 秒空白等待。
+
+前后端协同优化：
+
+- 前端 `App.tsx` 分离 `workspaceKey` 与 `selected`（区分新会话就地升级 `promoteSession` 与侧栏切换 `switchSession`），避免首条消息创建会话时重挂载聊天区；`useConversation.ts` 增加乐观运行占位与排队取消衔接，使用户消息气泡与 `执行中 · 0秒` 胶囊在点击发送瞬间立即呈现且不影响立即点击停止生成；`thread.aui.tsx` 在 `running` 且尚无答案文本时立即渲染 `RunActivity` 胶囊；`run-activity.tsx` 在运行中折叠态下通过 `run-activity-live-preview` 实时流式展示完整时间轴步骤与工具卡片，运行完成后自动平滑收起为单行摘要。
+- 后端 `process_adapter.py` 与 `agent_runtime.py` 在 `messages` 流式阶段新增 `maybe_emit_live_reasoning`，一旦首个思考中文句完成即刻发出 `reasoning_summary` 事件，检测到 `tool_calls` / `tool_call_chunks` 信号即刻发出 `before_tool` 事件；无工具 Agent 或已完成工具调用后的最终回答在无工具失败时直接按 Token 流式推送 `message.delta`。
+
+`pnpm check`（前端 3 项、后端 128 项）、桌面端 Playwright 全量 15 项 E2E 测试及 `api` / `chat` 容器重建健康检查全部通过。

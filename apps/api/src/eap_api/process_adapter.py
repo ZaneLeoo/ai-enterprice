@@ -93,11 +93,45 @@ class ProcessAdapter:
 
     classified: set[str] = field(default_factory=lambda: set[str]())
     reasoning_by_part: dict[str, str] = field(default_factory=lambda: dict[str, str]())
+    live_reasoning_parts: set[str] = field(default_factory=lambda: set[str]())
     text_by_part: dict[str, list[str]] = field(default_factory=lambda: dict[str, list[str]]())
     flushed_parts: set[str] = field(default_factory=lambda: set[str]())
+    seen_tool_turn: bool = False
 
     def observe_reasoning(self, part_id: str, text: str) -> None:
         self.reasoning_by_part[part_id] = self.reasoning_by_part.get(part_id, "") + text
+
+    def set_reasoning(self, part_id: str, text: str) -> None:
+        self.reasoning_by_part.setdefault(part_id, text)
+
+    async def maybe_emit_live_reasoning(self, part_id: str) -> None:
+        if (
+            self.seen_tool_turn
+            or part_id in self.classified
+            or part_id in self.live_reasoning_parts
+        ):
+            return
+        raw = self.reasoning_by_part.get(part_id, "")
+        if len(raw.strip()) < 40:
+            return
+        parts = re.split(r"[\r\n。！？!?]", raw, maxsplit=1)
+        if len(parts) < 2 or len(parts[1].strip()) < 8:
+            return
+        summary = _first_reasoning_sentence(raw)
+        if summary is None:
+            return
+        self.live_reasoning_parts.add(part_id)
+        self.classified.add(part_id)
+        await emit_event(
+            "message.segment.completed",
+            {
+                "part_id": part_id,
+                "text": summary,
+                "purpose": "commentary",
+                "source": "reasoning_summary",
+                "stage": "before_tool",
+            },
+        )
 
     def buffer_text(self, part_id: str, text: str) -> None:
         self.text_by_part.setdefault(part_id, []).append(text)
@@ -112,9 +146,12 @@ class ProcessAdapter:
         if part_id in self.classified:
             return
         self.classified.add(part_id)
+        self.seen_tool_turn = True
         commentary = _first_sentences(text, 100)
         source = "model_commentary"
         if commentary is None:
+            if part_id in self.live_reasoning_parts:
+                return
             commentary = _first_reasoning_sentence(self.reasoning_by_part.get(part_id, ""))
             source = "reasoning_summary"
         if commentary is None:

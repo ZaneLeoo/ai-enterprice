@@ -56,10 +56,15 @@ test("流式说明、工具、继续分析和答案按顺序展示并恢复", as
   });
   try {
     await page.goto(`http://127.0.0.1:5174/?session=${run.session_id}`);
+    const execution = page.locator('[data-slot="run-activity"]');
+    await expect(execution).toContainText("执行中");
     await expect.poll(() => !!client).toBe(true);
     emit("reasoning.delta", { part_id: "model-1", text: "先核对数量。" });
-    const execution = page.locator('[data-slot="run-activity"]');
+    await expect(execution.locator('[data-slot="run-activity-live-preview"]')).toContainText(
+      "先核对数量。",
+    );
     await execution.getByRole("button", { name: "执行中", exact: true }).click();
+    await expect(execution.locator('[data-slot="run-activity-live-preview"]')).toBeHidden();
     emit("message.delta", { part_id: "model-1", text: "我来计算剩余数量。" });
     await expect(page.getByText("我来计算剩余数量。", { exact: true })).toBeVisible();
     emit("message.segment.completed", {
