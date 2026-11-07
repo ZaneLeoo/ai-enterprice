@@ -17,6 +17,8 @@ export function useConversation(
   onSelect: (id: string) => void,
   onChanged: () => void,
   agentId: string | null,
+  onAuthRequired?: () => void,
+  authBlocked = false,
 ) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [runs, setRuns] = useState<Run[]>([]);
@@ -44,7 +46,7 @@ export function useConversation(
   }, []);
   const load = useCallback(
     async (withTranscript = true) => {
-      if (!sessionId) return;
+      if (!sessionId || authBlocked) return;
       try {
         const [session, list, transcript] = await Promise.all([
           api<Session & { messages: ChatMessage[] }>(`/sessions/${sessionId}`),
@@ -67,23 +69,29 @@ export function useConversation(
         setLoading(false);
       } catch (failure) {
         if (mounted.current) {
+          if (failure instanceof ApiError && failure.code === "user_auth_required") {
+            onAuthRequired?.();
+            setLoading(false);
+            return;
+          }
           setError(errorText(failure));
           setLoading(false);
         }
       }
     },
-    [sessionId],
+    [authBlocked, onAuthRequired, sessionId],
   );
   useEffect(() => {
+    if (authBlocked) return;
     // load only updates state after network responses; it does not synchronously derive state.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
     const timer = window.setInterval(() => void load(false), 5000);
     return () => window.clearInterval(timer);
-  }, [load]);
+  }, [authBlocked, load]);
   const runId = run?.id;
   useEffect(() => {
-    if (!runId) return;
+    if (!runId || authBlocked) return;
     const source = new EventSource(`/api/v1/runs/${runId}/events`);
     source.onopen = () => setConnected(true);
     source.onerror = () => setConnected(false);
@@ -122,7 +130,7 @@ export function useConversation(
       }
     });
     return () => source.close();
-  }, [runId, load, onChanged]);
+  }, [authBlocked, runId, load, onChanged]);
   async function send(message: string, retryOf?: string) {
     if (sendLock.current || isActive(run)) return;
     sendLock.current = true;
@@ -158,6 +166,10 @@ export function useConversation(
       onChanged();
     } catch (failure) {
       if (mounted.current) {
+        if (failure instanceof ApiError && failure.code === "user_auth_required") {
+          onAuthRequired?.();
+          return;
+        }
         setError(errorText(failure));
         setRequestId(failure instanceof ApiError ? failure.requestId : null);
       }

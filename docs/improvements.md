@@ -144,3 +144,13 @@ MCP 适配器原先只对 Mock 工具注入固定租户/用户字段，通用远
 统一移除远端 Schema 中由服务端管理的 `tenant_id`、`user_id` 输入并注入认证身份；远端发现后和真正 `call_tool` 前复核当前 Tool 授权、版本、MCP Server 状态及 Scope Policy。新增 `/api/v1/tools`、`/api/v1/skills`，与已有 Agent 目录一起过滤无授权、依赖不完整或已禁用资源。Mock MES 校验租户和工单标识，组件目录继续留在 Phase 5。
 
 后端静态检查、Scope/Schema/远端变化测试、真实 API 目录合同和六服务验证通过；未修改 `apps/chat`。
+
+## IMP-014 Chat 运行时间轴、工单结构化卡片与登录会话接入
+
+发现与补充日期为 2026-11-07，属于 Phase 3.2 Chat 端接入与对话交互体验优化。
+
+此前 Chat 端尚未接入 Phase 3.2 本地账号登录流，且 `RunActivity` 与 `ToolFallback` 在多步推理和工具调用时缺少实时计时、推理草稿与正式执行说明的视觉层级区分，折叠状态下也无法直观看到工单关键进度或单次工具耗时。
+
+严格沿用 assistant-ui 官方注册表黑白灰组件体系，补入 `elements/spec-sheet`、`elements/agent-status`、`elements/connection-state`、`elements/error-state` 及 `utils/range`、`utils/task`：`RunActivity` 增加胶囊触发器、`useTaskElapsed` 实时计时、时间轴节点以及推理草稿（次级弱化卡片）与执行说明的层级区分；`ToolFallback` 在折叠触发行展示单行结果摘要（如工单号、状态、进度百分比或计算结果）与服务端 `duration_ms` 耗时，展开后对 MES 工单 JSON 使用官方 `SpecSheet` 展示状态徽章与进度条并保留原始 JSON；`App`、`useConversation` 与 `ThreadListSidebar` 接入 `/api/v1/auth/session`、`/login`、`/logout`，补齐未登录卡片、侧边栏账号展示与退出、顶栏 `AgentStatus`、三列欢迎建议卡及底部连接/错误状态提示。
+
+`pnpm check` 全量静态检查与单测通过，桌面端 Playwright 15 项 E2E 测试（含 UI 登录、真实 DeepSeek 工单查询、`tool-fallback-summary` 与 `spec-sheet` 断言、追问、停止与刷新恢复）全部通过；Chat 生产镜像重建并完成本地 8081 验证。

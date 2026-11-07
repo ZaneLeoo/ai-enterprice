@@ -208,3 +208,4 @@ git log --oneline --reverse ed0968a..HEAD
 - 3.2 前端衔接补充：新增 `scripts/init-user.ps1`，本地用户默认获得 `chat.use` 和当前发布/启用资源授权；认证契约已固定为 `/api/v1/auth/session`、`/login`、`/logout`。工具事件新增 `duration_ms`，默认及自定义 Agent 提示词增加简洁中文分析引导；未修改 `apps/chat`，等待 Gemini 接入登录页和账号状态。
 - 3.3（2026-11-07）：MCP 远端工具统一由服务端注入租户/用户字段，调用前复核当前 Tool 授权、版本、Server 状态和 Scope Policy；新增按身份过滤的 `/tools`、`/skills` 目录。Mock MES 增加租户和工单选择器校验；组件目录留到 Phase 5。
 - 3.3 验证：后端 Scope/Schema/远端变化测试通过，真实 API 合同脚本验证 Agent、Skill、Tool 过滤目录，六服务检查通过。下一步为 3.4。
+- 3.2 Chat 前端接入与体验升级（IMP-014，2026-11-07，时间轴与工具卡片提交 `2451502`）：基于 assistant-ui 官方 elements（新增 `spec-sheet`、`agent-status`、`connection-state`、`error-state` 及 `utils/range`、`utils/task`），接入 `/api/v1/auth/session`、`/login`、`/logout` 工作助手登录页与侧栏账号退出状态；优化 `RunActivity` 运行时间轴、实时计时与推理/执行说明双层展示；在 `ToolFallback` 折叠栏展示单行结果摘要与 `duration_ms` 毫秒耗时，并用官方 `SpecSheet` 渲染 MES 工单结构化卡片。`pnpm check`（前端 3 项、后端 98 项）与桌面 Playwright 15 项 E2E 全量通过，Chat 容器重建并通过 8081 页面验证。

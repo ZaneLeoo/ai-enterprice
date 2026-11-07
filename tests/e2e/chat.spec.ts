@@ -1,11 +1,48 @@
-import { expect, test } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { expect, test, type Page } from "@playwright/test";
+
+const TEST_USER = {
+  username: "local-user",
+  display_name: "本地工作助手用户",
+  password: "local-user-password-123",
+};
+
+async function loginIfRequired(page: Page) {
+  const probe = await page.request.post("http://127.0.0.1:5174/api/v1/auth/login", {
+    data: { username: TEST_USER.username, password: TEST_USER.password },
+  });
+  if (!probe.ok()) {
+    try {
+      execFileSync(
+        "docker",
+        ["compose", "exec", "-T", "api", "/app/.venv/bin/python", "-m", "eap_api.user_bootstrap"],
+        {
+          input: JSON.stringify(TEST_USER),
+          stdio: ["pipe", "pipe", "pipe"],
+        },
+      );
+    } catch {
+      // Another parallel worker may have just created the user.
+    }
+  } else {
+    await page.request.post("http://127.0.0.1:5174/api/v1/auth/logout");
+  }
+  await page.goto("http://127.0.0.1:5174");
+  const loginHeading = page.getByRole("heading", { name: "登录工作助手" });
+  await expect(loginHeading).toBeVisible();
+  await page.getByRole("textbox", { name: "用户名" }).fill(TEST_USER.username);
+  await page.getByLabel("密码").fill(TEST_USER.password);
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  const input = page.getByRole("textbox", { name: "发送给工作助手" });
+  await expect(input).toBeVisible();
+}
 
 test("真实工单查询、流式完成、刷新和追问", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "完整业务移动适配后置");
   test.setTimeout(90000);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto("http://127.0.0.1:5174");
+  await loginIfRequired(page);
   await page.getByRole("button", { name: "新建对话", exact: true }).click();
   await expect(page).not.toHaveURL(/session=/);
   await expect(page.getByText("正在恢复对话…")).toHaveCount(0);
@@ -22,7 +59,11 @@ test("真实工单查询、流式完成、刷新和追问", async ({ page }, tes
   await activity.click();
   const tool = page.getByRole("button", { name: /完成.*工单查询/ });
   await expect(tool).toBeVisible();
+  await expect(page.locator('[data-slot="tool-fallback-summary"]').first()).toContainText(
+    "WO-20261106-001",
+  );
   await tool.click();
+  await expect(page.locator('[data-slot="spec-sheet"]').first()).toContainText("精密轴承 A型");
   await expect(page.locator('[data-slot="tool-fallback-result"]')).toContainText("64");
   // Even with thinking enabled, the provider may omit reasoning for a turn.
   // Compare UI with durable events; deterministic SSE/browser fixtures cover
@@ -71,7 +112,7 @@ test("真实工单查询、流式完成、刷新和追问", async ({ page }, tes
 
 test("键盘换行和停止生成", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "完整业务移动适配后置");
-  await page.goto("http://127.0.0.1:5174");
+  await loginIfRequired(page);
   await page.getByRole("button", { name: "新建对话", exact: true }).click();
   await expect(page).not.toHaveURL(/session=/);
   await expect(page.getByText("正在恢复对话…")).toHaveCount(0);

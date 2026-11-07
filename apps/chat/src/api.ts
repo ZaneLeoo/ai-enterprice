@@ -6,6 +6,13 @@ export type Session = {
   status?: "regular" | "archived";
 };
 export type Agent = { id: string; name: string; description: string; published_version: number };
+export type UserSession = {
+  authenticated: boolean;
+  tenant_id?: string | null;
+  user_id?: string | null;
+  username?: string | null;
+  display_name?: string | null;
+};
 export type ChatMessage = {
   id: string;
   role: "user" | "assistant";
@@ -71,6 +78,9 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const controlErrors: Record<string, string> = {
   agent_unavailable: "此会话的 Agent 已不可用，请联系管理员或另开会话。",
+  permission_denied: "当前账号没有执行此操作的权限，请联系管理员分配角色或资源授权。",
+  user_auth_required: "请先登录工作助手。",
+  invalid_credentials: "账号或密码不正确。",
   model_disabled: "Agent 使用的模型已禁用，请联系管理员。",
   tool_disabled: "Agent 绑定的工具已禁用，请联系管理员。",
   skill_disabled: "Agent 绑定的 Skill 已禁用，请联系管理员。",

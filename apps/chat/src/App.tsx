@@ -1,18 +1,41 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   AssistantRuntimeProvider,
   type ExternalStoreThreadListAdapter,
   useExternalStoreRuntime,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
+import { LockKeyholeIcon } from "lucide-react";
+import { AgentStatus } from "./components/assistant-ui/elements/agent-status";
+import { ConnectionState } from "./components/assistant-ui/elements/connection-state";
+import { ErrorState } from "./components/assistant-ui/elements/error-state";
+import { paper } from "./components/assistant-ui/elements/surfaces";
 import { Thread } from "./components/assistant-ui/elements/thread.aui";
 import { ThreadListSidebar } from "./components/assistant-ui/elements/threadlist-sidebar.aui";
 import { Button } from "./components/ui/button";
+import { Input } from "./components/ui/input";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "./components/ui/sidebar";
-import { api, errorText, isActive, type Agent, type Session } from "./api";
+import {
+  ApiError,
+  api,
+  errorText,
+  isActive,
+  type Agent,
+  type Session,
+  type UserSession,
+} from "./api";
 import { toThreadMessages } from "./transcript";
 import { useConversation } from "./useConversation";
 import { MessageFallback, RunHistory, RunOutcome } from "./RunDetails";
+import { cn } from "./lib/utils";
 import {
   ModelSelectorContent,
   ModelSelectorRoot,
@@ -20,9 +43,21 @@ import {
 } from "@/components/assistant-ui/elements/model-selector";
 
 const suggestions = [
-  { title: "查看工单进度", description: "· 模拟 MES", prompt: "查询工单 WO-20261106-001 的进度。" },
-  { title: "快速计算", description: "· 计算器", prompt: "请用计算器计算 (125+75)*3/2。" },
-  { title: "查询当前时间", description: "· 上海时间", prompt: "请查询当前上海时间。" },
+  {
+    title: "查看工单进度",
+    label: "模拟 MES · 工单实时进度",
+    prompt: "查询工单 WO-20261106-001 的进度。",
+  },
+  {
+    title: "快速计算",
+    label: "计算器 · 精确算术运算",
+    prompt: "请用计算器计算 (125+75)*3/2。",
+  },
+  {
+    title: "查询当前时间",
+    label: "时间查询 · 上海标准时间",
+    prompt: "请查询当前上海时间。",
+  },
 ];
 
 const AgentSelection = createContext<{
@@ -62,6 +97,90 @@ function AgentSelector() {
   );
 }
 
+function ChatLoginCard({ onLoggedIn }: { onLoggedIn: (session: UserSession) => void }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [loginError, setLoginError] = useState("");
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!username.trim() || !password || submitting) return;
+    setSubmitting(true);
+    setLoginError("");
+    try {
+      const session = await api<UserSession>("/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ username: username.trim(), password }),
+      });
+      setPassword("");
+      onLoggedIn(session);
+    } catch (failure) {
+      setLoginError(errorText(failure));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-1 items-center justify-center px-4 py-8">
+      <form
+        onSubmit={(event) => void handleSubmit(event)}
+        className={cn(paper, "flex w-full max-w-sm flex-col gap-4 rounded-3xl p-6 shadow-xs")}
+      >
+        <div className="flex items-center gap-3">
+          <span className="bg-foreground/[0.06] text-foreground flex size-10 shrink-0 items-center justify-center rounded-2xl">
+            <LockKeyholeIcon className="size-4" />
+          </span>
+          <div className="flex flex-col gap-0.5">
+            <h2 className="text-base font-semibold tracking-tight">登录工作助手</h2>
+            <p className="text-muted-foreground text-xs">使用企业账号访问已授权的 Agent 与工具</p>
+          </div>
+        </div>
+        {loginError && (
+          <p role="alert" className="text-destructive text-xs">
+            {loginError}
+          </p>
+        )}
+        <div className="flex flex-col gap-2.5">
+          <label className="flex flex-col gap-1 text-xs font-medium">
+            <span>用户名</span>
+            <Input
+              name="username"
+              autoComplete="username"
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+              placeholder="请输入用户名"
+              aria-label="用户名"
+              required
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-medium">
+            <span>密码</span>
+            <Input
+              type="password"
+              name="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="请输入密码"
+              aria-label="密码"
+              required
+            />
+          </label>
+        </div>
+        <Button
+          type="submit"
+          disabled={submitting || !username.trim() || !password}
+          className="mt-1 w-full rounded-full"
+        >
+          {submitting ? "正在登录…" : "登录"}
+        </Button>
+      </form>
+    </div>
+  );
+}
+
 function Workspace({
   sessionId,
   select,
@@ -73,6 +192,11 @@ function Workspace({
   selectedAgent,
   setSelectedAgent,
   reportError,
+  user,
+  authRequired,
+  onLoggedIn,
+  onLogout,
+  onAuthRequired,
 }: {
   sessionId: string | null;
   select: (id: string) => void;
@@ -84,13 +208,31 @@ function Workspace({
   selectedAgent: string | null;
   setSelectedAgent: (id: string | null) => void;
   reportError: (error: unknown) => void;
+  user: UserSession | null;
+  authRequired: boolean;
+  onLoggedIn: (session: UserSession) => void;
+  onLogout: () => void;
+  onAuthRequired: () => void;
 }) {
-  const chat = useConversation(sessionId, select, refresh, selectedAgent);
+  const chat = useConversation(
+    sessionId,
+    select,
+    refresh,
+    selectedAgent,
+    onAuthRequired,
+    authRequired,
+  );
   const running = isActive(chat.run);
   const messages = useMemo(
     () => toThreadMessages(chat.messages, chat.runs, chat.run, chat.events),
     [chat.messages, chat.runs, chat.run, chat.events],
   );
+  const activeAgentId = sessionId
+    ? (chat.sessionAgent ?? sessions.find((s) => s.id === sessionId)?.agent_id ?? null)
+    : selectedAgent;
+  const activeAgentName = activeAgentId
+    ? (agents.find((a) => a.id === activeAgentId)?.name ?? "已绑定 Agent")
+    : "默认 Agent";
   const threadList: ExternalStoreThreadListAdapter = {
     threadId: sessionId ?? undefined,
     threads: sessions
@@ -181,69 +323,79 @@ function Workspace({
     <AgentSelection.Provider
       value={{
         agents,
-        value: sessionId
-          ? (chat.sessionAgent ?? sessions.find((s) => s.id === sessionId)?.agent_id ?? null)
-          : selectedAgent,
+        value: activeAgentId,
         disabled: !!sessionId || chat.sending,
         onChange: setSelectedAgent,
       }}
     >
       <AssistantRuntimeProvider runtime={runtime}>
         <SidebarProvider className="h-dvh min-h-0 overflow-hidden">
-          <ThreadListSidebar />
+          <ThreadListSidebar user={user} onLogout={onLogout} />
           <SidebarInset>
             <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <header className="flex h-14 shrink-0 items-center gap-2 border-b px-5">
-                <SidebarTrigger />
-                <h1 className="text-sm font-semibold">工作助手</h1>
+              <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b px-5">
+                <div className="flex items-center gap-2">
+                  <SidebarTrigger />
+                  <h1 className="text-sm font-semibold">工作助手</h1>
+                </div>
+                <AgentStatus
+                  aria-hidden="true"
+                  state={running ? "working" : chat.run?.status === "failed" ? "failed" : "done"}
+                  label={running ? `${activeAgentName} · 执行中` : activeAgentName}
+                />
               </header>
               {sidebarError && (
                 <p role="alert" className="text-destructive px-5 py-2 text-sm">
                   {sidebarError}
                 </p>
               )}
-              <div className="min-h-0 flex-1">
-                <MessageFallback
-                  text={messages
-                    .map((message) =>
-                      typeof message.content === "string"
-                        ? message.content
-                        : message.content
-                            .filter((part) => part.type === "text")
-                            .map((part) => part.text)
-                            .join("\n"),
-                    )
-                    .join("\n\n")}
-                >
-                  <Thread autoFocus={false} components={{ ComposerExtra: AgentSelector }} />
-                </MessageFallback>
-              </div>
-              {(chat.error || (!chat.connected && running) || chat.runs.length > 0) && (
-                <div className="mx-auto max-h-[25dvh] w-full max-w-[44rem] shrink-0 overflow-auto px-4 pb-2 text-sm">
-                  {chat.error && (
-                    <div
-                      role="alert"
-                      className="text-destructive flex flex-wrap items-center gap-2"
+              {authRequired ? (
+                <ChatLoginCard onLoggedIn={onLoggedIn} />
+              ) : (
+                <>
+                  <div className="min-h-0 flex-1">
+                    <MessageFallback
+                      text={messages
+                        .map((message) =>
+                          typeof message.content === "string"
+                            ? message.content
+                            : message.content
+                                .filter((part) => part.type === "text")
+                                .map((part) => part.text)
+                                .join("\n"),
+                        )
+                        .join("\n\n")}
                     >
-                      {chat.error}
-                      {chat.requestId && <small>请求 ID：{chat.requestId}</small>}
-                      <Button variant="outline" size="sm" onClick={() => void chat.resend()}>
-                        重试请求
-                      </Button>
+                      <Thread autoFocus={false} components={{ ComposerExtra: AgentSelector }} />
+                    </MessageFallback>
+                  </div>
+                  {(chat.error || (!chat.connected && running) || chat.runs.length > 0) && (
+                    <div className="mx-auto flex max-h-[25dvh] w-full max-w-[44rem] shrink-0 flex-col gap-1.5 overflow-auto px-4 pb-2 text-sm">
+                      {chat.error && (
+                        <ErrorState
+                          title="请求异常"
+                          detail={
+                            <span className="flex flex-wrap items-center gap-2">
+                              <span>{chat.error}</span>
+                              {chat.requestId && <small>请求 ID：{chat.requestId}</small>}
+                            </span>
+                          }
+                          retryLabel="重试请求"
+                          onRetry={() => void chat.resend()}
+                        />
+                      )}
+                      {!chat.connected && running && <ConnectionState phase="reconnecting" />}
+                      <RunOutcome
+                        run={chat.run}
+                        onRetry={() => {
+                          if (chat.run) void chat.send(chat.run.input, chat.run.id);
+                        }}
+                        disabled={chat.sending}
+                      />
+                      <RunHistory runs={chat.runs} />
                     </div>
                   )}
-                  {!chat.connected && running && (
-                    <p role="status">连接中断，正在恢复进度。任务仍在后台运行。</p>
-                  )}
-                  <RunOutcome
-                    run={chat.run}
-                    onRetry={() => {
-                      if (chat.run) void chat.send(chat.run.input, chat.run.id);
-                    }}
-                    disabled={chat.sending}
-                  />
-                  <RunHistory runs={chat.runs} />
-                </div>
+                </>
               )}
             </main>
           </SidebarInset>
@@ -257,6 +409,8 @@ export function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
+  const [user, setUser] = useState<UserSession | null>(null);
+  const [authRequired, setAuthRequired] = useState(false);
   const [selected, setSelected] = useState<string | null>(() =>
     typeof window === "undefined"
       ? null
@@ -264,17 +418,59 @@ export function App() {
   );
   const [error, setError] = useState("");
   const [newThread, setNewThread] = useState(0);
-  const refresh = useCallback(() => {
+  const handleAuthFailure = useCallback((failure: unknown) => {
+    if (failure instanceof ApiError && failure.code === "user_auth_required") {
+      setAuthRequired(true);
+      setUser(null);
+      setSessions([]);
+      setAgents([]);
+      setError("");
+      return true;
+    }
+    return false;
+  }, []);
+  const loadCatalogAndSessions = useCallback(() => {
     void api<Session[]>("/sessions")
       .then((items) => {
         setSessions(items);
         setError("");
       })
-      .catch((failure: unknown) => setError(errorText(failure)));
+      .catch((failure: unknown) => {
+        if (!handleAuthFailure(failure)) setError(errorText(failure));
+      });
     void api<Agent[]>("/agents")
       .then(setAgents)
-      .catch((failure: unknown) => setError(errorText(failure)));
-  }, []);
+      .catch((failure: unknown) => {
+        if (!handleAuthFailure(failure)) setError(errorText(failure));
+      });
+  }, [handleAuthFailure]);
+  const refresh = useCallback(() => {
+    void api<UserSession | unknown>("/auth/session")
+      .then((session) => {
+        if (
+          session &&
+          typeof session === "object" &&
+          !Array.isArray(session) &&
+          "authenticated" in session
+        ) {
+          const typed = session as UserSession;
+          if (!typed.authenticated) {
+            setAuthRequired(true);
+            setUser(null);
+            setSessions([]);
+            setAgents([]);
+            setError("");
+            return;
+          }
+          setUser(typed);
+          setAuthRequired(false);
+        }
+        loadCatalogAndSessions();
+      })
+      .catch((failure: unknown) => {
+        if (!handleAuthFailure(failure)) setError(errorText(failure));
+      });
+  }, [handleAuthFailure, loadCatalogAndSessions]);
   const select = useCallback((id: string) => {
     setSelected(id);
     window.history.replaceState(null, "", `?session=${encodeURIComponent(id)}`);
@@ -285,6 +481,19 @@ export function App() {
   async function create() {
     setSelected(null);
     setNewThread((value) => value + 1);
+    window.history.replaceState(null, "", window.location.pathname);
+  }
+  async function logout() {
+    try {
+      await api("/auth/logout", { method: "POST" });
+    } catch {
+      // Even if cookie already expired, return to login screen cleanly.
+    }
+    setUser(null);
+    setAuthRequired(true);
+    setSessions([]);
+    setAgents([]);
+    setSelected(null);
     window.history.replaceState(null, "", window.location.pathname);
   }
   return (
@@ -299,7 +508,22 @@ export function App() {
       setSelectedAgent={setSelectedAgent}
       create={create}
       sidebarError={error}
-      reportError={(failure) => setError(errorText(failure))}
+      reportError={(failure) => {
+        if (!handleAuthFailure(failure)) setError(errorText(failure));
+      }}
+      user={user}
+      authRequired={authRequired}
+      onLoggedIn={(session) => {
+        setUser(session);
+        setAuthRequired(false);
+        setError("");
+        loadCatalogAndSessions();
+      }}
+      onLogout={() => void logout()}
+      onAuthRequired={() => {
+        setAuthRequired(true);
+        setUser(null);
+      }}
     />
   );
 }
