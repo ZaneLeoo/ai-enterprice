@@ -14,6 +14,11 @@ class HealthResponse(BaseModel):
 class ErrorDetail(BaseModel):
     code: str
     message: str
+    trace_id: str | None = None
+    request_id: str | None = None
+    quota_scope: str | None = None
+    quota_metric: str | None = None
+    retry_after_seconds: int | None = None
 
 
 class ErrorResponse(BaseModel):

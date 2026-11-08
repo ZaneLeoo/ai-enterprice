@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from eap_api.admin_auth import ADMIN_PATH, require_admin
+from eap_api.audit import append_audit
 from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.store import ChatStore, Identity
@@ -264,6 +265,16 @@ async def record_model_usage(
     await conn.execute(
         "INSERT INTO usage_credit_ledger(id,tenant_id,user_id,run_id,usage_record_id,kind,credits) VALUES(%s,%s,%s,%s,%s,'debit',%s)",
         (str(uuid4()), tenant_id, user_id, run_id, record_id, credits),
+    )
+    await append_audit(
+        conn,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        run_id=run_id,
+        action="usage.debited",
+        resource_type="usage",
+        resource_id=record_id,
+        data={**data, "credits": str(credits), "price_version": price_version},
     )
     return row
 

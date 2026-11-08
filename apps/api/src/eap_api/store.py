@@ -143,8 +143,8 @@ class ChatStore:
                     "DELETE FROM checkpoint_blobs WHERE thread_id=ANY(%s)", (thread_ids,)
                 )
                 await conn.execute("DELETE FROM checkpoints WHERE thread_id=ANY(%s)", (thread_ids,))
-            await conn.execute("DELETE FROM chat_messages WHERE session_id=%s", (session_id,))
             await conn.execute("DELETE FROM chat_runs WHERE session_id=%s", (session_id,))
+            await conn.execute("DELETE FROM chat_messages WHERE session_id=%s", (session_id,))
             await conn.execute("DELETE FROM chat_sessions WHERE id=%s", (session_id,))
 
     async def _session_for_update(

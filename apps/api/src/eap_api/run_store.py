@@ -9,6 +9,8 @@ from uuid import uuid4
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
+from eap_api.audit import audit_run_event
+from eap_api.redaction import redact
 from eap_api.store import ChatStore, Identity, StoreError
 from eap_api.usage import record_model_usage, settle_reservation
 
@@ -30,6 +32,7 @@ async def record(
         "INSERT INTO chat_run_events(run_id,seq,kind,data) VALUES(%s,%s,%s,%s)",
         (run_id, row["seq"], kind, Jsonb(data)),
     )
+    await audit_run_event(conn, run_id, row["seq"], kind, data)
 
 
 class RunStore:
@@ -94,8 +97,8 @@ class RunStore:
                     (user_message_id, session_id, run_id, message),
                 )
             cur = await conn.execute(
-                """INSERT INTO chat_runs(id,session_id,idempotency_key,fingerprint,input,user_message_id,retry_of,runtime_thread_id,status,snapshot)
-                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'queued',%s) RETURNING *""",
+                """INSERT INTO chat_runs(id,session_id,idempotency_key,fingerprint,input,user_message_id,retry_of,runtime_thread_id,status,snapshot,trace_id)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'queued',%s,%s) RETURNING *""",
                 (
                     run_id,
                     session_id,
@@ -106,6 +109,7 @@ class RunStore:
                     retry_of,
                     f"{session['thread_id']}:{run_id}",
                     Jsonb(resolved),
+                    uuid4().hex,
                 ),
             )
             run = await cur.fetchone()
@@ -148,6 +152,16 @@ class RunStore:
             return True
 
     async def emit(self, run_id: str, kind: str, data: dict[str, Any]) -> None:
+        if kind.startswith("tool."):
+            data = {**data}
+            for field in ("args", "summary"):
+                if field in data:
+                    cleaned = redact(data[field])
+                    data[field] = (
+                        json.dumps(cleaned, ensure_ascii=False)
+                        if field == "summary" and not isinstance(cleaned, str)
+                        else cleaned
+                    )
         async with self.store.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
                 "SELECT status FROM chat_runs WHERE id=%s FOR UPDATE", (run_id,)

@@ -106,6 +106,7 @@ async def require_admin(request: Request, auth: AuthDep) -> str:
     check_origin(request)
     if not auth.valid(request.cookies.get(COOKIE)):
         raise ControlError(401, "admin_auth_required", "请登录管理后台。")
+    request.state.admin_username = auth.settings.admin_username
     return auth.settings.admin_username
 
 

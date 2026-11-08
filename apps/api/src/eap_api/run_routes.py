@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.responses import StreamingResponse
 
 from eap_api.identity_auth import PrincipalDep
+from eap_api.request_context import trace_id_context
 from eap_api.run_manager import RunManager, require_manager
 from eap_api.run_store import TERMINAL
 from eap_api.session_routes import ensure_session_access
@@ -66,6 +67,7 @@ async def list_runs(
 @router.get("/runs/{run_id}")
 async def get_run(run_id: str, manager: ManagerDep, principal: PrincipalDep) -> dict[str, Any]:
     run = await manager.runs.get(run_id, principal.identity)
+    trace_id_context.set(run["trace_id"])
     await ensure_session_access(manager.store, principal, run["session_id"])
     return run
 

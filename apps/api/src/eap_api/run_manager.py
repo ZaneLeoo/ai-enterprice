@@ -17,6 +17,7 @@ from eap_api.knowledge_context import runtime_ticket
 from eap_api.knowledge_contract import KNOWLEDGE_GUIDANCE, KNOWLEDGE_TOOL_ID
 from eap_api.mcp_policy import check_mcp_scope
 from eap_api.model_config import ModelSettings, load_model_settings
+from eap_api.request_context import request_id_context, trace_id_context
 from eap_api.run_store import RunStore
 from eap_api.runtime_bindings import bound_tools, default_refs, default_ui_components
 from eap_api.secret_vault import unseal
@@ -86,9 +87,11 @@ class RunManager:
                 "tool_refs": [ref.model_dump() for ref in refs],
                 "skill_refs": selected["config"].get("skills", []) if selected else [],
                 "ui_components": ui_components,
+                "request_id": request_id_context.get(),
                 "identity": {
                     "tenant_id": principal.identity.tenant_id,
                     "user_id": principal.identity.user_id,
+                    "username": principal.username,
                 },
             }
 
@@ -123,13 +126,16 @@ class RunManager:
             await self.runs.emit(run["id"], kind, data)
 
         token = event_sink.set(sink)
+        trace_token = trace_id_context.set(run["trace_id"])
         try:
             if not await self.runs.start(run["id"]):
                 return
             async with asyncio.timeout(limits.timeout_seconds):
                 snapshot = run["snapshot"]
                 refs = [VersionRef.model_validate(ref) for ref in snapshot.get("tool_refs", [])]
-                identity = Identity(**snapshot["identity"])
+                identity = Identity(
+                    snapshot["identity"]["tenant_id"], snapshot["identity"]["user_id"]
+                )
 
                 async def guard() -> None:
                     async with self.store.pool.connection() as conn:
@@ -226,6 +232,7 @@ class RunManager:
             await self.runs.finish(run["id"], "failed", "runtime_error")
         finally:
             event_sink.reset(token)
+            trace_id_context.reset(trace_token)
             if runtime:
                 await runtime.aclose()
 

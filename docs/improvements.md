@@ -248,3 +248,9 @@ Run 快照现在保存允许的组件版本，工具事件携带该列表；Chat
 Generative UI 页面现在展示首批代表性官方组件和 EAP 工单组件，并可展开查看每个版本的 manifest、Schema、来源包和指纹；新增控制后台浏览器验收。后续业务 renderer 仍需按固定 Schema 和真实数据来源单独接入。
 
 Chat 端同步完成接入并修复运行完成后的重复请求风暴：`transcript.ts` 与 `tool-fallback.aui.tsx` 直接消费 `category`、`display_name`、`skill_path`，彻底删除前端工具名称字典、Skill 路径正则与 `reasoning.delta` 兼容分支；同时在 `useConversation.ts` 与 `App.tsx` 中稳定回调引用，仅当 `isActive(run)` 为真时建立 SSE `EventSource` 连接与状态轮询，根除运行进入终态后因 `onAuthRequired` 内联函数重建引发的 `transcript-events` / `runs` / `events` 循环请求。
+
+## IMP-028 独立审计与真实删除回归
+
+发现与补充阶段为 Phase 3.5（2026-11-08）。运行事件随聊天删除，不适合作为独立追溯记录；真实会话删除还存在先删消息导致 Run 外键失败的问题，原有路由 Mock 未覆盖该问题。
+
+新增无聊天外键的 audit_records、数据库追加保护、递归脱敏与受控摘要、稳定 Trace 和管理查询；调整删除顺序。隔离 PostgreSQL 验证 UPDATE/DELETE/TRUNCATE 被拒、敏感字段不入审计、删聊天保留审计；pnpm check 的 136 项后端与 5 项前端通过。提交由 git log 查询，下次补入 Hash。

@@ -19,6 +19,8 @@ from eap_api.admin_auth import router as auth_router
 from eap_api.agent_public_routes import router as public_agents_router
 from eap_api.agent_routes import router as agent_router
 from eap_api.agent_runtime import AgentRunError, AgentRuntime
+from eap_api.audit import append_audit
+from eap_api.audit import router as audit_router
 from eap_api.config import get_settings
 from eap_api.control_agents import router as agents_router
 from eap_api.control_errors import ControlError
@@ -40,6 +42,7 @@ from eap_api.knowledge_permissions import admin_router as knowledge_permissions_
 from eap_api.knowledge_permissions import public_router as knowledge_public_router
 from eap_api.knowledge_retrieval import router as knowledge_retrieval_router
 from eap_api.model_config import ModelConfigurationError
+from eap_api.request_context import request_id_context, trace_id_context
 from eap_api.resource_public_routes import skill_router, tool_router
 from eap_api.routes import router
 from eap_api.run_manager import RunManager
@@ -59,7 +62,14 @@ logger.propagate = False
 
 
 def error_response(status: int, code: str, message: str) -> JSONResponse:
-    payload = ErrorResponse(error=ErrorDetail(code=code, message=message))
+    payload = ErrorResponse(
+        error=ErrorDetail(
+            code=code,
+            message=message,
+            request_id=request_id_context.get(),
+            trace_id=trace_id_context.get() or request_id_context.get(),
+        )
+    )
     return JSONResponse(status_code=status, content=payload.model_dump())
 
 
@@ -118,6 +128,7 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def request_log(request: Request, call_next: RequestResponseEndpoint) -> Response:
         request_id = str(uuid4())
+        context_token = request_id_context.set(request_id)
         started = perf_counter()
         try:
             response = await call_next(request)
@@ -125,6 +136,33 @@ def create_app() -> FastAPI:
             # Do not log exception strings: they may contain credentials or user input.
             response = error_response(500, "internal_error", "服务暂时不可用")
         response.headers["X-Request-ID"] = request_id
+        store = getattr(request.app.state, "chat_store", None)
+        principal = getattr(request.state, "principal", None)
+        is_config_write = (
+            request.url.path.startswith(ADMIN_PATH + "/")
+            and request.method in {"POST", "PUT", "PATCH", "DELETE"}
+            and getattr(request.state, "admin_username", None) is not None
+        )
+        if store is not None and (is_config_write or response.status_code == 403):
+            async with store.pool.connection() as conn:
+                await append_audit(
+                    conn,
+                    tenant_id=principal.identity.tenant_id
+                    if principal
+                    else settings.identity_tenant_id,
+                    user_id=principal.identity.user_id if principal else None,
+                    actor_name=principal.username
+                    if principal
+                    else getattr(request.state, "admin_username", None),
+                    request_id=request_id,
+                    action="permission.denied"
+                    if response.status_code == 403
+                    else "configuration.changed",
+                    resource_type="http",
+                    resource_id=request.url.path[:300],
+                    data={"status": str(response.status_code)},
+                )
+        request_id_context.reset(context_token)
         if request.url.path.startswith(ADMIN_PATH):
             response.headers["Cache-Control"] = "no-store"
         logger.info(
@@ -196,6 +234,7 @@ def create_app() -> FastAPI:
         app.include_router(models_router)
         app.include_router(ui_components_router)
         app.include_router(usage_admin_router)
+        app.include_router(audit_router)
         app.include_router(agents_router)
         app.include_router(skills_router)
         app.include_router(tools_router)

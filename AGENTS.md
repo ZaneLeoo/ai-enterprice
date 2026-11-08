@@ -8,13 +8,13 @@ EAP_PRD_v1.7_Decision_Supplement.md。后者的明确调整优先。V2 规划不
 ## 当前范围
 
 Phase 1 已获负责人验收；Phase 2 控制平面（2.1–2.9）已获确认并完成本地交付。
-Phase 3 已完成 3.1–3.3，负责人决定暂停 3.4–3.8，先连续推进 Phase 4。当前 4.1–4.7 工程交付完成，等待阶段验收，不自动进入 Phase 5。负责人已提供硅基流动凭据并授权选择 Qwen；真实企业文档与业务评测集尚待提供。Chat UI 交由 Gemini，不修改 apps/chat。
+Phase 3.1–3.4 已完成；负责人于 2026-11-08 授权连续完成 3.5–3.8，按与 Gemini 评审一致的契约实现。Phase 4.1–4.7 和 Phase 5.1–5.3 工程完成，真实企业文档与业务评测集尚待提供。Chat 和后台前端交由 Gemini 在本阶段后端全部提交后统一接入，本任务不修改 apps/chat、apps/admin 和 tests/e2e。
 沿用固定 Monorepo、React/TypeScript/Vite/Ant Design、Python 3.12/uv/FastAPI、PostgreSQL/Redis 技术栈。
 
 ## 执行与提交
 
 - 按当前阶段编号顺序工作，一个任务一个逻辑提交；当前阶段内可以连续推进。
-- Phase 4.4 起在独立 worktree 的 feat/phase-4-knowledge 分支开发，基于 Phase 4.3 的 `5ab0775`；原 feat/phase-3-governance 工作区保留 Gemini 并行改动，不直接向 main 添加实现。
+- Phase 4 独立 worktree 保留；Phase 3.5 起在 C:/Dylan/AI/EAP 的 feat/phase-3-governance 上续接 3.4 `36ab39b`，保持 Gemini 已提交改动，不直接向 main 添加实现。
 - 提交前执行当前已建立且适用的检查，检查 git status、git diff 和敏感文件。
 - 提交使用英文 type/scope 和简体中文描述，例如 chore(repo): 初始化仓库。
 - 不跳过失败检查，不虚构测试结果或远程地址，不写入密钥。

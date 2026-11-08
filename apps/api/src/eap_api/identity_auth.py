@@ -58,7 +58,9 @@ async def get_principal(request: Request) -> Principal:
         )
         if row is None:
             raise ControlError(401, "user_auth_required", "登录已失效，请重新登录。")
-        return await resolve_principal(conn, Identity(row["tenant_id"], row["user_id"]))
+        principal = await resolve_principal(conn, Identity(row["tenant_id"], row["user_id"]))
+        request.state.principal = principal
+        return principal
 
 
 PrincipalDep = Annotated[Principal, Depends(get_principal)]
