@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- 当前补充任务：官方 `@assistant-ui/generative-ui` 只读 `present` 工具、18 种组件词表、双重授权与完整结果回放已实现；36 项专项测试、183 项后端测试、隔离 PostgreSQL/Redis 合同、真实 Qwen 与 DeepSeek 链路通过。Chat renderer 由 Gemini 接入，本后端提交不修改 Chat、Admin 或前端测试。
+- 当前补充任务：官方 `@assistant-ui/generative-ui` 只读 `present` 工具、18 种组件词表、双重授权与完整结果回放已完成前后端闭环接入；Chat 端使用官方 `@assistant-ui/generative-ui@0.0.9`、`makeAssistantToolUI` 与官方 `[data-aui]` 词表样式完成渲染，并在 `RunActivity` 时间轴保留轻量 `ToolFallback` 节点而在消息正文只展示一次图表／卡片，36 项专项测试、183 项后端测试、前端 10 项单测、桌面 E2E 与控制平面真实折线图浏览器验收全部通过。
 - 当前阶段：Phase 5 官方 present 闭环补充。Phase 3.5–3.8 后端与安全合同已完成，Gemini 已在 `9ca4fc3` 接入 Chat 与后台治理页面；Phase 4 企业业务质量仍待真实文档，Phase 5.1–5.3 工程完成。不自动进入 Phase 6。
 - 当前进度为 Phase 3.1–3.8 治理后端、Phase 4.1–4.7 知识库工程和 Phase 5.1–5.3 Generative UI 工程完成。实际 Qwen 检索与已发布 Agent 的回答/引用/删除后资料不足/撤权链路通过；真实企业业务质量待文档和标准问题集。详见 [Phase 3 治理验收](phase-3-acceptance.md)、[Phase 4 验收记录](phase-4-acceptance.md)、[Phase 5.1 验收记录](phase-5-1-acceptance.md)、[Phase 5.2 验收记录](phase-5-2-acceptance.md) 和 [Phase 5.3 验收记录](phase-5-3-acceptance.md)。
 - 当前交付分支为 C:/Dylan/AI/EAP 的 feat/phase-3-governance，接续 3.4 `36ab39b`；知识库 worktree 保留，不合并 main。
@@ -15,16 +15,16 @@
 
 ## 阶段总览
 
-| 阶段                       | 状态                              | 说明                                        |
-| -------------------------- | --------------------------------- | ------------------------------------------- |
-| Phase 0 工程基础           | 本地交付完成，已获准进入下一阶段  | 10 个任务独立提交，测试与 Docker 验证通过   |
-| Phase 1 基础 Agent 与 Chat | 已获负责人验收                    | 真实模型、流式消息、工具与恢复闭环通过      |
-| Phase 2 后台资源管理       | 已验收                            | 模型、Agent、Skill、Tool/MCP 配置           |
-| Phase 3 权限与治理         | 工程完成，待负责人验收            | 3.1–3.8 后端、安全合同与治理页面已接入      |
-| Phase 4 知识库             | 工程完成，待验收                  | 真实 Qwen 闭环通过，企业质量待业务样本      |
-| Phase 5 Generative UI      | 官方 present 后端完成，前端待接入 | 18 种词表、完整图表结果，Gemini 接 renderer |
-| Phase 6 V1 部署收尾        | 未开始                            | 单机部署、备份恢复和发布回归                |
-| V2/V3 扩展                 | 后置                              | 嵌入、Electron、完整移动端及其他候选能力    |
+| 阶段                       | 状态                             | 说明                                       |
+| -------------------------- | -------------------------------- | ------------------------------------------ |
+| Phase 0 工程基础           | 本地交付完成，已获准进入下一阶段 | 10 个任务独立提交，测试与 Docker 验证通过  |
+| Phase 1 基础 Agent 与 Chat | 已获负责人验收                   | 真实模型、流式消息、工具与恢复闭环通过     |
+| Phase 2 后台资源管理       | 已验收                           | 模型、Agent、Skill、Tool/MCP 配置          |
+| Phase 3 权限与治理         | 工程完成，待负责人验收           | 3.1–3.8 后端、安全合同与治理页面已接入     |
+| Phase 4 知识库             | 工程完成，待验收                 | 真实 Qwen 闭环通过，企业质量待业务样本     |
+| Phase 5 Generative UI      | 工程完成，待验收                 | 工单卡片与官方 present 18 种词表前后端闭环 |
+| Phase 6 V1 部署收尾        | 未开始                           | 单机部署、备份恢复和发布回归               |
+| V2/V3 扩展                 | 后置                             | 嵌入、Electron、完整移动端及其他候选能力   |
 
 ## Phase 2 任务跟踪
 
@@ -76,6 +76,7 @@
 | 5.3  | 代表性 Generative UI 示例、历史版本和管理后台验收          | 已完成 |
 
 Phase 5 闭环补充（IMP-033）：官方 `@assistant-ui/generative-ui` 的 `present` 工具、词表 Schema、运行授权和完整结果持久化已实现；Chat renderer 由 Gemini 另行提交。详见 [present 接入契约](generative-ui-present.md)。
+Chat 端现已完成官方 `@assistant-ui/generative-ui` renderer 接入、轻量 `RunActivity` 节点去重、刷新回放与真实浏览器折线图渲染验收。
 
 ## Phase 1 任务跟踪
 

@@ -1,7 +1,14 @@
+import { renderGenerativeUI } from "@assistant-ui/generative-ui/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { App } from "./App";
 import { ApiError, errorText, type Run, type RunEvent } from "./api";
+import { styledGenerativeUILibrary } from "./components/assistant-ui/elements/generative-ui";
+import {
+  GENERATIVE_UI_COMPONENT_ID,
+  isRenderablePresentToolCall,
+  parsePresentResult,
+} from "./components/assistant-ui/elements/present-schema";
 import { toThreadMessages } from "./transcript";
 
 it("渲染工作助手和只读工具入口", () => {
@@ -142,4 +149,112 @@ it("格式化配额超限与请求限流错误信息", () => {
     retryAfterSeconds: 42,
   });
   expect(errorText(rateErr)).toContain("42 秒后重试");
+});
+
+it("将 present 完成事件的结构化 result 映射为可渲染图表节点并支持官方词表渲染", () => {
+  const run: Run = {
+    id: "run-present-1",
+    session_id: "sess-present-1",
+    user_message_id: "msg-u-present",
+    input: "帮我随机画一个折线图",
+    output: "已生成模拟折线图。",
+    status: "succeeded",
+    error_code: null,
+    seq: 3,
+    created_at: "2026-11-08T11:00:00Z",
+    finished_at: "2026-11-08T11:00:02Z",
+  };
+  const presentResult = {
+    ui_component: GENERATIVE_UI_COMPONENT_ID,
+    node: {
+      _type: "Card" as const,
+      title: "随机折线趋势（模拟示例）",
+      children: [
+        {
+          _type: "Chart" as const,
+          variant: "line",
+          showAxis: true,
+          showLegend: true,
+          series: [
+            {
+              label: "示例序列",
+              color: "emphasis",
+              data: [
+                { label: "08:00", value: 12 },
+                { label: "10:00", value: 25 },
+                { label: "12:00", value: 19 },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const events: RunEvent[] = [
+    {
+      run_id: "run-present-1",
+      seq: 1,
+      kind: "tool.started",
+      data: {
+        tool_call_id: "call-present-1",
+        name: "present",
+        category: "tool",
+        display_name: "界面与图表展示",
+        args: { _type: "Card" },
+      },
+      created_at: "2026-11-08T11:00:01Z",
+    },
+    {
+      run_id: "run-present-1",
+      seq: 2,
+      kind: "tool.completed",
+      data: {
+        tool_call_id: "call-present-1",
+        name: "present",
+        category: "tool",
+        display_name: "界面与图表展示",
+        duration_ms: 15,
+        ui_components: [{ id: GENERATIVE_UI_COMPONENT_ID, version: 3 }],
+        summary: "truncated summary",
+        result: presentResult,
+      },
+      created_at: "2026-11-08T11:00:01Z",
+    },
+    {
+      run_id: "run-present-1",
+      seq: 3,
+      kind: "message.completed",
+      data: {
+        part_id: "answer",
+        text: "已生成模拟折线图。",
+      },
+      created_at: "2026-11-08T11:00:02Z",
+    },
+  ];
+  const messages = toThreadMessages([], [run], null, events);
+  const assistantMsg = messages.find((m) => m.role === "assistant")!;
+  const toolPart = (assistantMsg.content as Exclude<typeof assistantMsg.content, string>)[0] as {
+    type: "tool-call";
+    toolName: string;
+    result?: unknown;
+    artifact?: unknown;
+    isError?: boolean;
+  };
+  expect(toolPart.toolName).toBe("present");
+  expect(toolPart.result).toEqual(presentResult);
+  expect(
+    isRenderablePresentToolCall({
+      ...toolPart,
+      status: { type: "complete" },
+    }),
+  ).toBe(true);
+
+  const parsed = parsePresentResult(toolPart.result)!;
+  const chartHtml = renderToStaticMarkup(
+    <>{renderGenerativeUI(parsed.node, styledGenerativeUILibrary, { status: "done" })}</>,
+  );
+  expect(chartHtml).toContain("随机折线趋势（模拟示例）");
+  expect(chartHtml).toContain('data-aui="chart"');
+  expect(chartHtml).toContain('data-aui-variant="line"');
+  expect(chartHtml).toContain("示例序列");
 });

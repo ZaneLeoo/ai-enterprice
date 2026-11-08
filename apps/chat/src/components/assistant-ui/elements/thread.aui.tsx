@@ -9,6 +9,7 @@ import { File, getFileHref } from "./file";
 import { ThreadFollowupSuggestions } from "./follow-up-suggestions.aui";
 import { Image } from "./image";
 import { MarkdownText } from "./markdown-text";
+import { isRenderablePresentToolCall } from "./present-schema";
 import {
   Reasoning,
   ReasoningContent,
@@ -789,6 +790,8 @@ const ActivityAssistantPartsContent: FC<{
           ? presentation.entries[activityPartId(part)!]
           : undefined;
         const attention = !entry || entry.kind === "attention" || needsAttention(part);
+        const isPresentTool = part.type === "tool-call" && part.toolName === "present";
+        const canRenderPresent = !attention && isRenderablePresentToolCall(part);
         return {
           id,
           kind: entry?.kind ?? "attention",
@@ -800,9 +803,21 @@ const ActivityAssistantPartsContent: FC<{
             <MessagePrimitive.PartByIndex
               key={id}
               index={index}
-              components={{ ...activityPartComponents, tools: { Fallback: ToolFallbackComponent } }}
+              components={{
+                ...activityPartComponents,
+                tools: isPresentTool
+                  ? { Override: ToolFallbackComponent }
+                  : { Fallback: ToolFallbackComponent },
+              }}
             />
           ),
+          presentContent: canRenderPresent ? (
+            <MessagePrimitive.PartByIndex
+              key={`present:${id}`}
+              index={index}
+              components={{ ...activityPartComponents, tools: { Fallback: ToolFallbackComponent } }}
+            />
+          ) : null,
         };
       }),
     [ToolFallbackComponent, messageParts, presentation.entries],
@@ -825,7 +840,9 @@ const ActivityAssistantPartsContent: FC<{
   );
   const toolCount = parts.filter((part) => part.kind === "tool").length;
   const hasAnswerText = parts.some(
-    (part) => (part.kind === "answer" || part.kind === "pending") && !part.attention,
+    (part) =>
+      (part.kind === "answer" || part.kind === "pending" || part.presentContent != null) &&
+      !part.attention,
   );
 
   if (
@@ -860,8 +877,12 @@ const ActivityAssistantPartsContent: FC<{
           ))}
       >
         {parts
-          .filter((part) => (part.kind === "answer" || part.kind === "pending") && !part.attention)
-          .map((part) => part.content)}
+          .filter(
+            (part) =>
+              (part.kind === "answer" || part.kind === "pending" || part.presentContent != null) &&
+              !part.attention,
+          )
+          .map((part) => part.presentContent ?? part.content)}
       </RunActivity>
     </div>
   );

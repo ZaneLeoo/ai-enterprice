@@ -84,6 +84,9 @@ importers:
 
   apps/chat:
     dependencies:
+      '@assistant-ui/generative-ui':
+        specifier: 0.0.9
+        version: 0.0.9(@assistant-ui/react@0.15.32(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/react@19.3.0)(react@19.3.1)(zod@4.6.7)
       '@assistant-ui/react':
         specifier: 0.15.32
         version: 0.15.32(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -114,6 +117,9 @@ importers:
       react-dom:
         specifier: 19.3.1
         version: 19.3.1(react@19.3.1)
+      react-markdown:
+        specifier: 10.1.0
+        version: 10.1.0(@types/react@19.3.0)(react@19.3.1)
       remark-gfm:
         specifier: 4.0.1
         version: 4.0.1
@@ -129,6 +135,9 @@ importers:
       tw-shimmer:
         specifier: 0.4.14
         version: 0.4.14(tailwindcss@4.3.4)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
       zustand:
         specifier: 5.0.16
         version: 5.0.16(@types/react@19.3.0)(react@19.3.1)
@@ -203,6 +212,32 @@ packages:
       '@types/react':
         optional: true
       react:
+        optional: true
+
+  '@assistant-ui/generative-ui@0.0.9':
+    resolution: {integrity: sha512-sfU+J0WKJBktd45ZT9+s6roIGQ8ogqw/PjNJ5lTHtBuMxLzh9uQg30+xMi3FzwATDcAq52XIpdbNBu1200kEgw==}
+    peerDependencies:
+      '@assistant-ui/react': ^0.15.0
+      '@types/react': '*'
+      generative-frame: ^0.0.10
+      react: ^18 || ^19
+      react-native: '*'
+      vue: ^3.5.0
+      zod: ^4.0.0
+    peerDependenciesMeta:
+      '@assistant-ui/react':
+        optional: true
+      '@types/react':
+        optional: true
+      generative-frame:
+        optional: true
+      react:
+        optional: true
+      react-native:
+        optional: true
+      vue:
+        optional: true
+      zod:
         optional: true
 
   '@assistant-ui/react-markdown@0.14.24':
@@ -1920,6 +1955,20 @@ packages:
       redis:
         optional: true
 
+  assistant-stream@0.3.56:
+    resolution: {integrity: sha512-it2+baky3y+JcfqTwSzjMgMJB2uCiAIKEmIMkn67RacEXQLOHNP4iO8PLGAZNJ0IVQ+sIyRaCzNuITl4h5lCMw==}
+    peerDependencies:
+      ai: ^6.0.0 || ^7.0.0
+      ioredis: ^5.10.1 || ^6.0.0
+      redis: ^5.12.1
+    peerDependenciesMeta:
+      ai:
+        optional: true
+      ioredis:
+        optional: true
+      redis:
+        optional: true
+
   bail@2.0.2:
     resolution: {integrity: sha512-0xO6mYd7JB2YesxDKplafRpsiOzPt9V02ddPCLbY1xYGPOX24NTyN50qnUxgCPcSoYMhKpAuBTjQoRZCAkUDRw==}
 
@@ -3296,6 +3345,20 @@ snapshots:
       - '@opentelemetry/api'
       - '@opentelemetry/exporter-trace-otlp-http'
       - '@opentelemetry/sdk-trace-base'
+      - ai
+      - ioredis
+      - redis
+
+  '@assistant-ui/generative-ui@0.0.9(@assistant-ui/react@0.15.32(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/react@19.3.0)(react@19.3.1)(zod@4.6.7)':
+    dependencies:
+      '@types/json-schema': 7.0.15
+      assistant-stream: 0.3.56
+    optionalDependencies:
+      '@assistant-ui/react': 0.15.32(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@types/react': 19.3.0
+      react: 19.3.1
+      zod: 4.6.7
+    transitivePeerDependencies:
       - ai
       - ioredis
       - redis
@@ -5170,6 +5233,13 @@ snapshots:
       - redis
 
   assistant-stream@0.3.55:
+    dependencies:
+      '@standard-schema/spec': 1.1.0
+      '@types/json-schema': 7.0.15
+      nanoid: 6.0.2
+      secure-json-parse: 4.1.1
+
+  assistant-stream@0.3.56:
     dependencies:
       '@standard-schema/spec': 1.1.0
       '@types/json-schema': 7.0.15

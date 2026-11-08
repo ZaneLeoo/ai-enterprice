@@ -667,3 +667,136 @@ test("写操作确认卡片交互、只读回执刷新恢复与配额积分展�
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("present 工具展示官方 Generative UI 图表并在 RunActivity 保留轻量活动节点与刷新恢复", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "桌面业务范围");
+  const run = {
+    id: "present-chart-run",
+    session_id: "present-chart-session",
+    input: "帮我随机画一个折线图",
+    output: "以上是模拟折线图示例。",
+    status: "succeeded",
+    error_code: null,
+    seq: 4,
+    created_at: "2026-11-08T11:00:00Z",
+    finished_at: "2026-11-08T11:00:02Z",
+  };
+  const presentResult = {
+    ui_component: "assistant-ui:generative-ui",
+    node: {
+      _type: "Card",
+      title: "模拟产量趋势（示例数据）",
+      children: [
+        {
+          _type: "Chart",
+          variant: "line",
+          showAxis: true,
+          showLegend: true,
+          series: [
+            {
+              label: "模拟产量",
+              color: "emphasis",
+              data: [
+                { label: "08:00", value: 12 },
+                { label: "10:00", value: 25 },
+                { label: "12:00", value: 19 },
+                { label: "14:00", value: 34 },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const events = [
+    {
+      run_id: run.id,
+      seq: 1,
+      kind: "message.segment.completed",
+      data: {
+        part_id: "thought-present-1",
+        text: "调用界面与图表展示工具生成折线图。",
+        purpose: "commentary",
+        source: "reasoning_summary",
+        stage: "before_tool",
+      },
+    },
+    {
+      run_id: run.id,
+      seq: 2,
+      kind: "tool.started",
+      data: {
+        tool_call_id: "present-call-1",
+        category: "tool",
+        name: "present",
+        display_name: "界面与图表展示",
+        args: { _type: "Card", title: "模拟产量趋势（示例数据）" },
+      },
+    },
+    {
+      run_id: run.id,
+      seq: 3,
+      kind: "tool.completed",
+      data: {
+        tool_call_id: "present-call-1",
+        category: "tool",
+        name: "present",
+        display_name: "界面与图表展示",
+        duration_ms: 18,
+        ui_components: [{ id: "assistant-ui:generative-ui", version: 3 }],
+        summary: '{"ui_component":"assistant-ui:generative-ui"}',
+        result: presentResult,
+      },
+    },
+    {
+      run_id: run.id,
+      seq: 4,
+      kind: "message.completed",
+      data: { part_id: "answer", text: "以上是模拟折线图示例。" },
+    },
+  ];
+  await page.route("**/api/v1/**", async (route) => {
+    const url = route.request().url();
+    if (url.endsWith("/transcript-events")) await route.fulfill({ json: events });
+    else if (url.endsWith("/runs")) await route.fulfill({ json: [run] });
+    else if (url.endsWith(`/${run.session_id}`))
+      await route.fulfill({
+        json: {
+          id: run.session_id,
+          title: "折线图展示测试",
+          messages: [{ id: "user-p1", role: "user", content: run.input, run_id: run.id }],
+        },
+      });
+    else await route.fulfill({ json: [] });
+  });
+
+  await page.goto(`http://127.0.0.1:5174/?session=${run.session_id}`);
+  const chartContainer = page.locator('[data-slot="present-generative-ui"]');
+  await expect(chartContainer).toBeVisible();
+  await expect(chartContainer.locator('[data-aui="card-title"]')).toHaveText(
+    "模拟产量趋势（示例数据）",
+  );
+  await expect(
+    chartContainer.locator('svg[data-aui="chart"][data-aui-variant="line"]'),
+  ).toBeVisible();
+  await expect(chartContainer.locator('[data-aui="chart-legend"]')).toContainText("模拟产量");
+  await expect(page.getByText("以上是模拟折线图示例。", { exact: true })).toBeVisible();
+
+  const activityTrigger = page.getByRole("button", { name: /已完成.*1 次工具调用/ });
+  await activityTrigger.click();
+  await expect(
+    page.locator('[data-slot="run-activity"] [data-slot="tool-fallback-trigger"]'),
+  ).toContainText("界面与图表展示");
+  await expect(
+    page.locator('[data-slot="run-activity"] [data-slot="tool-fallback-summary"]'),
+  ).toContainText("Card · 模拟产量趋势（示例数据）");
+  await expect(page.locator('svg[data-aui="chart"]')).toHaveCount(1);
+
+  await page.reload();
+  await expect(
+    page.locator('[data-slot="present-generative-ui"] svg[data-aui="chart"]'),
+  ).toHaveCount(1);
+  await expect(page.getByText("以上是模拟折线图示例。", { exact: true })).toBeVisible();
+});

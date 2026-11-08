@@ -141,6 +141,23 @@ function summarizeToolInline(
   const parsed = parseJsonObject(result);
   if (parsed) {
     if (typeof parsed.error === "string") return parsed.error;
+    if (
+      parsed.ui_component === "assistant-ui:generative-ui" &&
+      parsed.node &&
+      typeof parsed.node === "object" &&
+      !Array.isArray(parsed.node)
+    ) {
+      const node = parsed.node as Record<string, unknown>;
+      const nodeType = typeof node._type === "string" ? node._type : null;
+      const nodeTitle =
+        typeof node.title === "string" && node.title.trim()
+          ? node.title.trim()
+          : typeof node.text === "string" && node.text.trim()
+            ? node.text.trim()
+            : null;
+      if (nodeType && nodeTitle) return `${nodeType} · ${nodeTitle}`;
+      if (nodeType) return nodeType;
+    }
     if (typeof parsed.work_order_id === "string") {
       const parts = [parsed.work_order_id];
       if (typeof parsed.status === "string") parts.push(parsed.status);

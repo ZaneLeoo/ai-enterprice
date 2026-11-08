@@ -65,10 +65,16 @@ test("后台配置与版本管理 → 官方选择器 → 已发布 Agent 真实
     .filter({ hasText: "Mock MES" })
     .getByRole("button", { name: "刷新工具", exact: true })
     .click();
-  await page.getByRole("button", { name: "确认版本", exact: true }).click();
-  await page.getByRole("button", { name: confirmName }).last().click();
-  await expect(page.getByText("没有待确认变化", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "关闭", exact: true }).click();
+  const changesDrawer = page.getByRole("dialog", { name: "Mock MES · 变化与影响" });
+  await expect(changesDrawer).toBeVisible();
+  const confirmVersionBtn = changesDrawer.getByRole("button", { name: "确认版本", exact: true });
+  if (await confirmVersionBtn.isVisible()) {
+    await confirmVersionBtn.click();
+    await page.getByRole("button", { name: confirmName }).last().click();
+  }
+  await expect(changesDrawer.getByText("没有待确认变化", { exact: true })).toBeVisible();
+  await changesDrawer.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(changesDrawer).not.toBeVisible();
   await page.getByRole("tab", { name: "Tool Registry", exact: true }).click();
   row = page.getByRole("row").filter({ hasText: "calculator" });
   await row.getByRole("switch").click();

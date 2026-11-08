@@ -72,6 +72,7 @@ export type RunEvent = {
     skill_path?: string;
     tool_call_id?: string;
     summary?: string;
+    result?: unknown;
     duration_ms?: number;
     ui_components?: UiComponentRef[];
     confirmation_id?: string;

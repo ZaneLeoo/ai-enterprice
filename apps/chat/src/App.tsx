@@ -17,6 +17,7 @@ import { LockKeyholeIcon } from "lucide-react";
 import { AgentStatus } from "./components/assistant-ui/elements/agent-status";
 import { ConnectionState } from "./components/assistant-ui/elements/connection-state";
 import { ErrorState } from "./components/assistant-ui/elements/error-state";
+import { PresentToolUI } from "./components/assistant-ui/elements/present-tool.aui";
 import { paper } from "./components/assistant-ui/elements/surfaces";
 import { Thread } from "./components/assistant-ui/elements/thread.aui";
 import { ThreadListSidebar } from "./components/assistant-ui/elements/threadlist-sidebar.aui";
@@ -340,6 +341,7 @@ function Workspace({
     >
       <AssistantRuntimeProvider runtime={runtime}>
         <WorkOrderCardToolUI />
+        <PresentToolUI />
         <SidebarProvider className="h-dvh min-h-0 overflow-hidden">
           <ThreadListSidebar user={user} usage={usage} onLogout={onLogout} />
           <SidebarInset>

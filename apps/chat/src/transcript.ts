@@ -136,7 +136,10 @@ function assistantParts(
           ...(prior?.approval ? { approval: prior.approval } : {}),
           ...(ended
             ? {
-                result: data.summary ?? (kind === "tool.cancelled" ? "工具执行已停止" : ""),
+                result:
+                  data.result !== undefined
+                    ? data.result
+                    : (data.summary ?? (kind === "tool.cancelled" ? "工具执行已停止" : "")),
                 isError: failed || kind === "tool.cancelled",
               }
             : {}),
