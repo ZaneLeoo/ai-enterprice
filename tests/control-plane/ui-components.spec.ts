@@ -20,6 +20,12 @@ test("Generative UI Registry：官方组件和工单组件可配置", async ({ p
     "assistant-ui",
   );
   await expect(page.getByRole("switch", { name: "启用 工单卡片" })).toBeChecked();
+  const workOrderRow = page.getByRole("row").filter({ hasText: "工单卡片" });
+  await workOrderRow.getByRole("button", { name: "版本历史" }).click();
+  const history = page.getByRole("dialog");
+  await expect(history).toContainText("eap.work-order-card");
+  await expect(history).toContainText("@eap/ui-components");
+  await page.getByRole("button", { name: "关闭" }).click();
   await page.getByRole("button", { name: "编辑说明" }).first().click();
   await expect(page.getByRole("dialog")).toContainText("组件说明");
   await page.getByRole("button", { name: /取\s*消/ }).click();

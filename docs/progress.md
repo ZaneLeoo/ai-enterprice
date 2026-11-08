@@ -4,8 +4,8 @@
 
 ## 当前状态
 
-- 当前阶段：Phase 5 Generative UI 已启动（5.2 完成，等待负责人验收）；Phase 4 知识库工程交付完成、真实企业质量待验收；Phase 3 在 3.3 暂停，3.4–3.8 后置。
-- 当前进度为 Phase 4.1–4.7 工程完成，Phase 5.1 受控组件 Registry 和 5.2 工单 renderer 已完成。实际 Qwen 检索与已发布 Agent 的回答/引用/删除后资料不足/撤权链路通过；真实企业业务质量待文档和标准问题集。详见 [Phase 4 验收记录](phase-4-acceptance.md)、[Phase 5.1 验收记录](phase-5-1-acceptance.md) 和 [Phase 5.2 验收记录](phase-5-2-acceptance.md)。
+- 当前阶段：Phase 5 Generative UI 5.3 工程完成，等待阶段验收；Phase 4 知识库工程交付完成、真实企业质量待验收；Phase 3 在 3.3 暂停，3.4–3.8 后置。
+- 当前进度为 Phase 4.1–4.7 工程完成，Phase 5.1 Registry、5.2 工单 renderer 和 5.3 目录/版本历史验收已完成。实际 Qwen 检索与已发布 Agent 的回答/引用/删除后资料不足/撤权链路通过；真实企业业务质量待文档和标准问题集。详见 [Phase 4 验收记录](phase-4-acceptance.md)、[Phase 5.1 验收记录](phase-5-1-acceptance.md)、[Phase 5.2 验收记录](phase-5-2-acceptance.md) 和 [Phase 5.3 验收记录](phase-5-3-acceptance.md)。
 - 交付分支：独立 worktree 的 feat/phase-4-knowledge，基于 4.3 `5ab0775`；交付同步须保留原工作区 Gemini 的并行修改，不合并 main。
 - main 尚未合并，未推送远程或创建发布 Tag。
 - 当前外部服务 DeepSeek 聊天模型和硅基流动 Qwen Embedding 已就绪；真实企业文档与业务评测集尚待提供。密钥仅保留在本地忽略文件。
@@ -21,7 +21,7 @@
 | Phase 2 后台资源管理       | 已验收                           | 模型、Agent、Skill、Tool/MCP 配置         |
 | Phase 3 权限与治理         | 已暂停（完成 3.3）               | 3.4–3.8 后置，含用量、审计、确认与配额    |
 | Phase 4 知识库             | 工程完成，待验收                 | 真实 Qwen 闭环通过，企业质量待业务样本    |
-| Phase 5 Generative UI      | 5.2 完成，待验收                 | Registry、Agent 绑定和受控工单 renderer   |
+| Phase 5 Generative UI      | 5.3 完成，待验收                 | Registry、工单 renderer、目录和版本历史   |
 | Phase 6 V1 部署收尾        | 未开始                           | 单机部署、备份恢复和发布回归              |
 | V2/V3 扩展                 | 后置                             | 嵌入、Electron、完整移动端及其他候选能力  |
 
@@ -68,11 +68,11 @@
 
 ## Phase 5 任务跟踪
 
-| 任务 | 内容                                                       | 状态          |
-| ---- | ---------------------------------------------------------- | ------------- |
-| 5.1  | 官方组件 Registry、代码发布版本、启停与 Agent 使用范围     | 已完成        |
-| 5.2  | `work_order_card` Schema、官方 renderer 接入、安全文本回退 | 已完成        |
-| 5.3  | 代表性 Generative UI 示例、历史版本和管理后台验收          | 等待 5.2 验收 |
+| 任务 | 内容                                                       | 状态   |
+| ---- | ---------------------------------------------------------- | ------ |
+| 5.1  | 官方组件 Registry、代码发布版本、启停与 Agent 使用范围     | 已完成 |
+| 5.2  | `work_order_card` Schema、官方 renderer 接入、安全文本回退 | 已完成 |
+| 5.3  | 代表性 Generative UI 示例、历史版本和管理后台验收          | 已完成 |
 
 ## Phase 1 任务跟踪
 
@@ -249,4 +249,5 @@ git log --oneline --reverse ed0968a..HEAD
 - 5.1（2026-11-07）：建立 `control_ui_components` 与不可变版本表，登记四个 assistant-ui 结构化组件和 EAP `work_order_card` manifest；后台使用 Ant Design 官方组件管理说明和启停。Agent 支持组件版本绑定，发布/运行/用户目录按 `ui_component.use` 与精确资源授权复核；本地测试角色自动获得启用组件授权。5.2 接入 Chat renderer。
 - 5.2（2026-11-07）：Run 快照记录允许的 UI 组件版本，工具事件携带 `ui_components`；Chat 用 assistant-ui 官方 `makeAssistantToolUI` 接入 `mes_get_work_order`，通过固定 Schema 和版本授权后使用官方 `SpecSheet` 展示，异常与不兼容结果回退为 ToolFallback。等待负责人验收后再进入 5.3。
 - Phase 5.2 后端契约补充（2026-11-07）：工具事件从控制平面带出 `display_name`，新增 `category`，Skill 虚拟文档读取新增 `skill_path`；`transcript-events` 移除 `reasoning.delta` 回放。未修改 `apps/chat` 和前端 E2E，等待 Gemini 按新契约接入。
+- 5.3（2026-11-08）：后台 Generative UI 页面补充首批代表性组件目录和版本历史 Drawer，可查看 renderer key、来源包、Schema、manifest 和指纹；控制后台浏览器验收覆盖目录、工单组件历史、启停与 Agent 绑定。等待负责人验收后进入 Phase 6。
 - IMP-021 Chat 过程适配与失败工具内聚（2026-11-07，后端提交 `4d4a74f`）：`thread.aui.tsx` 移除失败工具与未完成工具的 `attention` 外置分流，失败工具统一收在 `RunActivity` 时间轴内部展示，消除过程块外重复挂工具卡片的问题；`run-activity.tsx` 与 `tool-fallback.aui.tsx` 对失败工具使用红色时间轴节点、红色图标/标题与淡红错误码摘要胶囊明确标出；`transcript.ts` 与 `api.ts` 对接 `message.segment.completed` 的 `source`（`model_commentary` / `reasoning_summary`）与 `stage`（`before_tool`）事件契约。`pnpm check`（前端 3 项、后端 127 项）与桌面 Playwright 15 项 E2E 测试全部通过，Chat 容器重建并验证 `8081`。

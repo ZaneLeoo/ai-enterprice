@@ -118,6 +118,18 @@ export type UiComponent = {
   enabled: boolean;
   current_version: number | null;
 };
+export type UiComponentVersion = {
+  component_id: string;
+  version: number;
+  manifest: {
+    renderer_key: string;
+    data_schema: Record<string, unknown>;
+    interactive: boolean;
+    source_package: string;
+  };
+  fingerprint: string;
+  created_at: string;
+};
 export type Action = (
   key: string,
   job: () => Promise<unknown>,

@@ -235,4 +235,10 @@ Run 快照现在保存允许的组件版本，工具事件携带该列表；Chat
 
 后端现在从控制平面工具注册表传递 `display_name`，所有 `tool.*` 事件补充 `category`，Skill 虚拟文档读取补充 `skill_path`；普通工具和 Skill 的事件语义由服务端明确声明。历史回放移除 `reasoning.delta`，并同步更新过程适配、Run 和 assistant-ui 契约文档及后端测试。该提交不修改 Chat 和前端 E2E，Gemini 可直接按新字段接入。
 
+## IMP-026 Generative UI 版本历史与目录验收
+
+发现与补充阶段为 Phase 5.3（2026-11-08）。Registry 已有不可变 manifest 版本和后台启停配置，但后台页面只展示当前版本，管理员无法核对历史 renderer key、Schema 和代码包来源。
+
+Generative UI 页面现在展示首批代表性官方组件和 EAP 工单组件，并可展开查看每个版本的 manifest、Schema、来源包和指纹；新增控制后台浏览器验收。后续业务 renderer 仍需按固定 Schema 和真实数据来源单独接入。
+
 Chat 端同步完成接入并修复运行完成后的重复请求风暴：`transcript.ts` 与 `tool-fallback.aui.tsx` 直接消费 `category`、`display_name`、`skill_path`，彻底删除前端工具名称字典、Skill 路径正则与 `reasoning.delta` 兼容分支；同时在 `useConversation.ts` 与 `App.tsx` 中稳定回调引用，仅当 `isActive(run)` 为真时建立 SSE `EventSource` 连接与状态轮询，根除运行进入终态后因 `onAuthRequired` 内联函数重建引发的 `transcript-events` / `runs` / `events` 循环请求。

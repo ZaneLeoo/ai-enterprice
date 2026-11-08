@@ -1,12 +1,16 @@
 import { useState } from "react";
-import { Button, Form, Input, Modal, Switch, Table, Tag } from "antd";
+import { Button, Drawer, Form, Input, Modal, Space, Switch, Table, Tag } from "antd";
 import { adminApi } from "./api";
-import type { PanelProps, UiComponent } from "./catalog";
+import type { PanelProps, UiComponent, UiComponentVersion } from "./catalog";
 
 type ComponentFields = Pick<UiComponent, "display_name" | "description">;
 
 export function UiComponentsPanel({ data, loading, busy, action }: PanelProps) {
   const [editing, setEditing] = useState<UiComponent | null>(null);
+  const [history, setHistory] = useState<{
+    component: UiComponent;
+    versions: UiComponentVersion[];
+  } | null>(null);
   const [form] = Form.useForm<ComponentFields>();
 
   function open(component: UiComponent) {
@@ -66,7 +70,24 @@ export function UiComponentsPanel({ data, loading, busy, action }: PanelProps) {
           },
           {
             title: "操作",
-            render: (_, row) => <Button onClick={() => open(row)}>编辑说明</Button>,
+            render: (_, row) => (
+              <Space>
+                <Button onClick={() => open(row)}>编辑说明</Button>
+                <Button
+                  disabled={!!busy}
+                  onClick={() =>
+                    void action(`ui-component-versions-${row.id}`, async () => {
+                      const versions = await adminApi<UiComponentVersion[]>(
+                        `/ui-components/${encodeURIComponent(row.id)}/versions`,
+                      );
+                      setHistory({ component: row, versions });
+                    })
+                  }
+                >
+                  版本历史
+                </Button>
+              </Space>
+            ),
           },
         ]}
       />
@@ -87,6 +108,35 @@ export function UiComponentsPanel({ data, loading, busy, action }: PanelProps) {
           </Form.Item>
         </Form>
       </Modal>
+      <Drawer
+        title={`${history?.component.display_name ?? ""} · 版本历史`}
+        open={!!history}
+        onClose={() => setHistory(null)}
+        size="large"
+      >
+        <Table<UiComponentVersion>
+          rowKey="version"
+          dataSource={history?.versions}
+          pagination={false}
+          columns={[
+            { title: "版本", dataIndex: "version" },
+            { title: "Renderer", render: (_, row) => row.manifest.renderer_key },
+            { title: "来源包", render: (_, row) => row.manifest.source_package },
+            { title: "交互", render: (_, row) => (row.manifest.interactive ? "是" : "否") },
+            { title: "指纹", dataIndex: "fingerprint" },
+          ]}
+          expandable={{
+            expandedRowRender: (row) => (
+              <Input.TextArea
+                readOnly
+                aria-label={`组件 v${row.version} manifest`}
+                autoSize={{ minRows: 10, maxRows: 28 }}
+                value={JSON.stringify(row.manifest, null, 2)}
+              />
+            ),
+          }}
+        />
+      </Drawer>
     </>
   );
 }
