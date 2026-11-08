@@ -119,44 +119,52 @@ async def list_audit(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> dict[str, Any]:
     # Single-enterprise administrator is scoped by deployment, never by client tenant_id.
+    where = (
+        "tenant_id=%s AND (%s::text IS NULL OR user_id=%s) AND (%s::text IS NULL OR run_id=%s) "
+        "AND (%s::text IS NULL OR trace_id=%s) AND (%s::text IS NULL OR agent_id=%s) "
+        "AND (%s::text IS NULL OR tool_name=%s) AND (%s::text IS NULL OR action=%s) "
+        "AND (%s::text IS NULL OR status=%s) "
+        "AND (%s::timestamptz IS NULL OR created_at>=%s) "
+        "AND (%s::timestamptz IS NULL OR created_at<=%s)"
+    )
+    filters = (
+        get_settings().identity_tenant_id,
+        user_id,
+        user_id,
+        run_id,
+        run_id,
+        trace_id,
+        trace_id,
+        agent_id,
+        agent_id,
+        tool_name,
+        tool_name,
+        action,
+        action,
+        status,
+        status,
+        since,
+        since,
+        until,
+        until,
+    )
     async with db.pool.connection() as conn:
         rows = await fetch_all(
             conn,
-            "SELECT *,count(*) OVER() AS total FROM audit_records WHERE tenant_id=%s "
-            "AND (%s::text IS NULL OR user_id=%s) AND (%s::text IS NULL OR run_id=%s) "
-            "AND (%s::text IS NULL OR trace_id=%s) AND (%s::text IS NULL OR agent_id=%s) "
-            "AND (%s::text IS NULL OR tool_name=%s) AND (%s::text IS NULL OR action=%s) "
-            "AND (%s::text IS NULL OR status=%s) "
-            "AND (%s::timestamptz IS NULL OR created_at>=%s) "
-            "AND (%s::timestamptz IS NULL OR created_at<=%s) "
+            "SELECT *,count(*) OVER() AS total FROM audit_records WHERE " + where + " "
             "ORDER BY created_at DESC,id DESC LIMIT %s OFFSET %s",
-            (
-                get_settings().identity_tenant_id,
-                user_id,
-                user_id,
-                run_id,
-                run_id,
-                trace_id,
-                trace_id,
-                agent_id,
-                agent_id,
-                tool_name,
-                tool_name,
-                action,
-                action,
-                status,
-                status,
-                since,
-                since,
-                until,
-                until,
-                limit,
-                offset,
-            ),
+            (*filters, limit, offset),
         )
+        total = rows[0]["total"] if rows else 0
+        if not rows and offset:
+            count = await fetch_one(
+                conn, "SELECT count(*) AS total FROM audit_records WHERE " + where, filters
+            )
+            assert count is not None
+            total = count["total"]
     return {
         "items": [{k: v for k, v in row.items() if k != "total"} for row in rows],
-        "total": rows[0]["total"] if rows else 0,
+        "total": total,
         "offset": offset,
         "limit": limit,
     }

@@ -24,3 +24,5 @@ Get-Content -Raw scripts/verify-migrations.py | docker compose run --rm --no-dep
 ## 边界
 
 当前积分账户按租户用户维度建立，Agent 归属记录在用量明细中；管理员可通过价格目录区分 Provider/Model。租户级、Agent 级独立配额、复杂套餐和支付体系属于后续治理扩展。Chat 左下角积分展示暂不在本提交中实现。
+
+后续更新：3.7 已补充租户/用户/Agent 配额和 `/usage/me`；积分只允许当前已准入模型步骤透支，下一步重新检查。用量历史与每日计数独立于聊天删除保留。详见 [Phase 3 治理验收](phase-3-acceptance.md)。上文保留 3.4 当时的交付范围。

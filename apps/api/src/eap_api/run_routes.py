@@ -11,7 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.responses import StreamingResponse
 
 from eap_api.admin_auth import check_origin
-from eap_api.identity_auth import PrincipalDep
+from eap_api.control_errors import ControlError
+from eap_api.identity_auth import PrincipalDep, get_principal
 from eap_api.request_context import trace_id_context
 from eap_api.run_manager import RunManager, require_manager
 from eap_api.run_store import TERMINAL
@@ -147,6 +148,14 @@ async def events(
         idle = 0
         while not await request.is_disconnected():
             batch = await manager.runs.events(run_id, current)
+            if batch:
+                try:
+                    # An already-open stream must not outlive account/resource
+                    # revocation and leak subsequent content under stale grants.
+                    refreshed = await get_principal(request)
+                    await ensure_session_access(manager.store, refreshed, run["session_id"])
+                except (ControlError, StoreError):
+                    return
             for event in batch:
                 current = event["seq"]
                 payload = json.dumps(jsonable_encoder(event), ensure_ascii=False)

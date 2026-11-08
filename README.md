@@ -1,6 +1,6 @@
 # 企业 Agent 平台 EAP
 
-企业内部 Agent 平台。已实现桌面聊天、Deep Agents、流式运行与恢复、后台模型/Agent/Skill/Tool/MCP 版本管理、本地账号与资源授权，以及文档上传、向量索引、受控检索和来源引用。Phase 3 剩余治理能力暂停，Phase 5 业务 Generative UI 待验收后启动。最新状态见 [开发进度](docs/progress.md)。
+企业内部 Agent 平台。已实现桌面聊天、Deep Agents、流式运行与恢复、后台资源版本管理、本地账号与授权、知识检索和 Generative UI 工程。Phase 3 治理后端已补齐审计、用户确认、积分与配额，Chat 与后台页面交由 Gemini 统一接入。最新状态见 [开发进度](docs/progress.md)。
 
 ## 快速查看
 
@@ -53,6 +53,8 @@ pwsh -NoProfile -File scripts/ci-check.ps1 -IncludeE2E -IncludeDocker
 - [Phase 0 验收记录](docs/phase-0-acceptance.md)：测试证据、提交清单与已知限制。
 - [Phase 1 验收记录](docs/phase-1-acceptance.md)：真实链路、重启恢复、检查命令与演示步骤。
 - [Phase 2 验收记录](docs/phase-2-acceptance.md)：后台配置、版本绑定、官方选择器和真实运行验收。
+- [Phase 3 治理验收记录](docs/phase-3-acceptance.md)：审计、确认、配额、安全合同及前端待接入范围。
+- [Phase 3 治理接口与联调](docs/phase-3-governance-design.md)：与 Gemini 评审确认的状态机和接口字段。
 - [Phase 4 验收记录](docs/phase-4-acceptance.md)：知识库工程交付、真实外部服务验证及待补充的企业评测。
 - [Run 接口契约](docs/run-api.md)：会话、幂等、SSE、取消和重试。
 - [聊天组件来源](docs/assistant-ui.md)：官方 Chat Starter、默认主题和 EAP 接入边界。
@@ -62,4 +64,4 @@ pwsh -NoProfile -File scripts/ci-check.ps1 -IncludeE2E -IncludeDocker
 
 模型接入配置与检查方法见 [开发指南：模型连通性检查](docs/development.md#模型连通性检查phase-1-任务-11)。
 
-V1 优先桌面浏览器，完整移动端适配后置到 V2/V3。远程 CI 和自动部署暂不建设。Phase 3 在 3.3 暂停，当前收尾 Phase 4。
+V1 优先桌面浏览器，完整移动端适配后置到 V2/V3。远程 CI 和自动部署暂不建设。Phase 4 真实企业文档及标准问题集仍待提供；Phase 6 部署收尾尚未开始。

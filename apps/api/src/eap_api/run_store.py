@@ -39,7 +39,8 @@ async def cancel_pending(
     conn: AsyncConnection[dict[str, Any]], run_id: str, resolution: str
 ) -> None:
     cur = await conn.execute(
-        "UPDATE tool_confirmations SET status=%s,decided_at=now() WHERE run_id=%s AND status='pending' RETURNING *",
+        "UPDATE tool_confirmations SET status=%s,decided_at=now() WHERE run_id=%s "
+        "AND (status='pending' OR (status='approved' AND consumed_at IS NULL)) RETURNING *",
         (resolution, run_id),
     )
     for item in await cur.fetchall():
@@ -49,18 +50,28 @@ async def cancel_pending(
             "resolution": resolution,
         }
         await record(conn, run_id, f"confirmation.{resolution}", info)
-        await record(
-            conn,
-            run_id,
-            "tool.cancelled",
-            {
-                "tool_call_id": item["tool_call_id"],
-                "name": item["name"],
-                "display_name": item["display_name"],
-                "category": "tool",
-                "duration_ms": 0,
-            },
-        )
+        if not await tool_finished(conn, run_id, item["tool_call_id"]):
+            await record(
+                conn,
+                run_id,
+                "tool.cancelled",
+                {
+                    "tool_call_id": item["tool_call_id"],
+                    "name": item["name"],
+                    "display_name": item["display_name"],
+                    "category": "tool",
+                    "duration_ms": 0,
+                },
+            )
+
+
+async def tool_finished(conn: AsyncConnection[dict[str, Any]], run_id: str, call_id: str) -> bool:
+    row = await conn.execute(
+        "SELECT 1 FROM chat_run_events WHERE run_id=%s AND data->>'tool_call_id'=%s "
+        "AND kind IN ('tool.completed','tool.failed','tool.cancelled') LIMIT 1",
+        (run_id, call_id),
+    )
+    return await row.fetchone() is not None
 
 
 class RunStore:
@@ -216,6 +227,10 @@ class RunStore:
             row = await cur.fetchone()
             if not row or row["status"] in TERMINAL:
                 return
+            if kind in {"tool.completed", "tool.failed", "tool.cancelled"} and await tool_finished(
+                conn, run_id, str(data.get("tool_call_id", ""))
+            ):
+                return
             if kind == "message.delta":
                 await conn.execute(
                     "UPDATE chat_runs SET output=output || %s WHERE id=%s", (data["text"], run_id)
@@ -243,19 +258,49 @@ class RunStore:
         status: str,
         error_code: str | None = None,
         final_output: str | None = None,
+        *,
+        expire_pending: bool = False,
     ) -> None:
         async with self.store.pool.connection() as conn, conn.transaction():
             cur = await conn.execute("SELECT * FROM chat_runs WHERE id=%s FOR UPDATE", (run_id,))
             row = await cur.fetchone()
             if not row or row["status"] in TERMINAL:
                 return
+            if expire_pending:
+                # Recheck under the same Run lock as decisions. A stale worker
+                # candidate must not terminate a newly approved/resumed operation.
+                pending = await conn.execute(
+                    "SELECT 1 FROM tool_confirmations WHERE run_id=%s AND expires_at<=now() "
+                    "AND (status='pending' OR (status='approved' AND consumed_at IS NULL)) LIMIT 1",
+                    (run_id,),
+                )
+                if not await pending.fetchone():
+                    return
             if row["status"] == "cancelling":
                 status = "cancelled"
-            await cancel_pending(conn, run_id, "cancelled")
+            await cancel_pending(conn, run_id, "expired" if expire_pending else "cancelled")
             await conn.execute(
                 "UPDATE tool_confirmations SET execution_state='unknown' WHERE run_id=%s AND execution_state='started'",
                 (run_id,),
             )
+            starts = await conn.execute(
+                "SELECT DISTINCT ON(data->>'tool_call_id') data FROM chat_run_events "
+                "WHERE run_id=%s AND kind='tool.started'",
+                (run_id,),
+            )
+            for start in await starts.fetchall():
+                info = start["data"]
+                if not await tool_finished(conn, run_id, info["tool_call_id"]):
+                    await record(
+                        conn,
+                        run_id,
+                        "tool.cancelled",
+                        {
+                            key: value
+                            for key, value in {**info, "duration_ms": 0}.items()
+                            if key != "args"
+                        },
+                    )
             output = (
                 final_output
                 if status == "succeeded" and final_output is not None

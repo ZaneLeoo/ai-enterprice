@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import logging
 from time import perf_counter
 from typing import Any
 
@@ -189,6 +190,9 @@ class RunManager:
                                         f"当前账号没有使用工具 {ref.id} 的权限。",
                                     )
                                 await active_tool(conn, ref)
+                    # Also runs after remote discovery, immediately before MCP
+                    # dispatch, so a concurrent debit/revocation takes effect.
+                    await quota.tool_timeout()
 
                 async def scope_guard(
                     tool_id: str, tool_name: str, arguments: dict[str, Any]
@@ -331,20 +335,22 @@ class RunManager:
         return result
 
     async def expire_confirmations(self) -> None:
-        from eap_api.run_store import cancel_pending
-
         while True:
-            async with self.store.pool.connection() as conn:
-                cur = await conn.execute(
-                    "SELECT DISTINCT run_id FROM tool_confirmations WHERE status='pending' AND expires_at<=now()"
-                )
-                run_ids = [row["run_id"] for row in await cur.fetchall()]
-            for run_id in run_ids:
-                async with self.store.pool.connection() as conn, conn.transaction():
-                    await conn.execute("SELECT id FROM chat_runs WHERE id=%s FOR UPDATE", (run_id,))
-                    await cancel_pending(conn, run_id, "expired")
-                await self.runs.finish(run_id, "failed", "confirmation_expired")
+            try:
+                await self.expire_once()
+            except Exception:  # noqa: BLE001 -- background recovery retries without logging credentials.
+                logging.getLogger("eap.api").warning('{"event":"confirmation.expiry_retry"}')
             await asyncio.sleep(1)
+
+    async def expire_once(self) -> None:
+        async with self.store.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT DISTINCT run_id FROM tool_confirmations WHERE expires_at<=now() "
+                "AND (status='pending' OR (status='approved' AND consumed_at IS NULL))"
+            )
+            run_ids = [row["run_id"] for row in await cur.fetchall()]
+        for run_id in run_ids:
+            await self.runs.finish(run_id, "failed", "confirmation_expired", expire_pending=True)
 
     async def cancel(self, run_id: str, identity: Identity) -> dict[str, Any]:
         await self.runs.request_cancel(run_id, identity)

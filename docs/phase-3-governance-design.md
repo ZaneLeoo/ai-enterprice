@@ -16,6 +16,8 @@
 
 采用 Deep Agents/LangGraph 原生 interrupt + PostgreSQL Checkpoint。待确认操作绑定租户、用户、Run、tool_call_id、工具版本和原始参数 SHA-256；浏览器只能提交 approved/note，不能替换参数。确认后从同一 runtime thread 和 run_id 恢复。确认租约默认 10 分钟，超时、拒绝和取消均不执行写操作。服务重启时未安全恢复的运行按既有策略标记 interrupted 并作废待确认项；不自动重放未知写结果。
 
+用户已批准但尚未核销调度的操作，也可因 Run 取消/终止产生后续 `confirmation.cancelled`（或整轮过期时 `confirmation.expired`）；前端以最新 resolution 为准。工具终态在持久化边界按 Run + tool_call_id 去重，运行终止会为尚未结束的工具补 `tool.cancelled`，不代表撤回远端已发生的修改。SSE 下一批输出前再次检查登录与资源权限，撤权后关闭连接，客户端后续状态查询会得到 401/404 等受控错误。
+
 事件顺序：`tool.started → confirmation.required → run.waiting_confirmation`；通过后 `confirmation.completed → run.resumed → tool.completed → message.* → run.finished`。`transcript-events` 包含全部 `confirmation.*`，保持 seq 单调递增。所有事件带相同 tool_call_id；恢复不得重复发送 tool.started。
 
 `confirmation.required.data` 为 `{confirmation_id,tool_call_id,name,display_name,category:"tool",prompt,args,expires_at}`；args 已脱敏。终态 completed/rejected 带 approved、可选 note；expired/cancelled 带 resolution。映射 assistant-ui 原生 ToolCallMessagePart.approval 与 ToolFallbackApproval。

@@ -4,8 +4,8 @@
 
 ## 当前状态
 
-- 当前阶段：负责人授权连续完成 Phase 3.5–3.8，Gemini 已评审接口与状态机；3.5–3.7 后端完成，继续 3.8 综合验收。Phase 4 企业业务质量仍待真实文档，Phase 5.1–5.3 工程完成。Chat 和后台页面由 Gemini 在本阶段后端完成后统一接入。
-- 当前进度为 Phase 3.4 用量/积分、Phase 4.1–4.7 知识库工程和 Phase 5.1–5.3 Generative UI 工程完成。实际 Qwen 检索与已发布 Agent 的回答/引用/删除后资料不足/撤权链路通过；真实企业业务质量待文档和标准问题集。详见 [Phase 3.4 验收记录](phase-3-4-acceptance.md)、[Phase 4 验收记录](phase-4-acceptance.md)、[Phase 5.1 验收记录](phase-5-1-acceptance.md)、[Phase 5.2 验收记录](phase-5-2-acceptance.md) 和 [Phase 5.3 验收记录](phase-5-3-acceptance.md)。
+- 当前阶段：负责人授权的 Phase 3.5–3.8 后端与安全合同已完成，接口和状态机沿用 Gemini 评审契约；新增 Chat 和后台页面由 Gemini 统一接入。Phase 4 企业业务质量仍待真实文档，Phase 5.1–5.3 工程完成。不自动进入 Phase 6。
+- 当前进度为 Phase 3.1–3.8 治理后端、Phase 4.1–4.7 知识库工程和 Phase 5.1–5.3 Generative UI 工程完成。实际 Qwen 检索与已发布 Agent 的回答/引用/删除后资料不足/撤权链路通过；真实企业业务质量待文档和标准问题集。详见 [Phase 3 治理验收](phase-3-acceptance.md)、[Phase 4 验收记录](phase-4-acceptance.md)、[Phase 5.1 验收记录](phase-5-1-acceptance.md)、[Phase 5.2 验收记录](phase-5-2-acceptance.md) 和 [Phase 5.3 验收记录](phase-5-3-acceptance.md)。
 - 当前交付分支为 C:/Dylan/AI/EAP 的 feat/phase-3-governance，接续 3.4 `36ab39b`；知识库 worktree 保留，不合并 main。
 - main 尚未合并，未推送远程或创建发布 Tag。
 - 当前外部服务 DeepSeek 聊天模型和硅基流动 Qwen Embedding 已就绪；真实企业文档与业务评测集尚待提供。密钥仅保留在本地忽略文件。
@@ -19,7 +19,7 @@
 | Phase 0 工程基础           | 本地交付完成，已获准进入下一阶段 | 10 个任务独立提交，测试与 Docker 验证通过 |
 | Phase 1 基础 Agent 与 Chat | 已获负责人验收                   | 真实模型、流式消息、工具与恢复闭环通过    |
 | Phase 2 后台资源管理       | 已验收                           | 模型、Agent、Skill、Tool/MCP 配置         |
-| Phase 3 权限与治理         | 3.1–3.7 后端完成                 | 3.8 综合验收中，页面待 Gemini             |
+| Phase 3 权限与治理         | 后端完成，页面待联调             | 3.1–3.8 后端与安全合同通过，页面待 Gemini |
 | Phase 4 知识库             | 工程完成，待验收                 | 真实 Qwen 闭环通过，企业质量待业务样本    |
 | Phase 5 Generative UI      | 5.3 完成，待验收                 | Registry、工单 renderer、目录和版本历史   |
 | Phase 6 V1 部署收尾        | 未开始                           | 单机部署、备份恢复和发布回归              |
@@ -50,7 +50,7 @@
 | 3.5  | 追加式审计、Trace、脱敏与查询界面                       | 后端完成，页面待 Gemini |
 | 3.6  | 按 v1.7 调整为用户确认、暂停恢复、一次性凭证与幂等      | 后端完成，页面待 Gemini |
 | 3.7  | Agent / 用户调用次数与 Token 硬限额、工具超时及简单限流 | 后端完成，页面待 Gemini |
-| 3.8  | 越权、租户、重复确认、脱敏与写操作拒绝验收              | 进行中                  |
+| 3.8  | 越权、租户、重复确认、脱敏与写操作拒绝验收              | 后端通过，页面待联调    |
 
 以上保持原 PRD 3.1–3.8 编号，替换此前过度合并的四行跟踪表；细粒度组织审批继续后置。
 
@@ -273,3 +273,10 @@ git log --oneline --reverse ed0968a..HEAD
 - 新增 `/usage/me` 和后台配额查询/设置接口；管理员用量查询强制部署租户隔离。聊天删除保留用量、积分流水和已消耗计数，迁移回填既有用量。缺失/部分 Usage、合法零值、中文推理和工具参数均有计量测试。
 - 隔离 PostgreSQL + 真实 Redis + 模拟流式模型验证每步结算、并发争抢、输出额度收缩、取消流估算及删聊天保留历史；未将其视为供应商账单核对。完整门禁结果随本任务提交记录，前端由 Gemini 统一接入。
 - `pnpm check` 通过：前端 5 项、后端 145 项，Ruff、Pyright 与格式/类型检查通过。全库隔离 PostgreSQL 迁移升级→回退→再升级通过。
+
+## Phase 3.8 交付与后端收尾
+
+- 3.7 提交 `a7a27bd`。新增隔离 HTTP 合同脚本，真实 PostgreSQL/Redis/MCP 与确定性模型流覆盖用户登录、跨用户/租户访问、原生 RunManager 确认恢复、并发决定、凭证复用、参数篡改、拒绝/取消/过期、运行中撤权、SSE 补取、审计与用量留存、三作用域配额和积分耗尽。
+- 修复过期扫描的决定竞争与临时故障后重试，SSE 每批输出前复核权限；已批准但未执行的确认也会在取消时作废。工具终态在持久化边界去重，Run 结束时关闭未完成工具；审计空分页保留总数。新增迁移历史用量回填及孤立历史回退/再升级验证。
+- 完整阶段入口通过前端 5 项、后端 147 项、两端构建、Playwright 18 项（15 桌面及 3 基础窄屏）、七服务健康与数据库/Redis 连接；12 项完整移动业务按既定范围跳过。新增治理页面的浏览器验收由 Gemini 在前端接入后补充。真实企业写操作仍待业务系统，不能把模拟 MES 作为真实业务验收。
+- 完整证据和接入清单见 [Phase 3 治理验收](phase-3-acceptance.md)。本任务未改 apps/chat、apps/admin 或 tests/e2e，未推送/合并 main，不进入 Phase 6。

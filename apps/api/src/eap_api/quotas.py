@@ -344,7 +344,8 @@ async def list_policies(db: ControlDB) -> dict[str, Any]:
         )
         counters = await fetch_all(
             conn,
-            "SELECT * FROM governance_counters WHERE tenant_id=%s AND day=CURRENT_DATE ORDER BY scope,scope_id",
+            "SELECT tenant_id,scope,scope_id,day,runs,model_calls,tokens,reserved_tokens,credits::text AS credits "
+            "FROM governance_counters WHERE tenant_id=%s AND day=CURRENT_DATE ORDER BY scope,scope_id",
             (get_settings().identity_tenant_id,),
         )
     return {

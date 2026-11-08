@@ -49,9 +49,14 @@ async def audit_checks(store, identity):
         "tool_call_id": "audit-tool", "name": "example", "category": "tool",
         "summary": '{"api_key":"NEVER-SAVE","quantity":12}', "duration_ms": 9,
     })
+    await runs.emit(run["id"], "tool.failed", {
+        "tool_call_id": "audit-tool", "name": "example", "category": "tool",
+        "summary": "duplicate terminal must be ignored",
+    })
     await runs.finish(run["id"], "succeeded")
     events = await runs.events(run["id"], 0)
     assert "NEVER-SAVE" not in json.dumps(events, default=str)
+    assert not any(item["kind"] == "tool.failed" for item in events)
     async with store.pool.connection() as conn:
         before = await (await conn.execute(
             "SELECT * FROM audit_records WHERE run_id=%s", (run["id"],)
@@ -195,6 +200,8 @@ async def confirmation_checks(store, identity):
                         assert exc.code == "idempotency_conflict"
                     else:
                         raise AssertionError("changed decision accepted")
+                    await runs.finish(run["id"], "failed", "confirmation_expired", expire_pending=True)
+                    assert (await runs.get(run["id"], identity))["status"] == "waiting_confirmation"
                     assert await runs.start(run["id"], resume=True)
                     agent = runtime()
                     reply = await agent.invoke("更新模拟备注", thread_id=run["runtime_thread_id"], stream=True, resume=True)
