@@ -18,7 +18,7 @@ def check_mcp_scope(
         raise ControlError(403, "mcp_scope_denied", "MCP 请求的租户范围与当前身份不一致。")
     if "user_id" in arguments and arguments["user_id"] != identity.user_id:
         raise ControlError(403, "mcp_scope_denied", "MCP 请求的用户范围与当前身份不一致。")
-    if tool_id == MOCK_TOOL_ID:
+    if tool_id in {MOCK_TOOL_ID, "mcp:mock-mes:mes_update_work_order_note"}:
         if identity.tenant_id != "demo-enterprise":
             raise ControlError(403, "mcp_scope_denied", "当前租户不能访问 Mock MES 数据。")
         work_order_id = arguments.get("work_order_id")

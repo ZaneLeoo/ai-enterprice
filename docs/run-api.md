@@ -68,3 +68,13 @@ Phase 2 增加公开只读目录 `GET /agents`，Phase 3.2 起只返回当前账
 
 资源禁用或版本漂移可在提交时返回 409，也可在运行边界记录失败：`agent_unavailable`、`resource_forbidden`、`model_disabled`、`skill_disabled`、`tool_disabled`、`tool_version_unavailable`、`mcp_server_disabled`。前端显示受控错误并保留已有消息和事件。默认 Agent 使用部署模型配置，并遵守工具注册表开关；其模型来源与后台模型库记录分开。
 会话列表返回 status 字段，值为 regular 或 archived。删除会话前服务端拒绝仍有活动 Run 的请求；删除完成的会话会一并清理其 Run 事件和 Runtime Checkpoint。Phase 3 审计记录独立于聊天删除策略，当前阶段尚未建立完整审计表。
+
+## Phase 3.5–3.6 治理契约
+
+Run 响应新增稳定 trace_id，错误体含 error.trace_id 与 error.request_id。审计查询与完整衔接说明见 [治理设计](phase-3-governance-design.md)。
+
+waiting_confirmation 是活动状态，会话不可另开 Run、归档或删除。SSE 与 transcript-events 包含 confirmation.required/completed/rejected/expired/cancelled，保持同一 run_id、tool_call_id 和递增 seq。新增 run.waiting_confirmation 和 run.resumed。确认卡片使用官方 ToolFallbackApproval。
+
+POST /api/v1/confirmations/{confirmation_id}/decision：当前用户 Cookie，同源，必填 Idempotency-Key；body 为 {"approved":true,"note":null}，拒绝则 approved=false。返回 confirmation_id、run_id、status。浏览器不接收 capability，不提交工具参数。相同键相同决定幂等；变更决定返回 idempotency_conflict；已过期返回 confirmation_expired；其他已处理项返回 confirmation_already_resolved。
+
+未明确开放的写工具默认禁用；管理员启用写工具时须同时设置 write_enabled=true，且远端支持幂等键。已发往远端的写操作可能结果未知，不得通过 Run retry 自动重放。模拟 MES 写入只影响模拟数据。

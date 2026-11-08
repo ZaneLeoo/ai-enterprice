@@ -24,7 +24,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
-from langgraph.errors import GraphRecursionError
+from langgraph.errors import GraphInterrupt, GraphRecursionError
 from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.types import Command
 from langsmith import tracing_context  # pyright: ignore[reportUnknownVariableType] -- upstream Mapping
@@ -32,6 +32,7 @@ from openai import APIError, APITimeoutError
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from eap_api.confirmations import WritePermit, write_permit
 from eap_api.control_errors import ControlError
 from eap_api.control_tools import BUILTIN_LABELS
 from eap_api.events import emit_event
@@ -75,6 +76,10 @@ class AgentReply(BaseModel):
     model_calls: int
 
 
+class AgentPaused(Exception):
+    """The graph committed an interrupt checkpoint; no model/tool remains executing."""
+
+
 class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
     """Fail closed at discovery AND execution, including future harness defaults."""
 
@@ -85,6 +90,8 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         guard: Callable[[], Awaitable[None]] | None = None,
         *,
         ui_components: Sequence[dict[str, Any]] = (),
+        confirmation_gate: Callable[[dict[str, Any], dict[str, Any]], Awaitable[WritePermit]]
+        | None = None,
     ) -> None:
         self.documents = documents or {}
         self.allowed = frozenset(
@@ -92,6 +99,8 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         )
         self.guard = guard
         self.failure_state = ToolFailureState()
+        self.confirmation_gate = confirmation_gate
+        self.tool_metadata = {tool.name: tool.metadata or {} for tool in tools}
         self.display_names = {
             tool.name: str(
                 (tool.metadata or {}).get(
@@ -159,11 +168,26 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             **self._tool_info(request.tool_call),
             "ui_components": self.ui_components,
         }
+        metadata = self.tool_metadata.get(request.tool_call["name"], {})
+        is_write = metadata.get("eap_read_only", True) is False
+        if is_write:
+            info.update(
+                tool_id=metadata.get("eap_tool_id"), tool_version=metadata.get("eap_tool_version")
+            )
         started_at = perf_counter()
-        await emit_event("tool.started", {**info, "args": request.tool_call["args"]})
+        permit_token = None
+        if not is_write:
+            await emit_event("tool.started", {**info, "args": request.tool_call["args"]})
         try:
             if self.guard:
                 await self.guard()
+            if is_write:
+                if self.confirmation_gate is None:
+                    raise ControlError(
+                        403, "write_confirmation_required", "写工具必须通过服务端用户确认。"
+                    )
+                permit = await self.confirmation_gate(dict(request.tool_call), info)
+                permit_token = write_permit.set(permit)
             result = await handler(request)
         except asyncio.CancelledError:
             await emit_event(
@@ -174,12 +198,18 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         except ControlError as error:
             await emit_tool_failure(
                 self.failure_state,
-                {**info, "duration_ms": round((perf_counter() - started_at) * 1000)},
+                {
+                    **info,
+                    "error_code": error.code,
+                    "duration_ms": round((perf_counter() - started_at) * 1000),
+                },
                 error.message,
             )
             return ToolMessage(
                 content=error.message, tool_call_id=request.tool_call["id"], status="error"
             )
+        except GraphInterrupt:
+            raise
         except Exception:  # noqa: BLE001 -- tool boundary sanitizes external failures.
             await emit_tool_failure(
                 self.failure_state,
@@ -189,6 +219,9 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             return ToolMessage(
                 content="工具调用失败", tool_call_id=request.tool_call["id"], status="error"
             )
+        finally:
+            if permit_token is not None:
+                write_permit.reset(permit_token)
         failed = isinstance(result, ToolMessage) and result.status == "error"
         summary = result.content if isinstance(result, ToolMessage) else "工具已完成"
         if isinstance(summary, str):
@@ -223,6 +256,8 @@ class AgentRuntime:
         transport: httpx.AsyncBaseTransport | None = None,
         checkpointer: BaseCheckpointSaver[Any] | None = None,
         ui_components: Sequence[dict[str, Any]] = (),
+        confirmation_gate: Callable[[dict[str, Any], dict[str, Any]], Awaitable[WritePermit]]
+        | None = None,
     ) -> None:
         self.settings = settings or AgentSettings()
         self.model_settings = model_settings
@@ -266,7 +301,11 @@ class AgentRuntime:
             system_prompt_text = f"{system_prompt_text}\n{PROCESS_GUIDANCE}"
         self.has_tools = bool(tools or self.skill_documents)
         self.tool_middleware = AllowedToolsMiddleware(
-            tools, self.skill_documents, guard, ui_components=ui_components
+            tools,
+            self.skill_documents,
+            guard,
+            ui_components=ui_components,
+            confirmation_gate=confirmation_gate,
         )
         self.graph = create_deep_agent(
             model=self.model,
@@ -296,6 +335,7 @@ class AgentRuntime:
         history: list[dict[str, str]] | None = None,
         thread_id: str | None = None,
         stream: bool = False,
+        resume: bool = False,
     ) -> AgentReply:
         process = ProcessAdapter()
         state: Any = {}
@@ -342,6 +382,20 @@ class AgentRuntime:
                             path: create_file_data(content)
                             for path, content in self.skill_documents.items()
                         }
+                    if resume:
+                        saved = await self.graph.aget_state(config)  # pyright: ignore[reportUnknownMemberType]
+                        inputs = Command(
+                            resume={
+                                item.id: True for task in saved.tasks for item in task.interrupts
+                            }
+                        )
+                        usage_emitted.update(
+                            item.id
+                            for item in saved.values.get("messages", [])
+                            if isinstance(item, AIMessage) and item.id
+                        )
+                        process.classified.update(usage_emitted)
+                        process.seen_tool_turn = True
                     if stream:
                         async for event in self.graph.astream(  # pyright: ignore[reportUnknownMemberType] -- upstream Command generic
                             inputs, config=config, stream_mode=["messages", "values"]
@@ -418,6 +472,8 @@ class AgentRuntime:
                                             process.buffer_text(part_id, chunk.text)
                     else:
                         state = await self.graph.ainvoke(inputs, config=config)  # pyright: ignore[reportUnknownMemberType] -- upstream Command generic
+                        if state.get("__interrupt__"):
+                            raise AgentPaused()
                         for item in state.get("messages", []):
                             if isinstance(item, AIMessage):
                                 await emit_usage(item, str(inputs))
@@ -431,6 +487,8 @@ class AgentRuntime:
             raise AgentRunError("agent_step_limit") from None
         except APIError:
             raise AgentRunError("model_unavailable") from None
+        if state.get("__interrupt__"):
+            raise AgentPaused()
         messages = state["messages"]
         last = messages[-1] if messages else None
         if isinstance(last, AIMessage) and last.response_metadata.get("finish_reason") == "length":

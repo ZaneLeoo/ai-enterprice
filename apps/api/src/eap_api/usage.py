@@ -235,7 +235,7 @@ async def record_model_usage(
         conn,
         "INSERT INTO usage_records(id,run_id,model_call_id,tenant_id,user_id,agent_id,provider,model_name,price_version,"
         "input_tokens,cached_input_tokens,reasoning_tokens,output_tokens,total_tokens,estimated,cost_amount,credits) "
-        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
+        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
         (
             record_id,
             run_id,

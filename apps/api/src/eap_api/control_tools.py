@@ -48,6 +48,7 @@ class ToolUpdate(BaseModel):
     display_name: Label
     notes: str = Field(default="", max_length=500)
     enabled: bool
+    write_enabled: bool = False
 
 
 class ToolView(ToolUpdate):
@@ -112,8 +113,10 @@ async def active_tool(conn: Conn, ref: VersionRef) -> tuple[ToolView, ToolVersio
             raise ControlError(
                 409, "tool_version_unavailable", "MCP 连接配置已变更，请重新发现并绑定。"
             )
-    if not version.spec.read_only:
-        raise ControlError(409, "tool_not_read_only", f"工具 {tool.display_name} 未声明只读。")
+    if not version.spec.read_only and not tool.write_enabled:
+        raise ControlError(
+            409, "tool_write_disabled", f"工具 {tool.display_name} 未获管理员明确开放写入。"
+        )
     return tool, version
 
 
@@ -190,11 +193,19 @@ async def update_tool(tool_id: str, payload: ToolUpdate, db: ControlDB) -> ToolV
         if payload.enabled:
             if tool.current_version is None or tool.current_version != tool.observed_version:
                 raise ControlError(409, "tool_pending_confirmation", "请先确认当前发现的工具版本。")
-            if not (await tool_version(conn, tool_id, tool.current_version)).spec.read_only:
-                raise ControlError(409, "tool_not_read_only", "当前阶段仅允许启用只读工具。")
+            spec = (await tool_version(conn, tool_id, tool.current_version)).spec
+            if not spec.read_only and (
+                not payload.write_enabled
+                or "idempotency_key" not in spec.input_schema.get("properties", {})
+            ):
+                raise ControlError(
+                    409,
+                    "tool_write_contract_required",
+                    "写工具须明确开放并支持服务端幂等键；外部审批须由业务接口执行。",
+                )
         await conn.execute(
-            "UPDATE control_tools SET display_name=%s,notes=%s,enabled=%s,updated_at=now() WHERE id=%s",
-            (payload.display_name, payload.notes, payload.enabled, tool_id),
+            "UPDATE control_tools SET display_name=%s,notes=%s,enabled=%s,write_enabled=%s,updated_at=now() WHERE id=%s",
+            (payload.display_name, payload.notes, payload.enabled, payload.write_enabled, tool_id),
         )
         return await tool_row(conn, tool_id)
 

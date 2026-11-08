@@ -6,8 +6,9 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from eap_api.agent_catalog import resolve_agent_for_principal, resolve_agent_version_for_principal
-from eap_api.agent_runtime import AgentRunError, AgentRuntime, AgentSettings
+from eap_api.agent_runtime import AgentPaused, AgentRunError, AgentRuntime, AgentSettings
 from eap_api.config import Settings
+from eap_api.confirmations import ConfirmationService, decide
 from eap_api.control_errors import ControlError
 from eap_api.control_models import ModelConfig
 from eap_api.control_tools import VersionRef, active_tool
@@ -33,6 +34,7 @@ class RunManager:
         self.tasks: dict[str, asyncio.Task[None]] = {}
         self.owner: AsyncConnection[dict[str, Any]] | None = None
         self.stopping = False
+        self.expiry_task: asyncio.Task[None] | None = None
 
     async def open(self) -> None:
         self.owner = await self.store.pool.getconn()
@@ -43,6 +45,7 @@ class RunManager:
             self.owner = None
             raise RuntimeError("Only one RunManager process may own this database")
         await self.runs.recover()
+        self.expiry_task = asyncio.create_task(self.expire_confirmations())
 
     async def submit(
         self,
@@ -112,13 +115,24 @@ class RunManager:
                 self.execute(run, model, limits), name=f"eap-run-{run['id']}"
             )
             self.tasks[run["id"]] = task
-            task.add_done_callback(lambda _task: self.tasks.pop(run["id"], None))
+            task.add_done_callback(
+                lambda completed: (
+                    self.tasks.pop(run["id"], None)
+                    if self.tasks.get(run["id"]) is completed
+                    else None
+                )
+            )
         elif reserved:
             await release_unattached(self.store, principal.identity, key)
         return await self.runs.get(run["id"], principal.identity)
 
     async def execute(
-        self, run: dict[str, Any], model: ModelSettings, limits: AgentSettings
+        self,
+        run: dict[str, Any],
+        model: ModelSettings,
+        limits: AgentSettings,
+        *,
+        resume: bool = False,
     ) -> None:
         runtime: AgentRuntime | None = None
 
@@ -128,7 +142,7 @@ class RunManager:
         token = event_sink.set(sink)
         trace_token = trace_id_context.set(run["trace_id"])
         try:
-            if not await self.runs.start(run["id"]):
+            if not await self.runs.start(run["id"], resume=resume):
                 return
             async with asyncio.timeout(limits.timeout_seconds):
                 snapshot = run["snapshot"]
@@ -136,6 +150,7 @@ class RunManager:
                 identity = Identity(
                     snapshot["identity"]["tenant_id"], snapshot["identity"]["user_id"]
                 )
+                confirmations = ConfirmationService(self.store, run["id"], identity)
 
                 async def guard() -> None:
                     async with self.store.pool.connection() as conn:
@@ -194,6 +209,7 @@ class RunManager:
                     runtime_ticket(self.settings, run["id"])
                     if any(ref.id == KNOWLEDGE_TOOL_ID for ref in refs)
                     else None,
+                    confirmations,
                 )
                 prompt = snapshot.get("prompt")
                 if any(ref.id == KNOWLEDGE_TOOL_ID for ref in refs):
@@ -211,12 +227,19 @@ class RunManager:
                     guard=guard,
                     checkpointer=self.store.checkpointer,
                     ui_components=snapshot.get("ui_components", []),
+                    confirmation_gate=confirmations.gate,
                 )
                 history = await self.runs.history(run["session_id"])
                 reply = await runtime.invoke(
-                    run["input"], history=history, thread_id=run["runtime_thread_id"], stream=True
+                    run["input"],
+                    history=history,
+                    thread_id=run["runtime_thread_id"],
+                    stream=True,
+                    resume=resume,
                 )
                 await self.runs.finish(run["id"], "succeeded", final_output=reply.reply)
+        except AgentPaused:
+            pass
         except asyncio.CancelledError:
             await self.runs.finish(
                 run["id"],
@@ -236,6 +259,63 @@ class RunManager:
             if runtime:
                 await runtime.aclose()
 
+    async def respond(
+        self, identity: Identity, confirmation_id: str, approved: bool, note: str | None, key: str
+    ) -> dict[str, Any]:
+        result = await decide(self.store, identity, confirmation_id, approved, note, key)
+        run_id = result["run_id"]
+        task = self.tasks.get(run_id)
+        if task:
+            await asyncio.shield(task)  # The interrupt checkpoint must commit before resuming.
+        run = await self.runs.get(run_id, identity)
+        if run["status"] == "waiting_confirmation":
+            snap = run["snapshot"]
+            if snap.get("model_id"):
+                from eap_api.control_db import fetch_one
+
+                async with self.store.pool.connection() as conn:
+                    row = await fetch_one(
+                        conn,
+                        "SELECT config,encrypted_key FROM control_model_versions WHERE model_id=%s AND version=%s",
+                        (snap["model_id"], snap["model_version"]),
+                    )
+                if row is None:
+                    raise ControlError(409, "model_version_unavailable", "原运行模型版本不可用。")
+                model = ModelConfig.model_validate(row["config"]).runtime_settings(
+                    unseal(self.settings, row["encrypted_key"]), self.settings
+                )
+            else:
+                model = load_model_settings()
+            limits = AgentSettings.model_validate(snap["limits"])
+            # start(resume=True) atomically claims the Run; parallel decisions cannot execute twice.
+            active = self.tasks.get(run_id)
+            if active is not None and not active.done():
+                return result
+            resumed = asyncio.create_task(self.execute(run, model, limits, resume=True))
+            self.tasks[run_id] = resumed
+            resumed.add_done_callback(
+                lambda completed: (
+                    self.tasks.pop(run_id, None) if self.tasks.get(run_id) is completed else None
+                )
+            )
+        return result
+
+    async def expire_confirmations(self) -> None:
+        from eap_api.run_store import cancel_pending
+
+        while True:
+            async with self.store.pool.connection() as conn:
+                cur = await conn.execute(
+                    "SELECT DISTINCT run_id FROM tool_confirmations WHERE status='pending' AND expires_at<=now()"
+                )
+                run_ids = [row["run_id"] for row in await cur.fetchall()]
+            for run_id in run_ids:
+                async with self.store.pool.connection() as conn, conn.transaction():
+                    await conn.execute("SELECT id FROM chat_runs WHERE id=%s FOR UPDATE", (run_id,))
+                    await cancel_pending(conn, run_id, "expired")
+                await self.runs.finish(run_id, "failed", "confirmation_expired")
+            await asyncio.sleep(1)
+
     async def cancel(self, run_id: str, identity: Identity) -> dict[str, Any]:
         await self.runs.request_cancel(run_id, identity)
         task = self.tasks.get(run_id)
@@ -247,6 +327,9 @@ class RunManager:
 
     async def close(self) -> None:
         self.stopping = True
+        if self.expiry_task:
+            self.expiry_task.cancel()
+            await asyncio.gather(self.expiry_task, return_exceptions=True)
         run_ids = list(self.tasks)
         tasks = list(self.tasks.values())
         for task in tasks:
@@ -254,6 +337,7 @@ class RunManager:
         await asyncio.gather(*tasks, return_exceptions=True)
         for run_id in run_ids:
             await self.runs.finish(run_id, "interrupted", "service_restarted")
+        await self.runs.recover()
         if self.owner:
             await self.owner.execute("SELECT pg_advisory_unlock(694230116)")
             await self.store.pool.putconn(self.owner)

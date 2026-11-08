@@ -10,6 +10,7 @@ from langchain_core.tools import BaseTool, StructuredTool
 from mcp.types import TextContent
 
 from eap_api.config import Settings
+from eap_api.confirmations import ConfirmationService
 from eap_api.control_db import Conn, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_tools import VersionRef, active_tool, builtin_spec
@@ -82,6 +83,7 @@ async def bound_tools(
     guard: Callable[[], Awaitable[None]],
     scope_guard: Callable[[str, str, dict[str, Any]], Awaitable[None]] | None = None,
     knowledge_ticket: str | None = None,
+    confirmations: ConfirmationService | None = None,
 ) -> list[BaseTool]:
     builtins = {f"builtin:{tool.name}": tool for tool in builtin_tools()}
     tools: list[BaseTool] = []
@@ -96,6 +98,8 @@ async def bound_tools(
                     **(implementation.metadata or {}),
                     "eap_display_name": tool.display_name,
                     "eap_tool_id": ref.id,
+                    "eap_tool_version": ref.version,
+                    "eap_read_only": version.spec.read_only,
                 }
                 tools.append(implementation)
                 continue
@@ -113,11 +117,14 @@ async def bound_tools(
                 guard,
                 scope_guard,
                 knowledge_ticket,
+                confirmations,
             )
             implementation.metadata = {
                 **(implementation.metadata or {}),
                 "eap_display_name": tool.display_name,
                 "eap_tool_id": ref.id,
+                "eap_tool_version": ref.version,
+                "eap_read_only": version.spec.read_only,
             }
             tools.append(implementation)
     return tools
@@ -132,6 +139,7 @@ def remote_tool(
     guard: Callable[[], Awaitable[None]],
     scope_guard: Callable[[str, str, dict[str, Any]], Awaitable[None]] | None = None,
     knowledge_ticket: str | None = None,
+    confirmations: ConfirmationService | None = None,
 ) -> BaseTool:
     schema = deepcopy(spec["input_schema"])
     scoped_fields = {
@@ -141,6 +149,14 @@ def remote_tool(
         if not knowledge_ticket:
             raise ControlError(403, "knowledge_context_denied", "知识检索缺少运行凭证。")
         scoped_fields.add("context_token")
+    if not spec["read_only"]:
+        if confirmations is None or "idempotency_key" not in schema.get("properties", {}):
+            raise ControlError(
+                403, "write_confirmation_required", "写工具缺少服务端确认或幂等执行契约。"
+            )
+        scoped_fields.add("idempotency_key")
+        if "execution_token" in schema.get("properties", {}):
+            scoped_fields.add("execution_token")
     for field in scoped_fields:
         schema.get("properties", {}).pop(field, None)
     schema["required"] = [
@@ -164,7 +180,6 @@ def remote_tool(
                 raise ControlError(
                     409, "tool_version_unavailable", "远端工具已变化，请在后台刷新并重新绑定。"
                 )
-            Draft202012Validator(spec["input_schema"]).validate(arguments)  # pyright: ignore[reportUnknownMemberType]
             # Discovery is remote I/O; recheck emergency switches after it and
             # immediately before issuing the operation on the same MCP session.
             await guard()
@@ -172,6 +187,13 @@ def remote_tool(
                 await scope_guard(ref.id, name, arguments)
             else:
                 check_mcp_scope(identity, ref.id, name, arguments)
+            if not spec["read_only"]:
+                assert confirmations is not None
+                permit = await confirmations.consume(ref.id, kwargs)
+                arguments["idempotency_key"] = permit.execution_key
+                if "execution_token" in scoped_fields:
+                    arguments["execution_token"] = permit.token
+            Draft202012Validator(spec["input_schema"]).validate(arguments)  # pyright: ignore[reportUnknownMemberType]
             result = await client.call_tool(name, arguments)
             if result.is_error:
                 raise ControlError(502, "mcp_tool_failed", "MCP 工具调用失败。")
