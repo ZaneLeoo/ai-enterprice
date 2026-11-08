@@ -44,6 +44,7 @@ from eap_api.process_adapter import (
     emit_tool_failure,
     redact_tool_error_json,
 )
+from eap_api.usage_meter import model_usage_event
 
 
 class AgentSettings(BaseSettings):
@@ -224,6 +225,7 @@ class AgentRuntime:
         ui_components: Sequence[dict[str, Any]] = (),
     ) -> None:
         self.settings = settings or AgentSettings()
+        self.model_settings = model_settings
         self.skill_documents = skill_documents or {}
         self.http_client = httpx.Client(follow_redirects=False)
         self.http_async_client = httpx.AsyncClient(follow_redirects=False, transport=transport)
@@ -296,6 +298,34 @@ class AgentRuntime:
         stream: bool = False,
     ) -> AgentReply:
         process = ProcessAdapter()
+        state: Any = {}
+        usage_emitted: set[str] = set()
+
+        async def emit_usage(item: AIMessage, input_hint: str) -> None:
+            if not item.id or item.id in usage_emitted:
+                return
+            await emit_event(
+                "model.usage",
+                model_usage_event(
+                    item,
+                    model_call_id=item.id,
+                    provider=self.model_settings.resolved_provider,
+                    model=self.model_settings.name,
+                    input_hint=input_hint,
+                ),
+            )
+            usage_emitted.add(item.id)
+
+        async def flush_estimated() -> None:
+            for item in state.get("messages", []):
+                if isinstance(item, AIMessage) and item.id and item.id not in usage_emitted:
+                    history_text = "\n".join(
+                        str(getattr(previous, "content", ""))
+                        for previous in state.get("messages", [])
+                        if previous is not item
+                    )
+                    await emit_usage(item, history_text)
+
         try:
             # Do not export enterprise prompts/results to hosted tracing via ambient env.
             with tracing_context(enabled=False):
@@ -313,7 +343,6 @@ class AgentRuntime:
                             for path, content in self.skill_documents.items()
                         }
                     if stream:
-                        state: Any = {}
                         async for event in self.graph.astream(  # pyright: ignore[reportUnknownMemberType] -- upstream Command generic
                             inputs, config=config, stream_mode=["messages", "values"]
                         ):
@@ -323,6 +352,12 @@ class AgentRuntime:
                                 for item in state.get("messages", []):
                                     if not isinstance(item, AIMessage) or not item.id:
                                         continue
+                                    input_hint = "\n".join(
+                                        str(getattr(previous, "content", ""))
+                                        for previous in state.get("messages", [])
+                                        if previous is not item
+                                    )
+                                    await emit_usage(item, input_hint)
                                     reasoning = item.additional_kwargs.get("reasoning_content")
                                     if isinstance(reasoning, str) and reasoning:
                                         process.set_reasoning(item.id, reasoning)
@@ -383,7 +418,14 @@ class AgentRuntime:
                                             process.buffer_text(part_id, chunk.text)
                     else:
                         state = await self.graph.ainvoke(inputs, config=config)  # pyright: ignore[reportUnknownMemberType] -- upstream Command generic
+                        for item in state.get("messages", []):
+                            if isinstance(item, AIMessage):
+                                await emit_usage(item, str(inputs))
+        except asyncio.CancelledError:
+            await flush_estimated()
+            raise
         except (TimeoutError, APITimeoutError):
+            await flush_estimated()
             raise AgentRunError("agent_timeout") from None
         except (GraphRecursionError, ModelCallLimitExceededError):
             raise AgentRunError("agent_step_limit") from None

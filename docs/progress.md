@@ -4,8 +4,8 @@
 
 ## 当前状态
 
-- 当前阶段：Phase 5 Generative UI 5.3 工程完成，等待阶段验收；Phase 4 知识库工程交付完成、真实企业质量待验收；Phase 3 在 3.3 暂停，3.4–3.8 后置。
-- 当前进度为 Phase 4.1–4.7 工程完成，Phase 5.1 Registry、5.2 工单 renderer 和 5.3 目录/版本历史验收已完成。实际 Qwen 检索与已发布 Agent 的回答/引用/删除后资料不足/撤权链路通过；真实企业业务质量待文档和标准问题集。详见 [Phase 4 验收记录](phase-4-acceptance.md)、[Phase 5.1 验收记录](phase-5-1-acceptance.md)、[Phase 5.2 验收记录](phase-5-2-acceptance.md) 和 [Phase 5.3 验收记录](phase-5-3-acceptance.md)。
+- 当前阶段：Phase 3.4 工程完成，等待阶段验收；Phase 5 Generative UI 5.3 工程完成，等待阶段验收；Phase 4 知识库工程交付完成、真实企业质量待验收；3.5–3.8 继续后置。
+- 当前进度为 Phase 3.4 用量/积分、Phase 4.1–4.7 知识库工程和 Phase 5.1–5.3 Generative UI 工程完成。实际 Qwen 检索与已发布 Agent 的回答/引用/删除后资料不足/撤权链路通过；真实企业业务质量待文档和标准问题集。详见 [Phase 3.4 验收记录](phase-3-4-acceptance.md)、[Phase 4 验收记录](phase-4-acceptance.md)、[Phase 5.1 验收记录](phase-5-1-acceptance.md)、[Phase 5.2 验收记录](phase-5-2-acceptance.md) 和 [Phase 5.3 验收记录](phase-5-3-acceptance.md)。
 - 交付分支：独立 worktree 的 feat/phase-4-knowledge，基于 4.3 `5ab0775`；交付同步须保留原工作区 Gemini 的并行修改，不合并 main。
 - main 尚未合并，未推送远程或创建发布 Tag。
 - 当前外部服务 DeepSeek 聊天模型和硅基流动 Qwen Embedding 已就绪；真实企业文档与业务评测集尚待提供。密钥仅保留在本地忽略文件。
@@ -19,7 +19,7 @@
 | Phase 0 工程基础           | 本地交付完成，已获准进入下一阶段 | 10 个任务独立提交，测试与 Docker 验证通过 |
 | Phase 1 基础 Agent 与 Chat | 已获负责人验收                   | 真实模型、流式消息、工具与恢复闭环通过    |
 | Phase 2 后台资源管理       | 已验收                           | 模型、Agent、Skill、Tool/MCP 配置         |
-| Phase 3 权限与治理         | 已暂停（完成 3.3）               | 3.4–3.8 后置，含用量、审计、确认与配额    |
+| Phase 3 权限与治理         | 3.4 完成，待验收                 | 3.5–3.8 后置，含审计、确认与完整配额      |
 | Phase 4 知识库             | 工程完成，待验收                 | 真实 Qwen 闭环通过，企业质量待业务样本    |
 | Phase 5 Generative UI      | 5.3 完成，待验收                 | Registry、工单 renderer、目录和版本历史   |
 | Phase 6 V1 部署收尾        | 未开始                           | 单机部署、备份恢复和发布回归              |
@@ -46,7 +46,7 @@
 | 3.1  | 本地账号、用户、角色、权限点及资源关系数据模型          | 已完成                                   |
 | 3.2  | Agent / Skill / Tool / Knowledge Base 服务端资源授权    | Agent/Skill/Tool 与 Chat 完成，KB 待 4.5 |
 | 3.3  | MCP 调度、租户与业务行级策略复核，当前身份的目录过滤    | 服务端已完成，组件目录待 Phase 5         |
-| 3.4  | 模型 Token、耗时、归属采集，每日聚合与配额接口          | 后置                                     |
+| 3.4  | 模型 Token、耗时、归属采集，每日聚合与配额接口          | 工程完成，待验收                         |
 | 3.5  | 追加式审计、Trace、脱敏与查询界面                       | 后置                                     |
 | 3.6  | 按 v1.7 调整为用户确认、暂停恢复、一次性凭证与幂等      | 后置                                     |
 | 3.7  | Agent / 用户调用次数与 Token 硬限额、工具超时及简单限流 | 后置                                     |
@@ -229,7 +229,7 @@ git log --oneline --reverse ed0968a..HEAD
 - 3.2 前端衔接补充：新增 `scripts/init-user.ps1`，本地用户默认获得 `chat.use` 和当前发布/启用资源授权；认证契约已固定为 `/api/v1/auth/session`、`/login`、`/logout`。工具事件新增 `duration_ms`，默认及自定义 Agent 提示词增加简洁中文分析引导；未修改 `apps/chat`，等待 Gemini 接入登录页和账号状态。
 - 3.3（2026-11-07）：MCP 远端工具统一由服务端注入租户/用户字段，调用前复核当前 Tool 授权、版本、Server 状态和 Scope Policy；新增按身份过滤的 `/tools`、`/skills` 目录。Mock MES 增加租户和工单选择器校验；组件目录留到 Phase 5。
 - 3.3 验证：后端 Scope/Schema/远端变化测试通过，真实 API 合同脚本验证 Agent、Skill、Tool 过滤目录，六服务检查通过。下一步为 3.4。
-- Phase 3 暂停：负责人决定在 3.3 后暂停 3.4–3.8，先进入 Phase 4；后续恢复时从 3.4 继续，不重排原任务编号。
+- Phase 3 暂停记录：负责人此前决定在 3.3 后暂停 3.4–3.8，后续已按原编号恢复 3.4；3.5–3.8 仍不重排。
 - 4.1（`f169bb3`，2026-11-07）：新增知识库、文档、文档版本、用户/角色文档授权表和受控存储路径映射；新增管理员知识库元数据 CRUD 接口。未提前引入 PDF/DOCX 解析、Embedding 或 pgvector，下一步为 4.2。
 - 3.2 Chat 前端接入与体验升级（IMP-015，2026-11-07，时间轴与工具卡片提交 `2451502`，登录提交 `6ec4596`）：基于 assistant-ui 官方 elements（新增 `spec-sheet`、`agent-status`、`connection-state`、`error-state` 及 `utils/range`、`utils/task`），接入 `/api/v1/auth/session`、`/login`、`/logout` 工作助手登录页与侧栏账号退出状态；优化 `RunActivity` 运行时间轴、实时计时与推理/执行说明双层展示；在 `ToolFallback` 折叠栏展示单行结果摘要与 `duration_ms` 毫秒耗时，并用官方 `SpecSheet` 渲染 MES 工单结构化卡片。`pnpm check`（前端 3 项、后端 98 项）与桌面 Playwright 15 项 E2E 全量通过，Chat 容器重建并通过 8081 页面验证。
 - 4.2（2026-11-07）已完成管理员文档上传、列表和详情接口，限制单文件 20 MiB，解析文本型 PDF、DOCX、UTF-8 TXT 和 Markdown，原文件与提取文本写入受控持久化目录。文档和版本状态使用数据库事务同步，失败保留安全错误信息，损坏、加密、无文本和超限文档返回明确错误。服务重启后关闭中断解析状态。解析运行在线程中，避免占用 API 事件循环。默认限制属于工程初值，可后续根据业务文档调整。
@@ -250,4 +250,5 @@ git log --oneline --reverse ed0968a..HEAD
 - 5.2（2026-11-07）：Run 快照记录允许的 UI 组件版本，工具事件携带 `ui_components`；Chat 用 assistant-ui 官方 `makeAssistantToolUI` 接入 `mes_get_work_order`，通过固定 Schema 和版本授权后使用官方 `SpecSheet` 展示，异常与不兼容结果回退为 ToolFallback。等待负责人验收后再进入 5.3。
 - Phase 5.2 后端契约补充（2026-11-07）：工具事件从控制平面带出 `display_name`，新增 `category`，Skill 虚拟文档读取新增 `skill_path`；`transcript-events` 移除 `reasoning.delta` 回放。未修改 `apps/chat` 和前端 E2E，等待 Gemini 按新契约接入。
 - 5.3（2026-11-08）：后台 Generative UI 页面补充首批代表性组件目录和版本历史 Drawer，可查看 renderer key、来源包、Schema、manifest 和指纹；控制后台浏览器验收覆盖目录、工单组件历史、启停与 Agent 绑定。等待负责人验收后进入 Phase 6。
+- 3.4（2026-11-08）：模型适配开启流式 Usage，AgentRuntime 标准化四类 Token 并对取消/缺失 Usage 估算；新增版本化价格、用户积分账户、最低预留、用量记录、积分流水和管理查询接口。等待负责人验收后继续 3.5–3.8。
 - IMP-021 Chat 过程适配与失败工具内聚（2026-11-07，后端提交 `4d4a74f`）：`thread.aui.tsx` 移除失败工具与未完成工具的 `attention` 外置分流，失败工具统一收在 `RunActivity` 时间轴内部展示，消除过程块外重复挂工具卡片的问题；`run-activity.tsx` 与 `tool-fallback.aui.tsx` 对失败工具使用红色时间轴节点、红色图标/标题与淡红错误码摘要胶囊明确标出；`transcript.ts` 与 `api.ts` 对接 `message.segment.completed` 的 `source`（`model_commentary` / `reasoning_summary`）与 `stage`（`before_tool`）事件契约。`pnpm check`（前端 3 项、后端 127 项）与桌面 Playwright 15 项 E2E 测试全部通过，Chat 容器重建并验证 `8081`。

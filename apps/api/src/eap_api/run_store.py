@@ -10,6 +10,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from eap_api.store import ChatStore, Identity, StoreError
+from eap_api.usage import record_model_usage, settle_reservation
 
 TERMINAL = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
 SnapshotFactory = Callable[
@@ -162,6 +163,8 @@ class RunStore:
                 await conn.execute(
                     "UPDATE chat_runs SET output=%s WHERE id=%s", (data["text"], run_id)
                 )
+            elif kind == "model.usage":
+                await record_model_usage(conn, run_id, data)
             await record(conn, run_id, kind, data)
 
     async def finish(
@@ -199,6 +202,7 @@ class RunStore:
                     ),
                 )
             await record(conn, run_id, "run.finished", {"status": status, "error_code": error_code})
+            await settle_reservation(conn, run_id)
             await conn.execute(
                 "UPDATE chat_sessions SET updated_at=now() WHERE id=%s", (row["session_id"],)
             )

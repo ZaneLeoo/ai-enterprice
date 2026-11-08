@@ -78,7 +78,10 @@ def test_model_sse_preserves_reasoning_and_authoritative_reply(finish_reason: st
                 assert result.reply == "你好"
                 assert events[-1][0] == "message.completed"
                 assert events[-1][1]["text"] == "你好"
-                assert events[-1][1]["part_id"] == events[-2][1]["part_id"]
+                text_events = [
+                    data for kind, data in events if kind in {"message.delta", "message.completed"}
+                ]
+                assert events[-1][1]["part_id"] == text_events[-2]["part_id"]
             assert (
                 "".join(item["text"] for kind, item in events if kind == "message.delta") == "你好"
             )

@@ -21,6 +21,7 @@ from eap_api.run_store import RunStore
 from eap_api.runtime_bindings import bound_tools, default_refs, default_ui_components
 from eap_api.secret_vault import unseal
 from eap_api.store import ChatStore, Identity, StoreError
+from eap_api.usage import attach_reservation, release_unattached, reserve_start
 
 
 class RunManager:
@@ -51,6 +52,7 @@ class RunManager:
         retry_of: str | None,
     ) -> dict[str, Any]:
         prepared: tuple[ModelSettings, AgentSettings] | None = None
+        reserved = await reserve_start(self.store, principal.identity, key)
 
         async def snapshot(
             conn: AsyncConnection[dict[str, Any]], session: dict[str, Any]
@@ -90,10 +92,17 @@ class RunManager:
                 },
             }
 
-        run, created = await self.runs.create(
-            session_id, principal.identity, message, key, retry_of, snapshot
-        )
+        try:
+            run, created = await self.runs.create(
+                session_id, principal.identity, message, key, retry_of, snapshot
+            )
+        except Exception:
+            if reserved:
+                await release_unattached(self.store, principal.identity, key)
+            raise
         if created:
+            if reserved:
+                await attach_reservation(self.store, principal.identity, key, run["id"])
             assert prepared is not None
             model, limits = prepared
             task = asyncio.create_task(
@@ -101,6 +110,8 @@ class RunManager:
             )
             self.tasks[run["id"]] = task
             task.add_done_callback(lambda _task: self.tasks.pop(run["id"], None))
+        elif reserved:
+            await release_unattached(self.store, principal.identity, key)
         return await self.runs.get(run["id"], principal.identity)
 
     async def execute(

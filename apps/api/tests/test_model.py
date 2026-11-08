@@ -1,5 +1,6 @@
 """Offline protocol and credential-boundary tests, not live model acceptance."""
 
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
+from eap_api.model_adapter import create_chat_model
 from eap_api.model_check import main
 from eap_api.model_config import ModelConfigurationError, ModelSettings, load_model_settings
 from eap_api.model_probe import ModelProbeError, ProbeErrorCode, probe_model
@@ -89,6 +91,20 @@ def test_credentials_are_masked_and_settings_are_immutable(settings: ModelSettin
     assert TEST_KEY not in settings.model_dump_json()
     with pytest.raises(ValidationError):
         settings.name = "another-model"  # pyright: ignore[reportAttributeAccessIssue]
+
+
+def test_streaming_model_requests_include_usage(settings: ModelSettings) -> None:
+    http_client = httpx.Client()
+    http_async_client = httpx.AsyncClient()
+    model = create_chat_model(
+        settings,
+        max_output_tokens=128,
+        http_client=http_client,
+        http_async_client=http_async_client,
+    )
+    assert model.stream_usage is True
+    asyncio.run(http_async_client.aclose())
+    http_client.close()
 
 
 def test_dotenv_is_explicit_and_environment_has_priority(

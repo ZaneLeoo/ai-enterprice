@@ -49,6 +49,8 @@ data: {"run_id":"...","seq":7,"kind":"tool.completed","data":{"name":"calculator
 ```
 
 事件种类包括 run.queued、run.started、message.delta、message.segment.completed、message.completed、tool.started、tool.completed、tool.failed、tool.cancelled、run.cancelling、run.finished。所有 `tool.*` 事件的 `data.category` 为 `tool` 或 `skill`，`data.display_name` 是可展示名称；Skill 读取事件的 `data.skill_path` 是相对 Skill 路径。`tool.completed`、`tool.failed` 和 `tool.cancelled` 的 `data.duration_ms` 为服务端工具边界耗时，单位为毫秒。工具事件的 `data.ui_components` 是该 Run 快照允许的代码发布组件版本列表，前端只能据此选择已注册 renderer；空列表表示使用安全文本回退。每个 `tool_call_id` 在一次 Run 中最多产生一个终态工具事件。
+模型用量作为内部 `model.usage` 事件持久化，不进入 `transcript-events` 的聊天回放列表。事件包含 `model_call_id`、`provider`、`model`、`input_tokens`、`cached_input_tokens`、`reasoning_tokens`、`output_tokens` 和 `is_estimated`；后端按价格版本计算积分并写入用量记录。没有匹配价格时 `price_version` 为空，使用技术积分兜底，不把成本伪装成供应商金额。
+管理员用量接口提供价格版本、积分账户、明细、总计和按日聚合；金额和积分使用高精度定点数返回。当前积分账户按用户维度建立，Agent ID 保存在明细归属中。
 每个 Run 内 seq 单调且唯一；text delta 与累计 output 同事务持久化。重连可重复收到事件，客户端按 Run ID + seq 去重。
 每批最多读取 200 条，追赶后继续监听；终态且补齐全部事件后断开。游标非法或超前返回 400。
 运行 ID 关联完整 Trace，X-Request-ID 关联一次 HTTP 请求。新旧回放都不把供应商原始 reasoning 作为 `reasoning.delta` 事件发送到用户；凭据不会进入事件。
@@ -59,7 +61,7 @@ data: {"run_id":"...","seq":7,"kind":"tool.completed","data":{"name":"calculator
 取消停止后续调度，保留部分文本和已写入的工具结果；不保证远端模型即时停止计费，不撤销已发生的外部效果。
 服务启动标记残留活动 Run 中断，不自动重新执行。正式分布式队列、跨进程取消、组织审批均不在 Phase 1。
 
-错误包括 503 model_not_configured/chat_not_ready，404 session_not_found/run_not_found，409 session_busy/idempotency_conflict/retry_not_allowed。
+错误包括 503 model_not_configured/chat_not_ready，404 session_not_found/run_not_found，409 session_busy/idempotency_conflict/retry_not_allowed，以及积分不足时的 429 `quota_exceeded`。
 运行内部失败以 error_code 保存：agent_timeout、agent_step_limit、model_unavailable、runtime_error、empty_response、service_restarted。
 
 Phase 2 增加公开只读目录 `GET /agents`，Phase 3.2 起只返回当前账号同时拥有 `agent.use`、Agent 精确授权、其绑定 Skill/Tool 授权且资源仍启用的已发布 Agent。`POST /sessions` 可传 `agent_id`，既有 Session 不切换 Agent；新建 Run 使用该 Agent 当时的发布版本，运行快照包含 Agent、模型、Skill 和工具版本引用。下一次 Run 重新解析生效版本。幂等请求重放直接返回原 Run，资源后续禁用或变更不影响查重结果，但新的运行边界和每次工具调用前会重新校验授权。

@@ -51,6 +51,7 @@ def create_chat_model(
         base_url=str(settings.base_url),
         timeout=settings.timeout_seconds,
         max_retries=0,
+        stream_usage=True,
         max_tokens=max_output_tokens,  # pyright: ignore[reportCallIssue] -- both providers accept this alias
         temperature=settings.temperature,
         http_client=http_client,
