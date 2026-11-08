@@ -30,6 +30,14 @@ Redis 提供原子窗口请求限流，异常时拒绝受保护调度，避免�
 
 `GET /api/v1/usage/me` 只返回当前用户的高精度余额、可用额、周期、额度、`ok|low|exhausted` 和格式化值。治理错误 `quota_exceeded` 可附 `quota_scope/quota_metric`；`rate_limited` 附 `retry_after_seconds` 和 Retry-After；其他包括 `tool_timeout`、`confirmation_expired`、`confirmation_already_resolved`。
 
+已实现的配额管理：`GET /api/v1/admin/quotas` 返回 `{defaults,items,counters}`；`PUT /api/v1/admin/quotas/{scope}/{scope_id}` 完整设置策略，scope 为 `tenant|user|agent`，默认 Agent 使用 `_default`。用户必须属于部署租户，Agent 必须存在。策略字段为 `runs_per_day`、`model_calls_per_day`、`tokens_per_day`、可空 `credits_per_day`、`concurrent_runs`、`requests_per_minute` 和 `tool_timeout_seconds`。未配置使用默认值，三层策略各自限制对应范围的合计。每日统计使用数据库 UTC 日期；积分月周期同样使用数据库日期。暂停确认仍占活动并发名额。
+
+工程初值依次为每日 1000 Run、10000 模型调用、10000000 Token、无限制每日积分、10 个活动 Run、每分钟 60 次新 Run 请求、工具 15 秒超时。此为可修改初值，尚未根据企业试点校准。幂等重放不新增 Run、不重计额度；Redis 60 秒窗口只作用于新 Run 请求。Redis 不可用返回 503 `rate_limit_unavailable`。
+
+Token 准入使用完整输入及工具 Schema 的 UTF-8 字节数加消息封装余量作为保守预算，并预留当步输出额度；结算采用供应商真实 Token，缺失部分以字符估算并标记 `is_estimated`。缓存输入和完整推理均计入 Token 总额。该机制控制本地调度与保留量；供应商 tokenizer、隐藏开销或未遵守输出上限可能导致最终实耗超出预算，记录真实消耗并拒绝后续调度，不丢弃账目。积分只轻量预留，已准入的一步可使余额变负，下一步模型/工具和下一次 Run 被拒。已经发出的远端写操作仍须核查结果。
+
+`/usage/me` 返回 `balance/reserved/available_balance/monthly_limit/consumed` 为四位定点字符串，`period_start` 为日期字符串，`display_balance` 为两位显示字符串。`status` 在可用积分不足 0.0100 时为 `exhausted`；低于 `max(1,monthly_limit*10%)` 时为 `low`。删除聊天保留原始用量、积分流水与每日计数。价格目录版本固定在 Run 快照，不因中途配置变化重新定价。
+
 ## 3.8 验收与交付
 
 覆盖租户/用户/资源越权、Schema/参数篡改、未确认执行、确认重复与并发、一次性凭证复用、取消/过期、刷新回放、审计脱敏、删聊天保留审计、配额竞争、超时和限流。使用隔离 PostgreSQL、真实 MCP 协议与模拟 MES，区分离线模型、真实供应商与真实企业业务证据。

@@ -1,6 +1,8 @@
 """Run tasks live independently of HTTP/SSE connections, one process per deployment."""
 
 import asyncio
+import hashlib
+from time import perf_counter
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -9,6 +11,7 @@ from eap_api.agent_catalog import resolve_agent_for_principal, resolve_agent_ver
 from eap_api.agent_runtime import AgentPaused, AgentRunError, AgentRuntime, AgentSettings
 from eap_api.config import Settings
 from eap_api.confirmations import ConfirmationService, decide
+from eap_api.control_db import fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_models import ModelConfig
 from eap_api.control_tools import VersionRef, active_tool
@@ -18,12 +21,13 @@ from eap_api.knowledge_context import runtime_ticket
 from eap_api.knowledge_contract import KNOWLEDGE_GUIDANCE, KNOWLEDGE_TOOL_ID
 from eap_api.mcp_policy import check_mcp_scope
 from eap_api.model_config import ModelSettings, load_model_settings
+from eap_api.quotas import QuotaRuntime, RateLimiter, admit_run
 from eap_api.request_context import request_id_context, trace_id_context
 from eap_api.run_store import RunStore
 from eap_api.runtime_bindings import bound_tools, default_refs, default_ui_components
 from eap_api.secret_vault import unseal
 from eap_api.store import ChatStore, Identity, StoreError
-from eap_api.usage import attach_reservation, release_unattached, reserve_start
+from eap_api.usage import reserve_start_on_conn
 
 
 class RunManager:
@@ -34,6 +38,7 @@ class RunManager:
         self.tasks: dict[str, asyncio.Task[None]] = {}
         self.owner: AsyncConnection[dict[str, Any]] | None = None
         self.stopping = False
+        self.rate_limiter = RateLimiter(settings)
         self.expiry_task: asyncio.Task[None] | None = None
 
     async def open(self) -> None:
@@ -56,7 +61,7 @@ class RunManager:
         retry_of: str | None,
     ) -> dict[str, Any]:
         prepared: tuple[ModelSettings, AgentSettings] | None = None
-        reserved = await reserve_start(self.store, principal.identity, key)
+        reservation_key = hashlib.sha256(f"{session_id}:{key}".encode()).hexdigest()
 
         async def snapshot(
             conn: AsyncConnection[dict[str, Any]], session: dict[str, Any]
@@ -76,9 +81,21 @@ class RunManager:
                 limits = AgentSettings.model_validate(selected["config"].get("limits", {}))
                 refs = selected["tool_refs"]
                 ui_components = selected["config"].get("ui_components", [])
+            policies = await admit_run(
+                conn, principal.identity, selected["id"] if selected else None
+            )
+            await self.rate_limiter.check(principal.identity.tenant_id, policies)
+            await reserve_start_on_conn(conn, principal.identity, reservation_key)
+            price = await fetch_one(
+                conn,
+                "SELECT version FROM usage_price_versions WHERE provider=%s AND model_name=%s AND enabled AND effective_at<=now() ORDER BY version DESC LIMIT 1",
+                (model.resolved_provider, model.name),
+            )
             prepared = (model, limits)
             return {
                 "model": model.name,
+                "price_version": price["version"] if price else None,
+                "credit_reservation_key": reservation_key,
                 "provider": model.resolved_provider,
                 "thinking": model.thinking if model.resolved_provider == "deepseek" else None,
                 "limits": limits.model_dump(),
@@ -98,17 +115,10 @@ class RunManager:
                 },
             }
 
-        try:
-            run, created = await self.runs.create(
-                session_id, principal.identity, message, key, retry_of, snapshot
-            )
-        except Exception:
-            if reserved:
-                await release_unattached(self.store, principal.identity, key)
-            raise
+        run, created = await self.runs.create(
+            session_id, principal.identity, message, key, retry_of, snapshot
+        )
         if created:
-            if reserved:
-                await attach_reservation(self.store, principal.identity, key, run["id"])
             assert prepared is not None
             model, limits = prepared
             task = asyncio.create_task(
@@ -122,8 +132,6 @@ class RunManager:
                     else None
                 )
             )
-        elif reserved:
-            await release_unattached(self.store, principal.identity, key)
         return await self.runs.get(run["id"], principal.identity)
 
     async def execute(
@@ -135,6 +143,7 @@ class RunManager:
         resume: bool = False,
     ) -> None:
         runtime: AgentRuntime | None = None
+        started_at = perf_counter()
 
         async def sink(kind: str, data: dict[str, Any]) -> None:
             await self.runs.emit(run["id"], kind, data)
@@ -144,13 +153,22 @@ class RunManager:
         try:
             if not await self.runs.start(run["id"], resume=resume):
                 return
-            async with asyncio.timeout(limits.timeout_seconds):
+            remaining = limits.timeout_seconds - run.get("execution_ms", 0) / 1000
+            async with asyncio.timeout(max(0.001, remaining)):
                 snapshot = run["snapshot"]
                 refs = [VersionRef.model_validate(ref) for ref in snapshot.get("tool_refs", [])]
                 identity = Identity(
                     snapshot["identity"]["tenant_id"], snapshot["identity"]["user_id"]
                 )
                 confirmations = ConfirmationService(self.store, run["id"], identity)
+                quota = QuotaRuntime(
+                    self.store,
+                    run["id"],
+                    identity,
+                    snapshot.get("agent_id"),
+                    model,
+                    limits.max_output_tokens,
+                )
 
                 async def guard() -> None:
                     async with self.store.pool.connection() as conn:
@@ -228,6 +246,9 @@ class RunManager:
                     checkpointer=self.store.checkpointer,
                     ui_components=snapshot.get("ui_components", []),
                     confirmation_gate=confirmations.gate,
+                    model_gate=quota.model_call,
+                    usage_observer=quota.observe,
+                    tool_timeout=quota.tool_timeout,
                 )
                 history = await self.runs.history(run["session_id"])
                 reply = await runtime.invoke(
@@ -250,10 +271,19 @@ class RunManager:
             code = error.code if isinstance(error, AgentRunError) else "agent_timeout"
             await self.runs.finish(run["id"], "failed", code)
         except ControlError as error:
+            if error.code == "quota_exceeded":
+                await self.runs.emit(
+                    run["id"], "quota.exceeded", {"error_code": error.code, **error.details}
+                )
             await self.runs.finish(run["id"], "failed", error.code)
         except Exception:  # noqa: BLE001 -- persistence boundary must never leak tool/model credentials.
             await self.runs.finish(run["id"], "failed", "runtime_error")
         finally:
+            async with self.store.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE chat_runs SET execution_ms=execution_ms+%s WHERE id=%s",
+                    (round((perf_counter() - started_at) * 1000), run["id"]),
+                )
             event_sink.reset(token)
             trace_id_context.reset(trace_token)
             if runtime:
@@ -338,6 +368,7 @@ class RunManager:
         for run_id in run_ids:
             await self.runs.finish(run_id, "interrupted", "service_restarted")
         await self.runs.recover()
+        await self.rate_limiter.close()
         if self.owner:
             await self.owner.execute("SELECT pg_advisory_unlock(694230116)")
             await self.store.pool.putconn(self.owner)

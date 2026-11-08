@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     resource_key: SecretStr = SecretStr("")
     model_allowed_hosts: str = "api.deepseek.com,api.openai.com"
     database_url: SecretStr = SecretStr("postgresql+psycopg://eap@127.0.0.1:5432/eap")
+    redis_url: SecretStr = SecretStr("redis://redis:6379/0")
 
 
 @lru_cache

@@ -47,6 +47,9 @@ from eap_api.process_adapter import (
 )
 from eap_api.usage_meter import model_usage_event
 
+ModelHandler = Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]]
+ModelGate = Callable[[ModelRequest[Any], ModelHandler], Awaitable[ModelResponse[Any]]]
+
 
 class AgentSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="EAP_AGENT_", extra="ignore", frozen=True)
@@ -92,6 +95,8 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         ui_components: Sequence[dict[str, Any]] = (),
         confirmation_gate: Callable[[dict[str, Any], dict[str, Any]], Awaitable[WritePermit]]
         | None = None,
+        model_gate: ModelGate | None = None,
+        tool_timeout: Callable[[], Awaitable[float]] | None = None,
     ) -> None:
         self.documents = documents or {}
         self.allowed = frozenset(
@@ -100,6 +105,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         self.guard = guard
         self.failure_state = ToolFailureState()
         self.confirmation_gate = confirmation_gate
+        self.model_gate, self.tool_timeout = model_gate, tool_timeout
         self.tool_metadata = {tool.name: tool.metadata or {} for tool in tools}
         self.display_names = {
             tool.name: str(
@@ -146,7 +152,10 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             for tool in request.tools
             if (tool.name if isinstance(tool, BaseTool) else tool.get("name")) in self.allowed
         ]
-        return await handler(request.override(tools=filtered))
+        request = request.override(tools=filtered)
+        return (
+            await self.model_gate(request, handler) if self.model_gate else await handler(request)
+        )
 
     async def awrap_tool_call(
         self,
@@ -188,14 +197,33 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
                     )
                 permit = await self.confirmation_gate(dict(request.tool_call), info)
                 permit_token = write_permit.set(permit)
-            result = await handler(request)
+            timeout = await self.tool_timeout() if self.tool_timeout else 15
+            async with asyncio.timeout(timeout):
+                result = await handler(request)
         except asyncio.CancelledError:
             await emit_event(
                 "tool.cancelled",
                 {**info, "duration_ms": round((perf_counter() - started_at) * 1000)},
             )
             raise
+        except TimeoutError:
+            await emit_tool_failure(
+                self.failure_state,
+                {
+                    **info,
+                    "error_code": "tool_timeout",
+                    "duration_ms": round((perf_counter() - started_at) * 1000),
+                },
+                "工具调用超时；写操作可能已到达业务系统，请核查结果后再操作。"
+                if is_write
+                else "工具调用超时，请稍后重试。",
+            )
+            return ToolMessage(
+                content="工具调用超时。", tool_call_id=request.tool_call["id"], status="error"
+            )
         except ControlError as error:
+            if error.code == "quota_exceeded":
+                await emit_event("quota.exceeded", {"error_code": error.code, **error.details})
             await emit_tool_failure(
                 self.failure_state,
                 {
@@ -258,9 +286,14 @@ class AgentRuntime:
         ui_components: Sequence[dict[str, Any]] = (),
         confirmation_gate: Callable[[dict[str, Any], dict[str, Any]], Awaitable[WritePermit]]
         | None = None,
+        model_gate: ModelGate | None = None,
+        tool_timeout: Callable[[], Awaitable[float]] | None = None,
+        usage_observer: Callable[[AIMessage], None] | None = None,
     ) -> None:
         self.settings = settings or AgentSettings()
         self.model_settings = model_settings
+        self.usage_observer = usage_observer
+        self.metered_externally = model_gate is not None
         self.skill_documents = skill_documents or {}
         self.http_client = httpx.Client(follow_redirects=False)
         self.http_async_client = httpx.AsyncClient(follow_redirects=False, transport=transport)
@@ -306,6 +339,8 @@ class AgentRuntime:
             guard,
             ui_components=ui_components,
             confirmation_gate=confirmation_gate,
+            model_gate=model_gate,
+            tool_timeout=tool_timeout,
         )
         self.graph = create_deep_agent(
             model=self.model,
@@ -342,6 +377,8 @@ class AgentRuntime:
         usage_emitted: set[str] = set()
 
         async def emit_usage(item: AIMessage, input_hint: str) -> None:
+            if self.metered_externally:
+                return
             if not item.id or item.id in usage_emitted:
                 return
             await emit_event(
@@ -431,6 +468,8 @@ class AgentRuntime:
                                     isinstance(chunk, AIMessage)
                                     and metadata.get("langgraph_node") == "model"
                                 ):
+                                    if self.usage_observer:
+                                        self.usage_observer(chunk)
                                     part_id = chunk.id or str(
                                         metadata.get("langgraph_step", "model")
                                     )

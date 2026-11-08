@@ -5,14 +5,41 @@ from decimal import Decimal
 from typing import Annotated, Any
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from eap_api.admin_auth import ADMIN_PATH, require_admin
 from eap_api.audit import append_audit
+from eap_api.config import get_settings
 from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
+from eap_api.identity_auth import PrincipalDep, get_identity_store
 from eap_api.store import ChatStore, Identity
+
+public_router = APIRouter(prefix="/api/v1/usage", tags=["usage"])
+
+
+@public_router.get("/me")
+async def my_usage(request: Request, principal: PrincipalDep) -> dict[str, Any]:
+    store = get_identity_store(request)
+    async with store.pool.connection() as conn, conn.transaction():
+        account = await refresh_account(conn, principal.identity)
+    available = account["balance"] - account["reserved"]
+    threshold = max(Decimal(1), account["monthly_limit"] * Decimal("0.1"))
+    status = (
+        "exhausted" if available < MIN_START_CREDITS else "low" if available <= threshold else "ok"
+    )
+    return {
+        "balance": str(account["balance"]),
+        "reserved": str(account["reserved"]),
+        "available_balance": str(available),
+        "monthly_limit": str(account["monthly_limit"]),
+        "consumed": str(account["consumed"]),
+        "period_start": str(account["period_start"]),
+        "status": status,
+        "display_balance": f"{available:.2f}",
+    }
+
 
 MIN_START_CREDITS = Decimal("0.0100")
 FALLBACK_CREDITS_PER_THOUSAND = Decimal("1.0000")
@@ -96,7 +123,7 @@ class CreditAccountView(BaseModel):
     updated_at: datetime
 
 
-async def _refresh_account(conn: Conn, identity: Identity) -> dict[str, Any]:
+async def refresh_account(conn: Conn, identity: Identity) -> dict[str, Any]:
     row = await fetch_one(
         conn,
         "INSERT INTO usage_credit_accounts(tenant_id,user_id) VALUES(%s,%s) "
@@ -115,29 +142,36 @@ async def _refresh_account(conn: Conn, identity: Identity) -> dict[str, Any]:
     return row
 
 
+async def reserve_start_on_conn(conn: Conn, identity: Identity, idempotency_key: str) -> bool:
+    account = await refresh_account(conn, identity)
+    existing = await fetch_one(
+        conn,
+        "SELECT status FROM usage_credit_reservations WHERE tenant_id=%s AND user_id=%s AND idempotency_key=%s",
+        (identity.tenant_id, identity.user_id, idempotency_key),
+    )
+    if existing is not None:
+        return False
+    if Decimal(str(account["balance"])) - Decimal(str(account["reserved"])) < MIN_START_CREDITS:
+        raise ControlError(
+            429,
+            "quota_exceeded",
+            "当前积分不足，请联系管理员。",
+            details={"quota_scope": "user", "quota_metric": "credits"},
+        )
+    await conn.execute(
+        "INSERT INTO usage_credit_reservations(tenant_id,user_id,idempotency_key,amount,status) VALUES(%s,%s,%s,%s,'reserved')",
+        (identity.tenant_id, identity.user_id, idempotency_key, MIN_START_CREDITS),
+    )
+    await conn.execute(
+        "UPDATE usage_credit_accounts SET reserved=reserved+%s,updated_at=now() WHERE tenant_id=%s AND user_id=%s",
+        (MIN_START_CREDITS, identity.tenant_id, identity.user_id),
+    )
+    return True
+
+
 async def reserve_start(store: ChatStore, identity: Identity, idempotency_key: str) -> bool:
     async with store.pool.connection() as conn, conn.transaction():
-        existing = await fetch_one(
-            conn,
-            "SELECT status FROM usage_credit_reservations WHERE tenant_id=%s AND user_id=%s AND idempotency_key=%s",
-            (identity.tenant_id, identity.user_id, idempotency_key),
-        )
-        if existing is not None:
-            return False
-        account = await _refresh_account(conn, identity)
-        if Decimal(str(account["balance"])) - Decimal(str(account["reserved"])) < MIN_START_CREDITS:
-            raise ControlError(429, "quota_exceeded", "当前积分不足，请稍后再试或联系管理员。")
-        await conn.execute(
-            "INSERT INTO usage_credit_reservations(tenant_id,user_id,idempotency_key,amount,status) "
-            "VALUES(%s,%s,%s,%s,'reserved')",
-            (identity.tenant_id, identity.user_id, idempotency_key, MIN_START_CREDITS),
-        )
-        await conn.execute(
-            "UPDATE usage_credit_accounts SET reserved=reserved+%s,updated_at=now() "
-            "WHERE tenant_id=%s AND user_id=%s",
-            (MIN_START_CREDITS, identity.tenant_id, identity.user_id),
-        )
-        return True
+        return await reserve_start_on_conn(conn, identity, idempotency_key)
 
 
 async def attach_reservation(store: ChatStore, identity: Identity, key: str, run_id: str) -> None:
@@ -170,14 +204,18 @@ async def release_unattached(store: ChatStore, identity: Identity, key: str) -> 
 async def settle_reservation(conn: Conn, run_id: str) -> None:
     reservation = await fetch_one(
         conn,
-        "SELECT tenant_id,user_id,amount,status FROM usage_credit_reservations WHERE run_id=%s FOR UPDATE",
+        "SELECT tenant_id,user_id,amount,spent,status FROM usage_credit_reservations WHERE run_id=%s FOR UPDATE",
         (run_id,),
     )
     if reservation is None or reservation["status"] != "reserved":
         return
     await conn.execute(
         "UPDATE usage_credit_accounts SET reserved=GREATEST(reserved-%s,0),updated_at=now() WHERE tenant_id=%s AND user_id=%s",
-        (reservation["amount"], reservation["tenant_id"], reservation["user_id"]),
+        (
+            max(reservation["amount"] - reservation["spent"], Decimal(0)),
+            reservation["tenant_id"],
+            reservation["user_id"],
+        ),
     )
     await conn.execute(
         "UPDATE usage_credit_reservations SET status='settled',settled_at=now() WHERE run_id=%s",
@@ -204,9 +242,14 @@ async def record_model_usage(
         return None
     price = await fetch_one(
         conn,
-        "SELECT * FROM usage_price_versions WHERE provider=%s AND model_name=%s AND enabled "
-        "AND effective_at<=now() ORDER BY version DESC LIMIT 1",
-        (data["provider"], data["model"]),
+        "SELECT * FROM usage_price_versions WHERE provider=%s AND model_name=%s "
+        "AND ((%s=false AND enabled AND effective_at<=now()) OR version=%s) ORDER BY version DESC LIMIT 1",
+        (
+            data["provider"],
+            data["model"],
+            "price_version" in snapshot["snapshot"],
+            snapshot["snapshot"].get("price_version"),
+        ),
     )
     input_tokens = int(data.get("input_tokens", 0))
     cached_input_tokens = int(data.get("cached_input_tokens", 0))
@@ -256,11 +299,27 @@ async def record_model_usage(
             credits,
         ),
     )
-    await _refresh_account(conn, Identity(tenant_id, user_id))
+    from eap_api.quotas import settle_model_budget
+
+    await settle_model_budget(conn, model_call_id, total_tokens, credits)
+    await refresh_account(conn, Identity(tenant_id, user_id))
+    reservation = await fetch_one(
+        conn,
+        "SELECT amount,spent FROM usage_credit_reservations WHERE run_id=%s FOR UPDATE",
+        (run_id,),
+    )
+    released = (
+        min(credits, max(reservation["amount"] - reservation["spent"], Decimal(0)))
+        if reservation
+        else Decimal(0)
+    )
     await conn.execute(
         "UPDATE usage_credit_accounts SET balance=balance-%s,consumed=consumed+%s,"
-        "reserved=GREATEST(reserved-LEAST(reserved,%s),0),updated_at=now() WHERE tenant_id=%s AND user_id=%s",
-        (credits, credits, credits, tenant_id, user_id),
+        "reserved=GREATEST(reserved-%s,0),updated_at=now() WHERE tenant_id=%s AND user_id=%s",
+        (credits, credits, released, tenant_id, user_id),
+    )
+    await conn.execute(
+        "UPDATE usage_credit_reservations SET spent=spent+%s WHERE run_id=%s", (released, run_id)
     )
     await conn.execute(
         "INSERT INTO usage_credit_ledger(id,tenant_id,user_id,run_id,usage_record_id,kind,credits) VALUES(%s,%s,%s,%s,%s,'debit',%s)",
@@ -325,8 +384,8 @@ async def list_usage_records(
     async with db.pool.connection() as conn:
         rows = await fetch_all(
             conn,
-            "SELECT * FROM usage_records ORDER BY created_at DESC LIMIT %s",
-            (limit,),
+            "SELECT * FROM usage_records WHERE tenant_id=%s ORDER BY created_at DESC LIMIT %s",
+            (get_settings().identity_tenant_id, limit),
         )
     return [UsageRecordView.model_validate(row) for row in rows]
 
@@ -337,7 +396,8 @@ async def list_credit_accounts(db: ControlDB) -> list[CreditAccountView]:
         rows = await fetch_all(
             conn,
             "SELECT tenant_id,user_id,balance,reserved,monthly_limit,consumed,period_start::text,updated_at "
-            "FROM usage_credit_accounts ORDER BY tenant_id,user_id",
+            "FROM usage_credit_accounts WHERE tenant_id=%s ORDER BY user_id",
+            (get_settings().identity_tenant_id,),
         )
     return [CreditAccountView.model_validate(row) for row in rows]
 
@@ -346,7 +406,14 @@ async def list_credit_accounts(db: ControlDB) -> list[CreditAccountView]:
 async def update_credit_account(
     tenant_id: str, user_id: str, payload: CreditAccountUpdate, db: ControlDB
 ) -> CreditAccountView:
+    if tenant_id != get_settings().identity_tenant_id:
+        raise ControlError(404, "user_not_found", "账号不存在。")
     async with db.pool.connection() as conn, conn.transaction():
+        user = await fetch_one(
+            conn, "SELECT id FROM identity_users WHERE tenant_id=%s AND id=%s", (tenant_id, user_id)
+        )
+        if user is None:
+            raise ControlError(404, "user_not_found", "账号不存在。")
         account = await fetch_one(
             conn,
             "SELECT * FROM usage_credit_accounts WHERE tenant_id=%s AND user_id=%s FOR UPDATE",
@@ -377,7 +444,8 @@ async def usage_summary(db: ControlDB) -> UsageSummary:
             "SELECT COUNT(*) AS records,COALESCE(SUM(input_tokens),0) AS input_tokens,"
             "COALESCE(SUM(cached_input_tokens),0) AS cached_input_tokens,COALESCE(SUM(reasoning_tokens),0) AS reasoning_tokens,"
             "COALESCE(SUM(output_tokens),0) AS output_tokens,COUNT(*) FILTER (WHERE estimated) AS estimated_records,"
-            "COALESCE(SUM(cost_amount),0) AS cost_amount,COALESCE(SUM(credits),0) AS credits FROM usage_records",
+            "COALESCE(SUM(cost_amount),0) AS cost_amount,COALESCE(SUM(credits),0) AS credits FROM usage_records WHERE tenant_id=%s",
+            (get_settings().identity_tenant_id,),
         )
     assert row is not None
     return UsageSummary.model_validate(row)
@@ -392,7 +460,8 @@ async def daily_usage_summary(db: ControlDB) -> list[DailyUsageSummary]:
             "COALESCE(SUM(input_tokens),0) AS input_tokens,COALESCE(SUM(cached_input_tokens),0) AS cached_input_tokens,"
             "COALESCE(SUM(reasoning_tokens),0) AS reasoning_tokens,COALESCE(SUM(output_tokens),0) AS output_tokens,"
             "COUNT(*) FILTER (WHERE estimated) AS estimated_records,COALESCE(SUM(cost_amount),0) AS cost_amount,"
-            "COALESCE(SUM(credits),0) AS credits FROM usage_records GROUP BY created_at::date ORDER BY created_at::date DESC",
+            "COALESCE(SUM(credits),0) AS credits FROM usage_records WHERE tenant_id=%s GROUP BY created_at::date ORDER BY created_at::date DESC",
+            (get_settings().identity_tenant_id,),
         )
     return [DailyUsageSummary.model_validate(row) for row in rows]
 

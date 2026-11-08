@@ -29,11 +29,11 @@ Idempotency-Key: 94d9ca5b-0d56-455a-a034-92ae7ed497d8
 ```
 
 同一会话、同一键、同一请求重复提交返回同一 Run。相同键不同参数为 409 `idempotency_conflict`。
-另一个键试图在活动 Run 期间发起请求为 409 `session_busy`。幂等键与业务写工具幂等是不同机制；本阶段没有写工具。
+另一个键试图在活动 Run 期间发起请求为 409 `session_busy`。幂等键与业务写工具幂等是不同机制；写工具还需独立的用户确认和业务幂等。
 客户端发送失败后显式重试请求复用原键；SSE 连接和重新连接从不创建运行。
 
 状态：queued → running → succeeded / failed；取消经过 cancelling → cancelled；服务重启不能安全续跑时为 interrupted。
-单会话活动状态包括 queued/running/cancelling，由事务锁和部分唯一索引双重约束。
+单会话活动状态包括 queued/running/waiting_confirmation/cancelling，由事务锁和部分唯一索引双重约束。
 终态只有一次，完成与取消竞争以数据库锁先后决定；已完成结果不会被晚到的取消覆盖。
 
 运行失败、停止或中断后可提交 retry_of。新 Run 使用新幂等键、相同输入；复用原用户消息，保存新的运行记录和 Runtime Thread。
@@ -67,7 +67,7 @@ data: {"run_id":"...","seq":7,"kind":"tool.completed","data":{"name":"calculator
 Phase 2 增加公开只读目录 `GET /agents`，Phase 3.2 起只返回当前账号同时拥有 `agent.use`、Agent 精确授权、其绑定 Skill/Tool 授权且资源仍启用的已发布 Agent。`POST /sessions` 可传 `agent_id`，既有 Session 不切换 Agent；新建 Run 使用该 Agent 当时的发布版本，运行快照包含 Agent、模型、Skill 和工具版本引用。下一次 Run 重新解析生效版本。幂等请求重放直接返回原 Run，资源后续禁用或变更不影响查重结果，但新的运行边界和每次工具调用前会重新校验授权。
 
 资源禁用或版本漂移可在提交时返回 409，也可在运行边界记录失败：`agent_unavailable`、`resource_forbidden`、`model_disabled`、`skill_disabled`、`tool_disabled`、`tool_version_unavailable`、`mcp_server_disabled`。前端显示受控错误并保留已有消息和事件。默认 Agent 使用部署模型配置，并遵守工具注册表开关；其模型来源与后台模型库记录分开。
-会话列表返回 status 字段，值为 regular 或 archived。删除会话前服务端拒绝仍有活动 Run 的请求；删除完成的会话会一并清理其 Run 事件和 Runtime Checkpoint。Phase 3 审计记录独立于聊天删除策略，当前阶段尚未建立完整审计表。
+会话列表返回 status 字段，值为 regular 或 archived。删除会话前服务端拒绝仍有活动 Run 的请求；删除完成的会话会一并清理其 Run 事件和 Runtime Checkpoint。Phase 3 审计与用量记录独立留存。
 
 ## Phase 3.5–3.6 治理契约
 
@@ -78,3 +78,11 @@ waiting_confirmation 是活动状态，会话不可另开 Run、归档或删除�
 POST /api/v1/confirmations/{confirmation_id}/decision：当前用户 Cookie，同源，必填 Idempotency-Key；body 为 {"approved":true,"note":null}，拒绝则 approved=false。返回 confirmation_id、run_id、status。浏览器不接收 capability，不提交工具参数。相同键相同决定幂等；变更决定返回 idempotency_conflict；已过期返回 confirmation_expired；其他已处理项返回 confirmation_already_resolved。
 
 未明确开放的写工具默认禁用；管理员启用写工具时须同时设置 write_enabled=true，且远端支持幂等键。已发往远端的写操作可能结果未知，不得通过 Run retry 自动重放。模拟 MES 写入只影响模拟数据。
+
+## Phase 3.7 配额与超时
+
+`GET /api/v1/usage/me` 返回当前账号积分状态；后台使用 `GET /api/v1/admin/quotas` 与 `PUT /api/v1/admin/quotas/{scope}/{scope_id}` 管理租户/用户/Agent 策略，字段、默认值及统计口径见 [治理设计](phase-3-governance-design.md)。
+
+创建 Run 与每步模型/工具调度检查额度，内部 `model.usage` 即时结算。超限 HTTP 返回 429 `quota_exceeded`，`error.quota_scope` 为作用域，`error.quota_metric` 为 `runs_per_day|model_calls_per_day|tokens_per_day|credits_per_day|concurrent_runs|credits`。运行中超限发 `quota.exceeded` 并结束 Run；事件包含 `error_code/quota_scope/quota_metric`。新 Run 限流返回 429 `rate_limited`、`error.retry_after_seconds` 与 `Retry-After`，Redis 不可用返回 503 `rate_limit_unavailable`。
+
+工具超时只发一次 `tool.failed`，`data.error_code=tool_timeout`；写入结果可能未知。Run 的 `execution_ms` 累加实际执行耗时，等待确认不计入总执行超时。取消时已发送输入和已收到推理/输出采用真实或估算计量，删除聊天不返还已消费额度。

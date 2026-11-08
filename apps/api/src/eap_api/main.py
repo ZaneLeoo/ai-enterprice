@@ -42,6 +42,7 @@ from eap_api.knowledge_permissions import admin_router as knowledge_permissions_
 from eap_api.knowledge_permissions import public_router as knowledge_public_router
 from eap_api.knowledge_retrieval import router as knowledge_retrieval_router
 from eap_api.model_config import ModelConfigurationError
+from eap_api.quotas import router as quotas_router
 from eap_api.request_context import request_id_context, trace_id_context
 from eap_api.resource_public_routes import skill_router, tool_router
 from eap_api.routes import router
@@ -51,6 +52,7 @@ from eap_api.schemas import ErrorDetail, ErrorResponse
 from eap_api.session_routes import router as session_router
 from eap_api.store import ChatStore, StoreError
 from eap_api.usage import admin_router as usage_admin_router
+from eap_api.usage import public_router as usage_public_router
 
 logger = logging.getLogger("eap.api")
 if not logger.handlers:
@@ -214,8 +216,27 @@ def create_app() -> FastAPI:
         return error_response(exc.status, exc.code, "请求无法完成，请检查会话或运行状态")
 
     @app.exception_handler(ControlError)
-    async def control_error(_request: Request, exc: ControlError) -> JSONResponse:
-        return error_response(exc.status, exc.code, exc.message)
+    async def control_error(request: Request, exc: ControlError) -> JSONResponse:
+        response = error_response(exc.status, exc.code, exc.message)
+        payload = json.loads(bytes(response.body))
+        for field in ("quota_scope", "quota_metric", "retry_after_seconds"):
+            if field in exc.details:
+                payload["error"][field] = exc.details[field]
+        response = JSONResponse(status_code=exc.status, content=payload)
+        if "retry_after_seconds" in exc.details:
+            response.headers["Retry-After"] = str(exc.details["retry_after_seconds"])
+        principal = getattr(request.state, "principal", None)
+        store = getattr(request.app.state, "chat_store", None)
+        if principal and store and exc.code in {"quota_exceeded", "rate_limited"}:
+            async with store.pool.connection() as conn:
+                await append_audit(
+                    conn,
+                    tenant_id=principal.identity.tenant_id,
+                    user_id=principal.identity.user_id,
+                    action="quota.exceeded" if exc.code == "quota_exceeded" else "rate.limited",
+                    data={"error_code": exc.code, **exc.details},
+                )
+        return response
 
     app.include_router(router)
     app.include_router(public_agents_router)
@@ -235,6 +256,8 @@ def create_app() -> FastAPI:
         app.include_router(ui_components_router)
         app.include_router(usage_admin_router)
         app.include_router(audit_router)
+        app.include_router(quotas_router)
+        app.include_router(usage_public_router)
         app.include_router(agents_router)
         app.include_router(skills_router)
         app.include_router(tools_router)

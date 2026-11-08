@@ -148,6 +148,16 @@ class RunStore:
             )
             run = await cur.fetchone()
             assert run is not None
+            if resolved.get("credit_reservation_key"):
+                await conn.execute(
+                    "UPDATE usage_credit_reservations SET run_id=%s WHERE tenant_id=%s AND user_id=%s AND idempotency_key=%s",
+                    (
+                        run_id,
+                        identity.tenant_id,
+                        identity.user_id,
+                        resolved["credit_reservation_key"],
+                    ),
+                )
             await record(conn, run_id, "run.queued", {"status": "queued"})
             await conn.execute(
                 "UPDATE chat_sessions SET updated_at=now(),title=CASE WHEN title='新对话' THEN %s ELSE title END WHERE id=%s",
@@ -267,6 +277,9 @@ class RunStore:
                     ),
                 )
             await record(conn, run_id, "run.finished", {"status": status, "error_code": error_code})
+            from eap_api.quotas import release_run_budgets
+
+            await release_run_budgets(conn, run_id)
             await settle_reservation(conn, run_id)
             await conn.execute(
                 "UPDATE chat_sessions SET updated_at=now() WHERE id=%s", (row["session_id"],)

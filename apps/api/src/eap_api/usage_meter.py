@@ -1,5 +1,6 @@
 """Provider-agnostic model usage extraction and conservative token estimates."""
 
+import json
 import math
 from collections.abc import Mapping
 from typing import Any, cast
@@ -26,9 +27,25 @@ def _nested_integer(container: object, *keys: str) -> int | None:
     return _integer(current)
 
 
+def _first_known(*values: int | None) -> int | None:
+    return next((value for value in values if value is not None), None)
+
+
+def reasoning_text(message: AIMessage) -> str:
+    native = message.additional_kwargs.get("reasoning_content")
+    if isinstance(native, str):
+        return native
+    return "".join(
+        str(block.get("reasoning", ""))
+        for block in message.content_blocks
+        if block.get("type") == "reasoning"
+    )
+
+
 def estimate_tokens(text: str) -> int:
     """Use a deliberately conservative provider-neutral estimate for cancellation."""
-    return max(1, math.ceil(len(text) / 4)) if text else 0
+    ascii_chars = sum(ord(char) < 128 for char in text)
+    return max(1, math.ceil(ascii_chars / 4) + len(text) - ascii_chars) if text else 0
 
 
 def _usage_metadata(message: AIMessage) -> Mapping[str, Any]:
@@ -53,53 +70,57 @@ def model_usage_event(
     """Normalize LangChain/provider usage into the stable EAP event contract."""
     usage = _usage_metadata(message)
     response_usage = _response_usage(message)
-    input_total = _integer(usage.get("input_tokens")) or _integer(
-        response_usage.get("prompt_tokens")
+    input_total = _first_known(
+        _integer(usage.get("input_tokens")), _integer(response_usage.get("prompt_tokens"))
     )
-    output_total = _integer(usage.get("output_tokens")) or _integer(
-        response_usage.get("completion_tokens")
+    output_total = _first_known(
+        _integer(usage.get("output_tokens")), _integer(response_usage.get("completion_tokens"))
     )
     cached_input = (
-        _nested_integer(usage, "input_token_details", "cache_read")
-        or _nested_integer(usage, "input_token_details", "cached_tokens")
-        or _nested_integer(response_usage, "prompt_tokens_details", "cached_tokens")
+        _first_known(
+            _nested_integer(usage, "input_token_details", "cache_read"),
+            _nested_integer(usage, "input_token_details", "cached_tokens"),
+            _nested_integer(response_usage, "prompt_tokens_details", "cached_tokens"),
+            _integer(response_usage.get("prompt_cache_hit_tokens")),
+        )
         or 0
     )
-    reasoning = (
-        _nested_integer(usage, "output_token_details", "reasoning")
-        or _nested_integer(usage, "output_token_details", "reasoning_tokens")
-        or _nested_integer(response_usage, "completion_tokens_details", "reasoning_tokens")
-        or 0
+    reasoning = _first_known(
+        _nested_integer(usage, "output_token_details", "reasoning"),
+        _nested_integer(usage, "output_token_details", "reasoning_tokens"),
+        _nested_integer(response_usage, "completion_tokens_details", "reasoning_tokens"),
     )
-
-    has_provider_usage = input_total is not None or output_total is not None
-    if has_provider_usage:
-        total_input = input_total or 0
-        total_output = output_total or 0
-        return {
-            "model_call_id": model_call_id,
-            "provider": provider,
-            "model": model,
-            "input_tokens": max(total_input - cached_input, 0),
-            "cached_input_tokens": min(cached_input, total_input),
-            "reasoning_tokens": min(reasoning, total_output),
-            "output_tokens": max(total_output - reasoning, 0),
-            "is_estimated": False,
-        }
-
-    reasoning_text = message.additional_kwargs.get("reasoning_content")
-    reasoning_chars = reasoning_text if isinstance(reasoning_text, str) else ""
-    output_text = str(message.text)
-    estimated_input = estimate_tokens(input_hint)
-    estimated_reasoning = estimate_tokens(reasoning_chars)
-    estimated_output = estimate_tokens(output_text)
+    estimated_reasoning = estimate_tokens(reasoning_text(message))
+    generated = message.text
+    if message.tool_calls or message.invalid_tool_calls:
+        generated += json.dumps(
+            [*message.tool_calls, *message.invalid_tool_calls], ensure_ascii=False
+        )
+    total_input = (
+        input_total if input_total is not None else max(estimate_tokens(input_hint), cached_input)
+    )
+    total_output = (
+        output_total
+        if output_total is not None
+        else (
+            estimate_tokens(generated)
+            + (reasoning if reasoning is not None else estimated_reasoning)
+        )
+    )
+    # Output totals from providers already include reasoning. Missing detail is
+    # billed as ordinary output rather than inventing an additional token total.
+    thought_tokens = (
+        min(reasoning or 0, total_output)
+        if output_total is not None
+        else (reasoning if reasoning is not None else estimated_reasoning)
+    )
     return {
         "model_call_id": model_call_id,
         "provider": provider,
         "model": model,
-        "input_tokens": estimated_input,
-        "cached_input_tokens": 0,
-        "reasoning_tokens": estimated_reasoning,
-        "output_tokens": estimated_output,
-        "is_estimated": True,
+        "input_tokens": max(total_input - cached_input, 0),
+        "cached_input_tokens": min(cached_input, total_input),
+        "reasoning_tokens": thought_tokens,
+        "output_tokens": max(total_output - thought_tokens, 0),
+        "is_estimated": input_total is None or output_total is None,
     }

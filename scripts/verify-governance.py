@@ -25,6 +25,8 @@ from eap_api.control_tools import VersionRef
 from eap_api.mcp_catalog import McpConnection, mcp_session, remote_tools
 from eap_api.model_config import ModelSettings
 from eap_api.runtime_bindings import remote_tool
+from eap_api.quotas import QuotaPolicy, QuotaRuntime, RateLimiter, admit_run
+from psycopg.types.json import Jsonb
 from eap_api.identity import UserInput, create_user
 from eap_api.run_store import RunStore
 from eap_api.store import ChatStore, Identity
@@ -86,6 +88,8 @@ async def verify(database_url):
         identity = Identity(user.tenant_id, user.id)
         await audit_checks(store, identity)
         await confirmation_checks(store, identity)
+        await quota_checks(store, identity)
+        await quota_edge_checks(store)
     finally:
         await store.close()
 
@@ -206,6 +210,144 @@ async def confirmation_checks(store, identity):
     finally:
         server.terminate()
         server.wait(timeout=10)
+
+
+async def quota_checks(store, identity):
+    from eap_api.tools import calculator
+    runs = RunStore(store)
+    model = ModelSettings.model_validate({"base_url": "https://api.deepseek.com", "name": "test", "api_key": "test-only"})
+    session = await store.create_session(identity)
+    run, _ = await runs.create(session["id"], identity, "quota fixture", uuid4().hex, None,
+        {"identity": {"tenant_id": identity.tenant_id, "user_id": identity.user_id}})
+    await runs.start(run["id"])
+    quota = QuotaRuntime(store, run["id"], identity, None, model, 128)
+    async def sink(kind, data):
+        await runs.emit(run["id"], kind, data)
+    sink_token = event_sink.set(sink)
+    agent = AgentRuntime(model, tools=[calculator], transport=model_transport("calculator", {"expression":"1+1"}),
+        model_gate=quota.model_call, usage_observer=quota.observe, tool_timeout=quota.tool_timeout)
+    try:
+        await agent.invoke("测试治理模型用量", stream=True)
+        await runs.finish(run["id"], "succeeded")
+    finally:
+        event_sink.reset(sink_token)
+        await agent.aclose()
+    async with store.pool.connection() as conn:
+        rows = await (await conn.execute("SELECT * FROM governance_model_calls WHERE run_id=%s", (run["id"],))).fetchall()
+        usage = await (await conn.execute("SELECT * FROM usage_records WHERE run_id=%s", (run["id"],))).fetchall()
+        assert len(rows) == len(usage) == 2
+        assert all(row["status"] == "settled" for row in rows)
+        assert all(row["total_tokens"] > 0 for row in usage)
+        counter = await (await conn.execute("SELECT reserved_tokens,tokens FROM governance_counters WHERE tenant_id=%s AND scope='user' AND scope_id=%s", (identity.tenant_id, identity.user_id))).fetchone()
+        assert counter["reserved_tokens"] == 0 and counter["tokens"] > 0
+        await conn.execute("INSERT INTO governance_policies(tenant_id,scope,scope_id,config) VALUES(%s,'user',%s,%s)",
+                           (identity.tenant_id, identity.user_id, Jsonb(QuotaPolicy(runs_per_day=1).model_dump(mode="json"))))
+    sessions = [await store.create_session(identity) for _ in range(2)]
+    async def create_one(session):
+        async def snapshot(conn, _):
+            await admit_run(conn, identity, None)
+            return {"identity": {"tenant_id": identity.tenant_id, "user_id": identity.user_id}}
+        return await runs.create(session["id"], identity, "competing quota", uuid4().hex, None, snapshot)
+    results = await asyncio.gather(*[create_one(session) for session in sessions], return_exceptions=True)
+    assert sum(isinstance(item, ControlError) and item.code == "quota_exceeded" for item in results) == 1
+    for item in results:
+        if isinstance(item, tuple):
+            await runs.finish(item[0]["id"], "cancelled")
+    limiter = RateLimiter(get_settings())
+    random_scope = uuid4().hex
+    policies = [("user", random_scope, QuotaPolicy(requests_per_minute=1))]
+    try:
+        await limiter.check("isolated-governance", policies)
+        try:
+            await limiter.check("isolated-governance", policies)
+        except ControlError as exc:
+            assert exc.code == "rate_limited" and exc.details["retry_after_seconds"] > 0
+        else:
+            raise AssertionError("rate limit not enforced")
+    finally:
+        import hashlib
+        await limiter.client.delete("eap:rate:" + hashlib.sha256(f"isolated-governance:user:{random_scope}".encode()).hexdigest())
+        await limiter.close()
+    print("PASS: real model-boundary reservation/settlement, per-scope concurrent quota admission, Redis atomic window")
+
+
+async def quota_edge_checks(store):
+    async with store.pool.connection() as conn:
+        user = await create_user(conn, "demo-enterprise", UserInput(
+            username="quota-edges", display_name="额度边界", password="quota-test-only-password"))
+    identity = Identity(user.tenant_id, user.id)
+    runs = RunStore(store)
+    model = ModelSettings.model_validate({"base_url": "https://api.deepseek.com", "name": "test", "api_key": "test-only"})
+    requests = []
+
+    def final_transport(request):
+        payload = json.loads(request.content)
+        requests.append(payload)
+        assert payload["stream_options"]["include_usage"] is True
+        return model_transport("unused", {}).handle_request(httpx.Request(
+            "POST", "https://mock.local", json={"messages": [{"role": "tool"}]}))
+
+    async def one_run(transport, cancel_after=None):
+        session = await store.create_session(identity)
+        run, _ = await runs.create(session["id"], identity, "same model input", uuid4().hex, None,
+            {"identity": {"tenant_id": identity.tenant_id, "user_id": identity.user_id}})
+        await runs.start(run["id"])
+        quota = QuotaRuntime(store, run["id"], identity, None, model, 128)
+        observed = asyncio.Event()
+        def observe(chunk):
+            quota.observe(chunk)
+            if quota.partial_text or quota.partial_reasoning:
+                observed.set()
+        async def sink(kind, data):
+            await runs.emit(run["id"], kind, data)
+        runtime = AgentRuntime(model, transport=transport, model_gate=quota.model_call, usage_observer=observe)
+        token = event_sink.set(sink)
+        try:
+            task = asyncio.create_task(runtime.invoke("same model input", stream=True))
+            if cancel_after:
+                await asyncio.wait_for(observed.wait(), 15)
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+                await runs.finish(run["id"], "cancelled")
+            else:
+                await task
+                await runs.finish(run["id"], "succeeded")
+        finally:
+            event_sink.reset(token)
+            await runtime.aclose()
+        return session, run
+
+    session, run = await one_run(httpx.MockTransport(final_transport))
+    async with store.pool.connection() as conn:
+        first = await (await conn.execute("SELECT * FROM governance_model_calls WHERE run_id=%s", (run["id"],))).fetchone()
+        counter = await (await conn.execute("SELECT * FROM governance_counters WHERE tenant_id=%s AND scope='user' AND scope_id=%s", (identity.tenant_id, identity.user_id))).fetchone()
+        tokens_limit = counter["tokens"] + first["reserved_tokens"] - first["output_budget"] + 24
+        await conn.execute("INSERT INTO governance_policies(tenant_id,scope,scope_id,config) VALUES(%s,'user',%s,%s)",
+            (identity.tenant_id, identity.user_id, Jsonb(QuotaPolicy(tokens_per_day=tokens_limit).model_dump(mode="json"))))
+    await one_run(httpx.MockTransport(final_transport))
+    assert requests[-1]["max_tokens"] == 24
+    await store.delete_session(session["id"], identity)
+    async with store.pool.connection() as conn:
+        retained = await (await conn.execute("SELECT count(*) AS n FROM usage_records WHERE run_id=%s", (run["id"],))).fetchone()
+        assert retained["n"] == 1
+        await conn.execute("DELETE FROM governance_policies WHERE tenant_id=%s AND scope='user' AND scope_id=%s", (identity.tenant_id, identity.user_id))
+
+    class SlowStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'data: {"id":"cancelled-step","object":"chat.completion.chunk","created":0,"model":"test","choices":[{"index":0,"delta":{"reasoning_content":"cancelled reasoning"},"finish_reason":null}]}\n\n'
+            await asyncio.sleep(30)
+    async def slow_transport(_request):
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=SlowStream())
+    _, cancelled = await one_run(httpx.MockTransport(slow_transport), cancel_after=True)
+    async with store.pool.connection() as conn:
+        row = await (await conn.execute("SELECT * FROM usage_records WHERE run_id=%s", (cancelled["id"],))).fetchone()
+        assert row["estimated"] and row["input_tokens"] > 0 and row["reasoning_tokens"] > 0
+        remaining = await (await conn.execute("SELECT reserved_tokens FROM governance_counters WHERE tenant_id=%s AND scope='user' AND scope_id=%s", (identity.tenant_id, identity.user_id))).fetchone()
+        assert remaining["reserved_tokens"] == 0
+    print("PASS: output budget shrink, deletion-safe usage history, cancelled-stream input/reasoning settlement")
 
 
 def main():
