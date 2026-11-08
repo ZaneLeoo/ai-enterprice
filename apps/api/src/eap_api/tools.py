@@ -7,6 +7,8 @@ from decimal import Decimal, DecimalException, localcontext
 
 from langchain_core.tools import BaseTool, tool
 
+from eap_api.generative_ui import COMPONENT_ID, normalize_node, present_parameters
+
 
 def calculate(expression: str) -> str:
     if len(expression) > 200:
@@ -76,5 +78,23 @@ def get_current_time(timezone_name: str = "Asia/Shanghai") -> str:
     return current_time(timezone_name, datetime.now(UTC))
 
 
+@tool(args_schema=present_parameters())
+def present(**node: object) -> str:
+    """使用 assistant-ui 官方只读词表展示图表、表格、指标、看板或时间线。
+
+    参数直接为包含 _type 的根节点；组合布局使用 children 数组。Chart 使用
+    variant=line/bar/area/sparkline，及 data=[{label,value}] 或 series。
+    不执行代码或外部请求；示例数据须显式标注，业务数据须来自授权查询。
+    """
+    try:
+        result = {"ui_component": COMPONENT_ID, "node": normalize_node(node)}
+    except ValueError as error:
+        result = {"error": "invalid_ui_node", "message": str(error)}
+    return json.dumps(result, ensure_ascii=False, allow_nan=False)
+
+
+present.metadata = {"eap_ui_component": COMPONENT_ID}
+
+
 def builtin_tools() -> list[BaseTool]:
-    return [get_current_time, calculator]
+    return [get_current_time, calculator, present]

@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends
+from jsonschema import Draft202012Validator
 from langchain_core.tools import BaseTool
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
@@ -127,18 +128,29 @@ async def append_tool_version(conn: Conn, tool_id: str, version: int, spec: Tool
     )
 
 
-BUILTIN_LABELS = {"calculator": "计算器", "get_current_time": "当前时间"}
+BUILTIN_LABELS = {
+    "calculator": "计算器",
+    "get_current_time": "当前时间",
+    "present": "界面与图表展示",
+}
 # Bump the corresponding contract when changing a tool's implementation.
-BUILTIN_CONTRACTS = {"calculator": "code:1", "get_current_time": "code:1"}
+BUILTIN_CONTRACTS = {"calculator": "code:1", "get_current_time": "code:1", "present": "code:1"}
 
 
 def builtin_spec(tool: BaseTool) -> ToolSpec:
-    schema = tool.get_input_schema()
-    if not issubclass(schema, BaseModel):
-        raise TypeError("Builtin tools must use Pydantic v2 input schemas")
+    if isinstance(tool.args_schema, dict):
+        # present uses the official flat merged JSON Schema; execution performs
+        # the stricter per-component and recursive validation in normalize_node.
+        input_schema = tool.args_schema
+        Draft202012Validator.check_schema(input_schema)  # pyright: ignore[reportUnknownMemberType]
+    else:
+        schema = tool.get_input_schema()
+        if not issubclass(schema, BaseModel):
+            raise TypeError("Builtin tools must use Pydantic v2 or JSON input schemas")
+        input_schema = schema.model_json_schema()
     return ToolSpec(
         description=tool.description,
-        input_schema=schema.model_json_schema(),
+        input_schema=input_schema,
         read_only=True,
         contract=BUILTIN_CONTRACTS[tool.name],
     )

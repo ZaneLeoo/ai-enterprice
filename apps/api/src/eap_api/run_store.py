@@ -10,6 +10,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from eap_api.audit import audit_run_event
+from eap_api.generative_ui import has_component, presentation_result
 from eap_api.redaction import redact
 from eap_api.store import ChatStore, Identity, StoreError
 from eap_api.usage import record_model_usage, settle_reservation
@@ -72,6 +73,30 @@ async def tool_finished(conn: AsyncConnection[dict[str, Any]], run_id: str, call
         (run_id, call_id),
     )
     return await row.fetchone() is not None
+
+
+def tool_event_data(kind: str, data: dict[str, Any]) -> dict[str, Any]:
+    """Keep normal receipt limits, preserving only validated present trees."""
+    cleaned_data = {**data}
+    result = cleaned_data.pop("result", None)
+    for field in ("args", "summary"):
+        if field in cleaned_data:
+            cleaned = redact(cleaned_data[field])
+            cleaned_data[field] = (
+                json.dumps(cleaned, ensure_ascii=False)
+                if field == "summary" and not isinstance(cleaned, str)
+                else cleaned
+            )
+    if (
+        kind == "tool.completed"
+        and data.get("name") == "present"
+        and has_component(data.get("ui_components"))
+    ):
+        try:
+            cleaned_data["result"] = presentation_result(result)
+        except ValueError:
+            pass  # Never forward invalid or untrusted rendering data.
+    return cleaned_data
 
 
 class RunStore:
@@ -211,15 +236,7 @@ class RunStore:
 
     async def emit(self, run_id: str, kind: str, data: dict[str, Any]) -> None:
         if kind.startswith("tool."):
-            data = {**data}
-            for field in ("args", "summary"):
-                if field in data:
-                    cleaned = redact(data[field])
-                    data[field] = (
-                        json.dumps(cleaned, ensure_ascii=False)
-                        if field == "summary" and not isinstance(cleaned, str)
-                        else cleaned
-                    )
+            data = tool_event_data(kind, data)
         async with self.store.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
                 "SELECT status FROM chat_runs WHERE id=%s FOR UPDATE", (run_id,)

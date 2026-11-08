@@ -16,6 +16,7 @@ from eap_api.control_db import fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_models import ModelConfig
 from eap_api.control_tools import VersionRef, active_tool
+from eap_api.control_ui_components import active_component
 from eap_api.events import event_sink
 from eap_api.identity import Principal, resolve_principal
 from eap_api.knowledge_context import runtime_ticket
@@ -25,7 +26,12 @@ from eap_api.model_config import ModelSettings, load_model_settings
 from eap_api.quotas import QuotaRuntime, RateLimiter, admit_run
 from eap_api.request_context import request_id_context, trace_id_context
 from eap_api.run_store import RunStore
-from eap_api.runtime_bindings import bound_tools, default_refs, default_ui_components
+from eap_api.runtime_bindings import (
+    bound_tools,
+    default_refs,
+    default_ui_components,
+    tool_refs_for_ui,
+)
 from eap_api.secret_vault import unseal
 from eap_api.store import ChatStore, Identity, StoreError
 from eap_api.usage import reserve_start_on_conn
@@ -82,6 +88,7 @@ class RunManager:
                 limits = AgentSettings.model_validate(selected["config"].get("limits", {}))
                 refs = selected["tool_refs"]
                 ui_components = selected["config"].get("ui_components", [])
+            refs = tool_refs_for_ui(refs, ui_components)
             policies = await admit_run(
                 conn, principal.identity, selected["id"] if selected else None
             )
@@ -190,6 +197,14 @@ class RunManager:
                                         f"当前账号没有使用工具 {ref.id} 的权限。",
                                     )
                                 await active_tool(conn, ref)
+                            for component in snapshot.get("ui_components", []):
+                                if not current.allows("ui_component", component["id"]):
+                                    raise ControlError(
+                                        403,
+                                        "resource_forbidden",
+                                        "当前账号没有使用该界面组件的权限。",
+                                    )
+                                await active_component(conn, component["id"], component["version"])
                     # Also runs after remote discovery, immediately before MCP
                     # dispatch, so a concurrent debit/revocation takes effect.
                     await quota.tool_timeout()
@@ -232,6 +247,7 @@ class RunManager:
                     if any(ref.id == KNOWLEDGE_TOOL_ID for ref in refs)
                     else None,
                     confirmations,
+                    ui_components=snapshot.get("ui_components", []),
                 )
                 prompt = snapshot.get("prompt")
                 if any(ref.id == KNOWLEDGE_TOOL_ID for ref in refs):

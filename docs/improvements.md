@@ -276,3 +276,13 @@ Chat 端同步完成接入并修复运行完成后的重复请求风暴：`trans
 发现与补充阶段为 Phase 3.5–3.8 前端接入（2026-11-08，后端提交 `ea37f96`）。写操作确认若脱离 `RunActivity` 过程块单独弹窗或外置卡片，会再次破坏过程时间轴内聚性；同时确认收据在后续 `tool.completed/failed/cancelled` 或取消已批准但未执行的确认时，需保持准确的终态表达。
 
 Chat 端直接复用 assistant-ui 官方 `ToolFallbackApproval` 与 `ToolFallbackApprovalReceipt`，在 `RunActivity` 内部时间轴原位渲染待确认卡片（当 `status === "requires-action"` 时自动保持实时展开），通过 `allowFreeform: true` 开启可选确认备注，并在 `tool.*` 终态与 `confirmation.cancelled/expired` 事件中保留或覆盖收据状态（区分已确认、已拒绝、已取消、已过期）；侧栏底部接入 `/api/v1/usage/me` 积分状态胶囊，运行历史与错误面板展示 `trace_id` 及配额/限流详情。Admin 端使用 Ant Design 官方表格、描述列表、抽屉与弹窗接入工具写入许可、`AuditPanel`、`QuotasPanel` 与 `UsagePanel`，并通过 `recovery.spec.ts`、`governance.spec.ts` 与 `resources.spec.ts` 浏览器端到端验证。
+
+## IMP-033 官方 present 词表与完整图表结果
+
+发现与补充阶段为 Phase 5 闭环（2026-11-08）。此前 Registry 和工单卡片已接入，但默认工具没有通用展示能力，随机折线图请求只能得到 ASCII 或 Markdown；既有工具摘要 2,000 字、脱敏数组 20 项及递归深度限制还会损坏完整图表回放。
+
+核对官方 `@assistant-ui/generative-ui@0.0.9` 的平面节点与词表，新增代码发布组件及只读 `builtin:present`，支持 18 种展示节点、四种 Chart 与组合看板。工具和组件均须启用且精确授权，自定义 Agent 还需版本绑定；默认 Agent 的组件增加每次调度复核。规范节点单独放入 `tool.completed.data.result`，在限深、限节点、限总字节与凭据脱敏后完整持久化，失败／取消不输出可渲染结果。拒绝动作、未知属性与 Markdown 自动图片加载。
+
+隔离真实 PostgreSQL / Redis 和 SDK 工具循环验证默认与自定义 Agent、双重授权、启停、模型输出期间撤权、30 点 SSE 和历史回放、种子保留管理员修改。真实 Qwen 和 DeepSeek 均产出可校验折线图并完成回答；同时修正了大浮点 Schema 上限经过 JSONB 回读的比较不稳定，以及硅基流动对 `1e100` 上限返回 HTTP 500 的兼容问题。相同模型／凭据的无工具请求和 `1e15` Schema 均 200，修正采用 JS 安全整数上限。两版本地草稿按不可变规则保留，新版为 v3；全新库从 v1 登记，renderer 显式支持这三版。
+
+36 项专项测试和 183 项后端测试通过；完整门禁与控制平面结果见进度记录。控制平面整组最初发现共库状态污染和退出动画定位竞争，Gemini 仅修正两个前端用例后报告整组 4 项通过，其测试改动由 Gemini 独立提交；Chat renderer 仍待其接入。本后端提交不修改前端代码或测试。参数、版本与联调细节见 [present 契约](generative-ui-present.md)，提交通过 `git log -1 --oneline -- apps/api/src/eap_api/generative_ui.py` 查询。

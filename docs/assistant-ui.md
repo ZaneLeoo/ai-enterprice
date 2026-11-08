@@ -1,5 +1,7 @@
 # Chat UI 组件来源
 
+Phase 5 补充官方 `@assistant-ui/generative-ui@0.0.9` 的 present 词表链路：后端输出受控节点树，Chat 由 Gemini 使用官方 `elements/generative-ui.tsx`、`styledGenerativeUILibrary` 和 `renderGenerativeUI` 接入。完整参数、`tool.completed.data.result`、授权与回放契约见 [present 联调说明](generative-ui-present.md)。本后端提交不代表 Chat 渲染已接入。
+
 聊天使用 [assistant-ui 官方安装页](https://www.assistant-ui.com/docs/installation)提供的注册表方案：保留 EAP 的 FastAPI、PostgreSQL 与 SSE，使用官方 React `Thread`、`ThreadList` 和依赖组件。没有用官方新项目模板替换整个应用。
 
 - `apps/chat/src/components/assistant-ui` 和其中组件使用的两个 hook 来自 [assistant-ui 官方注册表](https://r.assistant-ui.com/thread.json)及[会话列表条目](https://r.assistant-ui.com/thread-list.json)，保留 MIT 许可证。包括官方输入框、滚动、消息操作、Markdown、Reasoning、Tool Fallback 和 Tool Group。

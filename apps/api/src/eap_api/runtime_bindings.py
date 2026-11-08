@@ -1,7 +1,7 @@
 """Adapt only pinned, approved registry resources to the Deep Agents harness."""
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from copy import deepcopy
 from typing import Any
 
@@ -15,6 +15,8 @@ from eap_api.control_db import Conn, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_tools import VersionRef, active_tool, builtin_spec
 from eap_api.control_ui_components import active_component
+from eap_api.generative_ui import TOOL_ID as PRESENT_TOOL_ID
+from eap_api.generative_ui import has_component
 from eap_api.identity import Principal
 from eap_api.knowledge_contract import KNOWLEDGE_MCP_URL, KNOWLEDGE_TOOL_ID
 from eap_api.mcp_catalog import (
@@ -75,6 +77,13 @@ async def default_ui_components(
     return refs
 
 
+def tool_refs_for_ui(
+    refs: list[VersionRef], ui_components: Sequence[dict[str, Any]]
+) -> list[VersionRef]:
+    """A tool grant alone never exposes a renderer absent from this Run."""
+    return [ref for ref in refs if ref.id != PRESENT_TOOL_ID or has_component(ui_components)]
+
+
 async def bound_tools(
     store: ChatStore,
     settings: Settings,
@@ -84,23 +93,29 @@ async def bound_tools(
     scope_guard: Callable[[str, str, dict[str, Any]], Awaitable[None]] | None = None,
     knowledge_ticket: str | None = None,
     confirmations: ConfirmationService | None = None,
+    *,
+    ui_components: Sequence[dict[str, Any]] = (),
 ) -> list[BaseTool]:
     builtins = {f"builtin:{tool.name}": tool for tool in builtin_tools()}
     tools: list[BaseTool] = []
     async with store.pool.connection() as conn:
-        for ref in refs:
+        for ref in tool_refs_for_ui(refs, ui_components):
             tool, version = await active_tool(conn, ref)
             if tool.source == "builtin":
                 implementation = builtins.get(ref.id)
                 if implementation is None or builtin_spec(implementation) != version.spec:
                     raise ControlError(409, "tool_version_unavailable", "内置工具版本不兼容。")
-                implementation.metadata = {
-                    **(implementation.metadata or {}),
-                    "eap_display_name": tool.display_name,
-                    "eap_tool_id": ref.id,
-                    "eap_tool_version": ref.version,
-                    "eap_read_only": version.spec.read_only,
-                }
+                implementation = implementation.model_copy(
+                    update={
+                        "metadata": {
+                            **(implementation.metadata or {}),
+                            "eap_display_name": tool.display_name,
+                            "eap_tool_id": ref.id,
+                            "eap_tool_version": ref.version,
+                            "eap_read_only": version.spec.read_only,
+                        }
+                    }
+                )
                 tools.append(implementation)
                 continue
             row = await fetch_one(

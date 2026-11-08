@@ -11,6 +11,7 @@ def test_code_published_component_manifests_have_stable_renderer_and_schema() ->
         "assistant-ui:data-table",
         "assistant-ui:timeline",
         "assistant-ui:job-progress",
+        "assistant-ui:generative-ui",
         "eap:work-order-card",
     }
     assert all(item[5].fingerprint for item in COMPONENT_SEEDS)

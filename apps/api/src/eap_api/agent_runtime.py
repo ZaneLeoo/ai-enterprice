@@ -36,6 +36,8 @@ from eap_api.confirmations import WritePermit, write_permit
 from eap_api.control_errors import ControlError
 from eap_api.control_tools import BUILTIN_LABELS
 from eap_api.events import emit_event
+from eap_api.generative_ui import COMPONENT_ID as GENERATIVE_UI_ID
+from eap_api.generative_ui import PRESENT_GUIDANCE, has_component, presentation_result
 from eap_api.model_adapter import create_chat_model
 from eap_api.model_config import ModelSettings
 from eap_api.process_adapter import (
@@ -98,6 +100,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         model_gate: ModelGate | None = None,
         tool_timeout: Callable[[], Awaitable[float]] | None = None,
     ) -> None:
+        tools = [tool for tool in tools if tool.name != "present" or has_component(ui_components)]
         self.documents = documents or {}
         self.allowed = frozenset(
             [*(tool.name for tool in tools), *(["read_file"] if documents else [])]
@@ -263,6 +266,15 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             "summary": str(summary)[:2000],
             "duration_ms": round((perf_counter() - started_at) * 1000),
         }
+        if (
+            not failed
+            and info["name"] == "present"
+            and metadata.get("eap_ui_component") == GENERATIVE_UI_ID
+            and isinstance(summary, str)
+        ):
+            # The existing summary is deliberately short. Only this bounded,
+            # validated result is suitable for a complete chart / dashboard.
+            terminal["result"] = presentation_result(json.loads(summary))
         if failed:
             await emit_tool_failure(self.failure_state, terminal, str(summary)[:2000])
         elif str(info["tool_call_id"]) not in self.failure_state.terminal_ids:
@@ -290,6 +302,7 @@ class AgentRuntime:
         tool_timeout: Callable[[], Awaitable[float]] | None = None,
         usage_observer: Callable[[AIMessage], None] | None = None,
     ) -> None:
+        tools = [tool for tool in tools if tool.name != "present" or has_component(ui_components)]
         self.settings = settings or AgentSettings()
         self.model_settings = model_settings
         self.usage_observer = usage_observer
@@ -332,6 +345,11 @@ class AgentRuntime:
         )
         if PROCESS_GUIDANCE not in system_prompt_text:
             system_prompt_text = f"{system_prompt_text}\n{PROCESS_GUIDANCE}"
+        if (
+            any(tool.name == "present" for tool in tools)
+            and PRESENT_GUIDANCE not in system_prompt_text
+        ):
+            system_prompt_text = f"{system_prompt_text}\n{PRESENT_GUIDANCE}"
         self.has_tools = bool(tools or self.skill_documents)
         self.tool_middleware = AllowedToolsMiddleware(
             tools,

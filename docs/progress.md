@@ -4,7 +4,8 @@
 
 ## 当前状态
 
-- 当前阶段：负责人授权的 Phase 3.5–3.8 后端与安全合同已完成，接口和状态机沿用 Gemini 评审契约；新增 Chat 和后台页面由 Gemini 统一接入。Phase 4 企业业务质量仍待真实文档，Phase 5.1–5.3 工程完成。不自动进入 Phase 6。
+- 当前补充任务：官方 `@assistant-ui/generative-ui` 只读 `present` 工具、18 种组件词表、双重授权与完整结果回放已实现；36 项专项测试、183 项后端测试、隔离 PostgreSQL/Redis 合同、真实 Qwen 与 DeepSeek 链路通过。Chat renderer 由 Gemini 接入，本后端提交不修改 Chat、Admin 或前端测试。
+- 当前阶段：Phase 5 官方 present 闭环补充。Phase 3.5–3.8 后端与安全合同已完成，Gemini 已在 `9ca4fc3` 接入 Chat 与后台治理页面；Phase 4 企业业务质量仍待真实文档，Phase 5.1–5.3 工程完成。不自动进入 Phase 6。
 - 当前进度为 Phase 3.1–3.8 治理后端、Phase 4.1–4.7 知识库工程和 Phase 5.1–5.3 Generative UI 工程完成。实际 Qwen 检索与已发布 Agent 的回答/引用/删除后资料不足/撤权链路通过；真实企业业务质量待文档和标准问题集。详见 [Phase 3 治理验收](phase-3-acceptance.md)、[Phase 4 验收记录](phase-4-acceptance.md)、[Phase 5.1 验收记录](phase-5-1-acceptance.md)、[Phase 5.2 验收记录](phase-5-2-acceptance.md) 和 [Phase 5.3 验收记录](phase-5-3-acceptance.md)。
 - 当前交付分支为 C:/Dylan/AI/EAP 的 feat/phase-3-governance，接续 3.4 `36ab39b`；知识库 worktree 保留，不合并 main。
 - main 尚未合并，未推送远程或创建发布 Tag。
@@ -14,16 +15,16 @@
 
 ## 阶段总览
 
-| 阶段                       | 状态                             | 说明                                      |
-| -------------------------- | -------------------------------- | ----------------------------------------- |
-| Phase 0 工程基础           | 本地交付完成，已获准进入下一阶段 | 10 个任务独立提交，测试与 Docker 验证通过 |
-| Phase 1 基础 Agent 与 Chat | 已获负责人验收                   | 真实模型、流式消息、工具与恢复闭环通过    |
-| Phase 2 后台资源管理       | 已验收                           | 模型、Agent、Skill、Tool/MCP 配置         |
-| Phase 3 权限与治理         | 后端完成，页面待联调             | 3.1–3.8 后端与安全合同通过，页面待 Gemini |
-| Phase 4 知识库             | 工程完成，待验收                 | 真实 Qwen 闭环通过，企业质量待业务样本    |
-| Phase 5 Generative UI      | 5.3 完成，待验收                 | Registry、工单 renderer、目录和版本历史   |
-| Phase 6 V1 部署收尾        | 未开始                           | 单机部署、备份恢复和发布回归              |
-| V2/V3 扩展                 | 后置                             | 嵌入、Electron、完整移动端及其他候选能力  |
+| 阶段                       | 状态                              | 说明                                        |
+| -------------------------- | --------------------------------- | ------------------------------------------- |
+| Phase 0 工程基础           | 本地交付完成，已获准进入下一阶段  | 10 个任务独立提交，测试与 Docker 验证通过   |
+| Phase 1 基础 Agent 与 Chat | 已获负责人验收                    | 真实模型、流式消息、工具与恢复闭环通过      |
+| Phase 2 后台资源管理       | 已验收                            | 模型、Agent、Skill、Tool/MCP 配置           |
+| Phase 3 权限与治理         | 工程完成，待负责人验收            | 3.1–3.8 后端、安全合同与治理页面已接入      |
+| Phase 4 知识库             | 工程完成，待验收                  | 真实 Qwen 闭环通过，企业质量待业务样本      |
+| Phase 5 Generative UI      | 官方 present 后端完成，前端待接入 | 18 种词表、完整图表结果，Gemini 接 renderer |
+| Phase 6 V1 部署收尾        | 未开始                            | 单机部署、备份恢复和发布回归                |
+| V2/V3 扩展                 | 后置                              | 嵌入、Electron、完整移动端及其他候选能力    |
 
 ## Phase 2 任务跟踪
 
@@ -41,16 +42,16 @@
 
 ## Phase 3 任务跟踪
 
-| 任务 | 内容                                                    | 状态                    |
-| ---- | ------------------------------------------------------- | ----------------------- |
-| 3.1  | 本地账号、用户、角色、权限点及资源关系数据模型          | 已完成                  |
-| 3.2  | Agent / Skill / Tool / Knowledge Base 服务端资源授权    | 已完成                  |
-| 3.3  | MCP 调度、租户与业务行级策略复核，当前身份的目录过滤    | 已完成                  |
-| 3.4  | 模型 Token、耗时、归属采集，每日聚合与配额接口          | 工程完成，待验收        |
-| 3.5  | 追加式审计、Trace、脱敏与查询界面                       | 后端完成，页面待 Gemini |
-| 3.6  | 按 v1.7 调整为用户确认、暂停恢复、一次性凭证与幂等      | 后端完成，页面待 Gemini |
-| 3.7  | Agent / 用户调用次数与 Token 硬限额、工具超时及简单限流 | 后端完成，页面待 Gemini |
-| 3.8  | 越权、租户、重复确认、脱敏与写操作拒绝验收              | 后端通过，页面待联调    |
+| 任务 | 内容                                                    | 状态             |
+| ---- | ------------------------------------------------------- | ---------------- |
+| 3.1  | 本地账号、用户、角色、权限点及资源关系数据模型          | 已完成           |
+| 3.2  | Agent / Skill / Tool / Knowledge Base 服务端资源授权    | 已完成           |
+| 3.3  | MCP 调度、租户与业务行级策略复核，当前身份的目录过滤    | 已完成           |
+| 3.4  | 模型 Token、耗时、归属采集，每日聚合与配额接口          | 工程完成，待验收 |
+| 3.5  | 追加式审计、Trace、脱敏与查询界面                       | 工程完成，待验收 |
+| 3.6  | 按 v1.7 调整为用户确认、暂停恢复、一次性凭证与幂等      | 工程完成，待验收 |
+| 3.7  | Agent / 用户调用次数与 Token 硬限额、工具超时及简单限流 | 工程完成，待验收 |
+| 3.8  | 越权、租户、重复确认、脱敏与写操作拒绝验收              | 工程通过，待验收 |
 
 以上保持原 PRD 3.1–3.8 编号，替换此前过度合并的四行跟踪表；细粒度组织审批继续后置。
 
@@ -73,6 +74,8 @@
 | 5.1  | 官方组件 Registry、代码发布版本、启停与 Agent 使用范围     | 已完成 |
 | 5.2  | `work_order_card` Schema、官方 renderer 接入、安全文本回退 | 已完成 |
 | 5.3  | 代表性 Generative UI 示例、历史版本和管理后台验收          | 已完成 |
+
+Phase 5 闭环补充（IMP-033）：官方 `@assistant-ui/generative-ui` 的 `present` 工具、词表 Schema、运行授权和完整结果持久化已实现；Chat renderer 由 Gemini 另行提交。详见 [present 接入契约](generative-ui-present.md)。
 
 ## Phase 1 任务跟踪
 
@@ -284,3 +287,14 @@ git log --oneline --reverse ed0968a..HEAD
   - Chat 端（`apps/chat`）基于 assistant-ui 官方 `ToolFallbackApproval`、`ToolFallbackApprovalReceipt`、`RunActivity`、`ThreadListSidebar` 与 `useExternalStoreRuntime` 的 `onRespondToToolApproval`，完整接入 `confirmation.required/completed/rejected/expired/cancelled` 写操作确认流、`waiting_confirmation` 活动状态保护、确认备注回传与稳定 `Idempotency-Key`、`/api/v1/usage/me` 可用积分与额度状态胶囊、配额/限流中文错误提示及 `trace_id` 追溯展示。
   - Admin 端（`apps/admin`）基于 Ant Design 官方组件，在 `ToolsPanel` 增加写操作治理说明与写入许可开关/按钮，并新增 `审计日志`（`AuditPanel`）、`配额与限流`（`QuotasPanel`）、`用量与积分`（`UsagePanel`）三个治理页签，支持追加式脱敏审计查询与详情抽屉、多作用域配额策略与当日计数、版本化模型价格目录、用户积分账户充值/扣减及日度/明细用量统计。
   - 验证结果：`pnpm check`（前端 5 项、后端 147 项及全量静态检查）、Chat 端恢复与确认 E2E（`tests/e2e/recovery.spec.ts` 6 项桌面测试）、控制平面浏览器 E2E（`tests/control-plane/governance.spec.ts` 与 `tests/control-plane/resources.spec.ts`）以及 `chat` / `admin` 生产容器重建与七服务 `verify-compose.ps1` 全部通过。
+
+## Phase 5 官方 present 后端闭环补充
+
+- 前序 Gemini 治理页面提交 `9ca4fc3`。本任务按负责人要求仅修改后端、后端验证脚本与文档，新增 `assistant-ui:generative-ui` Registry、只读 `builtin:present`、18 种词表与四类 Chart；参数为官方扁平 `_type` 根节点，顶层 function schema 为 object。
+- 新 Run 取工具与组件授权交集，自定义 Agent 还需组件绑定；模型工具列表和实际执行白名单双重过滤。默认 Agent 每次调度也重查组件权限和开关。通用提示引导图表/表格使用 present、标注模拟数据，并给出可修正的校验反馈。
+- `tool.completed.data.result` 保存完整、规范化和脱敏的节点树，SSE 与 transcript-events 共用，不经过 2,000 字 summary 或 20 项数组截断。限制 6 层、100 节点、64 KiB 与各组件字段大小，不执行动作、代码或任意 CSS，不加载 Markdown 图片。
+- 真实 PostgreSQL/Redis + 原生 SDK 图验证默认/自定义 Agent、工具与组件双授权、两个开关、模型输出期间撤权、幂等种子及完整 30 点事件回放。真实 `Qwen/Qwen3-30B-A3B-Instruct-2507` 与 `deepseek-flash` 均完成工具调用、校验和最终回答；供应商缺少字段/错误属性可修正，测试不等同真实企业数据验收。
+- 兼容修复：Schema 数值上限使用精确 `10^15` 整数，解决 JSONB 表示变化及硅基流动对 `10^100` 返回 HTTP 500；通过同接口 basic / 小上限 / 大上限对照定位。本机保留两版验收草稿，当前组件/工具为 v3，fresh DB 为 v1；已通知 Gemini renderer 支持 v1/v2/v3。
+- 检查：`pnpm check` 最终结果随提交 hook 留存（前端 7 项、后端 183 项）；36 项 present 专项、Ruff/Pyright 和 `verify-present.py --siliconflow` / `--live` 均通过。本地 API 镜像已重建，`verify-compose.ps1` 七服务和数据库/Redis 连接通过。
+- 控制平面整组首次为 2 通过/2 失败：资源用例与治理用例共库导致重复确认假设，UI 用例受 Drawer 退出动画影响。资源用例独立库通过；Gemini 修复上述两个前端测试后报告整组 4 项通过。两个文件不纳入本后端提交，随其前端工作独立提交。
+- 联调文档见 [官方 present](generative-ui-present.md)。Gemini 已复核契约无阻塞；下一步由其安装官方包并使用完整 result 接入主消息图表，仍使用现有 RunActivity 与 ToolFallback。本任务不进入 Phase 6，不推送或合并 main。当前提交通过 `git log -1 --oneline -- apps/api/src/eap_api/generative_ui.py` 查询。

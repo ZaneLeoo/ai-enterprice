@@ -13,6 +13,7 @@ from eap_api.admin_auth import ADMIN_PATH, require_admin
 from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_models import Label
+from eap_api.generative_ui import COMPONENT_ID, present_parameters
 from eap_api.store import ChatStore
 
 ComponentSource = Literal["assistant-ui", "eap"]
@@ -140,6 +141,19 @@ async def update_component(
 
 
 COMPONENT_SEEDS: tuple[tuple[str, str, str, str, str, ComponentManifest], ...] = (
+    (
+        COMPONENT_ID,
+        "generative_ui",
+        "Generative UI Vocabulary",
+        "assistant-ui",
+        "assistant-ui 官方 Generative UI 组件词表（支持 Chart 折线/柱状/面积图、Table、Fact、Card、Timeline、Steps、Tabs 等组合展示）。",
+        ComponentManifest(
+            renderer_key="assistant-ui.generative-ui",
+            source_package="@assistant-ui/generative-ui",
+            interactive=False,
+            data_schema=present_parameters(),
+        ),
+    ),
     (
         "assistant-ui:spec-sheet",
         "spec_sheet",

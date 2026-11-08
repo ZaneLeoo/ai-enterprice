@@ -144,7 +144,7 @@ def verify_skills(client, model, agent_endpoint, draft):
 def verify_tools(client, skill_endpoint, agent_endpoint, draft):
     tools = check(client.get(f"{ADMIN}/tools"))
     assert {(tool["source"], tool["name"]) for tool in tools if tool["source"] == "builtin"} == {
-        ("builtin", "calculator"), ("builtin", "get_current_time"),
+        ("builtin", "calculator"), ("builtin", "get_current_time"), ("builtin", "present"),
     }
     tool = next(tool for tool in tools if tool["name"] == "calculator")
     endpoint = f"{ADMIN}/tools/{tool['id']}"

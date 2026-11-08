@@ -86,3 +86,7 @@ POST /api/v1/confirmations/{confirmation_id}/decision：当前用户 Cookie，�
 创建 Run 与每步模型/工具调度检查额度，内部 `model.usage` 即时结算。超限 HTTP 返回 429 `quota_exceeded`，`error.quota_scope` 为作用域，`error.quota_metric` 为 `runs_per_day|model_calls_per_day|tokens_per_day|credits_per_day|concurrent_runs|credits`。运行中超限发 `quota.exceeded` 并结束 Run；事件包含 `error_code/quota_scope/quota_metric`。新 Run 限流返回 429 `rate_limited`、`error.retry_after_seconds` 与 `Retry-After`，Redis 不可用返回 503 `rate_limit_unavailable`。
 
 工具超时只发一次 `tool.failed`，`data.error_code=tool_timeout`；写入结果可能未知。Run 的 `execution_ms` 累加实际执行耗时，等待确认不计入总执行超时。取消时已发送输入和已收到推理/输出采用真实或估算计量，删除聊天不返还已消费额度。
+
+## Phase 5 官方 present
+
+成功的内置 `present` 在 `tool.completed.data` 中新增可选结构化 `result: {ui_component: "assistant-ui:generative-ui", node: {...}}`，用于完整、受限、已校验和脱敏的组件树。`args` 与 `summary` 仍是受限调试摘要，不用于图表渲染；失败、取消和未授权结果没有可渲染 result。SSE 与历史回放共用同一事件，其他工具不变。参数、授权、版本与 Gemini 接入见 [present 契约](generative-ui-present.md)。
