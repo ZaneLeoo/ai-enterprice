@@ -32,6 +32,7 @@ import {
   type Agent,
   type Session,
   type UserSession,
+  type UserUsage,
 } from "./api";
 import { toThreadMessages } from "./transcript";
 import { useConversation } from "./useConversation";
@@ -195,6 +196,7 @@ function Workspace({
   setSelectedAgent,
   reportError,
   user,
+  usage,
   authRequired,
   onLoggedIn,
   onLogout,
@@ -212,6 +214,7 @@ function Workspace({
   setSelectedAgent: (id: string | null) => void;
   reportError: (error: unknown) => void;
   user: UserSession | null;
+  usage: UserUsage | null;
   authRequired: boolean;
   onLoggedIn: (session: UserSession) => void;
   onLogout: () => void;
@@ -226,6 +229,7 @@ function Workspace({
     authRequired,
   );
   const running = isActive(chat.run);
+  const waitingConfirmation = chat.run?.status === "waiting_confirmation";
   const messages = useMemo(
     () => toThreadMessages(chat.messages, chat.runs, chat.run, chat.events),
     [chat.messages, chat.runs, chat.run, chat.events],
@@ -321,6 +325,9 @@ function Workspace({
       if (text.trim()) await chat.send(text);
     },
     onCancel: chat.cancel,
+    onRespondToToolApproval: async ({ approvalId, approved, text, reason }) => {
+      await chat.respondToConfirmation(approvalId, Boolean(approved), text ?? reason);
+    },
   });
   return (
     <AgentSelection.Provider
@@ -334,7 +341,7 @@ function Workspace({
       <AssistantRuntimeProvider runtime={runtime}>
         <WorkOrderCardToolUI />
         <SidebarProvider className="h-dvh min-h-0 overflow-hidden">
-          <ThreadListSidebar user={user} onLogout={onLogout} />
+          <ThreadListSidebar user={user} usage={usage} onLogout={onLogout} />
           <SidebarInset>
             <main className="flex min-h-0 min-w-0 flex-1 flex-col">
               <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b px-5">
@@ -345,7 +352,13 @@ function Workspace({
                 <AgentStatus
                   aria-hidden="true"
                   state={running ? "working" : chat.run?.status === "failed" ? "failed" : "done"}
-                  label={running ? `${activeAgentName} · 执行中` : activeAgentName}
+                  label={
+                    waitingConfirmation
+                      ? `${activeAgentName} · 等待确认`
+                      : running
+                        ? `${activeAgentName} · 执行中`
+                        : activeAgentName
+                  }
                 />
               </header>
               {sidebarError && (
@@ -382,6 +395,7 @@ function Workspace({
                             <span className="flex flex-wrap items-center gap-2">
                               <span>{chat.error}</span>
                               {chat.requestId && <small>请求 ID：{chat.requestId}</small>}
+                              {chat.traceId && <small>Trace ID：{chat.traceId}</small>}
                             </span>
                           }
                           retryLabel="重试请求"
@@ -391,6 +405,7 @@ function Workspace({
                       {!chat.connected && running && <ConnectionState phase="reconnecting" />}
                       <RunOutcome
                         run={chat.run}
+                        events={chat.events}
                         onRetry={() => {
                           if (chat.run) void chat.send(chat.run.input, chat.run.id);
                         }}
@@ -414,6 +429,7 @@ export function App() {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
   const [user, setUser] = useState<UserSession | null>(null);
+  const [usage, setUsage] = useState<UserUsage | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
   const [selected, setSelected] = useState<string | null>(() =>
     typeof window === "undefined"
@@ -430,6 +446,7 @@ export function App() {
     if (failure instanceof ApiError && failure.code === "user_auth_required") {
       setAuthRequired(true);
       setUser(null);
+      setUsage(null);
       setSessions([]);
       setAgents([]);
       setError("");
@@ -451,6 +468,15 @@ export function App() {
       .catch((failure: unknown) => {
         if (!handleAuthFailure(failure)) setError(errorText(failure));
       });
+    void api<UserUsage>("/usage/me")
+      .then((item) => {
+        if (item && typeof item === "object" && "display_balance" in item) {
+          setUsage(item);
+        }
+      })
+      .catch(() => {
+        // Non-blocking: older mocks or unauthenticated test harnesses may omit /usage/me.
+      });
   }, [handleAuthFailure]);
   const refresh = useCallback(() => {
     void api<UserSession | unknown>("/auth/session")
@@ -465,6 +491,7 @@ export function App() {
           if (!typed.authenticated) {
             setAuthRequired(true);
             setUser(null);
+            setUsage(null);
             setSessions([]);
             setAgents([]);
             setError("");
@@ -506,6 +533,7 @@ export function App() {
   const handleAuthRequired = useCallback(() => {
     setAuthRequired(true);
     setUser(null);
+    setUsage(null);
   }, []);
   useEffect(() => {
     refresh();
@@ -522,6 +550,7 @@ export function App() {
       // Even if cookie already expired, return to login screen cleanly.
     }
     setUser(null);
+    setUsage(null);
     setAuthRequired(true);
     setSessions([]);
     setAgents([]);
@@ -543,6 +572,7 @@ export function App() {
       sidebarError={error}
       reportError={reportError}
       user={user}
+      usage={usage}
       authRequired={authRequired}
       onLoggedIn={handleLoggedIn}
       onLogout={() => void logout()}

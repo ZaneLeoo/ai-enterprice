@@ -439,10 +439,10 @@ const APPROVED_RESULT = "Approved by user";
 const DENIED_RESULT = "User denied tool execution";
 
 const APPROVAL_OPTION_DEFAULT_LABELS: Record<string, string> = {
-  "allow-once": "Allow",
-  "allow-always": "Always allow",
-  "reject-once": "Deny",
-  "reject-always": "Always deny",
+  "allow-once": "确认执行",
+  "allow-always": "始终允许",
+  "reject-once": "拒绝",
+  "reject-always": "始终拒绝",
 };
 
 const isKnownKind = (kind: string) => Object.hasOwn(APPROVAL_OPTION_DEFAULT_LABELS, kind);
@@ -493,10 +493,7 @@ const approvalReceipt = (
   if (approval.resolution !== undefined)
     return {
       outcome: "closed",
-      label:
-        approval.resolution === "cancelled"
-          ? "Cancelled before a decision"
-          : "Expired before a decision",
+      label: approval.resolution === "cancelled" ? "确认已取消" : "确认已过期",
     };
 
   const chosen =
@@ -510,17 +507,17 @@ const approvalReceipt = (
         ? undefined
         : approval.optionId;
   const answered = isQuestion(approval) || (chosen !== undefined && !isKnownKind(chosen.kind));
-  const automatic = approval.isAutomatic ? " automatically" : "";
+  const automatic = approval.isAutomatic ? "（自动）" : "";
 
   if (approval.approved)
     return {
       outcome: "allowed",
-      label: `${answered ? "Answered" : "Allowed"}${automatic}`,
+      label: `${answered ? "已回答" : "已确认执行"}${automatic}`,
       option,
     };
   return {
     outcome: "refused",
-    label: `${answered ? "Dismissed" : "Denied"}${automatic}`,
+    label: `${answered ? "已忽略" : "已拒绝执行"}${automatic}`,
     option,
   };
 };
@@ -998,13 +995,13 @@ function ToolFallbackApprovalImpl({
         value={answer}
         onChange={(event) => setAnswer(event.target.value)}
         disabled={locked}
-        aria-label={question ? (approval?.prompt ?? "Answer") : "Note"}
-        placeholder={question ? "Type your answer" : "Add a note to your decision"}
+        aria-label={question ? (approval?.prompt ?? "回答") : "确认备注"}
+        placeholder={question ? "请输入回答" : "补充确认备注（可选）"}
       />
       {question && (
         <div className="flex items-center gap-2">
           <Button size="sm" className={pressable} onClick={submitAnswer} disabled={locked}>
-            Send
+            发送
           </Button>
           {dismissButton}
         </div>
@@ -1126,7 +1123,7 @@ function ToolFallbackApprovalImpl({
               onClick={() => respond(false)}
               disabled={locked}
             >
-              Deny
+              拒绝
             </Button>
           )}
           {!acceptsText && dismissButton}
@@ -1169,7 +1166,7 @@ function ToolFallbackApprovalImpl({
       {promptText}
       <div className="flex items-center gap-2">
         <Button size="sm" className={pressable} onClick={() => respond(true)} disabled={locked}>
-          Allow
+          确认执行
         </Button>
         <Button
           size="sm"
@@ -1178,7 +1175,7 @@ function ToolFallbackApprovalImpl({
           onClick={() => respond(false)}
           disabled={locked}
         >
-          Deny
+          拒绝
         </Button>
       </div>
       {answerField}

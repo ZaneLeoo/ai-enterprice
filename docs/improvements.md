@@ -270,3 +270,9 @@ Chat 端同步完成接入并修复运行完成后的重复请求风暴：`trans
 发现与补充阶段为 Phase 3.8（2026-11-08），3.7 提交 `a7a27bd`。仅在扫描时查询过期项或 SSE 连接时查询权限会留下并发边界；已批准尚未执行的确认、重复工具终态和启动中断也需要完整收尾，否则回放可能一直显示执行中。审计空分页曾将总数错误返回为零。
 
 过期处理在 Run 行锁内再次检查，后台暂时故障后安全重试；SSE 在每批新内容前复核身份与资源权限。取消同时作废未核销的确认，工具终态在数据库边界去重，结束时关闭孤立工具状态；审计空页保留真实总数。隔离 HTTP/数据库脚本覆盖并发确认、参数与凭证攻击、已确认后取消、撤权、回放、留存与配额。已有真实模型浏览器回归通过；新增页面仍交由 Gemini 接入，详见 Phase 3 验收记录。
+
+## IMP-032 Chat 写操作确认内聚与 Admin 治理控制台接入
+
+发现与补充阶段为 Phase 3.5–3.8 前端接入（2026-11-08，后端提交 `ea37f96`）。写操作确认若脱离 `RunActivity` 过程块单独弹窗或外置卡片，会再次破坏过程时间轴内聚性；同时确认收据在后续 `tool.completed/failed/cancelled` 或取消已批准但未执行的确认时，需保持准确的终态表达。
+
+Chat 端直接复用 assistant-ui 官方 `ToolFallbackApproval` 与 `ToolFallbackApprovalReceipt`，在 `RunActivity` 内部时间轴原位渲染待确认卡片（当 `status === "requires-action"` 时自动保持实时展开），通过 `allowFreeform: true` 开启可选确认备注，并在 `tool.*` 终态与 `confirmation.cancelled/expired` 事件中保留或覆盖收据状态（区分已确认、已拒绝、已取消、已过期）；侧栏底部接入 `/api/v1/usage/me` 积分状态胶囊，运行历史与错误面板展示 `trace_id` 及配额/限流详情。Admin 端使用 Ant Design 官方表格、描述列表、抽屉与弹窗接入工具写入许可、`AuditPanel`、`QuotasPanel` 与 `UsagePanel`，并通过 `recovery.spec.ts`、`governance.spec.ts` 与 `resources.spec.ts` 浏览器端到端验证。

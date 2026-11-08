@@ -280,3 +280,7 @@ git log --oneline --reverse ed0968a..HEAD
 - 修复过期扫描的决定竞争与临时故障后重试，SSE 每批输出前复核权限；已批准但未执行的确认也会在取消时作废。工具终态在持久化边界去重，Run 结束时关闭未完成工具；审计空分页保留总数。新增迁移历史用量回填及孤立历史回退/再升级验证。
 - 完整阶段入口通过前端 5 项、后端 147 项、两端构建、Playwright 18 项（15 桌面及 3 基础窄屏）、七服务健康与数据库/Redis 连接；12 项完整移动业务按既定范围跳过。新增治理页面的浏览器验收由 Gemini 在前端接入后补充。真实企业写操作仍待业务系统，不能把模拟 MES 作为真实业务验收。
 - 完整证据和接入清单见 [Phase 3 治理验收](phase-3-acceptance.md)。本任务未改 apps/chat、apps/admin 或 tests/e2e，未推送/合并 main，不进入 Phase 6。
+- Phase 3.4–3.8 Chat 与 Admin 前端治理接入（2026-11-08，后端提交 `ea37f96`）：
+  - Chat 端（`apps/chat`）基于 assistant-ui 官方 `ToolFallbackApproval`、`ToolFallbackApprovalReceipt`、`RunActivity`、`ThreadListSidebar` 与 `useExternalStoreRuntime` 的 `onRespondToToolApproval`，完整接入 `confirmation.required/completed/rejected/expired/cancelled` 写操作确认流、`waiting_confirmation` 活动状态保护、确认备注回传与稳定 `Idempotency-Key`、`/api/v1/usage/me` 可用积分与额度状态胶囊、配额/限流中文错误提示及 `trace_id` 追溯展示。
+  - Admin 端（`apps/admin`）基于 Ant Design 官方组件，在 `ToolsPanel` 增加写操作治理说明与写入许可开关/按钮，并新增 `审计日志`（`AuditPanel`）、`配额与限流`（`QuotasPanel`）、`用量与积分`（`UsagePanel`）三个治理页签，支持追加式脱敏审计查询与详情抽屉、多作用域配额策略与当日计数、版本化模型价格目录、用户积分账户充值/扣减及日度/明细用量统计。
+  - 验证结果：`pnpm check`（前端 5 项、后端 147 项及全量静态检查）、Chat 端恢复与确认 E2E（`tests/e2e/recovery.spec.ts` 6 项桌面测试）、控制平面浏览器 E2E（`tests/control-plane/governance.spec.ts` 与 `tests/control-plane/resources.spec.ts`）以及 `chat` / `admin` 生产容器重建与七服务 `verify-compose.ps1` 全部通过。

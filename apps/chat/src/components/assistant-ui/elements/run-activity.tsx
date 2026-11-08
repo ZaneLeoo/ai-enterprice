@@ -172,7 +172,7 @@ export function RunActivity({
           <CollapsibleContent className="peer overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down motion-reduce:animate-none">
             {renderTimelineEntries("expanded")}
           </CollapsibleContent>
-          {!open && status === "running" && (
+          {!open && (status === "running" || status === "requires-action") && (
             <div
               aria-hidden="true"
               data-slot="run-activity-live-preview"

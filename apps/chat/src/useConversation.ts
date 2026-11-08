@@ -26,6 +26,7 @@ export function useConversation(
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [error, setError] = useState("");
   const [requestId, setRequestId] = useState<string | null>(null);
+  const [traceId, setTraceId] = useState<string | null>(null);
   const [loading, setLoading] = useState(!!sessionId);
   const [sending, setSending] = useState(false);
   const [connected, setConnected] = useState(true);
@@ -36,6 +37,7 @@ export function useConversation(
     sessionId: string;
     retryOf?: string | undefined;
   } | null>(null);
+  const decisionKeys = useRef(new Map<string, string>());
   const mounted = useRef(true);
   const sendLock = useRef(false);
   const cancelRequested = useRef(false);
@@ -149,6 +151,7 @@ export function useConversation(
     setSending(true);
     setError("");
     setRequestId(null);
+    setTraceId(null);
     if (!retryOf && mounted.current) {
       const now = new Date().toISOString();
       setRun({
@@ -208,11 +211,46 @@ export function useConversation(
         }
         setError(errorText(failure));
         setRequestId(failure instanceof ApiError ? failure.requestId : null);
+        setTraceId(failure instanceof ApiError ? failure.traceId : null);
       }
     } finally {
       sendLock.current = false;
       cancelRequested.current = false;
       if (mounted.current) setSending(false);
+    }
+  }
+  async function respondToConfirmation(confirmationId: string, approved: boolean, note?: string) {
+    const cleanNote = note?.trim() ? note.trim() : null;
+    const signature = `${confirmationId}:${approved ? "1" : "0"}:${cleanNote ?? ""}`;
+    let key = decisionKeys.current.get(signature);
+    if (!key) {
+      key = crypto.randomUUID();
+      decisionKeys.current.set(signature, key);
+    }
+    try {
+      setError("");
+      setRequestId(null);
+      setTraceId(null);
+      await api(`/confirmations/${encodeURIComponent(confirmationId)}/decision`, {
+        method: "POST",
+        headers: { "Idempotency-Key": key },
+        body: JSON.stringify({ approved, note: cleanNote }),
+      });
+      await load();
+      onChangedRef.current();
+    } catch (failure) {
+      const messageText = errorText(failure);
+      if (mounted.current) {
+        if (failure instanceof ApiError && failure.code === "user_auth_required") {
+          onAuthRequiredRef.current?.();
+          throw new Error(messageText, { cause: failure });
+        }
+        setError(messageText);
+        setRequestId(failure instanceof ApiError ? failure.requestId : null);
+        setTraceId(failure instanceof ApiError ? failure.traceId : null);
+        void load();
+      }
+      throw new Error(messageText, { cause: failure });
     }
   }
   async function cancel() {
@@ -224,8 +262,11 @@ export function useConversation(
     try {
       await api(`/runs/${run.id}/cancel`, { method: "POST" });
       await load();
+      onChangedRef.current();
     } catch (failure) {
       setError(errorText(failure));
+      setRequestId(failure instanceof ApiError ? failure.requestId : null);
+      setTraceId(failure instanceof ApiError ? failure.traceId : null);
     }
   }
   return {
@@ -235,12 +276,14 @@ export function useConversation(
     events,
     error,
     requestId,
+    traceId,
     loading,
     sending,
     connected,
     sessionAgent,
     send,
     cancel,
+    respondToConfirmation,
     reload: load,
     resend: () =>
       pending.current ? send(pending.current.message, pending.current.retryOf) : load(),

@@ -23,6 +23,9 @@ import { SkillsPanel } from "./SkillsPanel";
 import { ToolsPanel } from "./ToolsPanel";
 import { KnowledgePanel } from "./KnowledgePanel";
 import { UiComponentsPanel } from "./UiComponentsPanel";
+import { AuditPanel } from "./AuditPanel";
+import { QuotasPanel } from "./QuotasPanel";
+import { UsagePanel } from "./UsagePanel";
 import type {
   Agent,
   Catalog,
@@ -131,6 +134,21 @@ function Resources({ onExpired }: { onExpired: () => void }) {
               key: "ui-components",
               label: "Generative UI",
               children: <UiComponentsPanel {...props} />,
+            },
+            {
+              key: "audit",
+              label: "审计日志",
+              children: <AuditPanel onExpired={onExpired} />,
+            },
+            {
+              key: "quotas",
+              label: "配额与限流",
+              children: <QuotasPanel onExpired={onExpired} agents={data.agents} />,
+            },
+            {
+              key: "usage",
+              label: "用量与积分",
+              children: <UsagePanel onExpired={onExpired} />,
             },
           ]}
         />

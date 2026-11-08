@@ -1,6 +1,6 @@
 import { Component, useState, type ReactNode } from "react";
 import { AlertTriangleIcon, HistoryIcon, RotateCcwIcon } from "lucide-react";
-import { controlErrors, isActive, type Run } from "./api";
+import { controlErrors, formatQuotaError, isActive, type Run, type RunEvent } from "./api";
 import { field, mono, paper } from "./components/assistant-ui/elements/surfaces";
 import { Button } from "./components/ui/button";
 import { cn } from "./lib/utils";
@@ -8,6 +8,7 @@ import { cn } from "./lib/utils";
 const statuses: Record<string, string> = {
   queued: "等待执行",
   running: "正在处理",
+  waiting_confirmation: "等待确认",
   cancelling: "正在停止",
   succeeded: "已完成",
   failed: "运行失败",
@@ -62,6 +63,7 @@ export function RunHistory({ runs }: { runs: Run[] }) {
                 )}
               >
                 运行 ID：{run.id} · 事件：{run.seq}
+                {run.trace_id ? ` · Trace ID：${run.trace_id}` : ""}
               </p>
             )}
           </div>
@@ -73,14 +75,23 @@ export function RunHistory({ runs }: { runs: Run[] }) {
 
 export function RunOutcome({
   run,
+  events,
   onRetry,
   disabled,
 }: {
   run: Run | null;
+  events?: RunEvent[] | undefined;
   onRetry: () => void;
   disabled: boolean;
 }) {
   if (!run || isActive(run) || run.status === "succeeded") return null;
+  const quotaEvent = events
+    ?.filter((event) => event.run_id === run.id && event.kind === "quota.exceeded")
+    .at(-1);
+  const outcomeMessage =
+    run.error_code === "quota_exceeded"
+      ? formatQuotaError(quotaEvent?.data.quota_scope, quotaEvent?.data.quota_metric)
+      : (errors[run.error_code ?? ""] ?? "本次运行已停止。已产生的内容和工具结果已保留。");
   return (
     <div
       className={cn(paper, "mb-2 flex flex-col gap-2 rounded-2xl px-4 py-3 text-sm")}
@@ -92,9 +103,12 @@ export function RunOutcome({
           {statuses[run.status] ?? "运行已结束"}
         </strong>
       </div>
-      <p className="text-muted-foreground text-[13px] leading-relaxed">
-        {errors[run.error_code ?? ""] ?? "本次运行已停止。已产生的内容和工具结果已保留。"}
-      </p>
+      <p className="text-muted-foreground text-[13px] leading-relaxed">{outcomeMessage}</p>
+      {run.trace_id && (
+        <p className={cn(mono, "text-muted-foreground text-xs wrap-anywhere")}>
+          Trace ID：{run.trace_id}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2 pt-0.5">
         <Button
           onClick={onRetry}

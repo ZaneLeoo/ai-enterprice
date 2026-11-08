@@ -12,14 +12,32 @@ import {
 } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
 import { ThreadList } from "@/components/assistant-ui/elements/thread-list.aui";
-import type { UserSession } from "@/api";
+import { cn } from "@/lib/utils";
+import type { UserSession, UserUsage } from "@/api";
+
+const usageStatusMeta: Record<UserUsage["status"], { label: string; badgeClass: string }> = {
+  ok: {
+    label: "额度正常",
+    badgeClass: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+  },
+  low: {
+    label: "额度偏低",
+    badgeClass: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+  },
+  exhausted: {
+    label: "积分已耗尽",
+    badgeClass: "bg-destructive/10 text-destructive",
+  },
+};
 
 export function ThreadListSidebar({
   user,
+  usage,
   onLogout,
   ...props
 }: React.ComponentProps<typeof Sidebar> & {
   user?: UserSession | null | undefined;
+  usage?: UserUsage | null | undefined;
   onLogout?: (() => void) | undefined;
 }) {
   return (
@@ -48,6 +66,28 @@ export function ThreadListSidebar({
       </SidebarContent>
       {props.collapsible !== "none" && <SidebarRail />}
       <SidebarFooter className="aui-sidebar-footer border-t px-3 py-3">
+        {usage && (
+          <div
+            data-slot="user-usage-summary"
+            className="bg-foreground/[0.03] border-border/60 mb-2 flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-xs"
+          >
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-muted-foreground text-[11px]">可用积分</span>
+              <span className="font-mono text-xs font-semibold tabular-nums">
+                {usage.display_balance}
+              </span>
+            </div>
+            <span
+              data-status={usage.status}
+              className={cn(
+                "shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium",
+                usageStatusMeta[usage.status].badgeClass,
+              )}
+            >
+              {usageStatusMeta[usage.status].label}
+            </span>
+          </div>
+        )}
         {user?.authenticated && (user.display_name || user.username) ? (
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">

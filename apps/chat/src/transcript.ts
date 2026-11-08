@@ -133,6 +133,7 @@ function assistantParts(
                 ? { durationMs: priorArtifact.durationMs }
                 : {}),
           },
+          ...(prior?.approval ? { approval: prior.approval } : {}),
           ...(ended
             ? {
                 result: data.summary ?? (kind === "tool.cancelled" ? "工具执行已停止" : ""),
@@ -147,6 +148,98 @@ function assistantParts(
         subkind: "tool",
         isError: ended ? failed : entries[`tool-call:${id}`]?.isError,
       };
+    } else if (kind.startsWith("confirmation.") && data.tool_call_id) {
+      const id = data.tool_call_id;
+      hasTool = true;
+      update(`tool:${id}`, (previous) => {
+        const prior = previous?.type === "tool-call" ? previous : undefined;
+        const priorArtifact = (prior?.artifact ?? {}) as {
+          eapToolEvent?: string;
+          durationMs?: number;
+          uiComponents?: UiComponentRef[];
+          category?: "tool" | "skill";
+          displayName?: string;
+          skillPath?: string;
+        };
+        const category = data.category ?? priorArtifact.category ?? "tool";
+        const displayName = data.display_name ?? priorArtifact.displayName;
+        const approvalId = data.confirmation_id ?? prior?.approval?.id ?? id;
+        const prompt =
+          data.prompt ??
+          prior?.approval?.prompt ??
+          `确认调用「${displayName ?? data.name ?? prior?.toolName ?? "工具"}」执行写入操作？`;
+        const nextApproval =
+          kind === "confirmation.required"
+            ? {
+                id: approvalId,
+                prompt,
+                allowFreeform: true,
+              }
+            : kind === "confirmation.completed" || kind === "confirmation.rejected"
+              ? {
+                  id: approvalId,
+                  prompt,
+                  approved: kind === "confirmation.completed" ? (data.approved ?? true) : false,
+                  ...(data.note ? { text: data.note, reason: data.note } : {}),
+                }
+              : {
+                  id: approvalId,
+                  prompt,
+                  ...(prior?.approval?.text ? { text: prior.approval.text } : {}),
+                  ...(prior?.approval?.reason ? { reason: prior.approval.reason } : {}),
+                  resolution:
+                    data.resolution ?? (kind === "confirmation.expired" ? "expired" : "cancelled"),
+                };
+        return {
+          type: "tool-call",
+          toolCallId: id,
+          toolName: data.name ?? prior?.toolName ?? "工具",
+          args: (data.args ?? prior?.args ?? {}) as NonNullable<
+            Extract<Part, { type: "tool-call" }>["args"]
+          >,
+          argsText: data.args ? JSON.stringify(data.args, null, 2) : (prior?.argsText ?? ""),
+          artifact: {
+            ...priorArtifact,
+            eapToolEvent: priorArtifact.eapToolEvent ?? "tool.started",
+            category,
+            ...(displayName ? { displayName } : {}),
+          },
+          approval: nextApproval,
+          ...(prior?.result !== undefined ? { result: prior.result } : {}),
+          ...(prior?.isError !== undefined ? { isError: prior.isError } : {}),
+        };
+      });
+      entries[`tool-call:${id}`] ??= {
+        kind: "tool",
+        label: toolActivityLabel(data),
+        subkind: "tool",
+        isError: kind === "confirmation.rejected" || kind === "confirmation.expired",
+      };
+      if (kind === "confirmation.rejected" || kind === "confirmation.expired") {
+        entries[`tool-call:${id}`] = {
+          ...entries[`tool-call:${id}`]!,
+          isError: true,
+        };
+      }
+    }
+  }
+  if (!isActive(run)) {
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (
+        part?.type === "tool-call" &&
+        part.approval &&
+        part.approval.approved === undefined &&
+        part.approval.resolution === undefined
+      ) {
+        parts[i] = {
+          ...part,
+          approval: {
+            ...part.approval,
+            resolution: run.error_code === "confirmation_expired" ? "expired" : "cancelled",
+          },
+        };
+      }
     }
   }
   // Pre-upgrade runs have no model segment IDs; restore their canonical text as-is.
@@ -194,6 +287,13 @@ export function toThreadMessages(
       assistant.get(run.id)?.content,
     );
     if (!parts.length && !isActive(run)) return;
+    const hasPendingApproval = parts.some(
+      (part) =>
+        part.type === "tool-call" &&
+        part.approval != null &&
+        part.approval.approved === undefined &&
+        part.approval.resolution === undefined,
+    );
     items.push({
       time: assistant.get(run.id)?.created_at ?? run.finished_at ?? run.created_at,
       message: {
@@ -202,7 +302,9 @@ export function toThreadMessages(
         createdAt: new Date(run.created_at),
         content: parts,
         status: isActive(run)
-          ? { type: "running" }
+          ? run.status === "waiting_confirmation" || hasPendingApproval
+            ? { type: "requires-action", reason: "interrupt" }
+            : { type: "running" }
           : run.status === "succeeded"
             ? { type: "complete", reason: "stop" }
             : {
