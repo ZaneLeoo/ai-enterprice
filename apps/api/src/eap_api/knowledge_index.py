@@ -3,13 +3,13 @@
 import asyncio
 import hashlib
 import logging
-from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict
 
 from eap_api.admin_auth import ADMIN_PATH, require_admin
 from eap_api.config import Settings, get_settings
@@ -17,12 +17,13 @@ from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.embedding import (
     BATCH_SIZE,
-    CHUNKER,
     embed,
     profile_id,
     require_embedding,
     vector_literal,
 )
+from eap_api.knowledge_chunking import chunk_text, chunker_fingerprint
+from eap_api.knowledge_config import ChunkingConfig
 from eap_api.knowledge_storage import KnowledgeStorage
 from eap_api.store import ChatStore
 
@@ -30,33 +31,9 @@ logger = logging.getLogger("eap.index")
 IndexStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 
 
-@dataclass(frozen=True)
-class Chunk:
-    ordinal: int
-    start: int
-    end: int
-    text: str
-
-
-def chunk_text(text: str) -> list[Chunk]:
-    """Offsets refer to the exact extracted text; overlap preserves boundary context."""
-    chunks: list[Chunk] = []
-    start = 0
-    while start < len(text):
-        end = min(start + 800, len(text))
-        # Prefer paragraph/sentence boundaries in the final quarter of a chunk.
-        if end < len(text):
-            boundary = max(text.rfind(mark, start + 600, end) for mark in ("\n", "。", ". "))
-            if boundary >= 0:
-                end = boundary + 1
-        if text[start:end].strip():
-            chunks.append(Chunk(len(chunks), start, end, text[start:end]))
-        if end == len(text):
-            break
-        start = end - 100
-    if not chunks or len(chunks) > 4000:
-        raise ControlError(422, "knowledge_chunks_invalid", "文档为空或分块数量超出 4000 个限制。")
-    return chunks
+class IndexInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    chunking_config: ChunkingConfig | None = None
 
 
 class IndexJobView(BaseModel):
@@ -69,6 +46,7 @@ class IndexJobView(BaseModel):
     model: str
     dimensions: int
     chunker: str
+    chunking_config: ChunkingConfig | None = None
     chunk_count: int
     completed_chunks: int
     error_code: str | None
@@ -80,13 +58,19 @@ class IndexJobView(BaseModel):
 
 
 async def enqueue_index(
-    conn: Conn, settings: Settings, tenant: str, document_id: str, *, retry_of: str | None = None
+    conn: Conn,
+    settings: Settings,
+    tenant: str,
+    document_id: str,
+    *,
+    retry_of: str | None = None,
+    chunking_config: ChunkingConfig | None = None,
 ) -> IndexJobView:
     require_embedding(settings)
     # Caller transaction serializes upload, retry, replacement and deletion on this row.
     document = await fetch_one(
         conn,
-        "SELECT d.* FROM knowledge_documents d JOIN knowledge_bases k "
+        "SELECT d.*,k.chunking_config AS base_chunking_config FROM knowledge_documents d JOIN knowledge_bases k "
         "ON k.tenant_id=d.tenant_id AND k.id=d.knowledge_base_id "
         "WHERE d.tenant_id=%s AND d.id=%s AND k.enabled FOR UPDATE OF d",
         (tenant, document_id),
@@ -109,10 +93,13 @@ async def enqueue_index(
         )
         if not prior or prior["status"] not in {"failed", "cancelled"}:
             raise ControlError(409, "index_not_retryable", "仅可重试失败或取消的索引任务。")
+        if prior.get("chunking_config"):
+            chunking_config = ChunkingConfig.model_validate(prior["chunking_config"])
+    config = chunking_config or ChunkingConfig.model_validate(document["base_chunking_config"])
     row = await fetch_one(
         conn,
         "INSERT INTO knowledge_index_jobs(tenant_id,id,document_id,document_version,status,"
-        "profile,model,dimensions,chunker,retry_of) VALUES(%s,%s,%s,%s,'queued',%s,%s,%s,%s,%s) RETURNING *",
+        "profile,model,dimensions,chunker,retry_of,chunking_config) VALUES(%s,%s,%s,%s,'queued',%s,%s,%s,%s,%s,%s) RETURNING *",
         (
             tenant,
             str(uuid4()),
@@ -121,8 +108,9 @@ async def enqueue_index(
             profile_id(settings),
             settings.embedding_model,
             settings.embedding_dimensions,
-            CHUNKER,
+            chunker_fingerprint(config),
             retry_of,
+            Jsonb(config.model_dump()),
         ),
     )
     assert row is not None
@@ -242,7 +230,12 @@ class IndexWorker:
         if not version or not version["extracted_storage_key"]:
             raise ControlError(409, "document_not_ready", "文档解析内容不可用。")
         text = await KnowledgeStorage().read_text(version["extracted_storage_key"])
-        chunks = chunk_text(text)
+        config = (
+            ChunkingConfig.model_validate(job["chunking_config"])
+            if job.get("chunking_config")
+            else ChunkingConfig(separator="", remove_extra_spaces=False)
+        )
+        chunks = await asyncio.to_thread(chunk_text, text, config)
         async with self.store.pool.connection() as conn:
             await conn.execute(
                 "UPDATE knowledge_index_jobs SET chunk_count=%s WHERE tenant_id=%s AND id=%s",
@@ -342,11 +335,19 @@ async def list_jobs(knowledge_base_id: str, document_id: str, db: ControlDB) -> 
 
 
 @router.post("/{knowledge_base_id}/documents/{document_id}/index-jobs", status_code=202)
-async def create_job(knowledge_base_id: str, document_id: str, db: ControlDB) -> IndexJobView:
+async def create_job(
+    knowledge_base_id: str, document_id: str, db: ControlDB, payload: "IndexInput | None" = None
+) -> IndexJobView:
     settings = get_settings()
     async with db.pool.connection() as conn, conn.transaction():
         await require_document(conn, knowledge_base_id, document_id)
-        return await enqueue_index(conn, settings, settings.identity_tenant_id, document_id)
+        return await enqueue_index(
+            conn,
+            settings,
+            settings.identity_tenant_id,
+            document_id,
+            chunking_config=payload.chunking_config if payload else None,
+        )
 
 
 @router.post(

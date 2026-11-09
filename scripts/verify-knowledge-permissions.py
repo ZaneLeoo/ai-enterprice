@@ -399,6 +399,20 @@ def main():
                     source["document_id"] == shared["id"] for source in actual["sources"]
                 )
                 assert ticket not in json.dumps(actual)
+                # The independent MCP process must use persisted KB policy, too.
+                with psycopg.connect(db_url) as conn:
+                    conn.execute(
+                        "UPDATE knowledge_bases SET retrieval_config=jsonb_set(retrieval_config,'{search_method}', '\"full_text\"') WHERE tenant_id=%s AND id=%s",
+                        (identity1.tenant_id, kb),
+                    )
+                lexical = json.loads(client.portal.call(call_tool))
+                assert lexical["sources"] and all(
+                    source["search_method"] == "full_text"
+                    and source["vector_score"] is None
+                    and source["document_id"] == shared["id"]
+                    for source in lexical["sources"]
+                )
+                assert lexical["diagnostics"][0]["config"]["search_method"] == "full_text"
                 client.portal.call(RunStore(store).finish, run["id"], "succeeded")
                 try:
                     client.portal.call(call_tool)

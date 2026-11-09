@@ -1,11 +1,13 @@
 # EAP 开发进度
 
-更新日期：2026-11-08（Asia/Shanghai）。本文件随任务推进更新，是当前状态入口；历史阶段证据另存验收文档。
+更新日期：2026-11-09（Asia/Shanghai）。本文件随任务推进更新，是当前状态入口；历史阶段证据另存验收文档。
 
 ## 当前状态
 
+- 当前补充任务：Phase 4 知识库工作台后端实现与联调完成，增加可配置切片/预处理、Chunk 预览与浏览、semantic/full_text/hybrid、多维得分与可选 Rerank；管理测试与 MCP 共用持久化策略。契约见 [知识库工作台接口](knowledge-workbench-api.md)。不修改 Chat/Admin 或前端测试，Gemini 已只读评审契约，前端工作台待其接入。
+
 - 当前补充任务：官方 `@assistant-ui/generative-ui` 只读 `present` 工具、18 种组件词表、双重授权与完整结果回放已完成前后端闭环接入；Chat 端使用官方 `@assistant-ui/generative-ui@0.0.9`、`makeAssistantToolUI` 与官方 `[data-aui]` 词表样式完成渲染，并在 `RunActivity` 时间轴保留轻量 `ToolFallback` 节点而在消息正文只展示一次图表／卡片，36 项专项测试、183 项后端测试、前端 10 项单测、桌面 E2E 与控制平面真实折线图浏览器验收全部通过。
-- 当前阶段：Phase 5 官方 present 闭环补充。Phase 3.5–3.8 后端与安全合同已完成，Gemini 已在 `9ca4fc3` 接入 Chat 与后台治理页面；Phase 4 企业业务质量仍待真实文档，Phase 5.1–5.3 工程完成。不自动进入 Phase 6。
+- 当前阶段：Phase 4 知识库进阶补充；此前官方 present 闭环已完成。Phase 3.5–3.8 后端与安全合同已完成，Gemini 已在 `9ca4fc3` 接入 Chat 与后台治理页面；Phase 4 企业业务质量仍待真实文档，Phase 5.1–5.3 工程完成。不自动进入 Phase 6。
 - 当前进度为 Phase 3.1–3.8 治理后端、Phase 4.1–4.7 知识库工程和 Phase 5.1–5.3 Generative UI 工程完成。实际 Qwen 检索与已发布 Agent 的回答/引用/删除后资料不足/撤权链路通过；真实企业业务质量待文档和标准问题集。详见 [Phase 3 治理验收](phase-3-acceptance.md)、[Phase 4 验收记录](phase-4-acceptance.md)、[Phase 5.1 验收记录](phase-5-1-acceptance.md)、[Phase 5.2 验收记录](phase-5-2-acceptance.md) 和 [Phase 5.3 验收记录](phase-5-3-acceptance.md)。
 - 当前交付分支为 C:/Dylan/AI/EAP 的 feat/phase-3-governance，接续 3.4 `36ab39b`；知识库 worktree 保留，不合并 main。
 - main 尚未合并，未推送远程或创建发布 Tag。
@@ -299,3 +301,14 @@ git log --oneline --reverse ed0968a..HEAD
 - 检查：`pnpm check` 最终结果随提交 hook 留存（前端 7 项、后端 183 项）；36 项 present 专项、Ruff/Pyright 和 `verify-present.py --siliconflow` / `--live` 均通过。本地 API 镜像已重建，`verify-compose.ps1` 七服务和数据库/Redis 连接通过。
 - 控制平面整组首次为 2 通过/2 失败：资源用例与治理用例共库导致重复确认假设，UI 用例受 Drawer 退出动画影响。资源用例独立库通过；Gemini 修复上述两个前端测试后报告整组 4 项通过。两个文件不纳入本后端提交，随其前端工作独立提交。
 - 联调文档见 [官方 present](generative-ui-present.md)。Gemini 已复核契约无阻塞；下一步由其安装官方包并使用完整 result 接入主消息图表，仍使用现有 RunActivity 与 ToolFallback。本任务不进入 Phase 6，不推送或合并 main。当前提交通过 `git log -1 --oneline -- apps/api/src/eap_api/generative_ui.py` 查询。
+
+## Phase 4 知识库工作台后端进阶补充
+
+- 2026-11-09，前序 present 后端 `1fe1076`、Gemini Chat 接入 `07d760d`。新增 `0020_knowledge_configuration`：知识库分段/检索 JSONB 默认值、索引任务规则快照及指纹。旧 PUT 不传配置时保留已有设置，已入队任务不受后续编辑影响，失败重试保留规则。预览与索引共用切分器，记录预处理后的字符偏移；文档重建支持单次覆盖。
+- 新增管理员 `chunk-preview`（text/document_id 二选一、只读内存试切）与 `documents/{id}/chunks`（仅 active 成功索引、字面关键词筛选、稳定分页）；共享文档锁防发布切换时 count/items 不一致。无活动索引不展示半成品，跨库或已删除文档拒绝。
+- 检索支持 semantic/full_text/hybrid。全文以中文二元词和完整编码边界覆盖得分运行，无需 Embedding I/O 或当前 profile 匹配；混合分别取两路候选并集后加权归一化。来源增加语义/关键词/精排分。可选 `/rerank` 使用部署端点/模型，限制超时、响应、索引与得分格式，异常明确降级为基础排序并返回 diagnostics。
+- Agent MCP 与管理端共用持久化策略；多库按各自规则召回后按库内排名交错合并、总量上限 20。检索前固定版本集合，Embedding 后、Rerank 前后与返回前复核当前身份、绑定、文档权限及索引版本。受保护来源沿用实时授权。
+- 验证：`pnpm check` 全量通过，前端 10 项、后端 206 项，ESLint/Prettier/TypeScript/Ruff/Pyright 均通过。`verify-knowledge-workbench.py --live` 在隔离真实 PG 验证预览/入库一致、规则冻结、分页/重建、中文/编码、超过语义 Top-N 的关键词命中、多库策略、精排前后撤权与换版；向量/竞争测试使用确定性数据，另外使用真实 Qwen Embedding、BAAI/bge-reranker-v2-m3 及实际检索链路验证供应商协议与排序。真实精排验收仅在临时进程中复用已有硅基流动凭据，没有写入 `.env` 或启用默认精排。
+- 既有 `verify-index.py`、`verify-retrieval.py --live`、`verify-knowledge-permissions.py`（含独立 MCP 实际采用保存的 full_text 策略）、`verify-knowledge-lifecycle.py` 与全库迁移升级→回退→再升级均通过。未修改的 `tests/control-plane/knowledge.spec.ts` 1 项浏览器上传→索引→授权→检索→换版→重建→删除→Agent 绑定回归通过。
+- 本地 API 与知识 MCP 已更新、应用迁移，`verify-compose.ps1` 七服务健康、三端 HTTP 与 PG/Redis 连接通过。前端文件与前端测试没有纳入本任务；Gemini 已评审 [工作台接口](knowledge-workbench-api.md) 无接口阻塞，待收到后端提交后接入页面。原有并行改动继续保留，三个共享配置文件仅提交本任务的 Rerank 增量。
+- 限制：关键词策略是无需插件的工程基线，未宣称中文语言学分词、BM25 或大规模性能验收；混合阈值与权重须结合业务问题校准，真实企业文档与标准问题集仍待提供。不进入 Phase 6，不推送/合并 main。提交可用 `git log -1 --oneline -- apps/api/src/eap_api/knowledge_config.py` 查询。

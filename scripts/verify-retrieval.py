@@ -136,7 +136,7 @@ def main():
                 ):
                     assert client.post(f"{BASE}/{kb}/search", json=query).json()["no_answer"]
                 assert (
-                    client.post(f"{BASE}/{kb}/search", json={"query": "x", "top_k": 9}).status_code
+                    client.post(f"{BASE}/{kb}/search", json={"query": "x", "top_k": 21}).status_code
                     == 422
                 )
                 print(

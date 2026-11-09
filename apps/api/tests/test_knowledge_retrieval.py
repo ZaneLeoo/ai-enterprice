@@ -26,6 +26,6 @@ def test_empty_retrieval_explicitly_reports_insufficient_sources() -> None:
         with pytest.raises(ValidationError):
             SearchInput(query=query)
     with pytest.raises(ValidationError):
-        SearchInput(query="工单", top_k=9)
+        SearchInput(query="工单", top_k=21)
     with pytest.raises(ValidationError):
         SearchInput(query="工单", min_score=1.1)

@@ -11,9 +11,11 @@ import httpx
 from eap_api.config import Settings
 from eap_api.control_errors import ControlError
 
-CHUNKER = "char-800-overlap-100-v1"
+# Preserve the v1 hash namespace so existing embeddings remain compatible. Actual
+# splitting rules now belong exclusively to each knowledge_index_jobs snapshot.
+_PROFILE_V1_MARKER = "char-800-overlap-100-v1"
 BATCH_SIZE = 8
-MAX_INPUT_CHARS = 2000
+MAX_INPUT_CHARS = 4000
 QUERY_INSTRUCTION = "Instruct: 根据问题检索相关企业文档段落。\nQuery: "
 
 
@@ -22,7 +24,7 @@ def profile_id(settings: Settings) -> str:
         settings.embedding_base_url.rstrip("/"),
         settings.embedding_model,
         settings.embedding_dimensions,
-        CHUNKER,
+        _PROFILE_V1_MARKER,
         QUERY_INSTRUCTION,
     ]
     return hashlib.sha256(json.dumps(profile, ensure_ascii=False).encode()).hexdigest()

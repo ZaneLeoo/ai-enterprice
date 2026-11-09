@@ -72,6 +72,9 @@ services:
       EAP_EMBEDDING_MODEL: ${EAP_EMBEDDING_MODEL:-Qwen/Qwen3-Embedding-4B}
       EAP_EMBEDDING_DIMENSIONS: ${EAP_EMBEDDING_DIMENSIONS:-1024}
       EAP_EMBEDDING_API_KEY: ${EAP_EMBEDDING_API_KEY:-}
+      EAP_RERANK_BASE_URL: ${EAP_RERANK_BASE_URL:-https://api.siliconflow.cn/v1}
+      EAP_RERANK_MODEL: ${EAP_RERANK_MODEL:-BAAI/bge-reranker-v2-m3}
+      EAP_RERANK_API_KEY: ${EAP_RERANK_API_KEY:-}
       EAP_RESOURCE_KEY: ${EAP_RESOURCE_KEY:-}
       EAP_MODEL_ALLOWED_HOSTS: ${EAP_MODEL_ALLOWED_HOSTS:-api.deepseek.com,api.openai.com}
       EAP_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-eap}:${POSTGRES_PASSWORD:?Run scripts/init-env.ps1 first}@postgres:5432/${POSTGRES_DB:-eap}
@@ -147,6 +150,9 @@ services:
       EAP_EMBEDDING_MODEL: ${EAP_EMBEDDING_MODEL:-Qwen/Qwen3-Embedding-4B}
       EAP_EMBEDDING_DIMENSIONS: ${EAP_EMBEDDING_DIMENSIONS:-1024}
       EAP_EMBEDDING_API_KEY: ${EAP_EMBEDDING_API_KEY:-}
+      EAP_RERANK_BASE_URL: ${EAP_RERANK_BASE_URL:-https://api.siliconflow.cn/v1}
+      EAP_RERANK_MODEL: ${EAP_RERANK_MODEL:-BAAI/bge-reranker-v2-m3}
+      EAP_RERANK_API_KEY: ${EAP_RERANK_API_KEY:-}
       EAP_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-eap}:${POSTGRES_PASSWORD:?Run scripts/init-env.ps1 first}@postgres:5432/${POSTGRES_DB:-eap}
     read_only: true
     cap_drop: [ALL]

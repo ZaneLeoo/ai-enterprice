@@ -8,18 +8,22 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Form, Response, UploadFile
+from fastapi import APIRouter, Depends, Form, Query, Response, UploadFile
 from psycopg.errors import UniqueViolation
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from eap_api.admin_auth import ADMIN_PATH, require_admin
 from eap_api.config import get_settings
 from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
+from eap_api.knowledge_chunking import chunk_text
+from eap_api.knowledge_config import ChunkingConfig, RetrievalConfig
 from eap_api.knowledge_index import enqueue_index
 from eap_api.knowledge_parser import (
     EXTENSION_TYPES,
     MAX_DOCUMENT_BYTES,
+    MAX_EXTRACTED_CHARS,
     SUPPORTED_DOCUMENT_TYPES,
     parse_document,
     validate_document_type,
@@ -41,6 +45,8 @@ class KnowledgeBaseInput(BaseModel):
     name: KnowledgeName
     description: KnowledgeDescription = ""
     enabled: bool = True
+    chunking_config: ChunkingConfig = Field(default_factory=ChunkingConfig)
+    retrieval_config: RetrievalConfig = Field(default_factory=RetrievalConfig)
 
 
 class KnowledgeBaseView(KnowledgeBaseInput):
@@ -152,14 +158,16 @@ async def create_knowledge_base(payload: KnowledgeBaseInput, db: ControlDB) -> K
         async with db.pool.connection() as conn:
             row = await fetch_one(
                 conn,
-                "INSERT INTO knowledge_bases(tenant_id,id,name,description,enabled) "
-                "VALUES(%s,%s,%s,%s,%s) RETURNING *",
+                "INSERT INTO knowledge_bases(tenant_id,id,name,description,enabled,chunking_config,retrieval_config) "
+                "VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING *",
                 (
                     tenant_id(),
                     knowledge_base_id,
                     payload.name,
                     payload.description,
                     payload.enabled,
+                    Jsonb(payload.chunking_config.model_dump()),
+                    Jsonb(payload.retrieval_config.model_dump()),
                 ),
             )
     except UniqueViolation:
@@ -189,12 +197,20 @@ async def update_knowledge_base(
         async with db.pool.connection() as conn:
             row = await fetch_one(
                 conn,
-                "UPDATE knowledge_bases SET name=%s,description=%s,enabled=%s,updated_at=now() "
+                "UPDATE knowledge_bases SET name=%s,description=%s,enabled=%s,"
+                "chunking_config=COALESCE(%s,chunking_config),"
+                "retrieval_config=COALESCE(%s,retrieval_config),updated_at=now() "
                 "WHERE tenant_id=%s AND id=%s RETURNING *",
                 (
                     payload.name,
                     payload.description,
                     payload.enabled,
+                    Jsonb(payload.chunking_config.model_dump())
+                    if "chunking_config" in payload.model_fields_set
+                    else None,
+                    Jsonb(payload.retrieval_config.model_dump())
+                    if "retrieval_config" in payload.model_fields_set
+                    else None,
                     tenant_id(),
                     knowledge_base_id,
                 ),
@@ -215,6 +231,136 @@ async def _require_knowledge_base(conn: Conn, knowledge_base_id: str) -> dict[st
     if row is None:
         raise unknown_knowledge_base()
     return row
+
+
+class ChunkPreviewInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    document_id: str | None = Field(default=None, min_length=1, max_length=128)
+    text: str | None = Field(default=None, min_length=1, max_length=MAX_EXTRACTED_CHARS)
+    chunking_config: ChunkingConfig | None = None
+    limit: int = Field(default=20, ge=1, le=100)
+
+    @model_validator(mode="after")
+    def one_source(self) -> "ChunkPreviewInput":
+        if (self.document_id is None) == (self.text is None):
+            raise ValueError("请指定 document_id 或 text，且只能指定一种")
+        return self
+
+
+class ChunkView(BaseModel):
+    ordinal: int
+    start_char: int
+    end_char: int
+    char_count: int
+    content: str
+    content_sha256: str | None = None
+
+
+class ChunkPage(BaseModel):
+    items: list[ChunkView]
+    total: int
+    total_chunks: int
+    job_id: str | None = None
+    document_version: int | None = None
+    chunking_config: ChunkingConfig | None = None
+    offset_basis: Literal["extracted_text", "preprocessed_text"] = "preprocessed_text"
+
+
+@router.post("/{knowledge_base_id}/chunk-preview")
+async def preview_chunks(
+    knowledge_base_id: str, payload: ChunkPreviewInput, db: ControlDB
+) -> ChunkPage:
+    key: str | None = None
+    async with db.pool.connection() as conn:
+        base = await _require_knowledge_base(conn, knowledge_base_id)
+        config = payload.chunking_config or ChunkingConfig.model_validate(base["chunking_config"])
+        text = payload.text
+        version = None
+        if payload.document_id:
+            row = await fetch_one(
+                conn,
+                "SELECT v.extracted_storage_key,d.current_version FROM knowledge_documents d "
+                "JOIN knowledge_document_versions v ON v.tenant_id=d.tenant_id AND v.document_id=d.id "
+                "AND v.version=d.current_version WHERE d.tenant_id=%s AND d.knowledge_base_id=%s "
+                "AND d.id=%s AND d.status='ready' AND v.status='ready'",
+                (tenant_id(), knowledge_base_id, payload.document_id),
+            )
+            if not row or not row["extracted_storage_key"]:
+                raise ControlError(404, "knowledge_document_not_found", "已解析文档不存在。")
+            key, version = row["extracted_storage_key"], row["current_version"]
+    if text is None:
+        assert key is not None
+        text = await KnowledgeStorage().read_text(key)
+    chunks = await asyncio.to_thread(chunk_text, text, config)
+    return ChunkPage(
+        items=[
+            ChunkView(
+                ordinal=c.ordinal,
+                start_char=c.start,
+                end_char=c.end,
+                char_count=len(c.text),
+                content=c.text,
+            )
+            for c in chunks[: payload.limit]
+        ],
+        total=len(chunks),
+        total_chunks=len(chunks),
+        document_version=version,
+        chunking_config=config,
+    )
+
+
+@router.get("/{knowledge_base_id}/documents/{document_id}/chunks")
+async def list_document_chunks(
+    knowledge_base_id: str,
+    document_id: str,
+    db: ControlDB,
+    keyword: Annotated[str | None, Query(max_length=200, pattern=r"^[^\x00]*$")] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> ChunkPage:
+    async with db.pool.connection() as conn, conn.transaction():
+        # Keep one published job selected throughout count+page; never show partial jobs.
+        document = await fetch_one(
+            conn,
+            "SELECT active_index_job_id,current_version FROM knowledge_documents "
+            "WHERE tenant_id=%s AND knowledge_base_id=%s AND id=%s AND status<>'deleted' FOR SHARE",
+            (tenant_id(), knowledge_base_id, document_id),
+        )
+        if not document:
+            raise ControlError(404, "knowledge_document_not_found", "文档不存在。")
+        job_id = document["active_index_job_id"]
+        job = await fetch_one(
+            conn,
+            "SELECT chunking_config FROM knowledge_index_jobs "
+            "WHERE tenant_id=%s AND id=%s AND status='succeeded'",
+            (tenant_id(), job_id),
+        )
+        params = (tenant_id(), job_id, keyword or "")
+        condition = "tenant_id=%s AND job_id=%s AND strpos(lower(content),lower(%s))>0"
+        count = await fetch_one(
+            conn, "SELECT count(*) AS total FROM knowledge_chunks WHERE " + condition, params
+        )
+        rows = await fetch_all(
+            conn,
+            "SELECT ordinal,start_char,end_char,length(content) AS char_count,"
+            "content,content_sha256 FROM knowledge_chunks WHERE "
+            + condition
+            + " ORDER BY ordinal OFFSET %s LIMIT %s",
+            (*params, offset, limit),
+        )
+    total = count["total"] if count else 0
+    return ChunkPage(
+        items=[ChunkView.model_validate(row) for row in rows],
+        total=total,
+        total_chunks=total,
+        job_id=job_id,
+        document_version=document["current_version"],
+        chunking_config=ChunkingConfig.model_validate(job["chunking_config"])
+        if job and job["chunking_config"]
+        else None,
+        offset_basis="preprocessed_text" if job and job["chunking_config"] else "extracted_text",
+    )
 
 
 @router.get("/{knowledge_base_id}/documents")

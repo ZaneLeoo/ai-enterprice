@@ -221,6 +221,14 @@ pwsh -NoProfile -File scripts/verify-control-browser.ps1
 
 ## Phase 4 Embedding 与索引
 
+2026-11-09 工作台补充：知识库现在保存分段和检索策略，分段规则变更需重建索引；全文检索不调用外部 Embedding。可选精排使用服务端 `EAP_RERANK_BASE_URL`、`EAP_RERANK_MODEL` 和 `EAP_RERANK_API_KEY`，Compose 同时注入 API 与 mcp-knowledge，未配置时返回明确的基础排序降级原因。完整参数与 Gemini 接入说明见 [知识库工作台接口](knowledge-workbench-api.md)。隔离合同验收：
+
+```powershell
+$checkScripts = (Resolve-Path scripts).Path
+docker compose run --rm --no-deps -T -v "${checkScripts}:/checks:ro" api /app/.venv/bin/python /checks/verify-knowledge-workbench.py
+# 已在本机配置 Embedding 与 Rerank 后，可附加 --live 验证实际供应商。
+```
+
 本地 `.env` 配置 `EAP_EMBEDDING_BASE_URL`、`EAP_EMBEDDING_MODEL`、`EAP_EMBEDDING_API_KEY`；当前采用硅基流动 Qwen/Qwen3-Embedding-4B，`EAP_EMBEDDING_DIMENSIONS=1024`。凭据仅注入 API 和独立知识 MCP。启动七服务后，后台“知识库”页新建资料库、上传文档、指定角色和文档授权；Agent 同时绑定知识库和“知识检索”工具并发布。已获 Agent/Tool/KB 授权的用户可在 Chat 中提问。受限文档还需单独指定用户或角色。
 
 配置成功后文档上传会自动入队；后台可查看进度和失败原因、重试、更新文档、重建及删除。模型或地址变化需要重建索引。`init-user.ps1` 为本地开发用户授权当前启用知识库，保留受限文档 ACL；正式用户使用后台角色与文档授权，不运行开发种子脚本。

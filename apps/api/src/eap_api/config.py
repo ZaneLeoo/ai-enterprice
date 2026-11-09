@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     embedding_model: str = "Qwen/Qwen3-Embedding-4B"
     embedding_dimensions: int = Field(default=1024, ge=1024, le=1024)
     embedding_api_key: SecretStr = SecretStr("")
+    rerank_base_url: str = "https://api.siliconflow.cn/v1"
+    rerank_model: str = "BAAI/bge-reranker-v2-m3"
+    rerank_api_key: SecretStr = SecretStr("")
     resource_key: SecretStr = SecretStr("")
     model_allowed_hosts: str = "api.deepseek.com,api.openai.com"
     database_url: SecretStr = SecretStr("postgresql+psycopg://eap@127.0.0.1:5432/eap")

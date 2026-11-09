@@ -288,3 +288,11 @@ Chat 端直接复用 assistant-ui 官方 `ToolFallbackApproval` 与 `ToolFallbac
 36 项专项测试和 183 项后端测试通过；完整门禁与控制平面结果见进度记录。控制平面整组最初发现共库状态污染和退出动画定位竞争，Gemini 仅修正两个前端用例后报告整组 4 项通过，其测试改动由 Gemini 独立提交；Chat renderer 仍待其接入。本后端提交不修改前端代码或测试。参数、版本与联调细节见 [present 契约](generative-ui-present.md)，提交通过 `git log -1 --oneline -- apps/api/src/eap_api/generative_ui.py` 查询。
 
 Chat 端随后完成官方 `@assistant-ui/generative-ui@0.0.9` renderer 接入：安装官方包与 `zod`、`react-markdown`，在 `styles.css` 引入官方 `generative-ui-style.json` 的 `[data-aui]` 词表样式与图表色板变量，在 `generative-ui.tsx` 注册 18 个只读官方组件（`Markdown` 节点禁用原始 HTML 与外部 `img` 自动加载），并在 `present-schema.ts` 校验 `ui_components` 授权版本（1/2/3）与 `result.node` 树结构；`PresentToolUI` 通过 `makeAssistantToolUI({ toolName: "present" })` 在回答主区域只渲染一次完整图表／组合卡片，而 `RunActivity` 过程块内部使用 `tools: { Override: ToolFallbackComponent }` 仅保留轻量工具记录（如 `完成：界面与图表展示 · Card · 标题 · 耗时`），避免过程块与正文重复渲染。前端 10 项单测、桌面 E2E（含 SSE 流式渲染与刷新回放）及控制平面真实模型折线图浏览器验收全部通过。
+
+## IMP-034 知识库规则可见性、编码召回与精排权限竞争
+
+发现与补充阶段为 Phase 4 进阶（2026-11-09）。硬编码切片与单路余弦检索无法支撑分段调参、Chunk 浏览和工单/物料编码检索；仅在后台临时调整检索参数也不能影响 Agent 实际调用。增加外部 Rerank 后，检索期间撤权或换版还需要更多复核边界。
+
+知识库现在保存分段/检索配置，任务冻结分段规则，预览和索引复用同一实现；已发布 Chunk 可按字面关键词分页查看。新增中文二元词与完整 ASCII/编码匹配、两路候选合并和加权归一化，管理端与独立 MCP 共用策略。可选精排显式返回成功/降级诊断，在发送文档前、返回后及最终输出前复核授权和版本，防止新增外部 I/O 绕过现有边界。
+
+完整门禁前端 10 项、后端 206 项通过；真实 PG 合同覆盖规则快照、预览一致性、完整编码与独立候选合并、精排期间撤权/换版和跨库边界。真实 Qwen Embedding 与 BAAI Rerank 协议及检索调用通过；原知识库浏览器 1 项、迁移、索引、权限/MCP 和生命周期回归通过，本地七服务正常。未修改 Chat/Admin 或前端测试；中文分词质量、权重阈值及性能仍待业务集校准。契约见 [知识库工作台](knowledge-workbench-api.md)，提交用 `git log -1 --oneline -- apps/api/src/eap_api/knowledge_config.py` 查询。
