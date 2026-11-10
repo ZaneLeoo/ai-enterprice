@@ -1,6 +1,18 @@
 # Phase 4 知识库工作台后端契约
 
-更新：2026-11-10。前端接入由 Gemini 负责，本任务不修改 apps/admin、apps/chat 或前端测试。
+更新：2026-11-10。管理端与 MCP 共用下述后端能力；本轮按负责人追加授权完成 Admin 真实文件预览功能接入，沿用现有界面设计。
+
+## 分段边界修正与统一文件预览（v4）
+
+负责人使用电脑维修 Markdown 对比测试，发现旧算法只在接近字符上限时选择分隔符，把不同 KB 混入同一段。新算法先按字面分隔符切成独立单元，短单元不合并；只有单元超长才按上限继续切分，并在其内部保留重叠。分隔符保留在前一单元末尾，使内容和偏移可追溯；纯空白单元不入库。
+
+Markdown 会先识别代码围栏外的 ATX 标题（`#` 至 `######`），以章节为边界，并去除标题后紧接的空行，使标题与正文保持相连；保留标题标记和代码内容。不是按 `KB-xxx` 专门匹配。TXT 不进行 Markdown 标题处理。正文内其他空行仍受所选分隔符控制，一个很长或含多个空白段落的章节仍可能有多段。对负责人本次原始文件，新规则在 800/100、1024/50 两组设置下均为 **41 段（说明 + 40 条 KB）**；字符数不承诺与 Dify 完全一致。
+
+此行为参考 Dify 的 [Markdown 提取器](https://github.com/langgenius/dify/blob/main/api/core/rag/extractor/markdown_extractor.py) 和 [固定分隔符切分器](https://github.com/langgenius/dify/blob/main/api/core/rag/splitter/fixed_text_splitter.py)，EAP 继续保留自己的内容、偏移与权限契约。
+
+新任务指纹包含 `:v4:`。已排队旧任务、失败重试和已发布索引保留原规则；显式新建重建任务才使用 v4。旧任务没有配置快照时沿用原 800/100、空分隔符、无额外空白预处理规则。预览始终展示新算法，因此旧索引可能与预览不同；Chunk 分页新增 `chunker` 字段标明生效版本，Admin 在旧规则上提示预览并重建。
+
+创建向导已经移除浏览器重复切分器、临时关键词提取与 PDF/DOCX 示例替代。真实文件、现有文档预览和索引均调用同一后端切分器；切换文件或配置时取消旧请求，短暂防抖后重新预览，错误时显示真实解析错误并禁止提交。预览只返回前 N 段，但 `total_chunks` 是全文总数，页面明确提示当前显示范围。
 
 ## 2026-11-10 扩展契约
 
@@ -47,7 +59,7 @@
 }
 ```
 
-分段大小 100–4000 字符；重叠 0–1000 且小于大小；separator 是最多 100 字符的**字面分隔符**，不是正则，空字符串表示采用换行/句末边界。优先在末四分之一查找边界，无合适边界时按最大字符数切分；相邻块保留指定重叠。预处理可合并横向空白和过多换行、移除 URL/邮箱。
+分段大小 100–4000 字符；重叠 0–1000 且小于大小；separator 是最多 100 字符的**字面分隔符**，不是正则。新规则先按分隔符独立分段，只有超长单元才继续按长度/换行/句末切分并在单元内重叠；不在不同分隔段之间拼接或重叠。空字符串表示直接按长度/换行/句末边界切分，此时所有相邻块按配置重叠。预处理可合并横向空白和过多换行、移除 URL/邮箱。表单中显示的 `\n\n` 在浏览器输入边界解码为两个真实换行后发送；API 不把任意字面反斜杠序列当成转义指令。
 
 父子分段配置示例：
 
@@ -72,6 +84,24 @@
 
 ## 分段预览
 
+所有预览均需管理员登录，不写数据库或知识库存储，不调用 Embedding/Rerank。创建向导尚无知识库 ID 时使用下面两个独立接口：
+
+- `POST /api/v1/admin/knowledge-bases/chunk-preview`：JSON，必填 `text`；可选 `media_type: "text/plain" | "text/markdown"`（默认 plain）、`chunking_config`（完整配置，未传取默认）、`indexing_technique`（默认 high_quality）、`keyword_number`（1–30，默认10）、`limit`（1–100，默认20）。
+- `POST /api/v1/admin/knowledge-bases/chunk-preview/file`：multipart，必填 `file`；`chunking_config` 是 JSON 字符串（默认 `"{}"`），其余 `indexing_technique`、`keyword_number`、`limit` 与文本接口相同。按真实文件解析 PDF/DOCX/TXT/Markdown，限制沿用上传的20 MiB、扩展名/MIME、UTF-8、解析后字符数和4000段上限。浏览器发送 `FormData`，不要手工设置 multipart Content-Type。非法配置返回422 `knowledge_chunking_config_invalid`，文档错误沿用上传错误码。
+
+文件预览示例：
+
+```typescript
+const body = new FormData();
+body.set("file", file);
+body.set(
+  "chunking_config",
+  JSON.stringify({ separator: "\n\n", max_chunk_chars: 800, chunk_overlap: 100 }),
+);
+body.set("limit", "20");
+await adminApi("/knowledge-bases/chunk-preview/file", { method: "POST", body, signal });
+```
+
 `POST /api/v1/admin/knowledge-bases/{kb_id}/chunk-preview`，管理员登录，同源 JSON。
 
 ```json
@@ -82,7 +112,7 @@
 }
 ```
 
-也可传 `document_id` 代替 `text`，读取此知识库下当前已解析文档。两者必须且只能提供一种；`chunking_config` 未传则使用知识库设置；limit 为 1–100，默认 20。整个预览不写数据库、不调用 Embedding。
+也可传 `document_id` 代替 `text`，读取此知识库下当前已解析文档及其真实 `media_type`；文本模式可传 `media_type`，默认 plain。两者必须且只能提供一种；`chunking_config` 未传则使用知识库设置；limit 为 1–100，默认 20。
 
 ```json
 {
@@ -105,7 +135,8 @@
   "chunking_config": {},
   "offset_basis": "preprocessed_text",
   "indexing_technique": "high_quality",
-  "keyword_number": 10
+  "keyword_number": 10,
+  "chunker": "general:800:100:v4:<配置指纹>"
 }
 ```
 
@@ -115,7 +146,7 @@
 
 `GET /api/v1/admin/knowledge-bases/{kb_id}/documents/{doc_id}/chunks?keyword=设备&offset=0&limit=50`。
 
-keyword 最多 200 字符，大小写不敏感的字面子串（`%` 和 `_` 不作为通配符）；offset ≥ 0，limit 1–100。返回与预览一致的分页结构，items 中包含 `content_sha256`，total/total_chunks 为筛选后数量，job_id 为当前 active 索引，document_version 为当前版本。按 ordinal 稳定排序。
+keyword 最多 200 字符，大小写不敏感的字面子串（`%` 和 `_` 不作为通配符）；offset ≥ 0，limit 1–100。返回与预览一致的分页结构，items 中包含 `content_sha256`，total/total_chunks 为筛选后数量，job_id 为当前 active 索引，document_version 为当前版本，`chunker` 为活动任务实际算法指纹（无索引时 null）。按 ordinal 稳定排序。
 
 只展示原子发布成功的 active 索引；未索引时返回空 items、total=0，不回退到失败或运行中的半成品。重建期间仍显示原 active 索引，换版则旧索引立即失效。删除或跨库文档返回 404。分页 count 和 items 在文档共享锁内执行，避免发布切换时混页。响应中的规则、索引方式及关键词数量来自该 active 任务快照，可能与正在编辑的知识库设置不同。父子模式每项包含该父块的全部 `child_chunks`，关键词筛选仍按完整父块正文匹配。
 

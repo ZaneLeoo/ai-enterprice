@@ -1,0 +1,106 @@
+"""Regression contracts for separator-first splitting and Markdown extraction."""
+
+from itertools import pairwise
+
+import pytest
+
+from eap_api.control_errors import ControlError
+from eap_api.knowledge_chunking import chunk_text, chunker_fingerprint, preprocess
+from eap_api.knowledge_config import ChunkingConfig
+
+
+def test_each_explicit_separator_ends_a_unit_even_when_far_below_size_limit() -> None:
+    text = "第一条设备流程。\n\n第二条报工流程。\n\n第三条复核流程。"
+    chunks = chunk_text(text)
+    assert [c.text for c in chunks] == [
+        "第一条设备流程。\n\n",
+        "第二条报工流程。\n\n",
+        "第三条复核流程。",
+    ]
+    assert "".join(c.text for c in chunks) == text
+    assert all(b.start == a.end for a, b in pairwise(chunks))
+
+
+def test_overlap_only_splits_an_oversized_unit_without_crossing_hard_boundary() -> None:
+    text = "短段\n\n" + "正文" * 180 + "\n\n尾段"
+    config = ChunkingConfig(max_chunk_chars=100, chunk_overlap=20)
+    chunks = chunk_text(text, config)
+    assert chunks[0].text == "短段\n\n" and chunks[-1].text == "尾段"
+    long = chunks[1:-1]
+    assert long[0].start == chunks[0].end
+    assert chunks[-1].start == long[-1].end
+    assert all(b.start == a.end - 20 and b.start > a.start for a, b in pairwise(long))
+    assert all(c.text == text[c.start : c.end] and len(c.text) <= 100 for c in chunks)
+    assert chunks[-1].end == len(text)
+
+
+@pytest.mark.parametrize("separator", ["[.*]", "结束", "\\n\\n", "🙂"])
+def test_custom_separators_are_literal_and_kept_in_source_offsets(separator: str) -> None:
+    text = separator.join(["第一段", "第二段", "第三段"])
+    chunks = chunk_text(text, ChunkingConfig(separator=separator))
+    assert len(chunks) == 3
+    assert [c.text for c in chunks] == ["第一段" + separator, "第二段" + separator, "第三段"]
+    assert all(c.text == text[c.start : c.end] for c in chunks)
+    assert [c.ordinal for c in chunks] == [0, 1, 2]
+
+
+def test_markdown_sections_keep_their_heading_with_body_without_kb_specific_rules() -> None:
+    # Synthetic business examples only; no copy of the user's private document.
+    text = "# 维修手册\r\n\r\n适用于工作站的维修知识。\r\n\r\n" + "\r\n\r\n".join(
+        f"## 条目-{n:03d}：常见故障\r\n\r\n症状：设备无法启动。\r\n处理：检查供电。"
+        for n in range(1, 41)
+    )
+    config = ChunkingConfig(max_chunk_chars=800, chunk_overlap=100)
+    processed = preprocess(text, config, media_type="text/markdown")
+    chunks = chunk_text(text, config, media_type="text/markdown")
+    assert len(chunks) == 41
+    assert chunks[0].text.startswith("# 维修手册\n适用于")
+    for n, chunk in enumerate(chunks[1:], 1):
+        assert chunk.text.startswith(f"## 条目-{n:03d}：常见故障\n症状：")
+        assert "处理：检查供电。" in chunk.text
+    assert all(c.text == processed[c.start : c.end] for c in chunks)
+    assert all(b.start == a.end for a, b in pairwise(chunks))
+    assert len(chunk_text(text, media_type="text/plain")) == 82
+
+
+def test_markdown_headings_are_boundaries_without_a_blank_before_the_heading() -> None:
+    text = "前言。\n## 第一节\n\n第一节正文。\n## 第二节\n\n第二节正文。"
+    chunks = chunk_text(text, media_type="text/markdown")
+    assert [c.text for c in chunks] == [
+        "前言。\n",
+        "## 第一节\n第一节正文。\n",
+        "## 第二节\n第二节正文。",
+    ]
+
+
+@pytest.mark.parametrize("fence", ["```", "~~~~"])
+def test_code_fences_do_not_create_fake_sections_or_remove_their_blank_lines(fence: str) -> None:
+    text = (
+        f"## 真实标题\n\n说明。\n{fence}python\n# 代码注释\n\nprint('代码')\n{fence}\n"
+        "## 下一节\n\n正文。"
+    )
+    config = ChunkingConfig(separator="结束", remove_extra_spaces=False)
+    chunks = chunk_text(text, config, media_type="text/markdown")
+    assert len(chunks) == 2
+    assert "# 代码注释\n\nprint('代码')" in chunks[0].text
+    assert chunks[1].text == "## 下一节\n正文。"
+    assert all(c.text.startswith("## ") for c in chunks)
+
+
+def test_blank_units_are_omitted_and_chunk_count_is_bounded() -> None:
+    chunks = chunk_text("\n\n甲\n\n\n\n乙\n\n", ChunkingConfig(remove_extra_spaces=False))
+    assert [c.text for c in chunks] == ["甲\n\n", "乙\n\n"]
+    with pytest.raises(ControlError, match="knowledge_chunks_invalid"):
+        chunk_text("甲\n\n" * 4001)
+
+
+def test_legacy_jobs_keep_previous_algorithm_and_fingerprint_distinguishes_new_work() -> None:
+    text = "说明。\n\n" + "\n\n".join(f"## 条目-{n}\n\n" + "故障处理流程。" * 8 for n in range(10))
+    config = ChunkingConfig(max_chunk_chars=400, chunk_overlap=30)
+    legacy = chunk_text(text, config, media_type="text/markdown", legacy=True)
+    current = chunk_text(text, config, media_type="text/markdown")
+    assert len(legacy) < len(current) == 11
+    processed = preprocess(text, config, media_type="text/markdown", legacy=True)
+    assert all(c.text == processed[c.start : c.end] for c in legacy)
+    assert all(b.start == a.end - 30 for a, b in pairwise(legacy))
+    assert ":v4:" in chunker_fingerprint(config)

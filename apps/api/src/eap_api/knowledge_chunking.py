@@ -3,6 +3,7 @@
 import hashlib
 import re
 from dataclasses import dataclass, replace
+from itertools import pairwise
 
 from eap_api.control_errors import ControlError
 from eap_api.knowledge_config import ChunkingConfig
@@ -21,10 +22,48 @@ class Chunk:
 
 def chunker_fingerprint(config: ChunkingConfig) -> str:
     digest = hashlib.sha256(config.model_dump_json().encode()).hexdigest()[:16]
-    return f"{config.mode}:{config.max_chunk_chars}:{config.chunk_overlap}:v3:{digest}"
+    return f"{config.mode}:{config.max_chunk_chars}:{config.chunk_overlap}:v4:{digest}"
 
 
-def preprocess(text: str, config: ChunkingConfig) -> str:
+def _markdown_headings(text: str) -> list[tuple[int, int]]:
+    """ATX headings outside CommonMark-style fenced code, with source offsets."""
+    headings: list[tuple[int, int]] = []
+    fence: tuple[str, int] | None = None
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*?)(?:\n|$)", line)
+        if fence:
+            if (
+                marker
+                and marker[1][0] == fence[0]
+                and len(marker[1]) >= fence[1]
+                and not marker[2].strip()
+            ):
+                fence = None
+        elif marker and (marker[1][0] == "~" or "`" not in marker[2]):
+            fence = marker[1][0], len(marker[1])
+        elif re.match(r"^ {0,3}#{1,6}[ \t]+\S", line):
+            headings.append((offset, offset + len(line)))
+        offset += len(line)
+    return headings
+
+
+def preprocess(
+    text: str, config: ChunkingConfig, *, media_type: str = "text/plain", legacy: bool = False
+) -> str:
+    if media_type == "text/markdown" and not legacy:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        # A heading belongs to its body. Remove only the blank gap after headings,
+        # retaining Markdown markers and code; offsets address this normalized text.
+        pieces: list[str] = []
+        cursor = 0
+        blank_lines = re.compile(r"(?:[ \t]*\n)+")
+        for _, end in _markdown_headings(text):
+            gap = blank_lines.match(text, end)
+            if gap:
+                pieces.append(text[cursor:end])
+                cursor = gap.end()
+        text = "".join([*pieces, text[cursor:]])
     if config.remove_urls_emails:
         text = re.sub(r"https?://[^\s<>，。！？；、]+|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", "", text)
     if config.remove_extra_spaces:
@@ -35,7 +74,7 @@ def preprocess(text: str, config: ChunkingConfig) -> str:
     return text
 
 
-def _split(
+def _split_legacy(
     text: str, size: int, overlap: int, separator: str, *, paragraph: bool = False
 ) -> list[Chunk]:
     chunks: list[Chunk] = []
@@ -65,13 +104,76 @@ def _split(
     return chunks
 
 
+def _split(text: str, size: int, overlap: int, separator: str) -> list[Chunk]:
+    """Honor every explicit separator; overlap applies only inside oversized units."""
+    if not separator:
+        return _split_legacy(text, size, overlap, "")
+    chunks: list[Chunk] = []
+    start = 0
+    while start < len(text):
+        boundary = text.find(separator, start)
+        end = boundary + len(separator) if boundary >= 0 else len(text)
+        unit = text[start:end]
+        if unit.strip():
+            for chunk in _split_legacy(unit, size, overlap, ""):
+                chunks.append(
+                    replace(
+                        chunk, ordinal=len(chunks), start=start + chunk.start, end=start + chunk.end
+                    )
+                )
+                if len(chunks) > 4000:
+                    raise ControlError(
+                        422, "knowledge_chunks_invalid", "分块数量超出 4000 个限制。"
+                    )
+        start = end
+    if not chunks:
+        raise ControlError(422, "knowledge_chunks_invalid", "预处理后的文档内容为空。")
+    return chunks
+
+
 def chunk_text(
-    text: str, config: ChunkingConfig | None = None, keyword_number: int = 10
+    text: str,
+    config: ChunkingConfig | None = None,
+    keyword_number: int = 10,
+    *,
+    media_type: str = "text/plain",
+    legacy: bool = False,
 ) -> list[Chunk]:
     config = config or ChunkingConfig()
-    text = preprocess(text, config)
+    text = preprocess(text, config, media_type=media_type, legacy=legacy)
+    chunks: list[Chunk]
     if config.mode == "general":
-        chunks = _split(text, config.max_chunk_chars, config.chunk_overlap, config.separator)
+        if legacy:
+            chunks = _split_legacy(
+                text, config.max_chunk_chars, config.chunk_overlap, config.separator
+            )
+        else:
+            starts = (
+                sorted({0, *(start for start, _ in _markdown_headings(text)), len(text)})
+                if media_type == "text/markdown"
+                else [0, len(text)]
+            )
+            chunks = []
+            for start, end in pairwise(starts):
+                if not text[start:end].strip():
+                    continue
+                for chunk in _split(
+                    text[start:end], config.max_chunk_chars, config.chunk_overlap, config.separator
+                ):
+                    chunks.append(
+                        replace(
+                            chunk,
+                            ordinal=len(chunks),
+                            start=start + chunk.start,
+                            end=start + chunk.end,
+                        )
+                    )
+                    if len(chunks) > 4000:
+                        raise ControlError(
+                            422, "knowledge_chunks_invalid", "分块数量超出 4000 个限制。"
+                        )
+            if not chunks:
+                raise ControlError(422, "knowledge_chunks_invalid", "预处理后的文档内容为空。")
     else:
         if config.parent_mode == "full_doc":
             if len(text) > config.parent_max_chunk_chars:
@@ -80,16 +182,28 @@ def chunk_text(
                     "knowledge_parent_too_large",
                     "全文父块超过配置的字符上限，请改用段落父块或提高上限。",
                 )
-            chunks = _split(text, config.parent_max_chunk_chars, 0, "")
+            chunks = _split_legacy(text, config.parent_max_chunk_chars, 0, "")
         else:
-            chunks = _split(
-                text, config.parent_max_chunk_chars, 0, config.parent_separator, paragraph=True
+            chunks = (
+                _split_legacy(
+                    text, config.parent_max_chunk_chars, 0, config.parent_separator, paragraph=True
+                )
+                if legacy
+                else _split(text, config.parent_max_chunk_chars, 0, config.parent_separator)
             )
         parents: list[Chunk] = []
         child_count = 0
         for parent in chunks:
-            children = _split(
-                parent.text, config.child_max_chunk_chars, 0, config.child_separator, paragraph=True
+            children = (
+                _split_legacy(
+                    parent.text,
+                    config.child_max_chunk_chars,
+                    0,
+                    config.child_separator,
+                    paragraph=True,
+                )
+                if legacy
+                else _split(parent.text, config.child_max_chunk_chars, 0, config.child_separator)
             )
             child_count += len(children)
             if child_count > 4000:

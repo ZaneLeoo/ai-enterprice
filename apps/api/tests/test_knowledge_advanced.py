@@ -45,7 +45,10 @@ def test_configurable_chunking_matches_preview_and_processed_offsets() -> None:
     assert "example" not in processed and "   " not in processed and "\r" not in processed
     chunks = chunk_text(text, config)
     assert all(c.text == processed[c.start : c.end] and 0 < len(c.text) <= 140 for c in chunks)
-    assert all(b.start == a.end - 30 and b.start > a.start for a, b in pairwise(chunks))
+    # Explicit END boundaries are independent units; short units are never merged
+    # or overlapped into the next paragraph, even when below the maximum size.
+    assert len(chunks) == 9
+    assert all(b.start == a.end for a, b in pairwise(chunks))
     assert chunks[-1].end == len(processed)
     assert any(c.text.endswith("END") for c in chunks[:-1])
     assert chunker_fingerprint(config) == chunker_fingerprint(config.model_copy())

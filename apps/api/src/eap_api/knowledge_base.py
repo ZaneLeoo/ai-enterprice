@@ -11,13 +11,20 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, Form, Query, Response, UploadFile
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    model_validator,
+)
 
 from eap_api.admin_auth import ADMIN_PATH, require_admin
 from eap_api.config import get_settings
 from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
-from eap_api.knowledge_chunking import Chunk, chunk_text
+from eap_api.knowledge_chunking import Chunk, chunk_text, chunker_fingerprint
 from eap_api.knowledge_config import ChunkingConfig, IndexingTechnique, RetrievalConfig
 from eap_api.knowledge_index import enqueue_index
 from eap_api.knowledge_models import embedding_settings, find_model, normalize_retrieval_model
@@ -302,6 +309,7 @@ class ChunkPreviewInput(BaseModel):
     limit: int = Field(default=20, ge=1, le=100)
     indexing_technique: IndexingTechnique | None = None
     keyword_number: int | None = Field(default=None, ge=1, le=30)
+    media_type: Literal["text/plain", "text/markdown"] = "text/plain"
 
     @model_validator(mode="after")
     def one_source(self) -> "ChunkPreviewInput":
@@ -360,6 +368,76 @@ class ChunkPage(BaseModel):
     offset_basis: Literal["extracted_text", "preprocessed_text"] = "preprocessed_text"
     indexing_technique: IndexingTechnique = "high_quality"
     keyword_number: int = 10
+    chunker: str | None = None
+
+
+async def build_preview(
+    text: str,
+    config: ChunkingConfig,
+    technique: IndexingTechnique,
+    number: int,
+    limit: int,
+    media_type: str,
+    version: int | None = None,
+) -> ChunkPage:
+    if technique == "economical" and config.mode == "parent_child":
+        raise ControlError(422, "knowledge_index_mode_invalid", "父子分段仅支持高质量索引。")
+    if "\x00" in text:
+        raise ControlError(422, "document_encoding_invalid", "文档包含不支持的二进制内容。")
+    chunks = await asyncio.to_thread(chunk_text, text, config, number, media_type=media_type)
+    return ChunkPage(
+        items=[chunk_view(c) for c in chunks[:limit]],
+        total=len(chunks),
+        total_chunks=len(chunks),
+        document_version=version,
+        chunking_config=config,
+        indexing_technique=technique,
+        keyword_number=number,
+        chunker=chunker_fingerprint(config),
+    )
+
+
+class TextPreviewInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=MAX_EXTRACTED_CHARS)
+    media_type: Literal["text/plain", "text/markdown"] = "text/plain"
+    chunking_config: ChunkingConfig = Field(default_factory=ChunkingConfig)
+    indexing_technique: IndexingTechnique = "high_quality"
+    keyword_number: int = Field(default=10, ge=1, le=30)
+    limit: int = Field(default=20, ge=1, le=100)
+
+
+@router.post("/chunk-preview")
+async def preview_text(payload: TextPreviewInput) -> ChunkPage:
+    return await build_preview(
+        payload.text,
+        payload.chunking_config,
+        payload.indexing_technique,
+        payload.keyword_number,
+        payload.limit,
+        payload.media_type,
+    )
+
+
+@router.post("/chunk-preview/file")
+async def preview_file(
+    file: UploadFile,
+    chunking_config: Annotated[str, Form(max_length=10000)] = "{}",
+    indexing_technique: Annotated[IndexingTechnique, Form()] = "high_quality",
+    keyword_number: Annotated[int, Form(ge=1, le=30)] = 10,
+    limit: Annotated[int, Form(ge=1, le=100)] = 20,
+) -> ChunkPage:
+    filename, media_type, data = await read_document_upload(file)
+    try:
+        config = ChunkingConfig.model_validate_json(chunking_config)
+    except ValidationError:
+        raise ControlError(
+            422, "knowledge_chunking_config_invalid", "分段配置格式或参数无效。"
+        ) from None
+    parsed = await asyncio.to_thread(parse_document, filename, media_type, data)
+    return await build_preview(
+        parsed.text, config, indexing_technique, keyword_number, limit, parsed.media_type
+    )
 
 
 @router.post("/{knowledge_base_id}/chunk-preview")
@@ -375,11 +453,12 @@ async def preview_chunks(
         if technique == "economical" and config.mode == "parent_child":
             raise ControlError(422, "knowledge_index_mode_invalid", "父子分段仅支持高质量索引。")
         text = payload.text
+        media_type = payload.media_type
         version = None
         if payload.document_id:
             row = await fetch_one(
                 conn,
-                "SELECT v.extracted_storage_key,d.current_version FROM knowledge_documents d "
+                "SELECT v.extracted_storage_key,v.media_type,d.current_version FROM knowledge_documents d "
                 "JOIN knowledge_document_versions v ON v.tenant_id=d.tenant_id AND v.document_id=d.id "
                 "AND v.version=d.current_version WHERE d.tenant_id=%s AND d.knowledge_base_id=%s "
                 "AND d.id=%s AND d.status='ready' AND v.status='ready'",
@@ -388,18 +467,12 @@ async def preview_chunks(
             if not row or not row["extracted_storage_key"]:
                 raise ControlError(404, "knowledge_document_not_found", "已解析文档不存在。")
             key, version = row["extracted_storage_key"], row["current_version"]
+            media_type = row["media_type"]
     if text is None:
         assert key is not None
         text = await KnowledgeStorage().read_text(key)
-    chunks = await asyncio.to_thread(chunk_text, text, config, number)
-    return ChunkPage(
-        items=[chunk_view(c) for c in chunks[: payload.limit]],
-        total=len(chunks),
-        total_chunks=len(chunks),
-        document_version=version,
-        chunking_config=config,
-        indexing_technique=cast(IndexingTechnique, technique),
-        keyword_number=number,
+    return await build_preview(
+        text, config, cast(IndexingTechnique, technique), number, payload.limit, media_type, version
     )
 
 
@@ -425,7 +498,7 @@ async def list_document_chunks(
         job_id = document["active_index_job_id"]
         job = await fetch_one(
             conn,
-            "SELECT chunking_config,indexing_technique,keyword_number FROM knowledge_index_jobs "
+            "SELECT chunker,chunking_config,indexing_technique,keyword_number FROM knowledge_index_jobs "
             "WHERE tenant_id=%s AND id=%s AND status='succeeded'",
             (tenant_id(), job_id),
         )
@@ -466,6 +539,7 @@ async def list_document_chunks(
         offset_basis="preprocessed_text" if job and job["chunking_config"] else "extracted_text",
         indexing_technique=job["indexing_technique"] if job else "high_quality",
         keyword_number=job["keyword_number"] if job else 10,
+        chunker=job["chunker"] if job else None,
     )
 
 
@@ -577,15 +651,7 @@ async def delete_document(knowledge_base_id: str, document_id: str, db: ControlD
     return Response(status_code=204)
 
 
-async def ingest_document(
-    knowledge_base_id: str,
-    db: ChatStore,
-    file: UploadFile,
-    title: str,
-    access_level: DocumentAccessLevel,
-    replacing_id: str | None = None,
-    expected_version: int | None = None,
-) -> KnowledgeDocumentView:
+async def read_document_upload(file: UploadFile) -> tuple[str, str, bytes]:
     filename = (file.filename or "").strip()
     if not filename or len(filename) > 255:
         raise ControlError(422, "document_filename_invalid", "文档文件名须为 1 至 255 个字符。")
@@ -607,6 +673,19 @@ async def ingest_document(
         raise ControlError(422, "document_empty", "文档不能为空。")
     if len(data) > MAX_DOCUMENT_BYTES:
         raise ControlError(413, "document_upload_too_large", "单个知识库文档不得超过 20 MiB。")
+    return filename, media_type, data
+
+
+async def ingest_document(
+    knowledge_base_id: str,
+    db: ChatStore,
+    file: UploadFile,
+    title: str,
+    access_level: DocumentAccessLevel,
+    replacing_id: str | None = None,
+    expected_version: int | None = None,
+) -> KnowledgeDocumentView:
+    filename, media_type, data = await read_document_upload(file)
     digest = hashlib.sha256(data).hexdigest()
     document_id = replacing_id or str(uuid4())
     version = 1

@@ -240,6 +240,18 @@ docker compose run --rm --no-deps -T -v "${modeCheckScripts}:/checks:ro" api /ap
 
 本地 `.env` 配置 `EAP_EMBEDDING_BASE_URL`、`EAP_EMBEDDING_MODEL`、`EAP_EMBEDDING_API_KEY`；当前采用硅基流动 Qwen/Qwen3-Embedding-4B，`EAP_EMBEDDING_DIMENSIONS=1024`。凭据仅注入 API 和独立知识 MCP。启动七服务后，后台“知识库”页新建资料库、上传文档、指定角色和文档授权；Agent 同时绑定知识库和“知识检索”工具并发布。已获 Agent/Tool/KB 授权的用户可在 Chat 中提问。受限文档还需单独指定用户或角色。
 
+分段 v4 修正：双换行等分隔符先切独立单元，超长单元才二次切分/重叠；Markdown 将标题与正文连接。旧索引需显式重建。创建向导使用真实文件预览 API，不再在浏览器计算或用示例替代 PDF/DOCX。以下脚本使用一次性数据库、不调用外部模型：
+
+```powershell
+$previewCheckScripts = (Resolve-Path scripts).Path
+docker compose run --rm --no-deps -T -v "${previewCheckScripts}:/checks:ro" api /app/.venv/bin/python /checks/verify-chunk-preview.py
+# --document /regression/manual.md 可附加只读挂载的本机文件；不将原文纳入版本控制。
+# 当前向导功能与既有界面草稿一起保留在工作区，对应浏览器回归：
+pwsh -NoProfile -File scripts/verify-control-browser.ps1 -Spec chunk-preview.spec.ts
+# EAP_CHUNK_REGRESSION_DOCUMENT 指定本机电脑维修 Markdown 可复用负责人的41段样本；
+# 不设置则使用合成40条样本。测试上传到一次性数据库，结束后清理。
+```
+
 配置成功后文档上传会自动入队；后台可查看进度和失败原因、重试、更新文档、重建及删除。模型或地址变化需要重建索引。`init-user.ps1` 为本地开发用户授权当前启用知识库，保留受限文档 ACL；正式用户使用后台角色与文档授权，不运行开发种子脚本。
 
 隔离验收（真实供应商调用会消耗额度，临时数据库结束后自动清理）：

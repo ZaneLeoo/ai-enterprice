@@ -99,8 +99,11 @@ async def enqueue_index(
         )
         if not prior or prior["status"] not in {"failed", "cancelled"}:
             raise ControlError(409, "index_not_retryable", "仅可重试失败或取消的索引任务。")
-        if prior.get("chunking_config"):
-            chunking_config = ChunkingConfig.model_validate(prior["chunking_config"])
+        chunking_config = (
+            ChunkingConfig.model_validate(prior["chunking_config"])
+            if prior.get("chunking_config")
+            else ChunkingConfig(separator="", remove_extra_spaces=False)
+        )
     config = chunking_config or ChunkingConfig.model_validate(document["base_chunking_config"])
     technique = document["indexing_technique"]
     number = document["keyword_number"]
@@ -129,7 +132,7 @@ async def enqueue_index(
             profile_id(resolved) if technique == "high_quality" else "inverted-index-v1",
             resolved.embedding_model if technique == "high_quality" else "inverted_index",
             settings.embedding_dimensions,
-            chunker_fingerprint(config),
+            prior["chunker"] if prior else chunker_fingerprint(config),
             retry_of,
             Jsonb(config.model_dump()),
             technique,
@@ -252,7 +255,7 @@ class IndexWorker:
         async with self.store.pool.connection() as conn:
             version = await fetch_one(
                 conn,
-                "SELECT extracted_storage_key FROM knowledge_document_versions "
+                "SELECT extracted_storage_key,media_type FROM knowledge_document_versions "
                 "WHERE tenant_id=%s AND document_id=%s AND version=%s AND status='ready'",
                 scope,
             )
@@ -264,7 +267,14 @@ class IndexWorker:
             if job.get("chunking_config")
             else ChunkingConfig(separator="", remove_extra_spaces=False)
         )
-        chunks = await asyncio.to_thread(chunk_text, text, config, job["keyword_number"])
+        chunks = await asyncio.to_thread(
+            chunk_text,
+            text,
+            config,
+            job["keyword_number"],
+            media_type=version["media_type"],
+            legacy=":v4:" not in job["chunker"],
+        )
         async with self.store.pool.connection() as conn:
             await conn.execute(
                 "UPDATE knowledge_index_jobs SET chunk_count=%s WHERE tenant_id=%s AND id=%s",
