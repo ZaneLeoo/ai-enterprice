@@ -22,8 +22,9 @@ from eap_api.embedding import (
     require_embedding,
     vector_literal,
 )
-from eap_api.knowledge_chunking import chunk_text, chunker_fingerprint
-from eap_api.knowledge_config import ChunkingConfig
+from eap_api.knowledge_chunking import Chunk, chunk_text, chunker_fingerprint
+from eap_api.knowledge_config import ChunkingConfig, IndexingTechnique
+from eap_api.knowledge_models import embedding_settings
 from eap_api.knowledge_storage import KnowledgeStorage
 from eap_api.store import ChatStore
 
@@ -47,6 +48,10 @@ class IndexJobView(BaseModel):
     dimensions: int
     chunker: str
     chunking_config: ChunkingConfig | None = None
+    indexing_technique: IndexingTechnique = "high_quality"
+    keyword_number: int = 10
+    embedding_model_id: str | None = None
+    embedding_model_version: int | None = None
     chunk_count: int
     completed_chunks: int
     error_code: str | None
@@ -66,11 +71,11 @@ async def enqueue_index(
     retry_of: str | None = None,
     chunking_config: ChunkingConfig | None = None,
 ) -> IndexJobView:
-    require_embedding(settings)
     # Caller transaction serializes upload, retry, replacement and deletion on this row.
     document = await fetch_one(
         conn,
-        "SELECT d.*,k.chunking_config AS base_chunking_config FROM knowledge_documents d JOIN knowledge_bases k "
+        "SELECT d.*,k.chunking_config AS base_chunking_config,k.indexing_technique,k.keyword_number,k.embedding_model_id "
+        "FROM knowledge_documents d JOIN knowledge_bases k "
         "ON k.tenant_id=d.tenant_id AND k.id=d.knowledge_base_id "
         "WHERE d.tenant_id=%s AND d.id=%s AND k.enabled FOR UPDATE OF d",
         (tenant, document_id),
@@ -85,6 +90,7 @@ async def enqueue_index(
     )
     if active:
         return IndexJobView.model_validate(active)
+    prior = None
     if retry_of:
         prior = await fetch_one(
             conn,
@@ -96,21 +102,40 @@ async def enqueue_index(
         if prior.get("chunking_config"):
             chunking_config = ChunkingConfig.model_validate(prior["chunking_config"])
     config = chunking_config or ChunkingConfig.model_validate(document["base_chunking_config"])
+    technique = document["indexing_technique"]
+    number = document["keyword_number"]
+    model_id = document["embedding_model_id"] if technique == "high_quality" else None
+    model_version = None
+    if retry_of:
+        assert prior is not None
+        technique, number = prior["indexing_technique"], prior["keyword_number"]
+        model_id, model_version = prior["embedding_model_id"], prior["embedding_model_version"]
+    if technique == "economical" and config.mode == "parent_child":
+        raise ControlError(422, "knowledge_index_mode_invalid", "父子分段仅支持高质量索引。")
+    resolved = settings
+    if technique == "high_quality":
+        resolved, model_version = await embedding_settings(conn, settings, model_id, model_version)
+        require_embedding(resolved)
     row = await fetch_one(
         conn,
         "INSERT INTO knowledge_index_jobs(tenant_id,id,document_id,document_version,status,"
-        "profile,model,dimensions,chunker,retry_of,chunking_config) VALUES(%s,%s,%s,%s,'queued',%s,%s,%s,%s,%s,%s) RETURNING *",
+        "profile,model,dimensions,chunker,retry_of,chunking_config,indexing_technique,keyword_number,"
+        "embedding_model_id,embedding_model_version) VALUES(%s,%s,%s,%s,'queued',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
         (
             tenant,
             str(uuid4()),
             document_id,
             document["current_version"],
-            profile_id(settings),
-            settings.embedding_model,
+            profile_id(resolved) if technique == "high_quality" else "inverted-index-v1",
+            resolved.embedding_model if technique == "high_quality" else "inverted_index",
             settings.embedding_dimensions,
             chunker_fingerprint(config),
             retry_of,
             Jsonb(config.model_dump()),
+            technique,
+            number,
+            model_id,
+            model_version,
         ),
     )
     assert row is not None
@@ -215,7 +240,11 @@ class IndexWorker:
             )
 
     async def process(self, job: dict[str, Any]) -> None:
-        if job["profile"] != profile_id(self.settings):
+        async with self.store.pool.connection() as conn:
+            resolved, _ = await embedding_settings(
+                conn, self.settings, job["embedding_model_id"], job["embedding_model_version"]
+            )
+        if job["indexing_technique"] == "high_quality" and job["profile"] != profile_id(resolved):
             raise ControlError(
                 409, "embedding_profile_changed", "Embedding 配置已变化，请重新创建索引任务。"
             )
@@ -235,7 +264,7 @@ class IndexWorker:
             if job.get("chunking_config")
             else ChunkingConfig(separator="", remove_extra_spaces=False)
         )
-        chunks = await asyncio.to_thread(chunk_text, text, config)
+        chunks = await asyncio.to_thread(chunk_text, text, config, job["keyword_number"])
         async with self.store.pool.connection() as conn:
             await conn.execute(
                 "UPDATE knowledge_index_jobs SET chunk_count=%s WHERE tenant_id=%s AND id=%s",
@@ -243,15 +272,13 @@ class IndexWorker:
             )
         for offset in range(0, len(chunks), BATCH_SIZE):
             batch = chunks[offset : offset + BATCH_SIZE]
-            # No database connection/transaction is held during provider I/O.
-            vectors = await embed(self.settings, [chunk.text for chunk in batch])
             async with self.store.pool.connection() as conn, conn.transaction():
                 await self.check_current(conn, job)
-                for chunk, vector in zip(batch, vectors, strict=True):
+                for chunk in batch:
                     await conn.execute(
                         "INSERT INTO knowledge_chunks(tenant_id,job_id,document_id,document_version,"
-                        "ordinal,start_char,end_char,content,content_sha256,embedding) "
-                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::vector)",
+                        "ordinal,start_char,end_char,content,content_sha256,keywords) "
+                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                         (
                             job["tenant_id"],
                             job["id"],
@@ -262,15 +289,75 @@ class IndexWorker:
                             chunk.end,
                             chunk.text,
                             hashlib.sha256(chunk.text.encode()).hexdigest(),
-                            vector_literal(vector),
+                            list(chunk.keywords),
                         ),
                     )
+            if job["indexing_technique"] == "high_quality":
+                leaves: list[tuple[Chunk, Chunk | None]] = (
+                    [(parent, child) for parent in batch for child in parent.child_chunks]
+                    if config.mode == "parent_child"
+                    else [(parent, None) for parent in batch]
+                )
+                for leaf_offset in range(0, len(leaves), BATCH_SIZE):
+                    leaf_batch = leaves[leaf_offset : leaf_offset + BATCH_SIZE]
+                    async with self.store.pool.connection() as conn:
+                        resolved, _ = await embedding_settings(
+                            conn,
+                            self.settings,
+                            job["embedding_model_id"],
+                            job["embedding_model_version"],
+                        )
+                    # Never hold a DB connection or credential in a durable job during provider I/O.
+                    vectors = await embed(
+                        resolved, [(child or parent).text for parent, child in leaf_batch]
+                    )
+                    async with self.store.pool.connection() as conn, conn.transaction():
+                        await self.check_current(conn, job)
+                        await embedding_settings(
+                            conn,
+                            self.settings,
+                            job["embedding_model_id"],
+                            job["embedding_model_version"],
+                        )
+                        for (parent, child), vector in zip(leaf_batch, vectors, strict=True):
+                            if child:
+                                await conn.execute(
+                                    "INSERT INTO knowledge_child_chunks(tenant_id,job_id,parent_ordinal,ordinal,start_char,end_char,content,keywords,embedding) "
+                                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s::vector)",
+                                    (
+                                        job["tenant_id"],
+                                        job["id"],
+                                        parent.ordinal,
+                                        child.ordinal,
+                                        child.start,
+                                        child.end,
+                                        child.text,
+                                        list(child.keywords),
+                                        vector_literal(vector),
+                                    ),
+                                )
+                            else:
+                                await conn.execute(
+                                    "UPDATE knowledge_chunks SET embedding=%s::vector WHERE tenant_id=%s AND job_id=%s AND ordinal=%s",
+                                    (
+                                        vector_literal(vector),
+                                        job["tenant_id"],
+                                        job["id"],
+                                        parent.ordinal,
+                                    ),
+                                )
+            async with self.store.pool.connection() as conn, conn.transaction():
+                await self.check_current(conn, job)
                 await conn.execute(
                     "UPDATE knowledge_index_jobs SET completed_chunks=%s WHERE tenant_id=%s AND id=%s",
                     (offset + len(batch), job["tenant_id"], job["id"]),
                 )
         async with self.store.pool.connection() as conn, conn.transaction():
             await self.check_current(conn, job)
+            if job["indexing_technique"] == "high_quality":
+                await embedding_settings(
+                    conn, self.settings, job["embedding_model_id"], job["embedding_model_version"]
+                )
             await conn.execute(
                 "UPDATE knowledge_index_jobs SET status='succeeded',finished_at=now() "
                 "WHERE tenant_id=%s AND id=%s",

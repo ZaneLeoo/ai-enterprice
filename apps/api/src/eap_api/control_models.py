@@ -227,7 +227,7 @@ async def delete_model(model_id: str, db: ControlDB) -> Response:
                 raise missing_model()
     except ForeignKeyViolation:
         raise ControlError(
-            409, "model_in_use", "模型已被 Agent 引用，可以禁用，但不能删除。"
+            409, "model_in_use", "模型已被 Agent、知识库或历史索引引用，可以禁用，但不能删除。"
         ) from None
     return Response(status_code=204)
 

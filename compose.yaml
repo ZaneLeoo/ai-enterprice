@@ -76,7 +76,7 @@ services:
       EAP_RERANK_MODEL: ${EAP_RERANK_MODEL:-BAAI/bge-reranker-v2-m3}
       EAP_RERANK_API_KEY: ${EAP_RERANK_API_KEY:-}
       EAP_RESOURCE_KEY: ${EAP_RESOURCE_KEY:-}
-      EAP_MODEL_ALLOWED_HOSTS: ${EAP_MODEL_ALLOWED_HOSTS:-api.deepseek.com,api.openai.com}
+      EAP_MODEL_ALLOWED_HOSTS: &model-allowed-hosts ${EAP_MODEL_ALLOWED_HOSTS:-api.deepseek.com,api.openai.com}
       EAP_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-eap}:${POSTGRES_PASSWORD:?Run scripts/init-env.ps1 first}@postgres:5432/${POSTGRES_DB:-eap}
       EAP_MODEL_BASE_URL: ${EAP_MODEL_BASE_URL:-}
       EAP_MODEL_PROVIDER: ${EAP_MODEL_PROVIDER:-auto}
@@ -145,6 +145,7 @@ services:
     environment:
       MCP_HOST: 0.0.0.0
       EAP_RESOURCE_KEY: ${EAP_RESOURCE_KEY:-}
+      EAP_MODEL_ALLOWED_HOSTS: *model-allowed-hosts
       EAP_KNOWLEDGE_MCP_ENABLED: "true"
       EAP_EMBEDDING_BASE_URL: ${EAP_EMBEDDING_BASE_URL:-https://api.siliconflow.cn/v1}
       EAP_EMBEDDING_MODEL: ${EAP_EMBEDDING_MODEL:-Qwen/Qwen3-Embedding-4B}

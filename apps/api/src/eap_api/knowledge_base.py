@@ -5,7 +5,7 @@ import hashlib
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Form, Query, Response, UploadFile
@@ -17,9 +17,10 @@ from eap_api.admin_auth import ADMIN_PATH, require_admin
 from eap_api.config import get_settings
 from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
-from eap_api.knowledge_chunking import chunk_text
-from eap_api.knowledge_config import ChunkingConfig, RetrievalConfig
+from eap_api.knowledge_chunking import Chunk, chunk_text
+from eap_api.knowledge_config import ChunkingConfig, IndexingTechnique, RetrievalConfig
 from eap_api.knowledge_index import enqueue_index
+from eap_api.knowledge_models import embedding_settings, find_model, normalize_retrieval_model
 from eap_api.knowledge_parser import (
     EXTENSION_TYPES,
     MAX_DOCUMENT_BYTES,
@@ -47,9 +48,21 @@ class KnowledgeBaseInput(BaseModel):
     enabled: bool = True
     chunking_config: ChunkingConfig = Field(default_factory=ChunkingConfig)
     retrieval_config: RetrievalConfig = Field(default_factory=RetrievalConfig)
+    indexing_technique: IndexingTechnique = "high_quality"
+    keyword_number: int = Field(default=10, ge=1, le=30)
+    embedding_model_id: str | None = Field(
+        default=None, min_length=1, max_length=256, pattern=r"^[^\x00]+$"
+    )
+
+    @model_validator(mode="after")
+    def compatible_mode(self) -> "KnowledgeBaseInput":
+        if self.indexing_technique == "economical" and self.chunking_config.mode == "parent_child":
+            raise ValueError("父子分段仅支持 high_quality 索引")
+        return self
 
 
 class KnowledgeBaseView(KnowledgeBaseInput):
+    model_config = ConfigDict(extra="ignore")
     id: str
     tenant_id: str
     created_by_user_id: str | None
@@ -155,11 +168,13 @@ async def list_knowledge_bases(db: ControlDB) -> list[KnowledgeBaseView]:
 async def create_knowledge_base(payload: KnowledgeBaseInput, db: ControlDB) -> KnowledgeBaseView:
     knowledge_base_id = str(uuid4())
     try:
-        async with db.pool.connection() as conn:
+        async with db.pool.connection() as conn, conn.transaction():
+            await normalize_models(conn, payload)
             row = await fetch_one(
                 conn,
-                "INSERT INTO knowledge_bases(tenant_id,id,name,description,enabled,chunking_config,retrieval_config) "
-                "VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING *",
+                "INSERT INTO knowledge_bases(tenant_id,id,name,description,enabled,chunking_config,retrieval_config,"
+                "indexing_technique,keyword_number,embedding_model_id) "
+                "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
                 (
                     tenant_id(),
                     knowledge_base_id,
@@ -168,6 +183,9 @@ async def create_knowledge_base(payload: KnowledgeBaseInput, db: ControlDB) -> K
                     payload.enabled,
                     Jsonb(payload.chunking_config.model_dump()),
                     Jsonb(payload.retrieval_config.model_dump()),
+                    payload.indexing_technique,
+                    payload.keyword_number,
+                    payload.embedding_model_id,
                 ),
             )
     except UniqueViolation:
@@ -194,23 +212,51 @@ async def update_knowledge_base(
     knowledge_base_id: str, payload: KnowledgeBaseInput, db: ControlDB
 ) -> KnowledgeBaseView:
     try:
-        async with db.pool.connection() as conn:
+        async with db.pool.connection() as conn, conn.transaction():
+            old = await fetch_one(
+                conn,
+                "SELECT * FROM knowledge_bases WHERE tenant_id=%s AND id=%s FOR UPDATE",
+                (tenant_id(), knowledge_base_id),
+            )
+            if not old:
+                raise unknown_knowledge_base()
+            fields = payload.model_fields_set
+            merged = {
+                key: old[key]
+                for key in (
+                    "chunking_config",
+                    "retrieval_config",
+                    "indexing_technique",
+                    "keyword_number",
+                    "embedding_model_id",
+                )
+            }
+            merged.update(payload.model_dump(include=fields))
+            try:
+                effective = KnowledgeBaseInput.model_validate({**payload.model_dump(), **merged})
+            except ValueError:
+                raise ControlError(
+                    422,
+                    "knowledge_index_mode_invalid",
+                    "父子分段不能使用经济索引，请同时调整分段或索引方式。",
+                ) from None
+            if "embedding_model_id" in fields or "retrieval_config" in fields:
+                await normalize_models(conn, effective)
             row = await fetch_one(
                 conn,
                 "UPDATE knowledge_bases SET name=%s,description=%s,enabled=%s,"
-                "chunking_config=COALESCE(%s,chunking_config),"
-                "retrieval_config=COALESCE(%s,retrieval_config),updated_at=now() "
+                "chunking_config=%s,retrieval_config=%s,indexing_technique=%s,keyword_number=%s,"
+                "embedding_model_id=%s,updated_at=now() "
                 "WHERE tenant_id=%s AND id=%s RETURNING *",
                 (
                     payload.name,
                     payload.description,
                     payload.enabled,
-                    Jsonb(payload.chunking_config.model_dump())
-                    if "chunking_config" in payload.model_fields_set
-                    else None,
-                    Jsonb(payload.retrieval_config.model_dump())
-                    if "retrieval_config" in payload.model_fields_set
-                    else None,
+                    Jsonb(effective.chunking_config.model_dump()),
+                    Jsonb(effective.retrieval_config.model_dump()),
+                    effective.indexing_technique,
+                    effective.keyword_number,
+                    effective.embedding_model_id,
                     tenant_id(),
                     knowledge_base_id,
                 ),
@@ -220,6 +266,21 @@ async def update_knowledge_base(
     if row is None:
         raise unknown_knowledge_base()
     return KnowledgeBaseView.model_validate(row)
+
+
+async def normalize_models(conn: Conn, payload: KnowledgeBaseInput) -> None:
+    settings = get_settings()
+    if payload.embedding_model_id:
+        model_id = await find_model(conn, payload.embedding_model_id)
+        if not model_id:
+            raise ControlError(
+                422, "embedding_model_unavailable", "指定的 Embedding 模型不在模型库中。"
+            )
+        await embedding_settings(conn, settings, model_id)
+        payload.embedding_model_id = model_id
+    payload.retrieval_config = await normalize_retrieval_model(
+        conn, settings, payload.retrieval_config
+    )
 
 
 async def _require_knowledge_base(conn: Conn, knowledge_base_id: str) -> dict[str, object]:
@@ -239,12 +300,22 @@ class ChunkPreviewInput(BaseModel):
     text: str | None = Field(default=None, min_length=1, max_length=MAX_EXTRACTED_CHARS)
     chunking_config: ChunkingConfig | None = None
     limit: int = Field(default=20, ge=1, le=100)
+    indexing_technique: IndexingTechnique | None = None
+    keyword_number: int | None = Field(default=None, ge=1, le=30)
 
     @model_validator(mode="after")
     def one_source(self) -> "ChunkPreviewInput":
         if (self.document_id is None) == (self.text is None):
             raise ValueError("请指定 document_id 或 text，且只能指定一种")
         return self
+
+
+class ChildChunkView(BaseModel):
+    ordinal: int
+    start_char: int
+    end_char: int
+    char_count: int
+    content: str
 
 
 class ChunkView(BaseModel):
@@ -254,6 +325,29 @@ class ChunkView(BaseModel):
     char_count: int
     content: str
     content_sha256: str | None = None
+    child_chunks: list[ChildChunkView] = Field(default_factory=lambda: list[ChildChunkView]())
+    keywords: list[str] = Field(default_factory=lambda: list[str]())
+
+
+def chunk_view(chunk: Chunk) -> ChunkView:
+    return ChunkView(
+        ordinal=chunk.ordinal,
+        start_char=chunk.start,
+        end_char=chunk.end,
+        char_count=len(chunk.text),
+        content=chunk.text,
+        keywords=list(chunk.keywords),
+        child_chunks=[
+            ChildChunkView(
+                ordinal=c.ordinal,
+                start_char=c.start,
+                end_char=c.end,
+                char_count=len(c.text),
+                content=c.text,
+            )
+            for c in chunk.child_chunks
+        ],
+    )
 
 
 class ChunkPage(BaseModel):
@@ -264,6 +358,8 @@ class ChunkPage(BaseModel):
     document_version: int | None = None
     chunking_config: ChunkingConfig | None = None
     offset_basis: Literal["extracted_text", "preprocessed_text"] = "preprocessed_text"
+    indexing_technique: IndexingTechnique = "high_quality"
+    keyword_number: int = 10
 
 
 @router.post("/{knowledge_base_id}/chunk-preview")
@@ -274,6 +370,10 @@ async def preview_chunks(
     async with db.pool.connection() as conn:
         base = await _require_knowledge_base(conn, knowledge_base_id)
         config = payload.chunking_config or ChunkingConfig.model_validate(base["chunking_config"])
+        technique = payload.indexing_technique or str(base["indexing_technique"])
+        number = payload.keyword_number or int(str(base["keyword_number"]))
+        if technique == "economical" and config.mode == "parent_child":
+            raise ControlError(422, "knowledge_index_mode_invalid", "父子分段仅支持高质量索引。")
         text = payload.text
         version = None
         if payload.document_id:
@@ -291,22 +391,15 @@ async def preview_chunks(
     if text is None:
         assert key is not None
         text = await KnowledgeStorage().read_text(key)
-    chunks = await asyncio.to_thread(chunk_text, text, config)
+    chunks = await asyncio.to_thread(chunk_text, text, config, number)
     return ChunkPage(
-        items=[
-            ChunkView(
-                ordinal=c.ordinal,
-                start_char=c.start,
-                end_char=c.end,
-                char_count=len(c.text),
-                content=c.text,
-            )
-            for c in chunks[: payload.limit]
-        ],
+        items=[chunk_view(c) for c in chunks[: payload.limit]],
         total=len(chunks),
         total_chunks=len(chunks),
         document_version=version,
         chunking_config=config,
+        indexing_technique=cast(IndexingTechnique, technique),
+        keyword_number=number,
     )
 
 
@@ -332,7 +425,7 @@ async def list_document_chunks(
         job_id = document["active_index_job_id"]
         job = await fetch_one(
             conn,
-            "SELECT chunking_config FROM knowledge_index_jobs "
+            "SELECT chunking_config,indexing_technique,keyword_number FROM knowledge_index_jobs "
             "WHERE tenant_id=%s AND id=%s AND status='succeeded'",
             (tenant_id(), job_id),
         )
@@ -344,11 +437,22 @@ async def list_document_chunks(
         rows = await fetch_all(
             conn,
             "SELECT ordinal,start_char,end_char,length(content) AS char_count,"
-            "content,content_sha256 FROM knowledge_chunks WHERE "
+            "content,content_sha256,keywords FROM knowledge_chunks WHERE "
             + condition
             + " ORDER BY ordinal OFFSET %s LIMIT %s",
             (*params, offset, limit),
         )
+        children = await fetch_all(
+            conn,
+            "SELECT parent_ordinal,ordinal,start_char,end_char,length(content) AS char_count,content "
+            "FROM knowledge_child_chunks WHERE tenant_id=%s AND job_id=%s AND parent_ordinal=ANY(%s) "
+            "ORDER BY parent_ordinal,ordinal",
+            (tenant_id(), job_id, [row["ordinal"] for row in rows]),
+        )
+        for row in rows:
+            row["child_chunks"] = [
+                child for child in children if child["parent_ordinal"] == row["ordinal"]
+            ]
     total = count["total"] if count else 0
     return ChunkPage(
         items=[ChunkView.model_validate(row) for row in rows],
@@ -360,6 +464,8 @@ async def list_document_chunks(
         if job and job["chunking_config"]
         else None,
         offset_basis="preprocessed_text" if job and job["chunking_config"] else "extracted_text",
+        indexing_technique=job["indexing_technique"] if job else "high_quality",
+        keyword_number=job["keyword_number"] if job else 10,
     )
 
 
@@ -602,7 +708,12 @@ async def ingest_document(
             )
             assert version_row is not None
             settings = get_settings()
-            if settings.embedding_api_key.get_secret_value():
+            current_base = await _require_knowledge_base(conn, knowledge_base_id)
+            if (
+                current_base["indexing_technique"] == "economical"
+                or current_base["embedding_model_id"]
+                or settings.embedding_api_key.get_secret_value()
+            ):
                 await enqueue_index(conn, settings, tenant_id(), document_id)
             return KnowledgeDocumentView.model_validate({**row, **version_row})
     except ControlError as error:

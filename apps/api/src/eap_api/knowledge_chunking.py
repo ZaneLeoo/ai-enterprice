@@ -2,10 +2,11 @@
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from eap_api.control_errors import ControlError
 from eap_api.knowledge_config import ChunkingConfig
+from eap_api.knowledge_keyword import extract_keywords
 
 
 @dataclass(frozen=True)
@@ -14,11 +15,13 @@ class Chunk:
     start: int
     end: int
     text: str
+    child_chunks: tuple["Chunk", ...] = ()
+    keywords: tuple[str, ...] = ()
 
 
 def chunker_fingerprint(config: ChunkingConfig) -> str:
     digest = hashlib.sha256(config.model_dump_json().encode()).hexdigest()[:16]
-    return f"general:{config.max_chunk_chars}:{config.chunk_overlap}:v2:{digest}"
+    return f"{config.mode}:{config.max_chunk_chars}:{config.chunk_overlap}:v3:{digest}"
 
 
 def preprocess(text: str, config: ChunkingConfig) -> str:
@@ -32,17 +35,17 @@ def preprocess(text: str, config: ChunkingConfig) -> str:
     return text
 
 
-def chunk_text(text: str, config: ChunkingConfig | None = None) -> list[Chunk]:
-    config = config or ChunkingConfig()
-    text = preprocess(text, config)
+def _split(
+    text: str, size: int, overlap: int, separator: str, *, paragraph: bool = False
+) -> list[Chunk]:
     chunks: list[Chunk] = []
     start = 0
     while start < len(text):
-        end = min(start + config.max_chunk_chars, len(text))
+        end = min(start + size, len(text))
         if end < len(text):
             # A boundary must leave strictly more than the overlap, guaranteeing progress.
-            lower = start + max(config.chunk_overlap + 1, config.max_chunk_chars * 3 // 4)
-            marks = (config.separator,) if config.separator else ("\n", "。", ". ")
+            lower = start + max(overlap + 1, 1 if paragraph else size * 3 // 4)
+            marks = (separator,) if separator else ("\n", "。", ". ")
             boundaries = [
                 (position + len(mark))
                 for mark in marks
@@ -56,7 +59,65 @@ def chunk_text(text: str, config: ChunkingConfig | None = None) -> list[Chunk]:
                 raise ControlError(422, "knowledge_chunks_invalid", "分块数量超出 4000 个限制。")
         if end == len(text):
             break
-        start = end - config.chunk_overlap
+        start = end - overlap
     if not chunks:
         raise ControlError(422, "knowledge_chunks_invalid", "预处理后的文档内容为空。")
     return chunks
+
+
+def chunk_text(
+    text: str, config: ChunkingConfig | None = None, keyword_number: int = 10
+) -> list[Chunk]:
+    config = config or ChunkingConfig()
+    text = preprocess(text, config)
+    if config.mode == "general":
+        chunks = _split(text, config.max_chunk_chars, config.chunk_overlap, config.separator)
+    else:
+        if config.parent_mode == "full_doc":
+            if len(text) > config.parent_max_chunk_chars:
+                raise ControlError(
+                    422,
+                    "knowledge_parent_too_large",
+                    "全文父块超过配置的字符上限，请改用段落父块或提高上限。",
+                )
+            chunks = _split(text, config.parent_max_chunk_chars, 0, "")
+        else:
+            chunks = _split(
+                text, config.parent_max_chunk_chars, 0, config.parent_separator, paragraph=True
+            )
+        parents: list[Chunk] = []
+        child_count = 0
+        for parent in chunks:
+            children = _split(
+                parent.text, config.child_max_chunk_chars, 0, config.child_separator, paragraph=True
+            )
+            child_count += len(children)
+            if child_count > 4000:
+                raise ControlError(422, "knowledge_chunks_invalid", "子块总数超出 4000 个限制。")
+            parents.append(
+                replace(
+                    parent,
+                    child_chunks=tuple(
+                        replace(
+                            child, start=parent.start + child.start, end=parent.start + child.end
+                        )
+                        for child in children
+                    ),
+                )
+            )
+        chunks = parents
+    keywords = extract_keywords([chunk.text for chunk in chunks], keyword_number)
+    result: list[Chunk] = []
+    for chunk, tags in zip(chunks, keywords, strict=True):
+        child_tags = extract_keywords([child.text for child in chunk.child_chunks], keyword_number)
+        result.append(
+            replace(
+                chunk,
+                keywords=tuple(tags),
+                child_chunks=tuple(
+                    replace(child, keywords=tuple(tags))
+                    for child, tags in zip(chunk.child_chunks, child_tags, strict=True)
+                ),
+            )
+        )
+    return result

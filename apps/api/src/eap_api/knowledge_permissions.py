@@ -213,7 +213,7 @@ async def get_source(
         docs = await visible_documents(conn, settings, scope)
         row = await fetch_one(
             conn,
-            "SELECT d.id AS document_id,d.title AS document_title,d.original_filename,c.document_version,c.ordinal,c.start_char,c.end_char,c.content "
+            "SELECT d.id AS document_id,d.title AS document_title,d.original_filename,c.document_version,c.ordinal,c.start_char,c.end_char,c.content,c.keywords "
             "FROM knowledge_chunks c JOIN knowledge_documents d ON d.tenant_id=c.tenant_id AND d.id=c.document_id "
             "AND d.active_index_job_id=c.job_id AND d.current_version=c.document_version AND d.status='ready' "
             "WHERE c.tenant_id=%s AND d.knowledge_base_id=%s AND c.job_id=%s AND c.ordinal=%s AND d.id=ANY(%s)",

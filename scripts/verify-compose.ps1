@@ -11,6 +11,10 @@ try {
     $expected = @('admin', 'api', 'chat', 'mcp-knowledge', 'mcp-mock', 'postgres', 'redis')
     $actual = @($config.services.PSObject.Properties.Name | Sort-Object)
     if (Compare-Object $expected $actual) { throw 'Unexpected Compose service set.' }
+    if ($config.services.api.environment.EAP_MODEL_ALLOWED_HOSTS -ne
+        $config.services.'mcp-knowledge'.environment.EAP_MODEL_ALLOWED_HOSTS) {
+        throw 'API and knowledge MCP must share the model host allowlist.'
+    }
     foreach ($service in $config.services.PSObject.Properties) {
         if ($service.Value.container_name) { throw 'Fixed container_name is forbidden.' }
         foreach ($port in $service.Value.ports) {

@@ -229,6 +229,15 @@ docker compose run --rm --no-deps -T -v "${checkScripts}:/checks:ro" api /app/.v
 # 已在本机配置 Embedding 与 Rerank 后，可附加 --live 验证实际供应商。
 ```
 
+2026-11-10 补充：知识库可选择高质量/经济索引、通用/父子分段，并绑定模型库中的 Embedding 和 Rerank。经济索引无需模型密钥；父子模式只索引子块并返回父块上下文。模型库绑定未设置时仍使用环境变量。绑定的 Embedding 模型需支持固定 1024 维输出；更换模型名/端点或切换索引方式后需重建。专项脚本在一次性数据库验证关键词、父子原子发布、加密模型版本、撤权、换版/删除竞争、同 ID 租户隔离和有数据迁移回退：
+
+```powershell
+$modeCheckScripts = (Resolve-Path scripts).Path
+docker compose run --rm --no-deps -T -v "${modeCheckScripts}:/checks:ro" api /app/.venv/bin/python /checks/verify-knowledge-modes.py
+# 附加 --live 会在一次性模型库复用本机已配置的硅基流动 Embedding Key，
+# 实际调用 Qwen3-Embedding-4B 与 Qwen3-Reranker-4B，不修改部署密钥或默认模型。
+```
+
 本地 `.env` 配置 `EAP_EMBEDDING_BASE_URL`、`EAP_EMBEDDING_MODEL`、`EAP_EMBEDDING_API_KEY`；当前采用硅基流动 Qwen/Qwen3-Embedding-4B，`EAP_EMBEDDING_DIMENSIONS=1024`。凭据仅注入 API 和独立知识 MCP。启动七服务后，后台“知识库”页新建资料库、上传文档、指定角色和文档授权；Agent 同时绑定知识库和“知识检索”工具并发布。已获 Agent/Tool/KB 授权的用户可在 Chat 中提问。受限文档还需单独指定用户或角色。
 
 配置成功后文档上传会自动入队；后台可查看进度和失败原因、重试、更新文档、重建及删除。模型或地址变化需要重建索引。`init-user.ps1` 为本地开发用户授权当前启用知识库，保留受限文档 ACL；正式用户使用后台角色与文档授权，不运行开发种子脚本。

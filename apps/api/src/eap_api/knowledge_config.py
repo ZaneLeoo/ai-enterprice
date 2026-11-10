@@ -4,22 +4,31 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SearchMethod = Literal["semantic", "full_text", "hybrid"]
+SearchMethod = Literal["semantic", "full_text", "hybrid", "inverted_index"]
 RerankingMode = Literal["weighted_score", "reranking_model"]
+IndexingTechnique = Literal["high_quality", "economical"]
 
 
 class ChunkingConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    mode: Literal["general"] = "general"
+    mode: Literal["general", "parent_child"] = "general"
     separator: str = Field(default="\n\n", max_length=100)
     max_chunk_chars: int = Field(default=800, ge=100, le=4000)
     chunk_overlap: int = Field(default=100, ge=0, le=1000)
     remove_extra_spaces: bool = True
     remove_urls_emails: bool = False
+    parent_mode: Literal["paragraph", "full_doc"] = "paragraph"
+    parent_separator: str = Field(default="\n\n", max_length=100)
+    parent_max_chunk_chars: int = Field(default=1024, ge=100, le=8000)
+    child_separator: str = Field(default="\n", max_length=100)
+    child_max_chunk_chars: int = Field(default=400, ge=50, le=4000)
 
     @model_validator(mode="after")
     def valid_overlap(self) -> Self:
-        if "\x00" in self.separator:
+        if any(
+            "\x00" in value
+            for value in (self.separator, self.parent_separator, self.child_separator)
+        ):
             raise ValueError("分隔符不能包含 NUL 字符")
         if self.chunk_overlap >= self.max_chunk_chars:
             raise ValueError("chunk_overlap 必须小于 max_chunk_chars")
@@ -37,6 +46,9 @@ class RetrievalConfig(BaseModel):
     keyword_weight: float = Field(default=0.3, ge=0, le=1)
     reranking_enable: bool = False
     reranking_model: str | None = Field(default=None, min_length=1, max_length=200)
+    reranking_model_id: str | None = Field(
+        default=None, min_length=1, max_length=128, pattern=r"^[^\x00]+$"
+    )
 
     @model_validator(mode="after")
     def valid_weights(self) -> Self:

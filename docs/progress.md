@@ -1,8 +1,10 @@
 # EAP 开发进度
 
-更新日期：2026-11-09（Asia/Shanghai）。本文件随任务推进更新，是当前状态入口；历史阶段证据另存验收文档。
+更新日期：2026-11-10（Asia/Shanghai）。本文件随任务推进更新，是当前状态入口；历史阶段证据另存验收文档。
 
 ## 当前状态
+
+- 当前补充任务：在 `0f8b913` 基础上完成父子分段、经济倒排索引、模型库 Embedding/Rerank 绑定；完整门禁、隔离数据库、真实 Qwen 与独立 MCP 验证通过，本地 API/MCP 已更新。默认通用高质量模式兼容，Gemini 已完成前端静态检查，随后执行知识库页面浏览器验收。
 
 - 当前补充任务：Phase 4 知识库工作台后端实现与联调完成，增加可配置切片/预处理、Chunk 预览与浏览、semantic/full_text/hybrid、多维得分与可选 Rerank；管理测试与 MCP 共用持久化策略。契约见 [知识库工作台接口](knowledge-workbench-api.md)。不修改 Chat/Admin 或前端测试，Gemini 已只读评审契约，前端工作台待其接入。
 
@@ -312,3 +314,13 @@ git log --oneline --reverse ed0968a..HEAD
 - 既有 `verify-index.py`、`verify-retrieval.py --live`、`verify-knowledge-permissions.py`（含独立 MCP 实际采用保存的 full_text 策略）、`verify-knowledge-lifecycle.py` 与全库迁移升级→回退→再升级均通过。未修改的 `tests/control-plane/knowledge.spec.ts` 1 项浏览器上传→索引→授权→检索→换版→重建→删除→Agent 绑定回归通过。
 - 本地 API 与知识 MCP 已更新、应用迁移，`verify-compose.ps1` 七服务健康、三端 HTTP 与 PG/Redis 连接通过。前端文件与前端测试没有纳入本任务；Gemini 已评审 [工作台接口](knowledge-workbench-api.md) 无接口阻塞，待收到后端提交后接入页面。原有并行改动继续保留，三个共享配置文件仅提交本任务的 Rerank 增量。
 - 限制：关键词策略是无需插件的工程基线，未宣称中文语言学分词、BM25 或大规模性能验收；混合阈值与权重须结合业务问题校准，真实企业文档与标准问题集仍待提供。不进入 Phase 6，不推送/合并 main。提交可用 `git log -1 --oneline -- apps/api/src/eap_api/knowledge_config.py` 查询。
+
+## Phase 4 父子分段、经济索引与模型库绑定补充
+
+- 2026-11-10，接续 `0f8b913`，按负责人在 Gemini 会话中的授权对齐三项后端扩展。新增 `0021_knowledge_index_modes`：知识库索引方式、关键词数量及模型引用；任务冻结索引方式与 Embedding 模型版本；父块可无向量，子块以租户复合外键级联管理，关键词建立 GIN 索引。原通用高质量默认与旧 PUT 保持兼容。
+- 父子分段共享预览/索引实现，支持段落或完整全文父块，子块零重叠切分、绝对偏移。全文超限明确拒绝；只对子块生成向量/执行精排，按最佳子块归并父块，来源正文保留完整上下文；Chunk 页面增加 `child_chunks` 和 `keywords`，检索增加 `child_hits` 和 `keywords`。
+- 经济模式以本地文档 TF/IDF、中文二元词与完整编码提取关键词，不依赖任何模型密钥；索引不生成向量，检索强制 GIN 倒排并禁外部精排。模型库绑定读取加密配置、复用 HTTPS/域名白名单，凭据不进入索引记录或响应；显式失效绑定不偷换部署模型。Embedding 索引冻结模型版本，历史引用阻止删除；无绑定继续使用环境默认。
+- 已通过后端 Ruff、格式、Pyright 和 pytest 215 项；新增 `verify-knowledge-modes.py` 的真实 PostgreSQL 合同覆盖无密钥索引、子块向量/精排、预览一致性、最佳子块归并、模型版本冻结及禁用、同 KB/文档/任务/父子 ID 跨租户隔离、第二批 Embedding 时换版/删除后的级联清理、Rerank 撤权和带数据回退/再升级。外部 I/O 的竞争测试使用确定性数据；另用真实 Qwen3-Embedding-4B 与 Qwen3-Reranker-4B 验证模型库凭据调用，此时环境 Embedding/Rerank Key 为空。
+- 既有工作台、索引任务、文档生命周期、权限/独立 MCP 和全库迁移脚本全部通过。新增独立 MCP 进程使用真实运行凭证、身份/Agent/工具/知识库授权，验证持久化经济/父子策略及真实模型库 Embedding/Rerank；外部环境密钥仍为空。迁移回退还验证中断通用任务的空向量清理、原通用活动索引保留与新检索枚举兼容转换。
+- 最终验证：`pnpm check` 前端 10 项、后端 215 项及全部静态检查通过。API 镜像构建、本地 API/知识 MCP 更新和 `verify-compose.ps1` 七服务、三端 HTTP、PG/Redis 均通过；两服务模型域名白名单通过共享配置保持一致。首轮门禁曾被 Gemini 编辑中的前端 lint/类型错误拦截，已由其修复并重新完整通过，没有跳过检查。前端页面和前端测试未纳入本任务；Gemini 在收到后端 Hash 后运行新版知识库页面 E2E，此项尚未计为本轮通过。接口与边界见 [工作台契约](knowledge-workbench-api.md)，复现命令见 [本地开发](development.md)。
+- 限制：固定向量维度仍为 1024；中文关键词是可解释的本地基线，经济关键词预算可能影响召回，非中文语言学分词或 BM25。更换向量模型/端点、切换索引方式后需重建；迁移回退会使经济/父子派生索引失效但保留原文/ACL。真实企业业务质量及大规模性能仍待独立验收，不自动进入 Phase 6。提交通过 `git log -1 --oneline -- apps/api/src/eap_api/knowledge_models.py` 查询。
