@@ -72,7 +72,10 @@ def main():
     password, salt = secrets.token_urlsafe(24), secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, PBKDF_ROUNDS).hex()
     child = None
-    with psycopg.connect(admin_url, autocommit=True) as admin, TemporaryDirectory() as root:
+    with (
+        psycopg.connect(admin_url, autocommit=True) as admin,
+        TemporaryDirectory() as root,
+    ):
         admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(target)))
         try:
             os.environ.update(
@@ -120,7 +123,8 @@ def main():
 
                 check(
                     client.post(
-                        ADMIN + "/login", json={"username": "kb-admin", "password": password}
+                        ADMIN + "/login",
+                        json={"username": "kb-admin", "password": password},
                     )
                 )
                 kb = check(client.post(BASE, json={"name": "受控 MES 资料"}), 201)["id"]
@@ -148,18 +152,65 @@ def main():
                 draft = {
                     "name": "MES 知识助手",
                     "model_id": model["id"],
-                    "tools": [{"id": KNOWLEDGE_TOOL_ID, "version": 1}],
                     "knowledge_bases": [kb],
                 }
                 agent = check(client.post(ADMIN + "/agents", json={"draft": draft}), 201)
+                assert agent["draft"]["tools"] == []
+                tool_update = {
+                    "display_name": tool["display_name"],
+                    "notes": tool["notes"],
+                    "enabled": False,
+                }
+                check(client.patch(f"{ADMIN}/tools/{KNOWLEDGE_TOOL_ID}", json=tool_update))
+                denied = check(client.post(f"{ADMIN}/agents/{agent['id']}/publish"), 409)
+                assert denied["error"]["code"] == "tool_disabled"
+                assert (
+                    check(client.get(f"{ADMIN}/agents/{agent['id']}"))["published_version"] is None
+                )
+                tool_update["enabled"] = True
+                check(client.patch(f"{ADMIN}/tools/{KNOWLEDGE_TOOL_ID}", json=tool_update))
                 published = check(client.post(f"{ADMIN}/agents/{agent['id']}/publish"), 201)
                 assert published["config"]["knowledge_tenant_id"] == "demo-enterprise"
+                expected_tools = [{"id": KNOWLEDGE_TOOL_ID, "version": 1}]
+                assert published["config"]["tools"] == expected_tools
+                assert (
+                    check(client.get(f"{ADMIN}/agents/{agent['id']}"))["draft"]["tools"]
+                    == expected_tools
+                )
+                # An explicitly selected unavailable version must not be silently upgraded.
+                check(
+                    client.put(
+                        f"{ADMIN}/agents/{agent['id']}",
+                        json={
+                            "draft": {
+                                **draft,
+                                "tools": [{"id": KNOWLEDGE_TOOL_ID, "version": 99}],
+                            }
+                        },
+                    )
+                )
+                denied = check(client.post(f"{ADMIN}/agents/{agent['id']}/publish"), 409)
+                assert denied["error"]["code"] == "tool_version_unavailable"
+                assert len(check(client.get(f"{ADMIN}/agents/{agent['id']}/versions"))) == 1
+                check(
+                    client.put(
+                        f"{ADMIN}/agents/{agent['id']}",
+                        json={"draft": published["config"]},
+                    )
+                )
+                print(
+                    "PASS: KB-only publication pins knowledge_search in version and draft; disabled tool and explicit unavailable versions fail closed"
+                )
                 user_rows, role_rows = [], []
                 for name in ("reader-one", "reader-two"):
                     user = check(
                         client.post(
                             ADMIN + "/identity/users",
-                            json={"username": name, "display_name": name, "password": password},
+                            json={
+                                "username": name,
+                                "display_name": name,
+                                "password": password,
+                            },
                         ),
                         201,
                     )
@@ -170,8 +221,14 @@ def main():
                                 "name": name,
                                 "permissions": ["chat.use", "agent.use", "tool.use"],
                                 "resources": [
-                                    {"resource_type": "agent", "resource_id": agent["id"]},
-                                    {"resource_type": "tool", "resource_id": KNOWLEDGE_TOOL_ID},
+                                    {
+                                        "resource_type": "agent",
+                                        "resource_id": agent["id"],
+                                    },
+                                    {
+                                        "resource_type": "tool",
+                                        "resource_id": KNOWLEDGE_TOOL_ID,
+                                    },
                                 ],
                             },
                         ),
@@ -188,7 +245,8 @@ def main():
                     role_rows.append(role)
                 check(
                     client.put(
-                        f"{BASE}/{kb}/roles", json={"role_ids": [role["id"] for role in role_rows]}
+                        f"{BASE}/{kb}/roles",
+                        json={"role_ids": [role["id"] for role in role_rows]},
                     )
                 )
                 documents = []
@@ -211,22 +269,42 @@ def main():
                     assert client.portal.call(client.app.state.index_worker.run_next)
                     documents.append(document)
                 doc1, doc2, shared = documents
+                for document in check(client.get(f"{BASE}/{kb}/documents")):
+                    assert document["user_grant_count"] == document["role_grant_count"] == 0
                 check(
                     client.put(
                         f"{BASE}/{kb}/documents/{doc1['id']}/grants",
-                        json={"access_level": "restricted", "user_ids": [user_rows[0]["id"]]},
+                        json={
+                            "access_level": "restricted",
+                            "user_ids": [user_rows[0]["id"]],
+                        },
                     )
                 )
                 check(
                     client.put(
                         f"{BASE}/{kb}/documents/{doc2['id']}/grants",
-                        json={"access_level": "restricted", "role_ids": [role_rows[1]["id"]]},
+                        json={
+                            "access_level": "restricted",
+                            "role_ids": [role_rows[1]["id"]],
+                        },
                     )
+                )
+                listed = {row["id"]: row for row in check(client.get(f"{BASE}/{kb}/documents"))}
+                assert listed[doc1["id"]]["user_grant_count"] == 1
+                assert listed[doc1["id"]]["role_grant_count"] == 0
+                assert listed[doc2["id"]]["user_grant_count"] == 0
+                assert listed[doc2["id"]]["role_grant_count"] == 1
+                assert (
+                    check(client.get(f"{BASE}/{kb}/documents/{doc1['id']}"))["user_grant_count"]
+                    == 1
                 )
                 assert (
                     client.put(
                         f"{BASE}/{kb}/documents/{doc1['id']}/grants",
-                        json={"access_level": "tenant", "user_ids": ["unknown-other-tenant"]},
+                        json={
+                            "access_level": "tenant",
+                            "user_ids": ["unknown-other-tenant"],
+                        },
                     ).status_code
                     == 422
                 )
@@ -272,6 +350,32 @@ def main():
                 store = client.app.state.chat_store
                 identity1 = Identity("demo-enterprise", user_rows[0]["id"])
 
+                # Auto-binding is still explicit in the permission intersection.
+                with psycopg.connect(db_url) as conn:
+                    conn.execute(
+                        "DELETE FROM identity_resource_grants WHERE tenant_id=%s AND role_id=%s "
+                        "AND resource_type='tool' AND resource_id=%s",
+                        (identity1.tenant_id, role_rows[0]["id"], KNOWLEDGE_TOOL_ID),
+                    )
+
+                async def resolve_without_tool_grant():
+                    async with store.pool.connection() as conn:
+                        principal = await resolve_principal(conn, identity1)
+                        await resolve_agent_version_for_principal(conn, agent["id"], 1, principal)
+
+                try:
+                    client.portal.call(resolve_without_tool_grant)
+                except ControlError as error:
+                    assert error.status == 403
+                else:
+                    raise AssertionError("implicit dependency bypassed tool authorization")
+                with psycopg.connect(db_url) as conn:
+                    conn.execute(
+                        "INSERT INTO identity_resource_grants(tenant_id,role_id,resource_type,resource_id) "
+                        "VALUES(%s,%s,'tool',%s)",
+                        (identity1.tenant_id, role_rows[0]["id"], KNOWLEDGE_TOOL_ID),
+                    )
+
                 async def fixed(_settings, texts):
                     return [vector for _ in texts]
 
@@ -280,12 +384,18 @@ def main():
                         principal = await resolve_principal(conn, identity)
                         await resolve_agent_version_for_principal(conn, agent["id"], 1, principal)
                         return KnowledgeScope(
-                            identity.tenant_id, (kb,), identity, tuple(principal.role_ids)
+                            identity.tenant_id,
+                            (kb,),
+                            identity,
+                            tuple(principal.role_ids),
                         )
 
                 async def query(loader=scope):
                     return await search(
-                        store, get_settings(), SearchInput(query="报工差异由谁复核"), loader
+                        store,
+                        get_settings(),
+                        SearchInput(query="报工差异由谁复核"),
+                        loader,
                     )
 
                 with patch("eap_api.knowledge_retrieval.embed", fixed):
@@ -304,7 +414,8 @@ def main():
                 assert len(foreign.sources) == 1 and foreign.sources[0].content == "FOREIGN SECRET"
                 check(
                     client.post(
-                        "/api/v1/auth/login", json={"username": "reader-one", "password": password}
+                        "/api/v1/auth/login",
+                        json={"username": "reader-one", "password": password},
                     )
                 )
                 assert {base["id"] for base in check(client.get("/api/v1/knowledge-bases"))} == {kb}
@@ -353,13 +464,41 @@ def main():
 
                 with patch("eap_api.knowledge_retrieval.embed", fixed):
                     assert client.portal.call(query, revoke_after_scoring).no_answer
+                # Grant-only changes restore retrieval on the SAME published index.
+                job_before = check(client.get(f"{BASE}/{kb}/documents/{doc1['id']}"))[
+                    "active_index_job_id"
+                ]
+                check(
+                    client.put(
+                        f"{BASE}/{kb}/documents/{doc1['id']}/grants",
+                        json={
+                            "access_level": "restricted",
+                            "user_ids": [identity1.user_id],
+                        },
+                    )
+                )
+                with patch("eap_api.knowledge_retrieval.embed", fixed):
+                    granted = client.portal.call(query)
+                assert {source.document_id for source in granted.sources} == {doc1["id"]}
+                assert (
+                    check(client.get(f"{BASE}/{kb}/documents/{doc1['id']}"))["active_index_job_id"]
+                    == job_before
+                )
+                check(
+                    client.put(
+                        f"{BASE}/{kb}/documents/{doc1['id']}/grants",
+                        json={"access_level": "restricted"},
+                    )
+                )
+                with patch("eap_api.knowledge_retrieval.embed", fixed):
+                    assert client.portal.call(query).no_answer
                 with psycopg.connect(db_url) as conn:
                     conn.execute(
                         "UPDATE knowledge_documents SET access_level='tenant' WHERE tenant_id=%s AND id=%s",
                         (identity1.tenant_id, shared["id"]),
                     )
                 print(
-                    "PASS: user/role document grants, KB capability+exact resource intersection, no unauthorized chunks/citations, source-link protection, transactional invalid grants and mid-query revocation"
+                    "PASS: admin grant counts, empty-ACL denial, grant without reindex, immediate revoke, tool-grant intersection, tenant/source isolation and mid-query revocation"
                 )
 
                 async def make_run():

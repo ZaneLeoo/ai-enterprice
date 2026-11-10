@@ -46,6 +46,14 @@ KnowledgeDescription = Annotated[str, StringConstraints(max_length=1000)]
 DocumentStatus = Literal["uploaded", "processing", "ready", "failed", "deleted"]
 DocumentAccessLevel = Literal["tenant", "restricted"]
 SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+# Admin-only diagnostics. Correlated counts use the tenant/document grant keys
+# in the same query; no per-document HTTP requests or access-policy changes.
+DOCUMENT_GRANT_COUNTS = (
+    "(SELECT count(*) FROM knowledge_document_user_grants g "
+    "WHERE g.tenant_id=d.tenant_id AND g.document_id=d.id) AS user_grant_count,"
+    "(SELECT count(*) FROM knowledge_document_role_grants g "
+    "WHERE g.tenant_id=d.tenant_id AND g.document_id=d.id) AS role_grant_count "
+)
 
 
 class KnowledgeBaseInput(BaseModel):
@@ -109,6 +117,8 @@ class KnowledgeDocumentView(DocumentMetadata):
     index_chunk_count: int | None = None
     index_error: str | None = None
     cleanup_pending: bool = False
+    user_grant_count: int | None = Field(default=None, ge=0)
+    role_grant_count: int | None = Field(default=None, ge=0)
 
 
 def document_storage_key(
@@ -551,8 +561,9 @@ async def list_documents(knowledge_base_id: str, db: ControlDB) -> list[Knowledg
             conn,
             "SELECT d.*,v.extracted_storage_key,v.extracted_char_count,v.page_count,"
             "j.id AS index_job_id,j.status AS index_status,j.completed_chunks AS index_completed_chunks,"
-            "j.chunk_count AS index_chunk_count,j.error_message AS index_error "
-            "FROM knowledge_documents d JOIN knowledge_document_versions v "
+            "j.chunk_count AS index_chunk_count,j.error_message AS index_error,"
+            + DOCUMENT_GRANT_COUNTS
+            + "FROM knowledge_documents d JOIN knowledge_document_versions v "
             "ON v.tenant_id=d.tenant_id AND v.document_id=d.id AND v.version=d.current_version "
             "LEFT JOIN LATERAL (SELECT * FROM knowledge_index_jobs j WHERE j.tenant_id=d.tenant_id "
             "AND j.document_id=d.id ORDER BY j.created_at DESC,j.id DESC LIMIT 1) j ON true "
@@ -569,8 +580,9 @@ async def get_document(
     async with db.pool.connection() as conn:
         row = await fetch_one(
             conn,
-            "SELECT d.*,v.extracted_storage_key,v.extracted_char_count,v.page_count "
-            "FROM knowledge_documents d JOIN knowledge_document_versions v "
+            "SELECT d.*,v.extracted_storage_key,v.extracted_char_count,v.page_count,"
+            + DOCUMENT_GRANT_COUNTS
+            + "FROM knowledge_documents d JOIN knowledge_document_versions v "
             "ON v.tenant_id=d.tenant_id AND v.document_id=d.id AND v.version=d.current_version "
             "WHERE d.tenant_id=%s AND d.knowledge_base_id=%s AND d.id=%s",
             (tenant_id(), knowledge_base_id, document_id),

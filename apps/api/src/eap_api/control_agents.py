@@ -15,7 +15,7 @@ from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_models import Label, model_version
 from eap_api.control_skills import skill_version
-from eap_api.control_tools import VersionRef, active_tool
+from eap_api.control_tools import VersionRef, active_tool, tool_row
 from eap_api.control_ui_components import active_component
 from eap_api.knowledge_contract import KNOWLEDGE_TOOL_ID
 from eap_api.knowledge_permissions import validate_knowledge_bindings
@@ -72,12 +72,41 @@ class AgentVersion(BaseModel):
     created_at: datetime
 
 
+async def with_knowledge_tool(conn: Conn, draft: AgentDraft) -> AgentDraft:
+    """Materialize the KB's execution dependency before pinning and authorizing it."""
+    if not draft.knowledge_bases or any(ref.id == KNOWLEDGE_TOOL_ID for ref in draft.tools):
+        return draft
+    if len(draft.tools) >= 40:
+        raise ControlError(
+            409, "agent_tool_limit", "知识检索需要一个工具名额，请减少所绑定的工具后发布。"
+        )
+    try:
+        tool = await tool_row(conn, KNOWLEDGE_TOOL_ID)
+    except ControlError as exc:
+        if exc.code != "tool_not_found":
+            raise
+        raise ControlError(
+            409, "knowledge_tool_unavailable", "知识检索服务尚未注册，请先检查知识 MCP 服务。"
+        ) from exc
+    if tool.current_version is None:
+        raise ControlError(
+            409, "knowledge_tool_unavailable", "知识检索工具尚无已确认版本，请先检查工具目录。"
+        )
+    # validate_bindings still enforces enabled state, approved schema/connection
+    # versions and tool-name uniqueness. Never enable or upgrade an explicit ref.
+    return draft.model_copy(
+        update={"tools": [*draft.tools, VersionRef(id=tool.id, version=tool.current_version)]}
+    )
+
+
 async def validate_bindings(conn: Conn, draft: AgentDraft) -> None:
     await validate_knowledge_bindings(
         conn, get_settings().identity_tenant_id, draft.knowledge_bases
     )
     if draft.knowledge_bases and not any(ref.id == KNOWLEDGE_TOOL_ID for ref in draft.tools):
-        raise ControlError(409, "knowledge_tool_required", "请同时绑定已启用的知识检索 MCP 工具。")
+        raise ControlError(
+            409, "knowledge_tool_required", "该发布版本缺少知识检索依赖，请重新发布 Agent。"
+        )
     names: set[str] = set()
     for ref in draft.tools:
         tool, _ = await active_tool(conn, ref)
@@ -213,7 +242,7 @@ async def publish(agent_id: str, db: ControlDB) -> AgentVersion:
         )
         if row is None:
             raise unknown_agent()
-        draft = AgentDraft.model_validate(row["draft"])
+        draft = await with_knowledge_tool(conn, AgentDraft.model_validate(row["draft"]))
         draft = draft.model_copy(
             update={
                 "knowledge_tenant_id": get_settings().identity_tenant_id
@@ -238,8 +267,8 @@ async def publish(agent_id: str, db: ControlDB) -> AgentVersion:
             ),
         )
         await conn.execute(
-            "UPDATE control_agents SET published_version=%s,revision_seq=%s,updated_at=now() WHERE id=%s",
-            (version, version, agent_id),
+            "UPDATE control_agents SET published_version=%s,revision_seq=%s,draft=%s,updated_at=now() WHERE id=%s",
+            (version, version, Jsonb(draft.model_dump(mode="json")), agent_id),
         )
         return await pinned_agent(conn, agent_id, version)
 
