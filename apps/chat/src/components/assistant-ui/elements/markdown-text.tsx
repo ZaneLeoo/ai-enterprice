@@ -15,6 +15,7 @@ import type { TextMessagePartProps } from "@assistant-ui/react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 
 import { TooltipIconButton } from "./tooltip-icon-button";
+import { KnowledgeCitationLink } from "./knowledge-sources";
 import { useCopyToClipboard } from "../../../hooks/use-copy-to-clipboard";
 import { cn } from "../../../lib/utils";
 
@@ -136,7 +137,7 @@ const defaultComponents = memoizeMarkdownComponents({
     <p className={cn("aui-md-p my-3 leading-relaxed first:mt-0 last:mb-0", className)} {...props} />
   ),
   a: ({ className, ...props }) => (
-    <a
+    <KnowledgeCitationLink
       className={cn(
         "aui-md-a text-primary hover:text-primary/80 underline underline-offset-2",
         className,

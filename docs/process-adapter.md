@@ -1,6 +1,6 @@
 # 多模型过程适配层联调说明
 
-更新时间：2026-11-07。适用提交：本任务的后端过程适配提交。`apps/chat` 由 Gemini 维护，本说明只描述服务端事件契约。
+更新时间：2026-11-11。服务端标准事件由 Chat 的 assistant-ui External Store adapter 消费；本次流式与引用修复同时接通前端。
 
 ## 目标
 
@@ -16,7 +16,7 @@
 {
   "kind": "message.segment.completed",
   "data": {
-    "part_id": "model-step-1",
+    "part_id": "model-step-1:process",
     "text": "我先查询工单进度，再根据返回结果回答。",
     "purpose": "commentary",
     "source": "model_commentary",
@@ -44,13 +44,15 @@ message.delta
 message.completed          最终自然语言回答
 ```
 
-当模型没有原生 thinking 时，只有模型在工具前输出了可展示的中文说明才会有 `before_tool`；没有说明时直接展示工具卡片。工具完成后不额外生成过程套话，没有工具调用的普通回答也不强行增加过程卡片。
+过程摘要使用独立的 `:process` 片段 ID，永不与正文共用。thinking 满足首句提取条件时可先发一条短摘要；没有原生 thinking 或可展示说明时，工具卡片自描述，不生成套话。
+
+正文 `message.delta` 按供应商增量立即发送，不因 Agent 绑定了工具而等待回合结束。标准工具协议可能在普通文本之后才报告 tool call；已经展示的自然语言保留原位，不在回合结束后改为折叠 commentary。尚未发出正文、但已明确有工具信号时，可以提取一句模型说明。优先保证首轮直接回答、多步工具后的回答和停止前部分内容都真实流式可见。
 
 ## reasoning.delta 已移除
 
 `reasoning.delta` 已从新旧 `transcript-events` 回放契约移除。新运行和历史回放统一使用 `message.segment.completed` 表达可展示的过程说明；服务端不会把供应商原始 reasoning 作为事件重新暴露。前端不应再为 `reasoning.delta` 保留回放分支。
 
-Gemini 可以将 `message.segment.completed` 映射到 assistant-ui `RunActivity` 的 commentary 节点：当前 `stage=before_tool` 表示工具前说明，`source` 可作为调试信息，不需要展示给终端用户。现有 `message.delta` 仍表示已确认用途的正文增量，`message.completed` 仍是最终答案权威版本。
+`message.segment.completed` 映射到 assistant-ui `RunActivity` 的 commentary 节点；`source` 可作为调试信息，不需要展示给终端用户。`message.delta` 是即时正文增量，`message.completed` 是最终答案权威版本。
 
 ## 工具失败与最终回答
 
@@ -85,7 +87,7 @@ Gemini 可以将 `message.segment.completed` 映射到 assistant-ui `RunActivity
 
 前端应根据 `category` 渲染 Skill 读取或普通工具，不能再通过 `read_file` 和宿主路径正则猜测语义。
 
-同一个 `tool_call_id` 最多产生一个终态失败事件。最终回答经过后端静默清理：当本次运行发生工具失败时，错误 JSON 代码块和错误字典直接移除，并在 `message.completed.data.redacted_tool_errors` 给出清理数量。若清理后没有正文，后端只保留通用失败说明。Gemini 不需要在 Chat 端再次做正则清理。
+同一个 `tool_call_id` 最多产生一个终态失败事件。工具失败后的正文仍即时发送，只暂存可能为错误对象的 JSON / fenced block，确认后静默移除错误对象，完整保留正常数据和其他代码。过滤器处理跨 chunk 的键名、嵌套对象和围栏，不先输出错误 JSON 再事后撤回。`message.completed.data.redacted_tool_errors` 给出最终清理数量；没有剩余正文才使用简短失败说明。
 
 最终回答可能是：
 
@@ -108,4 +110,4 @@ Gemini 可以将 `message.segment.completed` 映射到 assistant-ui `RunActivity
 - `tool.*`：按 `tool_call_id` 合并，使用 `category`、`display_name` 和可选 `skill_path` 展示；服务端已经保证同一次运行不重复发终态事件。
 - `redacted_tool_errors`：可作为调试数据，不需要额外展示。
 
-本次后端改造没有修改 `apps/chat`，也没有改变 SSE 游标、`transcript-events` 路径、Run ID 或工具耗时字段；只是移除了 `reasoning.delta` 回放，并补充了工具显示元数据。
+SSE 游标、`transcript-events` 路径、Run ID 和工具耗时字段保持既有契约。2026-11-11 补充知识来源 `tool.completed.data.sources` 以及官方 Sources 的 Chat 接入，详见 [Chat 组件来源](assistant-ui.md)。

@@ -9,6 +9,7 @@ import { File, getFileHref } from "./file";
 import { ThreadFollowupSuggestions } from "./follow-up-suggestions.aui";
 import { Image } from "./image";
 import { MarkdownText } from "./markdown-text";
+import { MessageSources } from "./knowledge-sources";
 import { isRenderablePresentToolCall } from "./present-schema";
 import {
   Reasoning,
@@ -784,7 +785,8 @@ const ActivityAssistantPartsContent: FC<{
 
   const parts = useMemo(
     () =>
-      messageParts.map((part, index) => {
+      messageParts.flatMap((part, index) => {
+        if (part.type === "source") return [];
         const id = activityPartId(part) ?? `unclassified:${index}`;
         const entry = activityPartId(part)
           ? presentation.entries[activityPartId(part)!]
@@ -792,33 +794,38 @@ const ActivityAssistantPartsContent: FC<{
         const attention = !entry || entry.kind === "attention" || needsAttention(part);
         const isPresentTool = part.type === "tool-call" && part.toolName === "present";
         const canRenderPresent = !attention && isRenderablePresentToolCall(part);
-        return {
-          id,
-          kind: entry?.kind ?? "attention",
-          subkind: entry?.subkind,
-          isError: part.type === "tool-call" && Boolean(part.isError),
-          label: entry?.label ?? "其他执行信息",
-          attention,
-          content: (
-            <MessagePrimitive.PartByIndex
-              key={id}
-              index={index}
-              components={{
-                ...activityPartComponents,
-                tools: isPresentTool
-                  ? { Override: ToolFallbackComponent }
-                  : { Fallback: ToolFallbackComponent },
-              }}
-            />
-          ),
-          presentContent: canRenderPresent ? (
-            <MessagePrimitive.PartByIndex
-              key={`present:${id}`}
-              index={index}
-              components={{ ...activityPartComponents, tools: { Fallback: ToolFallbackComponent } }}
-            />
-          ) : null,
-        };
+        return [
+          {
+            id,
+            kind: entry?.kind ?? "attention",
+            subkind: entry?.subkind,
+            isError: part.type === "tool-call" && Boolean(part.isError),
+            label: entry?.label ?? "其他执行信息",
+            attention,
+            content: (
+              <MessagePrimitive.PartByIndex
+                key={id}
+                index={index}
+                components={{
+                  ...activityPartComponents,
+                  tools: isPresentTool
+                    ? { Override: ToolFallbackComponent }
+                    : { Fallback: ToolFallbackComponent },
+                }}
+              />
+            ),
+            presentContent: canRenderPresent ? (
+              <MessagePrimitive.PartByIndex
+                key={`present:${id}`}
+                index={index}
+                components={{
+                  ...activityPartComponents,
+                  tools: { Fallback: ToolFallbackComponent },
+                }}
+              />
+            ) : null,
+          },
+        ];
       }),
     [ToolFallbackComponent, messageParts, presentation.entries],
   );
@@ -916,6 +923,7 @@ const AssistantMessage: FC = () => {
           TaskGroupComponent={TaskGroupComponent}
         />
         <MessageError />
+        <MessageSources />
       </div>
 
       <div

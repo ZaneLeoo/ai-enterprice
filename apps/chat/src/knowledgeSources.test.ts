@@ -1,0 +1,92 @@
+import { expect, it } from "vitest";
+import { toThreadMessages } from "./transcript";
+import { knowledgeSourcePath, knowledgeSources } from "./knowledgeSources";
+import type { Run, RunEvent } from "./api";
+
+const source = {
+  citation_id: "KB:doc:v1:c0",
+  url: "/api/v1/knowledge-bases/kb/sources/job/0",
+  document_title: "电脑维修手册",
+  document_version: 1,
+};
+
+it("只为本地知识引用提供详情入口，保留普通链接", () => {
+  expect(knowledgeSourcePath(source.url)).toBe(source.url);
+  expect(knowledgeSourcePath(`https://chat.test${source.url}`, "https://chat.test")).toBe(
+    source.url,
+  );
+  for (const href of [
+    "javascript:alert(1)",
+    `https://other.test${source.url}`,
+    `//other.test${source.url}`,
+    `${source.url}?target=external`,
+    "/api/v1/admin/users",
+    "/api/v1/knowledge-bases/kb/documents/doc",
+    "/api/v1/knowledge-bases/kb/sources/../0",
+    "/api/v1/knowledge-bases/kb/sources/%2e%2e/0",
+  ])
+    expect(knowledgeSourcePath(href, "https://chat.test")).toBeUndefined();
+  expect(
+    knowledgeSources([source, source, { ...source, url: "https://other.test" }, null]),
+  ).toEqual([source]);
+});
+
+it("知识来源映射为官方 source part，重复检索去重且正文保持增量", () => {
+  const run: Run = {
+    id: "run",
+    session_id: "session",
+    input: "电脑开不了机",
+    output: "",
+    status: "running",
+    error_code: null,
+    seq: 4,
+    created_at: "2026-11-11T00:00:00Z",
+    finished_at: null,
+  };
+  const event = (seq: number, kind: string, data: RunEvent["data"]): RunEvent => ({
+    seq,
+    kind,
+    data,
+    run_id: run.id,
+    created_at: run.created_at,
+  });
+  const events = [
+    event(1, "message.segment.completed", {
+      part_id: "model:process",
+      text: "核对故障现象",
+      purpose: "commentary",
+      source: "reasoning_summary",
+    }),
+    event(2, "tool.completed", {
+      name: "knowledge_search",
+      tool_call_id: "call1",
+      sources: [source],
+    }),
+    event(3, "tool.completed", {
+      name: "knowledge_search",
+      tool_call_id: "call2",
+      sources: [source],
+    }),
+    event(4, "message.delta", { part_id: "model", text: "先检查电源" }),
+  ];
+  const messages = toThreadMessages([], [run], run, events);
+  const message = messages.find((item) => item.role === "assistant")!;
+  expect(message.status?.type).toBe("running");
+  expect(message.content).toContainEqual({ type: "text", id: "model", text: "先检查电源" });
+  expect(message.content).toContainEqual({
+    type: "text",
+    id: "model:process",
+    text: "核对故障现象",
+  });
+  expect(
+    (message.content as readonly { type: string }[]).filter((part) => part.type === "source"),
+  ).toEqual([
+    {
+      type: "source",
+      sourceType: "url",
+      id: source.url,
+      url: source.url,
+      title: "电脑维修手册 · v1",
+    },
+  ]);
+});

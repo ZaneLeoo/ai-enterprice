@@ -1,5 +1,6 @@
 import type { ThreadMessageLike } from "@assistant-ui/react";
 import { isActive, type ChatMessage, type Run, type RunEvent, type UiComponentRef } from "./api";
+import { knowledgeSources } from "./knowledgeSources";
 
 type Part = Exclude<ThreadMessageLike["content"], string>[number];
 
@@ -45,6 +46,7 @@ function assistantParts(
   const entries: ActivityPresentation["entries"] = {};
   let reasoningCount = 0;
   let hasTool = false;
+  const sourceParts = new Map<string, Part>();
   function componentRefs(value: unknown): UiComponentRef[] | undefined {
     if (!Array.isArray(value)) return undefined;
     const refs = value.filter(
@@ -92,6 +94,16 @@ function assistantParts(
         };
       } else entries[`text:${partId}`] ??= { kind: "pending", label: "正在生成" };
     } else if (kind.startsWith("tool.") && data.tool_call_id) {
+      if (kind === "tool.completed" && data.name === "knowledge_search") {
+        for (const source of knowledgeSources(data.sources))
+          sourceParts.set(source.url, {
+            type: "source",
+            sourceType: "url",
+            id: source.url,
+            url: source.url,
+            title: `${source.document_title}${source.document_version ? ` · v${source.document_version}` : ""}`,
+          });
+      }
       const id = data.tool_call_id;
       hasTool = true;
       const failed = kind === "tool.failed";
@@ -251,7 +263,7 @@ function assistantParts(
   if (!entries["text:answer"] && parts.some((part) => part.type === "text" && part.id === "answer"))
     entries["text:answer"] = { kind: "answer", label: "最终回答" };
   return {
-    parts,
+    parts: [...parts, ...sourceParts.values()],
     presentation: {
       timing: {
         startedAt: Date.parse(run.created_at),

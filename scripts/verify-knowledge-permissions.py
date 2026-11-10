@@ -31,7 +31,12 @@ from eap_api.control_errors import ControlError
 from eap_api.control_tools import VersionRef
 from eap_api.identity import resolve_principal
 from eap_api.knowledge_context import runtime_ticket
-from eap_api.knowledge_contract import KNOWLEDGE_MCP_URL, KNOWLEDGE_TOOL_ID
+from eap_api.knowledge_contract import (
+    KNOWLEDGE_MCP_URL,
+    KNOWLEDGE_TOOL_ID,
+    KNOWLEDGE_TOOL_NAME,
+    knowledge_sources,
+)
 from eap_api.knowledge_index import IndexWorker
 from eap_api.knowledge_retrieval import KnowledgeScope, SearchInput, search
 from eap_api.main import create_app
@@ -420,7 +425,9 @@ def main():
                 )
                 assert {base["id"] for base in check(client.get("/api/v1/knowledge-bases"))} == {kb}
                 for source in result.sources:
-                    assert check(client.get(source.url))["document_id"] == source.document_id
+                    response = client.get(source.url)
+                    assert check(response)["document_id"] == source.document_id
+                    assert response.headers["Cache-Control"] == "no-store"
                 forbidden_job = check(client.get(f"{BASE}/{kb}/documents/{doc2['id']}/index-jobs"))[
                     0
                 ]["id"]
@@ -538,6 +545,25 @@ def main():
                     source["document_id"] == shared["id"] for source in actual["sources"]
                 )
                 assert ticket not in json.dumps(actual)
+                cards = knowledge_sources(KNOWLEDGE_TOOL_NAME, json.dumps(actual))
+                assert cards and all("content" not in card for card in cards)
+                client.portal.call(
+                    RunStore(store).emit,
+                    run["id"],
+                    "tool.completed",
+                    {
+                        "tool_call_id": "citation-check",
+                        "name": KNOWLEDGE_TOOL_NAME,
+                        "category": "tool",
+                        "display_name": "知识检索",
+                        "summary": json.dumps(actual)[:2000],
+                        "sources": cards,
+                    },
+                )
+                replay = check(client.get(f"/api/v1/sessions/{run['session_id']}/transcript-events"))
+                citation_event = next(item for item in replay if item["kind"] == "tool.completed")
+                assert citation_event["data"]["sources"] == cards
+                assert check(client.get(cards[0]["url"]))["document_id"] == shared["id"]
                 # The independent MCP process must use persisted KB policy, too.
                 with psycopg.connect(db_url) as conn:
                     conn.execute(
@@ -563,8 +589,11 @@ def main():
                 assert check(client.get("/api/v1/agents")) == []
                 assert check(client.get("/api/v1/knowledge-bases")) == []
                 assert client.get(result.sources[0].url).status_code == 404
+                assert client.get(cards[0]["url"]).status_code == 404
+                check(client.post("/api/v1/auth/logout"), 204)
+                assert client.get(cards[0]["url"]).status_code == 401
                 print(
-                    "PASS: actual governed MCP binding with hidden server ticket, current scope, completed-run denial and immediate KB revocation"
+                    "PASS: actual governed MCP binding, persisted source cards, authenticated no-store details, completed-run denial and immediate KB revocation"
                 )
         finally:
             if child:

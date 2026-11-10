@@ -254,6 +254,15 @@ pwsh -NoProfile -File scripts/verify-control-browser.ps1 -Spec chunk-preview.spe
 
 配置成功后文档上传会自动入队；后台可查看进度和失败原因、重试、更新文档、重建及删除。模型或地址变化需要重建索引。`init-user.ps1` 为本地开发用户授权当前启用知识库，保留受限文档 ACL；正式用户使用后台角色与文档授权，不运行开发种子脚本。
 
+2026-11-11 流式与知识引用回归：Chat 复用官方 Sources / shadcn Dialog，点击来源实时获取完整授权原文；正文按模型chunk输出，过程使用独立ID。以下入口分别验证受控SSE/浏览器、真实PG/MCP来源权限和真实部署模型流式。最后一条使用已配置模型，会消耗少量Token，仅打印增量统计，不修改账号或会话。
+
+```powershell
+pnpm exec playwright test tests/e2e/streaming-sources.spec.ts tests/e2e/recovery.spec.ts tests/e2e/composer-layout.spec.ts --project=desktop
+$citationScripts = (Resolve-Path scripts).Path
+docker compose -p eap-dev run --rm --no-deps -T -v "${citationScripts}:/checks:ro" api /app/.venv/bin/python /checks/verify-knowledge-permissions.py
+docker compose -p eap-dev run --rm --no-deps -T -v "${citationScripts}:/checks:ro" api /app/.venv/bin/python /checks/verify-streaming-live.py
+```
+
 隔离验收（真实供应商调用会消耗额度，临时数据库结束后自动清理）：
 
 ```powershell

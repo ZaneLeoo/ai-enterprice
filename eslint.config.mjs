@@ -35,6 +35,7 @@ export default tseslint.config(
       "apps/chat/src/components/assistant-ui/**/*.tsx",
       "apps/chat/src/components/ui/sidebar.tsx",
       "apps/chat/src/components/ui/button.tsx",
+      "apps/chat/src/components/ui/badge.tsx",
     ],
     rules: { "react-refresh/only-export-components": "off" },
   },

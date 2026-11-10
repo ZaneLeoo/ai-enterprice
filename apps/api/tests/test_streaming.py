@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
@@ -176,13 +177,15 @@ def test_tool_loop_classifies_pre_tool_text_before_final_answer() -> None:
             assert result.reply == "还剩 180 件。"
             kinds = [kind for kind, _ in events]
             assert kinds.index("message.segment.completed") < kinds.index("tool.started")
-            assert all(kind != "message.delta" for kind in kinds[: kinds.index("tool.started")])
+            # Natural language is streamed immediately and stays in the answer;
+            # it is never moved into the process block after a later tool signal.
+            assert any(kind == "message.delta" for kind in kinds[: kinds.index("tool.started")])
             classified = [data for kind, data in events if kind == "message.segment.completed"]
             assert classified[0] == {
                 "part_id": classified[0]["part_id"],
-                "text": "我来计算剩余数量。",
+                "text": "先核对数量",
                 "purpose": "commentary",
-                "source": "model_commentary",
+                "source": "reasoning_summary",
                 "stage": "before_tool",
             }
             assert len(classified) == 1
@@ -202,6 +205,146 @@ def test_tool_loop_classifies_pre_tool_text_before_final_answer() -> None:
                 assert tool_events[0]["ui_components"] == [
                     {"id": "eap:work-order-card", "version": 1}
                 ]
+        finally:
+            event_sink.reset(token)
+            await runtime.aclose()
+
+    asyncio.run(check())
+
+
+def test_live_reasoning_summary_does_not_hold_the_final_answer() -> None:
+    """A reasoning summary must not keep the answer buffered until the run ends."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        assert payload["stream"] is True
+        chunks = [
+            {
+                "role": "assistant",
+                "reasoning_content": "用户要一段简洁的中文说明并按段落逐步阅读。先确认不需要调用检索或计算工具，然后直接组织并回答问题。",
+            },
+            {"content": "这是"},
+            {"content": "逐段"},
+            {"content": "回答。"},
+            {},
+        ]
+        body = ""
+        for index, delta in enumerate(chunks):
+            body += (
+                "data: "
+                + json.dumps(
+                    {
+                        "id": "reasoning-then-answer",
+                        "object": "chat.completion.chunk",
+                        "created": 0,
+                        "model": "test-model",
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": delta,
+                                "finish_reason": "stop" if index == len(chunks) - 1 else None,
+                            }
+                        ],
+                    }
+                )
+                + "\n\n"
+            )
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, text=body + "data: [DONE]\n\n"
+        )
+
+    async def check() -> None:
+        runtime = AgentRuntime(
+            ModelSettings.model_validate(
+                {
+                    "base_url": "https://api.deepseek.com",
+                    "name": "test",
+                    "api_key": "test-only",
+                }
+            ),
+            tools=[calculator],
+            transport=httpx.MockTransport(handle),
+        )
+        events: list[tuple[str, dict[str, Any]]] = []
+
+        async def sink(kind: str, data: dict[str, Any]) -> None:
+            events.append((kind, data))
+
+        token = event_sink.set(sink)
+        try:
+            result = await runtime.invoke("写一段说明", stream=True)
+            assert result.reply == "这是逐段回答。"
+            deltas = [data["text"] for kind, data in events if kind == "message.delta"]
+            assert deltas == ["这是", "逐段", "回答。"]
+            commentary = [data for kind, data in events if kind == "message.segment.completed"]
+            assert len(commentary) == 1
+            assert commentary[0]["part_id"] != events[-1][1]["part_id"]
+            assert events[-1][0] == "message.completed"
+        finally:
+            event_sink.reset(token)
+            await runtime.aclose()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("provider", ["deepseek", "openai-compatible"])
+def test_answer_reaches_event_sink_before_provider_continues(provider: str) -> None:
+    async def check() -> None:
+        first_delta = asyncio.Event()
+        done = False
+
+        class ControlledStream(httpx.AsyncByteStream):
+            async def __aiter__(self) -> AsyncIterator[bytes]:
+                nonlocal done
+                for text in ["第一段", "第二段", "第三段"]:
+                    data = {
+                        "id": "live-answer",
+                        "object": "chat.completion.chunk",
+                        "created": 0,
+                        "model": "test-model",
+                        "choices": [
+                            {"index": 0, "delta": {"content": text}, "finish_reason": None}
+                        ],
+                    }
+                    yield ("data: " + json.dumps(data) + "\n\n").encode()
+                    # The upstream cannot finish before the first delta is delivered.
+                    await asyncio.wait_for(first_delta.wait(), timeout=2)
+                done = True
+                yield b'data: {"id":"live-answer","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+
+        def handle(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200, headers={"content-type": "text/event-stream"}, stream=ControlledStream()
+            )
+
+        runtime = AgentRuntime(
+            ModelSettings.model_validate(
+                {
+                    "provider": provider,
+                    "base_url": "https://api.deepseek.com"
+                    if provider == "deepseek"
+                    else "https://openai.example/v1",
+                    "name": "test-model",
+                    "api_key": "test-only",
+                }
+            ),
+            tools=[calculator],
+            transport=httpx.MockTransport(handle),
+        )
+        events: list[str] = []
+
+        async def sink(kind: str, data: dict[str, Any]) -> None:
+            if kind == "message.delta":
+                if not events:
+                    assert not done
+                events.append(data["text"])
+                first_delta.set()
+
+        token = event_sink.set(sink)
+        try:
+            reply = await runtime.invoke("写三段话", stream=True)
+            assert events == ["第一段", "第二段", "第三段"]
+            assert reply.reply == "第一段第二段第三段"
         finally:
             event_sink.reset(token)
             await runtime.aclose()
@@ -287,12 +430,10 @@ def test_failed_tool_json_is_removed_from_authoritative_answer() -> None:
         else:
             assert any(item["role"] == "tool" for item in payload["messages"])
             deltas = [
-                {
-                    "content": (
-                        "计算器调用失败。\n```json\n"
-                        '{"error":"invalid_expression","message":"除零"}\n```'
-                    )
-                }
+                {"content": "计算器调用失败。"},
+                {"content": "\n```j"},
+                {"content": 'son\n{"err'},
+                {"content": 'or":"invalid_expression","message":"除零"}\n```'},
             ]
             finish = "stop"
         body = ""
@@ -342,6 +483,9 @@ def test_failed_tool_json_is_removed_from_authoritative_answer() -> None:
             assert len(failures) == 1
             completed = [data for kind, data in events if kind == "message.completed"]
             assert completed[0]["redacted_tool_errors"] == 1
+            streamed = "".join(data["text"] for kind, data in events if kind == "message.delta")
+            assert "invalid_expression" not in streamed
+            assert streamed.strip() == result.reply
         finally:
             event_sink.reset(token)
             await runtime.aclose()

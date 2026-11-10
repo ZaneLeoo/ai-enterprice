@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from eap_api.admin_auth import ADMIN_PATH, require_admin
@@ -196,6 +196,7 @@ async def get_source(
     knowledge_base_id: str,
     job_id: str,
     ordinal: int,
+    response: Response,
     db: Annotated[ChatStore, Depends(get_store)],
     principal: PrincipalDep,
 ) -> dict[str, object]:
@@ -221,4 +222,5 @@ async def get_source(
         )
     if row is None:
         raise ControlError(404, "knowledge_source_not_found", "来源不可访问或已失效。")
+    response.headers["Cache-Control"] = "no-store"
     return row

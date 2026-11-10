@@ -23,4 +23,8 @@ Phase 5.2 的 `work_order_card` 使用 assistant-ui 官方 `makeAssistantToolUI`
 
 一次运行的过程按 SSE 顺序进入同一折叠区，最终回答单独显示；需要处理的工具详细内容保留在折叠区外，过程内保留其顺序提示。不能只依赖 `GroupedParts` 的相邻分组表达跨工具的连续过程。运行中通过 `useTaskElapsed` 展示实时秒表，展开后按时间轴区分推理草稿与执行说明；工具折叠头部展示单行结果摘要与 `duration_ms` 耗时，MES 工单结构化结果使用官方 `SpecSheet` 渲染并保留原始 JSON 明细。后续知识库使用真实 tool/data 片段和注册渲染器接入，不按工具名称里的 search 等词推断来源。元素保留官方结构与主题，仅将新版折叠状态样式适配为本仓库已有的 Radix `data-state` 和动画；使用官方 `useScrollLock` 处理展开滚动。
 
-DeepSeek 默认启用 thinking；可在 API 服务配置 `EAP_MODEL_THINKING=false`。后端过程适配层不再把供应商原始 reasoning 直接展示给用户：只提取模型工具前说明或 thinking 首句，缺失时让工具卡片自描述，不生成硬编码套话。工具前文本由后端按回合缓冲，避免从正文跳到 commentary。`reasoning.delta` 已从新旧回放契约移除。工具事件通过 `category`、`display_name` 和 Skill 读取时的 `skill_path` 提供展示语义，Chat 不应再维护工具名称字典或用路径正则猜测 Skill。工具失败详情由工具卡片展示，最终回答由后端静默清除重复错误 JSON。完整字段见 [过程适配层联调说明](process-adapter.md)。
+DeepSeek 默认启用 thinking；可在 API 服务配置 `EAP_MODEL_THINKING=false`。过程层只提取模型工具前说明或 thinking 首句，缺失时让工具卡片自描述，不生成套话。正文即时流式发送，过程摘要使用独立 `:process` ID；已显示的自然语言不再事后移入折叠区。工具错误 JSON 在流式输出前局部过滤，不整轮缓存正文。`reasoning.delta` 已从回放契约移除。工具事件通过 `category`、`display_name` 和 Skill 读取时的 `skill_path` 提供语义。完整字段见 [过程适配层联调说明](process-adapter.md)。
+
+2026-11-11 引用接入：新增官方注册表 [`sources.aui.tsx`](https://r.assistant-ui.com/sources.json) 和其 shadcn Badge 依赖，沿用已安装 assistant-ui 的 `source` part / `MessagePrimitive.PartByIndex` API，无须升级框架。Sources 保留官方默认样式；仅将官方 favicon 回调去掉无必要的手动 memo 以兼容当前 React lint。知识库来源使用官方 `Sources.Root` / `Sources.Title` 组合文件图标，避免向外部 favicon 服务发送内部来源信息。
+
+`knowledge-sources.tsx` 是 EAP 的数据与权限适配：正文里的本地知识链接和消息底部的去重来源都打开现有官方 shadcn Dialog，显示原文件名、版本、分段/字符位置及完整原文片段。内容按文本展示；每次打开重新请求当前权限，关闭时取消请求并清空正文，404/401原位提示。普通 Markdown 链接保持原行为。历史消息即使没有新增 sources 元数据，已有的知识 Markdown 链接也可以打开详情。

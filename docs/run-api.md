@@ -56,7 +56,11 @@ data: {"run_id":"...","seq":7,"kind":"tool.completed","data":{"name":"calculator
 运行 ID 关联完整 Trace，X-Request-ID 关联一次 HTTP 请求。新旧回放都不把供应商原始 reasoning 作为 `reasoning.delta` 事件发送到用户；凭据不会进入事件。
 `GET /sessions/{id}/transcript-events` 返回有归属限制的消息和工具事件，用于恢复历史消息中的过程说明、工具和正文。正文按模型片段 ID 合并，工具按调用 ID 合并；最终文本以 `message.completed` 为准。
 
-模型在工具调用前输出的普通文本由 `message.segment.completed`（`part_id`、完整 `text`、`purpose=commentary`、`source`、`stage=before_tool`）明确归类为执行说明；`source=model_commentary` 表示取模型中文说明首句，`source=reasoning_summary` 表示取 thinking 首句。两者都没有时不生成伪造 commentary，直接展示工具事件。后端会先缓冲工具前文本，确认回合是否产生 tool call 后再发正文或 commentary，避免同一文本从主区跳入过程区。工具返回后不额外生成整理套话。`message.completed` 才确认最终回答并覆盖该片段全文；工具失败后其 `data.redacted_tool_errors` 可表示最终文本静默清理了多少个错误 JSON。未分类的历史或未完成文本继续显示，不通过“最后一段文本”等规则猜测最终答案。分类事件与正文事件共同持久化、去重和回放。
+正文 `message.delta` 随模型 chunk 即时发送，不能因绑定工具而整轮缓存。过程说明使用独立的 `:process` 片段 ID，由 `message.segment.completed`（`text`、`purpose=commentary`、`source`、`stage=before_tool`）明确归类；`source=model_commentary` 表示尚未输出正文且已有工具信号时提取的中文说明，`source=reasoning_summary` 表示取 thinking 首句摘要。已经流式展示的普通文本保留原位，不在后续 tool call 出现后移入折叠区。没有可展示的说明时让工具卡片自描述，工具返回后不生成整理套话。
+
+`message.completed` 确认最终回答并覆盖该片段全文。工具失败后，增量过滤器只暂存疑似错误 JSON 并静默剥离，普通正文仍流式发送；`data.redacted_tool_errors` 记录清理数量。事件共同持久化、去重和回放。
+
+知识检索成功时，`tool.completed.data.sources` 最多包含20个去重来源：`citation_id`、`url`、`document_title`，以及可选的 `original_filename`、`document_version`、`ordinal`。它们从完整工具返回提取，不依赖2,000字符的调试 `summary`，不复制 Chunk 正文。Chat 映射为官方 `source` parts。点击来源或正文内的知识链接，通过当前登录态访问 `GET /api/v1/knowledge-bases/{kb_id}/sources/{job_id}/{ordinal}`；返回完整授权片段和文件/版本/位置，`Cache-Control: no-store`。撤权、删除或旧索引失效返回404，登录失效返回401，每次重新打开都重新校验。
 
 取消停止后续调度，保留部分文本和已写入的工具结果；不保证远端模型即时停止计费，不撤销已发生的外部效果。
 服务启动标记残留活动 Run 中断，不自动重新执行。正式分布式队列、跨进程取消、组织审批均不在 Phase 1。

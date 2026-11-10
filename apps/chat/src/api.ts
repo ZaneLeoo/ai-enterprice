@@ -6,6 +6,24 @@ export type Session = {
   status?: "regular" | "archived";
 };
 export type UiComponentRef = { id: string; version: number };
+export type KnowledgeSource = {
+  citation_id: string;
+  url: string;
+  document_title: string;
+  original_filename?: string;
+  document_version?: number;
+  ordinal?: number;
+};
+export type KnowledgeSourceDetail = {
+  document_id: string;
+  document_title: string;
+  original_filename: string;
+  document_version: number;
+  ordinal: number;
+  start_char: number;
+  end_char: number;
+  content: string;
+};
 export type Agent = {
   id: string;
   name: string;
@@ -75,6 +93,7 @@ export type RunEvent = {
     result?: unknown;
     duration_ms?: number;
     ui_components?: UiComponentRef[];
+    sources?: KnowledgeSource[];
     confirmation_id?: string;
     prompt?: string;
     expires_at?: string;

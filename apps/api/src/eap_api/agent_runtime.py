@@ -38,11 +38,13 @@ from eap_api.control_tools import BUILTIN_LABELS
 from eap_api.events import emit_event
 from eap_api.generative_ui import COMPONENT_ID as GENERATIVE_UI_ID
 from eap_api.generative_ui import PRESENT_GUIDANCE, has_component, presentation_result
+from eap_api.knowledge_contract import knowledge_sources
 from eap_api.model_adapter import create_chat_model
 from eap_api.model_config import ModelSettings
 from eap_api.process_adapter import (
     PROCESS_GUIDANCE,
     ProcessAdapter,
+    ToolErrorStream,
     ToolFailureState,
     emit_tool_failure,
     redact_tool_error_json,
@@ -266,6 +268,9 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             "summary": str(summary)[:2000],
             "duration_ms": round((perf_counter() - started_at) * 1000),
         }
+        sources = knowledge_sources(str(info["name"]), summary)
+        if sources:
+            terminal["sources"] = sources
         if (
             not failed
             and info["name"] == "present"
@@ -393,6 +398,20 @@ class AgentRuntime:
         process = ProcessAdapter()
         state: Any = {}
         usage_emitted: set[str] = set()
+        text_streams: dict[str, ToolErrorStream] = {}
+        tool_parts: set[str] = set()
+        finished_parts: set[str] = set()
+
+        async def emit_text(part_id: str, text: str, *, final: bool = False) -> None:
+            if part_id in finished_parts:
+                return
+            output = text_streams.setdefault(
+                part_id, ToolErrorStream(self.tool_middleware.failure_state.has_failure)
+            ).feed(text, final=final)
+            if output:
+                await emit_event("message.delta", {"part_id": part_id, "text": output})
+            if final:
+                finished_parts.add(part_id)
 
         async def emit_usage(item: AIMessage, input_hint: str) -> None:
             if self.metered_externally:
@@ -450,7 +469,6 @@ class AgentRuntime:
                             if isinstance(item, AIMessage) and item.id
                         )
                         process.classified.update(usage_emitted)
-                        process.seen_tool_turn = True
                     if stream:
                         async for event in self.graph.astream(  # pyright: ignore[reportUnknownMemberType] -- upstream Command generic
                             inputs, config=config, stream_mode=["messages", "values"]
@@ -471,15 +489,15 @@ class AgentRuntime:
                                     if isinstance(reasoning, str) and reasoning:
                                         process.set_reasoning(item.id, reasoning)
                                     if item.tool_calls:
-                                        process.take_text(item.id)
-                                        await process.before_tools(item.id, item.text)
-                                    else:
-                                        text = process.take_text(item.id)
-                                        if text:
-                                            await emit_event(
-                                                "message.delta",
-                                                {"part_id": item.id, "text": text},
-                                            )
+                                        # Previously streamed natural language stays in place.
+                                        # Reclassifying it here makes the answer jump into a
+                                        # collapsed process block at the end of the turn.
+                                        await process.before_tools(
+                                            item.id,
+                                            "" if item.id in text_streams else item.text,
+                                        )
+                                    if item.id in text_streams:
+                                        await emit_text(item.id, "", final=True)
                             elif mode == "messages":
                                 chunk, metadata = data
                                 if (
@@ -513,20 +531,13 @@ class AgentRuntime:
                                                             part_id
                                                         )
                                     if has_tool_signal:
-                                        buffered = process.take_text(part_id)
-                                        await process.before_tools(part_id, buffered or chunk.text)
-                                    if chunk.text:
-                                        if (
-                                            (not self.has_tools or process.seen_tool_turn)
-                                            and not has_tool_signal
-                                            and not self.tool_middleware.failure_state.has_failure
-                                        ):
-                                            await emit_event(
-                                                "message.delta",
-                                                {"part_id": part_id, "text": chunk.text},
-                                            )
-                                        elif not has_tool_signal:
-                                            process.buffer_text(part_id, chunk.text)
+                                        tool_parts.add(part_id)
+                                        await process.before_tools(
+                                            part_id,
+                                            "" if part_id in text_streams else chunk.text,
+                                        )
+                                    if chunk.text and part_id not in tool_parts:
+                                        await emit_text(part_id, chunk.text)
                     else:
                         state = await self.graph.ainvoke(inputs, config=config)  # pyright: ignore[reportUnknownMemberType] -- upstream Command generic
                         if state.get("__interrupt__"):
@@ -557,9 +568,7 @@ class AgentRuntime:
         )
         if stream:
             part_id = last.id or "answer"
-            pending_text = process.take_text(part_id)
-            if pending_text:
-                await emit_event("message.delta", {"part_id": part_id, "text": pending_text})
+            await emit_text(part_id, "", final=True)
             completed: dict[str, Any] = {"part_id": part_id, "text": final_text}
             if redacted_tool_errors:
                 completed["redacted_tool_errors"] = redacted_tool_errors

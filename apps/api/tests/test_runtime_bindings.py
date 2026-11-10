@@ -1,6 +1,7 @@
 """Approved MCP bindings must validate the actual target immediately before call."""
 
 import asyncio
+import json
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -182,3 +183,38 @@ def test_knowledge_runtime_ticket_is_hidden_and_injected(monkeypatch: pytest.Mon
             Identity(),
             lambda: asyncio.sleep(0),
         )
+
+
+def test_knowledge_sources_keep_citation_cards_only() -> None:
+    from eap_api.knowledge_contract import knowledge_sources
+
+    summary = json.dumps(
+        {
+            "sources": [
+                {
+                    "citation_id": "KB:doc:v1:c1",
+                    "url": "/api/v1/knowledge-bases/kb/sources/job/1",
+                    "document_title": "电脑维修文档",
+                    "document_version": 1,
+                    "ordinal": 1,
+                    "content": "按电源键无反应",
+                    "score": 0.82,
+                    "search_method": "semantic",
+                    "keywords": ["电源"],
+                },
+                {"url": "https://example.test/leak", "document_title": "外部", "citation_id": "x"},
+            ]
+        }
+    )
+    sources = knowledge_sources("knowledge_search", summary)
+    assert sources == [
+        {
+            "citation_id": "KB:doc:v1:c1",
+            "url": "/api/v1/knowledge-bases/kb/sources/job/1",
+            "document_title": "电脑维修文档",
+            "document_version": 1,
+            "ordinal": 1,
+        }
+    ]
+    assert knowledge_sources("calculator", summary) == []
+    assert knowledge_sources("knowledge_search", "not-json") == []

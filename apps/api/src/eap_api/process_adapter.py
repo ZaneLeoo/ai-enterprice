@@ -71,6 +71,77 @@ def redact_tool_error_json(text: str, enabled: bool) -> tuple[str, int]:
     return cleaned, removed
 
 
+@dataclass
+class ToolErrorStream:
+    """Stream prose while withholding only possibly redundant JSON/code blocks.
+
+    A provider may split JSON keys, fences and string escapes across chunks.
+    Never expose a candidate before deciding whether it is a tool error.
+    """
+
+    enabled: bool
+    pending: str = ""
+    removed: int = 0
+    has_text: bool = False
+
+    def feed(self, text: str, *, final: bool = False) -> str:
+        if not self.enabled:
+            return text
+        self.pending += text
+        output: list[str] = []
+        while self.pending:
+            marker = re.search(r"[\{`]", self.pending)
+            if marker is None:
+                output.append(self.pending)
+                self.pending = ""
+                break
+            if marker.start():
+                output.append(self.pending[: marker.start()])
+                self.pending = self.pending[marker.start() :]
+            if self.pending.startswith("`"):
+                if len(self.pending) < 3 and not final:
+                    break
+                if not self.pending.startswith("```"):
+                    output.append(self.pending[0])
+                    self.pending = self.pending[1:]
+                    continue
+                end = self.pending.find("```", 3)
+                if end < 0:
+                    if not final:
+                        break
+                    # An interrupted error fence must not leak its JSON either.
+                    candidate = self.pending + "\n```"
+                    cleaned, removed = redact_tool_error_json(candidate, True)
+                    output.append(self.pending if not removed else "")
+                    self.removed += removed
+                    self.pending = ""
+                    break
+                candidate = self.pending[: end + 3]
+                cleaned, removed = redact_tool_error_json(candidate, True)
+                output.append(cleaned if not removed else "")
+                self.removed += removed
+                self.pending = self.pending[end + 3 :]
+            else:
+                try:
+                    value, end = json.JSONDecoder().raw_decode(self.pending)
+                except ValueError:
+                    if not final:
+                        break
+                    output.append(self.pending)
+                    self.pending = ""
+                    break
+                if _is_error_payload(value):
+                    self.removed += 1
+                else:
+                    output.append(self.pending[:end])
+                self.pending = self.pending[end:]
+        result = "".join(output)
+        self.has_text = self.has_text or bool(result.strip())
+        if final and self.removed and not self.has_text:
+            return TOOL_FAILURE_FALLBACK
+        return result
+
+
 def _first_sentences(text: str, limit: int) -> str | None:
     candidate = " ".join(text.split())
     if not candidate or not any("\u4e00" <= char <= "\u9fff" for char in candidate):
@@ -94,9 +165,6 @@ class ProcessAdapter:
     classified: set[str] = field(default_factory=lambda: set[str]())
     reasoning_by_part: dict[str, str] = field(default_factory=lambda: dict[str, str]())
     live_reasoning_parts: set[str] = field(default_factory=lambda: set[str]())
-    text_by_part: dict[str, list[str]] = field(default_factory=lambda: dict[str, list[str]]())
-    flushed_parts: set[str] = field(default_factory=lambda: set[str]())
-    seen_tool_turn: bool = False
 
     def observe_reasoning(self, part_id: str, text: str) -> None:
         self.reasoning_by_part[part_id] = self.reasoning_by_part.get(part_id, "") + text
@@ -105,11 +173,7 @@ class ProcessAdapter:
         self.reasoning_by_part.setdefault(part_id, text)
 
     async def maybe_emit_live_reasoning(self, part_id: str) -> None:
-        if (
-            self.seen_tool_turn
-            or part_id in self.classified
-            or part_id in self.live_reasoning_parts
-        ):
+        if part_id in self.classified or part_id in self.live_reasoning_parts:
             return
         raw = self.reasoning_by_part.get(part_id, "")
         if len(raw.strip()) < 40:
@@ -125,7 +189,7 @@ class ProcessAdapter:
         await emit_event(
             "message.segment.completed",
             {
-                "part_id": part_id,
+                "part_id": f"{part_id}:process",
                 "text": summary,
                 "purpose": "commentary",
                 "source": "reasoning_summary",
@@ -133,20 +197,10 @@ class ProcessAdapter:
             },
         )
 
-    def buffer_text(self, part_id: str, text: str) -> None:
-        self.text_by_part.setdefault(part_id, []).append(text)
-
-    def take_text(self, part_id: str) -> str:
-        if part_id in self.flushed_parts:
-            return ""
-        self.flushed_parts.add(part_id)
-        return "".join(self.text_by_part.pop(part_id, []))
-
     async def before_tools(self, part_id: str, text: str) -> None:
         if part_id in self.classified:
             return
         self.classified.add(part_id)
-        self.seen_tool_turn = True
         commentary = _first_sentences(text, 100)
         source = "model_commentary"
         if commentary is None:
@@ -159,7 +213,7 @@ class ProcessAdapter:
         await emit_event(
             "message.segment.completed",
             {
-                "part_id": part_id,
+                "part_id": f"{part_id}:process",
                 "text": commentary,
                 "purpose": "commentary",
                 "source": source,
@@ -188,6 +242,7 @@ __all__ = [
     "PROCESS_GUIDANCE",
     "TOOL_FAILURE_FALLBACK",
     "ProcessAdapter",
+    "ToolErrorStream",
     "ToolFailureState",
     "emit_tool_failure",
     "redact_tool_error_json",
