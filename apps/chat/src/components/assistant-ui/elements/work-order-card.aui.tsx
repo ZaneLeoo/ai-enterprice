@@ -63,7 +63,6 @@ const WorkOrderCardRenderer: ToolCallMessagePartComponent<WorkOrderArgs, unknown
         responseDeliveryStatus={part.responseDeliveryStatus}
       />
       <ToolFallback.Content>
-        <ToolFallback.Args argsText={part.argsText} />
         <SpecSheet
           className="mb-2"
           title={`工单 ${data.work_order_id}`}
@@ -83,7 +82,7 @@ const WorkOrderCardRenderer: ToolCallMessagePartComponent<WorkOrderArgs, unknown
           rows={rows}
           visibleCount={rows.length}
         />
-        <ToolFallback.Result result={part.result} />
+        <ToolFallback.Details argsText={part.argsText} result={part.result} />
       </ToolFallback.Content>
     </ToolFallback.Root>
   );

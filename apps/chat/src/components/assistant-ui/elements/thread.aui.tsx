@@ -10,6 +10,9 @@ import { ThreadFollowupSuggestions } from "./follow-up-suggestions.aui";
 import { Image } from "./image";
 import { MarkdownText } from "./markdown-text";
 import { MessageSources } from "./knowledge-sources";
+import { WebSourceIcon } from "./web-search";
+import { webSourceFromPart } from "../../../webSources";
+import { hostOf } from "../utils/href";
 import { isRenderablePresentToolCall } from "./present-schema";
 import {
   Reasoning,
@@ -794,6 +797,17 @@ const ActivityAssistantPartsContent: FC<{
         const attention = !entry || entry.kind === "attention" || needsAttention(part);
         const isPresentTool = part.type === "tool-call" && part.toolName === "present";
         const canRenderPresent = !attention && isRenderablePresentToolCall(part);
+        const toolDisplayName =
+          part.type === "tool-call"
+            ? ((part.artifact as { displayName?: string } | undefined)?.displayName ??
+              part.toolName)
+            : undefined;
+        const query =
+          part.type === "tool-call" &&
+          (part.toolName === "web_search" || part.toolName === "knowledge_search") &&
+          typeof part.args.query === "string"
+            ? part.args.query
+            : undefined;
         return [
           {
             id,
@@ -802,6 +816,12 @@ const ActivityAssistantPartsContent: FC<{
             isError: part.type === "tool-call" && Boolean(part.isError),
             label: entry?.label ?? "其他执行信息",
             attention,
+            active: part.type === "tool-call" && part.status.type === "running",
+            preview: toolDisplayName
+              ? `${toolDisplayName}${query ? ` · ${query}` : ""}`
+              : part.type === "text"
+                ? part.text
+                : entry?.label,
             content: (
               <MessagePrimitive.PartByIndex
                 key={id}
@@ -851,6 +871,20 @@ const ActivityAssistantPartsContent: FC<{
       (part.kind === "answer" || part.kind === "pending" || part.presentContent != null) &&
       !part.attention,
   );
+  const latestFirst = [...parts].reverse();
+  const activeStep = latestFirst.find((part) => part.active && !part.attention);
+  const latestStep = latestFirst.find((part) => part.kind === "commentary" && !part.attention);
+  const livePreview = activeStep?.preview ?? (!hasAnswerText ? latestStep?.preview : undefined);
+  const sources = messageParts.flatMap((part) =>
+    part.type === "source" ? (webSourceFromPart(part) ?? []) : [],
+  );
+  const sites = [...new Map(sources.map((source) => [hostOf(source.url), source])).values()];
+  const failedToolCount = messageParts.filter(
+    (part) =>
+      part.type === "tool-call" &&
+      part.isError &&
+      (part.artifact as { eapToolEvent?: string } | undefined)?.eapToolEvent !== "tool.cancelled",
+  ).length;
 
   if (
     !entries.length &&
@@ -875,6 +909,26 @@ const ActivityAssistantPartsContent: FC<{
         entries={entries}
         open={open}
         onOpenChange={onOpenChange}
+        livePreview={livePreview}
+        summaryDetail={
+          <>
+            {sources.length > 0 && (
+              <span data-slot="run-activity-sources" className="inline-flex items-center gap-1.5">
+                <span aria-hidden="true" className="inline-flex items-center gap-0.5">
+                  {sites.slice(0, 3).map((source) => (
+                    <WebSourceIcon key={source.url} source={source} />
+                  ))}
+                </span>
+                <span>{sources.length} 个网页来源</span>
+              </span>
+            )}
+            {failedToolCount > 0 && (
+              <span data-slot="run-activity-failures" className="text-destructive">
+                {failedToolCount} 次工具失败
+              </span>
+            )}
+          </>
+        }
         attention={parts
           .filter((part) => part.attention)
           .map((part) => (

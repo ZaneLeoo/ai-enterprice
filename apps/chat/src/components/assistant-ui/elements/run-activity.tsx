@@ -7,8 +7,6 @@ import {
   CheckCircle2Icon,
   ChevronRightIcon,
   Loader2Icon,
-  MessageSquareTextIcon,
-  WrenchIcon,
   XCircleIcon,
 } from "lucide-react";
 import { cn } from "../../../lib/utils";
@@ -18,7 +16,7 @@ import {
   CollapsibleTrigger,
 } from "./collapsible-root";
 import { formatElapsedZh, useTaskElapsed } from "../utils/task";
-import { field, mono, ShimmerLabel } from "./surfaces";
+import { ShimmerLabel } from "./surfaces";
 
 export type RunActivityStatus =
   "running" | "requires-action" | "complete" | "cancelled" | "incomplete" | "error";
@@ -41,6 +39,8 @@ export type RunActivityProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   attention?: ReactNode;
+  livePreview?: ReactNode;
+  summaryDetail?: ReactNode;
   children?: ReactNode;
   className?: string;
 };
@@ -55,12 +55,14 @@ export function RunActivity({
   open,
   onOpenChange,
   attention,
+  livePreview,
+  summaryDetail,
   children,
   className,
 }: RunActivityProps) {
   const liveElapsedMs = useTaskElapsed(timing, status === "running");
   const renderTimelineEntries = (prefix: string) => (
-    <ol className="border-border/80 ms-3 mt-1.5 flex min-w-0 flex-col gap-2.5 border-s ps-4 pt-1.5 pb-1 text-sm wrap-anywhere">
+    <ol className="border-border/60 ms-2 mt-2 flex min-w-0 flex-col gap-1 border-s ps-3 pt-1 pb-1 text-sm wrap-anywhere">
       {entries.map((entry) => (
         <li
           key={`${prefix}:${entry.id}`}
@@ -71,49 +73,23 @@ export function RunActivity({
           <span
             aria-hidden="true"
             className={cn(
-              "bg-background ring-border absolute -start-[21px] top-2 flex size-2.5 items-center justify-center rounded-full ring-2",
+              "bg-background ring-border absolute -start-[16px] top-3 flex size-1.5 items-center justify-center rounded-full ring-1",
               entry.kind === "tool" && entry.isError
                 ? "bg-destructive"
                 : entry.kind === "tool"
                   ? "bg-foreground/70"
-                  : entry.subkind === "reasoning"
-                    ? "bg-muted-foreground/45"
-                    : "bg-blue-500/70",
+                  : "bg-muted-foreground/45",
             )}
           />
-          {entry.subkind === "reasoning" ? (
-            <div className="bg-foreground/[0.025] border-border/50 rounded-xl border px-3 py-2">
-              <div
-                aria-hidden="true"
-                className="text-muted-foreground mb-1 flex items-center gap-1.5 text-xs"
-              >
-                <BrainIcon className="size-3 shrink-0" />
-                <span className={mono}>{entry.label}</span>
-              </div>
-              <div className="text-muted-foreground text-[13px] leading-relaxed">
-                {entry.content}
-              </div>
-            </div>
-          ) : entry.subkind === "commentary" ? (
-            <div className="py-0.5">
-              <div
-                aria-hidden="true"
-                className="text-muted-foreground mb-0.5 flex items-center gap-1.5 text-xs"
-              >
-                <MessageSquareTextIcon className="size-3 shrink-0" />
-                <span className={mono}>{entry.label}</span>
-              </div>
-              <div className="text-foreground/90 text-[13.5px] leading-relaxed">
-                {entry.content}
-              </div>
+          {entry.kind === "commentary" ? (
+            <div className="text-muted-foreground flex items-start gap-2 px-2 py-1.5 text-[13px] leading-relaxed">
+              {entry.subkind === "reasoning" && (
+                <BrainIcon aria-hidden="true" className="mt-1 size-3 shrink-0" />
+              )}
+              <div className="min-w-0 [&_.aui-md-p]:my-0">{entry.content}</div>
             </div>
           ) : (
-            <div className="min-w-0">
-              <span aria-hidden="true" className="sr-only">
-                <WrenchIcon className="size-3" />
-              </span>
-              {entry.content}
-            </div>
+            <div className="min-w-0">{entry.content}</div>
           )}
         </li>
       ))}
@@ -137,10 +113,10 @@ export function RunActivity({
     status === "running" ? (
       <Loader2Icon
         aria-hidden="true"
-        className="size-3.5 shrink-0 animate-spin text-blue-500 motion-reduce:animate-none dark:text-blue-400"
+        className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none"
       />
     ) : status === "complete" ? (
-      <CheckCircle2Icon aria-hidden="true" className="size-3.5 shrink-0 text-emerald-500" />
+      <CheckCircle2Icon aria-hidden="true" className="size-3.5 shrink-0" />
     ) : status === "error" ? (
       <XCircleIcon aria-hidden="true" className="text-destructive size-3.5 shrink-0" />
     ) : status === "requires-action" ? (
@@ -158,35 +134,35 @@ export function RunActivity({
           <CollapsibleTrigger
             aria-busy={status === "running"}
             className={cn(
-              field,
-              "group/trigger text-muted-foreground hover:text-foreground hover:bg-foreground/[0.07] focus-visible:ring-ring/50 inline-flex max-w-full items-center gap-2 rounded-full px-3 py-1.5 text-[13px] transition-colors outline-none focus-visible:ring-[3px]",
+              "group/trigger text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-md py-1.5 text-[13px] transition-colors outline-none focus-visible:ring-[3px]",
             )}
           >
             {statusIcon}
+            {summary}
+            {summaryDetail}
             <ChevronRightIcon
               aria-hidden="true"
               className="size-3.5 shrink-0 transition-transform duration-200 group-data-[state=open]/trigger:rotate-90 motion-reduce:transition-none"
             />
-            {summary}
           </CollapsibleTrigger>
           <CollapsibleContent className="peer overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down motion-reduce:animate-none">
             {renderTimelineEntries("expanded")}
           </CollapsibleContent>
-          {!open && (status === "running" || status === "requires-action") && (
+          {!open && status === "running" && livePreview != null && (
             <div
-              aria-hidden="true"
+              aria-live="polite"
+              aria-atomic="true"
               data-slot="run-activity-live-preview"
-              className="peer-[:not([hidden])]:hidden"
+              className="text-muted-foreground max-w-full truncate py-1 text-[13px] peer-[:not([hidden])]:hidden [&_.aui-md-p]:my-0"
             >
-              {renderTimelineEntries("live")}
+              {livePreview}
             </div>
           )}
         </Collapsible>
       ) : (
         <div
           className={cn(
-            field,
-            "text-muted-foreground inline-flex max-w-full items-center gap-2 self-start rounded-full px-3 py-1.5 text-[13px]",
+            "text-muted-foreground inline-flex max-w-full items-center gap-2 self-start py-1.5 text-[13px]",
           )}
         >
           {statusIcon}

@@ -12,6 +12,7 @@ import {
 import {
   AlertCircleIcon,
   CheckIcon,
+  CodeIcon,
   ChevronDownIcon,
   CircleMinusIcon,
   LoaderIcon,
@@ -468,6 +469,33 @@ function ToolFallbackError({
         {errorText}
       </p>
     </div>
+  );
+}
+
+/** Secondary disclosure composed from the existing official tool detail elements. */
+function ToolFallbackDetails({
+  argsText,
+  result,
+}: {
+  argsText?: string | undefined;
+  result?: unknown;
+}) {
+  if (!argsText && result === undefined) return null;
+  return (
+    <Collapsible data-slot="tool-technical-details" className="space-y-2">
+      <CollapsibleTrigger className="group/technical text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 inline-flex items-center gap-1.5 rounded py-1 text-xs outline-none focus-visible:ring-2">
+        <CodeIcon aria-hidden="true" className="size-3" />
+        技术详情
+        <ChevronDownIcon
+          aria-hidden="true"
+          className="size-3 transition-transform group-data-[state=open]/technical:rotate-180 motion-reduce:transition-none"
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent className="space-y-2">
+        {argsText && <ToolFallbackArgs argsText={argsText} />}
+        <ToolFallbackResult result={result} />
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -1263,7 +1291,7 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
   const shouldRenderApproval =
     approval != null || (isRequiresAction && offersInterruptAction(status, approval, interrupt));
 
-  const [open, setOpen] = useState(isRequiresAction || (isWebTool && status?.type === "running"));
+  const [open, setOpen] = useState(isRequiresAction);
   const [prevRequiresAction, setPrevRequiresAction] = useState(isRequiresAction);
   if (isRequiresAction !== prevRequiresAction) {
     setPrevRequiresAction(isRequiresAction);
@@ -1308,6 +1336,8 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
       />
       <ToolFallbackContent>
         <ToolFallbackError status={displayStatus} />
+        {isUnfinished && <p className="text-muted-foreground text-sm">{String(visibleResult)}</p>}
+        {isCancelled && <p className="text-muted-foreground text-sm">工具执行已停止。</p>}
         {toolEvent?.sources && toolEvent.sources.length > 0 && (
           <KnowledgeToolSourcesList sources={toolEvent.sources} />
         )}
@@ -1330,7 +1360,7 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
           ) : (
             <WebSourceLinks sources={toolEvent?.webSources ?? []} />
           ))}
-        <ToolFallbackArgs argsText={argsText} className={cn(isCancelled && "opacity-60")} />
+        {shouldRenderApproval && <ToolFallbackArgs argsText={argsText} />}
         {shouldRenderApproval && (
           <ToolFallbackApproval
             addResult={addResult}
@@ -1356,7 +1386,10 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
             }}
           />
         )}
-        <ToolFallbackResult result={visibleResult} />
+        <ToolFallbackDetails
+          argsText={shouldRenderApproval ? undefined : argsText}
+          result={visibleResult}
+        />
       </ToolFallbackContent>
     </ToolFallbackRoot>
   );
@@ -1370,6 +1403,7 @@ const ToolFallback = memo(ToolFallbackImpl) as unknown as ToolCallMessagePartCom
   Result: typeof ToolFallbackResult;
   Error: typeof ToolFallbackError;
   Approval: typeof ToolFallbackApproval;
+  Details: typeof ToolFallbackDetails;
 };
 
 ToolFallback.displayName = "ToolFallback";
@@ -1380,6 +1414,7 @@ ToolFallback.Args = ToolFallbackArgs;
 ToolFallback.Result = ToolFallbackResult;
 ToolFallback.Error = ToolFallbackError;
 ToolFallback.Approval = ToolFallbackApproval;
+ToolFallback.Details = ToolFallbackDetails;
 
 export {
   formatUnknownValue,

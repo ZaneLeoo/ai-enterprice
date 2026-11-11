@@ -81,7 +81,7 @@ export function WebSearch({
           </span>
         )}
       </div>
-      <div className="flex min-h-[5.75rem] flex-col">
+      <div className="flex flex-col">
         {take(results, visibleResults).map((result) => (
           <Sources.Root
             key={`${cycle}-${result.source.url}`}

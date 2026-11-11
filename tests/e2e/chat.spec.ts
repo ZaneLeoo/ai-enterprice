@@ -64,6 +64,7 @@ test("真实工单查询、流式完成、刷新和追问", async ({ page }, tes
   );
   await tool.click();
   await expect(page.locator('[data-slot="spec-sheet"]').first()).toContainText("精密轴承 A型");
+  await page.getByRole("button", { name: "技术详情", exact: true }).click();
   await expect(page.locator('[data-slot="tool-fallback-result"]')).toContainText("64");
   // Even with thinking enabled, the provider may omit reasoning for a turn.
   // Compare UI with durable events; deterministic SSE/browser fixtures cover

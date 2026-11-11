@@ -51,7 +51,7 @@ test("网页搜索实时状态、图标、混合来源侧栏和历史回放一�
     status: "running",
     error_code: null,
     seq: 0,
-    created_at: "2026-11-11T00:00:00Z",
+    created_at: new Date().toISOString(),
     finished_at: null as string | null,
   };
   const events: { run_id: string; seq: number; kind: string; data: object }[] = [];
@@ -150,10 +150,37 @@ test("网页搜索实时状态、图标、混合来源侧栏和历史回放一�
       args: { query: "电脑无法开机 官方文档" },
     });
     const activity = page.locator('[data-slot="run-activity"]');
+    const preview = activity.locator('[data-slot="run-activity-live-preview"]');
+    await expect(preview).toContainText("电脑无法开机 官方文档");
+    await expect(activity.locator('[data-slot="tool-fallback-root"]')).toBeHidden();
+    await expect(activity.locator('[data-slot="tool-fallback-args"]')).toHaveCount(0);
+    emit("tool.started", {
+      tool_call_id: "parallel-search",
+      category: "tool",
+      name: "web_search",
+      display_name: "公开资料查找",
+      args: { query: "电脑供电 故障排查" },
+    });
+    await expect(preview).toContainText("电脑供电 故障排查");
+    await expect(preview.locator("ol")).toHaveCount(0);
+    await expectComposerVisible(page);
+    await page.screenshot({ path: ".local/tool-ui/running.png", animations: "disabled" });
+    emit("tool.completed", {
+      tool_call_id: "parallel-search",
+      category: "tool",
+      name: "web_search",
+      display_name: "公开资料查找",
+      sources: [web],
+      duration_ms: 110,
+      summary: "同一来源的补充查询",
+    });
+    // The first query remains active while the later parallel query has finished.
+    await expect(preview).toContainText("电脑无法开机 官方文档");
     await activity
       .getByRole("button", { name: /^执行中/ })
       .first()
       .click();
+    await activity.getByRole("button", { name: /执行中：公开资料查找/ }).click();
     await expect(activity.locator('[data-slot="web-search"]')).toContainText("正在搜索网页…");
     await expect(activity.locator('[data-slot="web-search"]')).toContainText(
       "电脑无法开机 官方文档",
@@ -172,6 +199,17 @@ test("网页搜索实时状态、图标、混合来源侧栏和历史回放一�
       activity.locator('[data-slot="web-search"] [data-slot="source-icon"]'),
     ).toHaveCount(2);
     await expect(activity.getByText("250ms", { exact: true })).toBeVisible();
+    await expect(activity.locator('[data-slot="tool-fallback-args"]')).toHaveCount(0);
+    await expect(activity.locator('[data-slot="tool-fallback-result"]')).toHaveCount(0);
+    const technical = activity.getByRole("button", { name: "技术详情", exact: true });
+    await technical.focus();
+    await technical.press("Enter");
+    await expect(activity.locator('[data-slot="tool-fallback-args"]')).toContainText(
+      "电脑无法开机 官方文档",
+    );
+    await expect(activity.locator('[data-slot="tool-fallback-result"]')).toContainText("truncated");
+    await technical.press("Enter");
+    await expect(activity.locator('[data-slot="tool-fallback-result"]')).toBeHidden();
     emit("tool.completed", {
       tool_call_id: "fetch",
       category: "tool",
@@ -201,8 +239,16 @@ test("网页搜索实时状态、图标、混合来源侧栏和历史回放一�
     emit("message.completed", { part_id: "model", text: finalText });
     run.status = "succeeded";
     run.output = finalText;
-    run.finished_at = "2026-11-11T00:00:02Z";
+    run.finished_at = new Date(Date.parse(run.created_at) + 2000).toISOString();
     emit("run.finished", { status: "succeeded" });
+    const disclosure = activity.getByRole("button", { name: /已完成.*4 次工具调用/ });
+    await expect(disclosure).toContainText("2 个网页来源");
+    await expect(page.locator(".aui-md").getByRole("link", { name: /维修手册/ })).toBeVisible();
+    await expect(activity.locator('[data-slot="run-activity-live-preview"]')).toBeHidden();
+    await page.screenshot({ path: ".local/tool-ui/expanded.png", animations: "disabled" });
+    await disclosure.click();
+    await expect(activity.locator('[data-slot="tool-fallback-root"]')).toBeHidden();
+    await page.screenshot({ path: ".local/tool-ui/collapsed.png", animations: "disabled" });
     const webBadge = page.locator('[data-slot="web-sources"]').getByRole("link");
     await expect(webBadge).toHaveCount(1);
     await expect(webBadge).toContainText("2");
@@ -255,6 +301,8 @@ test("网页搜索实时状态、图标、混合来源侧栏和历史回放一�
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.reload();
     await expect(webBadge).toContainText("2");
+    await expect(page.locator('[data-slot="run-activity-sources"]')).toContainText("2 个网页来源");
+    await expect(page.locator('[data-slot="tool-fallback-args"]')).toHaveCount(0);
     await page.locator(".aui-md").getByRole("link", { name: "查看网页来源：官方使用指南" }).click();
     await expect(page.getByRole("dialog").getByRole("tab", { name: "网页来源 2" })).toHaveAttribute(
       "data-state",
@@ -346,6 +394,7 @@ test("无结果、失败和取消分别展示，不从错误或摘要伪造网�
   });
   await page.goto("http://127.0.0.1:5174/?session=outcomes");
   const activity = page.locator('[data-slot="run-activity"]');
+  await expect(activity.locator('[data-slot="run-activity-failures"]')).toHaveText("1 次工具失败");
   await activity.getByRole("button", { name: /已完成.*4 次工具调用/ }).click();
   await activity.getByRole("button", { name: /完成：空搜索/ }).click();
   await expect(activity.locator('[data-slot="web-search"]')).toContainText("未找到网页来源");

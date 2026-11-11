@@ -108,6 +108,7 @@ test("Skill 读取中、成功、参考资料与历史恢复", async ({ page }, 
     }),
   ).toBeVisible();
   await skill.click();
+  await page.getByRole("button", { name: "技术详情", exact: true }).click();
   await expect(page.locator('[data-slot="tool-fallback-args"]').first()).toContainText(
     "/skills/hey-greeting/SKILL.md",
   );

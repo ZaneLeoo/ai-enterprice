@@ -181,6 +181,7 @@ test("一次运行合并工具前后的连续过程", async ({ page }, testInfo)
         category: "tool",
         name: "mes_get_work_order",
         display_name: "工单查询 · 模拟 MES",
+        args: { work_order_id: "WO-1001" },
       },
     },
     {
@@ -192,7 +193,15 @@ test("一次运行合并工具前后的连续过程", async ({ page }, testInfo)
         category: "tool",
         name: "mes_get_work_order",
         display_name: "工单查询 · 模拟 MES",
-        summary: "计划 500 件，已完成 320 件",
+        summary: JSON.stringify({
+          work_order_id: "WO-1001",
+          status: "生产中",
+          quantity: 500,
+          completed: 320,
+          product: "精密轴承",
+          progress_percent: 64,
+        }),
+        ui_components: [{ id: "eap:work-order-card", version: 1 }],
       },
     },
     {
@@ -240,6 +249,14 @@ test("一次运行合并工具前后的连续过程", async ({ page }, testInfo)
   await expect(execution.locator('[data-activity-kind="tool"]')).toHaveCount(1);
   await expect(execution).toContainText("先查询库存，再解释结果。");
   await expect(execution).toContainText("根据查询结果计算剩余数量。");
+  await execution.getByRole("button", { name: /完成：工单查询/ }).click();
+  await expect(execution.locator('[data-slot="spec-sheet"]')).toContainText("精密轴承");
+  await expect(execution.locator('[data-slot="tool-fallback-args"]')).toHaveCount(0);
+  await expect(execution.locator('[data-slot="tool-fallback-result"]')).toHaveCount(0);
+  const details = execution.getByRole("button", { name: "技术详情", exact: true });
+  await details.click();
+  await expect(execution.locator('[data-slot="tool-fallback-args"]')).toContainText("WO-1001");
+  await expect(execution.locator('[data-slot="tool-fallback-result"]')).toContainText("320");
 });
 
 test("推理、工具失败和重复事件安全恢复", async ({ page }, testInfo) => {
@@ -359,6 +376,7 @@ test("推理、工具失败和重复事件安全恢复", async ({ page }, testIn
   await expect(page.locator('[data-slot="tool-fallback-root"]')).toBeVisible();
   await expect(page.locator('[data-slot="tool-fallback-root"]')).toContainText("失败");
   await page.locator('[data-slot="tool-fallback-trigger"]').click();
+  await page.getByRole("button", { name: "技术详情", exact: true }).click();
   await expect(page.locator('[data-slot="tool-fallback-result"] pre')).toHaveText("除零或数值无效");
   await expect(page.getByRole("button", { name: "重试本次问题" })).toBeVisible();
   await page.reload();
