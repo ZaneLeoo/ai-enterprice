@@ -37,7 +37,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { adminApi } from "./api";
-import { readRefs, refValue } from "./catalog";
+import { readRefs, refValue, toolEffectBadge } from "./catalog";
 import type { Agent, AgentDraft, AgentVersion, PanelProps } from "./catalog";
 import { SEARCH_METHOD_META, resolveDefaultModelId } from "./knowledgeConfig";
 import { DifyModelSelector, SystemModelSettingsModal } from "./ModelSelector";
@@ -349,10 +349,7 @@ export function AgentsPanel({ data, busy, action }: PanelProps) {
             text: isBuiltin ? "内置" : serverName,
             tone: isBuiltin ? "blue" : "purple",
           },
-          {
-            text: t.effect === "artifact_create" ? "文件生成" : t.read_only ? "只读" : "写确认",
-            tone: t.effect === "artifact_create" ? "blue" : t.read_only ? "green" : "amber",
-          },
+          toolEffectBadge(t),
           ...(hasGenerativeUi ? [{ text: "✨ Generative UI", tone: "blue" as const }] : []),
         ],
         description:

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { makeAssistantToolUI, type ToolCallMessagePartComponent } from "@assistant-ui/react";
 import { api, type ArtifactJob } from "../../../api";
 import { OfficeJobsProvider } from "../../../OfficeJobsProvider";
@@ -62,6 +62,11 @@ function OfficeJobCard({
   const error = record?.error || (job && terminalOfficeJobs.has(job.status) ? "" : cancelError);
   const busy = job != null && !terminalOfficeJobs.has(job.status);
   const artifact = job?.artifact;
+  const registerArtifact = sidebar?.registerArtifact;
+  useEffect(() => {
+    registerArtifact?.(jobId, record?.error ? null : (artifact ?? null));
+    return () => registerArtifact?.(jobId, null);
+  }, [registerArtifact, jobId, artifact, record?.error]);
   const extension = (job?.format ?? format).toUpperCase();
   const createdAt = job?.created_at ? Date.parse(job.created_at) : NaN;
   const finishedAt = job?.finished_at ? Date.parse(job.finished_at) : NaN;

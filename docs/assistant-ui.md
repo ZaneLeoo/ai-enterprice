@@ -1,5 +1,9 @@
 # Chat UI 组件来源
 
+2026-11-12 统一资料面板与交互工具（IMP-050）：按负责人选中的「轻量预览面板」组合官方 `CanvasSplitDocument`、`WebPreview`、File、Sources，以及 shadcn/Radix Tabs、Dialog、Sheet 和 Button。Canvas/Web Preview 源码固定于 assistant-ui commit `ec601b37f6b664bf138334a5b2bb6e82f2732c25` 的 `packages/ui/src/components/react/assistant-ui/elements/`，保留 MIT；仅适配本地导入、中文和不提供无效刷新按钮。新增提问和清单元素分别取自官方 [Elicitation form](https://r.assistant-ui.com/elements-elicitation-form.json) 与 [Todo list](https://r.assistant-ui.com/elements-todo-list.json)，保留官方灰阶结构，适配单选/自由回答、服务端提交状态和任务状态映射。运行注册仍使用官方 `makeAssistantToolUI`，有待用户处理的提问独立显示，不藏在执行过程折叠区。
+
+PDF 使用独立开源阅读器 `@embedpdf/viewer-react@3.1.0`（Apache-2.0），不是 assistant-ui 原生文件解析器。WASM/Worker 本地打包并按需加载，许可证原文随 Chat 的 `public/licenses/embedpdf-APACHE-2.0.txt` 分发；替换下文 IMP-048 的浏览器原生 PDF 外观，不增加外部在线文件服务。`workspace-context.tsx` / `workspace-panel.tsx` 管理 EAP 资料清单、鉴权内容连接与视图生命周期，`question-tool.aui.tsx` / `todo-tool.aui.tsx` 管理平台工具数据适配。完整说明见 [资料面板](workspace-panel.md) 与 [交互工具](interaction-tools.md)。
+
 2026-11-11 文档侧栏（IMP-048）：生成文件卡片的「预览」接入既有共享右侧面板，复用官方File/Icon/Download、ErrorState、shadcn Button和既有Radix Dialog/Sheet分栏组合；`artifact-preview.tsx`只负责平台文件请求、状态与生命周期适配。文件内容使用浏览器原生PDF查看器，提供分页和缩放，不将其称为assistant-ui原生Office编辑器。每次打开重新鉴权，关闭/切换回收Blob地址；文档与引用共用一个面板，桌面聊天保留至少480px，窄屏沿用Sheet。没有新增UI框架、品牌配色或外部文件查看服务。
 
 2026-11-11 文件反馈修复（IMP-047）：新增官方 [Job progress](https://www.assistant-ui.com/elements/job-progress)，源于与Artifact card相同的固定commit `ec601b37f6b664bf138334a5b2bb6e82f2732c25`、`packages/ui/src/components/react/assistant-ui/elements/job-progress.tsx`（MIT）。适配本地导入、中文、灰阶进度和按阶段计数的无障碍语义；四阶段来自真实任务状态，未估算阶段内百分比/ETA。Artifact card扩展icon/actions/children组合槽、两行标题和宽度，去除不可点击卡片的悬浮跳动；File补充Office/PDF的Lucide类型选择与可选类型标签。仍使用官方卡片/文件/进度组件和shadcn按钮，不引入另一套卡片UI或品牌资源。共享订阅和Run Activity的文件状态属于EAP数据适配，不改主聊天Run异步协议。

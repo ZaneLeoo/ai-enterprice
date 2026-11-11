@@ -13,6 +13,7 @@
     "@assistant-ui/generative-ui": "0.0.9",
     "@assistant-ui/react": "0.15.32",
     "@assistant-ui/react-markdown": "0.14.24",
+    "@embedpdf/viewer-react": "3.1.0",
     "@tailwindcss/vite": "4.3.4",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",

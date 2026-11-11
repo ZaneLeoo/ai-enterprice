@@ -24,6 +24,11 @@ import {
 } from "./components/assistant-ui/elements/knowledge-sources";
 import { PresentToolUI } from "./components/assistant-ui/elements/present-tool.aui";
 import { OfficeToolUIs } from "./components/assistant-ui/elements/office-tool.aui";
+import {
+  QuestionToolProvider,
+  QuestionToolUI,
+} from "./components/assistant-ui/elements/question-tool.aui";
+import { TodoToolUI } from "./components/assistant-ui/elements/todo-tool.aui";
 import { paper } from "./components/assistant-ui/elements/surfaces";
 import { Thread } from "./components/assistant-ui/elements/thread.aui";
 import { ThreadListSidebar } from "./components/assistant-ui/elements/threadlist-sidebar.aui";
@@ -238,6 +243,7 @@ function Workspace({
   const running = isActive(chat.run);
   const showRunOutcome = chat.run != null && !running && chat.run.status !== "succeeded";
   const waitingConfirmation = chat.run?.status === "waiting_confirmation";
+  const waitingInput = chat.run?.status === "waiting_input";
   const messages = useMemo(
     () => toThreadMessages(chat.messages, chat.runs, chat.run, chat.events),
     [chat.messages, chat.runs, chat.run, chat.events],
@@ -355,6 +361,8 @@ function Workspace({
           <WorkOrderCardToolUI />
           <PresentToolUI />
           <OfficeToolUIs />
+          <QuestionToolUI />
+          <TodoToolUI />
           <SidebarProvider className="h-dvh min-h-0 overflow-hidden">
             <ThreadListSidebar user={user} usage={usage} onLogout={onLogout} />
             <SidebarInset className="min-h-0 min-w-0 flex-row overflow-hidden">
@@ -373,9 +381,11 @@ function Workspace({
                       label={
                         waitingConfirmation
                           ? `${activeAgentName} · 等待确认`
-                          : running
-                            ? `${activeAgentName} · 执行中`
-                            : activeAgentName
+                          : waitingInput
+                            ? `${activeAgentName} · 等待回答`
+                            : running
+                              ? `${activeAgentName} · 执行中`
+                              : activeAgentName
                       }
                     />
                     {!authRequired && <ReferenceSidebarHeaderToggle />}
@@ -403,7 +413,18 @@ function Workspace({
                           )
                           .join("\n\n")}
                       >
-                        <Thread autoFocus={false} components={{ ComposerExtra: AgentSelector }} />
+                        <QuestionToolProvider
+                          activeRunId={chat.run?.id ?? null}
+                          enabled={
+                            !authRequired &&
+                            !chat.loading &&
+                            running &&
+                            chat.run?.status !== "cancelling"
+                          }
+                          onAnswer={chat.respondToQuestion}
+                        >
+                          <Thread autoFocus={false} components={{ ComposerExtra: AgentSelector }} />
+                        </QuestionToolProvider>
                       </MessageFallback>
                     </div>
                     {(chat.error || (!chat.connected && running) || showRunOutcome) && (

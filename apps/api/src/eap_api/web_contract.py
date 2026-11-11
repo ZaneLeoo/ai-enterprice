@@ -126,3 +126,79 @@ def web_sources(tool_name: str, summary: object) -> list[dict[str, object]]:
     if not isinstance(payload, dict):
         return []
     return web_source_cards(cast(dict[str, object], payload).get("sources"))
+
+
+def validated_web_previews(raw: object) -> list[dict[str, object]]:
+    """Bounded plain-text reading snapshots, never HTML, executable pages or credentials."""
+    if not isinstance(raw, list):
+        return []
+    result: list[dict[str, object]] = []
+    seen: set[str] = set()
+    remaining = 48 * 1024
+    for value in cast(list[object], raw)[:20]:
+        if not isinstance(value, dict):
+            continue
+        item = cast(dict[str, object], value)
+        cards = web_source_cards([item])
+        content = item.get("content")
+        if not cards or not isinstance(content, str) or not content.strip():
+            continue
+        card = cards[0]
+        url = str(card["url"])
+        if url in seen or remaining <= 0:
+            continue
+        cleaned = SECRET_TEXT.sub(lambda match: (match[1] or "") + "[redacted]", content)
+        bounded = cleaned[:8000].encode()[:remaining].decode(errors="ignore")
+        if not bounded:
+            continue
+        result.append(
+            {
+                "url": url,
+                "title": card["title"],
+                "content": bounded,
+                "truncated": item.get("truncated") is True or len(bounded) < len(cleaned),
+                "kind": "content" if item.get("kind") == "content" else "snippet",
+            }
+        )
+        remaining -= len(bounded.encode())
+        seen.add(url)
+    return result
+
+
+def web_previews(tool_name: str, summary: object) -> list[dict[str, object]]:
+    """Reuse content already returned by authorized tools; opening a reader performs no fetch."""
+    if tool_name not in WEB_TOOL_NAMES or not isinstance(summary, str):
+        return []
+    try:
+        payload: object = json.loads(summary)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(payload, dict):
+        return []
+    body = cast(dict[str, object], payload)
+    sources = {str(item["url"]): item for item in web_source_cards(body.get("sources"))}
+    values = body.get("results") if tool_name == "web_search" else [body]
+    if not isinstance(values, list):
+        return []
+    previews: list[dict[str, object]] = []
+    for value in cast(list[object], values)[:20]:
+        if not isinstance(value, dict):
+            continue
+        item = cast(dict[str, object], value)
+        source = sources.get(str(item.get("url")))
+        if source is None:
+            continue
+        content = item.get("content")
+        kind = "content"
+        if not isinstance(content, str) or not content.strip():
+            kind = "snippet"
+            content = item.get("summary") or item.get("snippet")
+        previews.append(
+            {
+                **source,
+                "content": content,
+                "kind": kind,
+                "truncated": item.get("content_truncated") is True,
+            }
+        )
+    return validated_web_previews(previews)

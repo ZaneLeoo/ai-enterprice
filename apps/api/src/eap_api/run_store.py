@@ -6,17 +6,19 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import uuid4
 
+from langchain.agents.middleware.todo import Todo
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from eap_api.artifact_contract import FORMATS, job_receipt
 from eap_api.audit import audit_run_event
 from eap_api.generative_ui import has_component, presentation_result
+from eap_api.interaction_contract import INTERACTION_NAMES, TodoListInput, interaction_result
 from eap_api.knowledge_contract import KNOWLEDGE_TOOL_NAME, source_cards
 from eap_api.redaction import redact
 from eap_api.store import ChatStore, Identity, StoreError
 from eap_api.usage import record_model_usage, settle_reservation
-from eap_api.web_contract import WEB_TOOL_NAMES, web_source_cards
+from eap_api.web_contract import WEB_TOOL_NAMES, validated_web_previews, web_source_cards
 
 TERMINAL = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
 SnapshotFactory = Callable[
@@ -78,12 +80,40 @@ async def tool_finished(conn: AsyncConnection[dict[str, Any]], run_id: str, call
     return await row.fetchone() is not None
 
 
+async def cancel_questions(
+    conn: AsyncConnection[dict[str, Any]], run_id: str, resolution: str
+) -> None:
+    cursor = await conn.execute(
+        "UPDATE user_questions SET status=%s,decided_at=COALESCE(decided_at,now()) "
+        "WHERE run_id=%s AND (status='pending' OR (status='answered' AND consumed_at IS NULL)) RETURNING id,tool_call_id",
+        (resolution, run_id),
+    )
+    for item in await cursor.fetchall():
+        await record(
+            conn,
+            run_id,
+            "question.cancelled",
+            {
+                "question_id": item["id"],
+                "run_id": run_id,
+                "tool_call_id": item["tool_call_id"],
+                "reason": resolution,
+            },
+        )
+
+
 def tool_event_data(kind: str, data: dict[str, Any]) -> dict[str, Any]:
-    """Keep normal receipt limits, preserving only validated present trees."""
+    """Keep bounded receipts, preserving only validated rendering payloads."""
     cleaned_data = {**data}
     result = cleaned_data.pop("result", None)
     sources = cleaned_data.pop("sources", None)
     artifact_job = cleaned_data.pop("artifact_job", None)
+    raw_web_previews = cleaned_data.pop("web_previews", None)
+    if kind == "tool.completed" and data.get("name") in INTERACTION_NAMES:
+        try:
+            cleaned_data["result"] = interaction_result(str(data["name"]), result)
+        except ValueError:
+            pass
     if kind == "tool.completed" and data.get("name") in FORMATS:
         receipt = job_receipt(artifact_job)
         if receipt:
@@ -96,6 +126,12 @@ def tool_event_data(kind: str, data: dict[str, Any]) -> dict[str, Any]:
         cards = web_source_cards(sources)
         if cards:
             cleaned_data["sources"] = cards
+            urls = {card["url"] for card in cards}
+            previews = [
+                item for item in validated_web_previews(raw_web_previews) if item["url"] in urls
+            ]
+            if previews:
+                cleaned_data["web_previews"] = previews
     for field in ("args", "summary"):
         if field in cleaned_data:
             cleaned = redact(cleaned_data[field])
@@ -150,7 +186,7 @@ class RunStore:
                     raise StoreError("idempotency_conflict")
                 return existing, False
             cur = await conn.execute(
-                "SELECT id FROM chat_runs WHERE session_id=%s AND status IN ('queued','running','waiting_confirmation','cancelling')",
+                "SELECT id FROM chat_runs WHERE session_id=%s AND status IN ('queued','running','waiting_confirmation','waiting_input','cancelling')",
                 (session_id,),
             )
             if await cur.fetchone():
@@ -240,9 +276,15 @@ class RunStore:
     async def start(self, run_id: str, *, resume: bool = False) -> bool:
         async with self.store.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
-                "UPDATE chat_runs SET status='running' WHERE id=%s AND status=%s "
-                "AND NOT EXISTS(SELECT 1 FROM tool_confirmations WHERE run_id=%s AND status='pending') RETURNING id",
-                (run_id, "waiting_confirmation" if resume else "queued", run_id),
+                "UPDATE chat_runs SET status='running' WHERE id=%s AND status=ANY(%s) "
+                "AND NOT EXISTS(SELECT 1 FROM tool_confirmations WHERE run_id=%s AND status='pending') "
+                "AND NOT EXISTS(SELECT 1 FROM user_questions WHERE run_id=%s AND status='pending') RETURNING id",
+                (
+                    run_id,
+                    ["waiting_confirmation", "waiting_input"] if resume else ["queued"],
+                    run_id,
+                    run_id,
+                ),
             )
             if not await cur.fetchone():
                 return False
@@ -261,6 +303,14 @@ class RunStore:
             row = await cur.fetchone()
             if not row or row["status"] in TERMINAL:
                 return
+            if kind == "tool.started":
+                started = await conn.execute(
+                    "SELECT 1 FROM chat_run_events WHERE run_id=%s AND kind='tool.started' "
+                    "AND data->>'tool_call_id'=%s LIMIT 1",
+                    (run_id, str(data.get("tool_call_id", ""))),
+                )
+                if await started.fetchone():
+                    return
             if kind in {"tool.completed", "tool.failed", "tool.cancelled"} and await tool_finished(
                 conn, run_id, str(data.get("tool_call_id", ""))
             ):
@@ -294,6 +344,7 @@ class RunStore:
         final_output: str | None = None,
         *,
         expire_pending: bool = False,
+        expire_question: bool = False,
     ) -> None:
         async with self.store.pool.connection() as conn, conn.transaction():
             cur = await conn.execute("SELECT * FROM chat_runs WHERE id=%s FOR UPDATE", (run_id,))
@@ -310,9 +361,18 @@ class RunStore:
                 )
                 if not await pending.fetchone():
                     return
+            if expire_question:
+                pending = await conn.execute(
+                    "SELECT 1 FROM user_questions WHERE run_id=%s AND expires_at<=now() "
+                    "AND (status='pending' OR (status IN ('answered','cancelled') AND consumed_at IS NULL)) LIMIT 1",
+                    (run_id,),
+                )
+                if not await pending.fetchone():
+                    return
             if row["status"] == "cancelling":
                 status = "cancelled"
             await cancel_pending(conn, run_id, "expired" if expire_pending else "cancelled")
+            await cancel_questions(conn, run_id, "expired" if expire_question else "cancelled")
             await conn.execute(
                 "UPDATE tool_confirmations SET execution_state='unknown' WHERE run_id=%s AND execution_state='started'",
                 (run_id,),
@@ -368,11 +428,12 @@ class RunStore:
         await self.get(run_id, identity)
         async with self.store.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
-                "UPDATE chat_runs SET status='cancelling' WHERE id=%s AND status IN ('queued','running','waiting_confirmation') RETURNING id",
+                "UPDATE chat_runs SET status='cancelling' WHERE id=%s AND status IN ('queued','running','waiting_confirmation','waiting_input') RETURNING id",
                 (run_id,),
             )
             if await cur.fetchone():
                 await cancel_pending(conn, run_id, "cancelled")
+                await cancel_questions(conn, run_id, "cancelled")
                 await record(conn, run_id, "run.cancelling", {"status": "cancelling"})
 
     async def events(self, run_id: str, after: int) -> list[dict[str, Any]]:
@@ -390,6 +451,7 @@ class RunStore:
                 """SELECT e.* FROM chat_run_events e JOIN chat_runs r ON r.id=e.run_id
                 WHERE r.session_id=%s AND (e.kind LIKE 'tool.%%'
                 OR e.kind LIKE 'confirmation.%%'
+                OR e.kind LIKE 'question.%%'
                 OR e.kind IN ('message.delta','message.segment.completed','message.completed'))
                 ORDER BY r.created_at,e.seq""",
                 (session_id,),
@@ -399,11 +461,38 @@ class RunStore:
     async def recover(self) -> None:
         async with self.store.pool.connection() as conn:
             cur = await conn.execute(
-                "SELECT id FROM chat_runs WHERE status IN ('queued','running','waiting_confirmation','cancelling')"
+                "SELECT id FROM chat_runs WHERE status IN ('queued','running','waiting_confirmation','waiting_input','cancelling')"
             )
             rows = await cur.fetchall()
         for row in rows:
             await self.finish(row["id"], "interrupted", "service_restarted")
+
+    async def todos(
+        self, session_id: str, identity: Identity, *, exclude_run_id: str | None = None
+    ) -> list[Todo]:
+        """Read the latest planning checkpoint, including committed sibling-tool writes."""
+        await self.store.session(session_id, identity)
+        async with self.store.pool.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT runtime_thread_id FROM chat_runs WHERE session_id=%s "
+                "AND id<>%s ORDER BY created_at DESC",
+                (session_id, exclude_run_id or ""),
+            )
+            rows = await cursor.fetchall()
+        for row in rows:
+            saved = await self.store.checkpointer.aget_tuple(
+                {"configurable": {"thread_id": row["runtime_thread_id"]}}
+            )
+            if saved is None:
+                continue
+            raw = saved.checkpoint["channel_values"].get("todos")
+            for _task, channel, value in saved.pending_writes or []:
+                if channel == "todos":
+                    raw = value
+            if raw is not None:
+                payload = TodoListInput.model_validate({"todos": raw})
+                return [Todo(content=item.content, status=item.status) for item in payload.todos]
+        return []
 
     async def history(self, session_id: str) -> list[dict[str, str]]:
         async with self.store.pool.connection() as conn:

@@ -19,6 +19,7 @@ import {
 import { HelpCircle, Wrench } from "lucide-react";
 import { adminApi } from "./api";
 import { McpLogo } from "./ProviderLogos";
+import { managedToolEffectLabel, requiresToolWritePermission } from "./catalog";
 import type { PanelProps, Tool, ToolVersion } from "./catalog";
 
 export function ToolsPanel({ data, loading, busy, action }: PanelProps) {
@@ -155,9 +156,9 @@ export function ToolsPanel({ data, loading, busy, action }: PanelProps) {
                     <span className="eap-meta-pill">
                       v{tool.current_version ?? "待确认"} / {tool.observed_version ?? "已移除"}
                     </span>
-                    {tool.effect === "artifact_create" ? (
-                      <Tag>会话文件生成</Tag>
-                    ) : tool.read_only !== false ? (
+                    {managedToolEffectLabel(tool) ? (
+                      <Tag>{managedToolEffectLabel(tool)}</Tag>
+                    ) : !requiresToolWritePermission(tool) ? (
                       <span className="eap-dify-badge">READ ONLY · 只读</span>
                     ) : (
                       <span
@@ -195,7 +196,7 @@ export function ToolsPanel({ data, loading, busy, action }: PanelProps) {
                     >
                       编辑说明
                     </Button>
-                    {tool.read_only === false && (
+                    {requiresToolWritePermission(tool) && (
                       <Button
                         size="small"
                         disabled={!!busy}
@@ -286,7 +287,7 @@ export function ToolsPanel({ data, loading, busy, action }: PanelProps) {
             <Form.Item name="notes" label="管理备注">
               <Input.TextArea rows={3} maxLength={500} />
             </Form.Item>
-            {editing?.read_only === false && editing.effect !== "artifact_create" && (
+            {editing && requiresToolWritePermission(editing) && (
               <Form.Item
                 name="write_enabled"
                 label="允许业务写入操作（调用前需经用户确认，服务端校验 idempotency_key 防止重复提交）"
@@ -315,8 +316,8 @@ export function ToolsPanel({ data, loading, busy, action }: PanelProps) {
             {
               title: "只读",
               render: (_, row) =>
-                history?.tool.effect === "artifact_create"
-                  ? "会话文件生成（受工具授权与配额控制）"
+                history && managedToolEffectLabel(history.tool)
+                  ? `${managedToolEffectLabel(history.tool)}（受工具授权与配额控制）`
                   : row.spec.read_only
                     ? "是"
                     : "否（需开启写入许可并经用户确认）",

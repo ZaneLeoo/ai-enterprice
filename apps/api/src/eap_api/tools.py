@@ -9,6 +9,7 @@ from langchain_core.tools import BaseTool, tool
 
 from eap_api.artifact_contract import SubmitArtifact, office_tools
 from eap_api.generative_ui import COMPONENT_ID, normalize_node, present_parameters
+from eap_api.interaction_contract import AskQuestion, interaction_tools
 from eap_api.model_config import ModelSettings
 from eap_api.web_search import create_web_tools
 
@@ -100,7 +101,10 @@ present.metadata = {"eap_ui_component": COMPONENT_ID}
 
 
 def builtin_tools(
-    *, model_settings: ModelSettings | None = None, artifact_submit: SubmitArtifact | None = None
+    *,
+    model_settings: ModelSettings | None = None,
+    artifact_submit: SubmitArtifact | None = None,
+    ask_question: AskQuestion | None = None,
 ) -> list[BaseTool]:
     return [
         get_current_time,
@@ -108,4 +112,5 @@ def builtin_tools(
         present,
         *create_web_tools(model_settings=model_settings),
         *office_tools(artifact_submit),
+        *interaction_tools(ask_question),
     ]

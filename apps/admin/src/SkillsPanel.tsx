@@ -17,7 +17,7 @@ import {
 } from "antd";
 import { HelpCircle, Inbox, Package, Plus, Wrench } from "lucide-react";
 import { adminApi } from "./api";
-import { readRefs } from "./catalog";
+import { readRefs, toolEffectBadge } from "./catalog";
 import type { PanelProps, Skill, SkillRevision, SkillVersion } from "./catalog";
 import { DifyResourceSelector, type ResourceSelectorItem } from "./ResourceSelector";
 
@@ -51,10 +51,7 @@ export function SkillsPanel({ data, busy, action }: PanelProps) {
         versionBadge: `v${ver}`,
         badges: [
           { text: isBuiltin ? "内置" : serverName, tone: isBuiltin ? "blue" : "purple" },
-          {
-            text: t.effect === "artifact_create" ? "文件生成" : t.read_only ? "只读" : "写确认",
-            tone: t.effect === "artifact_create" ? "blue" : t.read_only ? "green" : "amber",
-          },
+          toolEffectBadge(t),
         ],
         description: `工具函数名：${t.name}`,
         icon: (

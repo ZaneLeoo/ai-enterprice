@@ -2,9 +2,6 @@ import { expect, test, type Page } from "@playwright/test";
 import type { GeneratedArtifact } from "../../apps/chat/src/api";
 import { previewPdf } from "./fixtures/preview-pdf";
 
-// The headless shell omits PDF support; full Chromium exercises its real viewer.
-test.use({ channel: "chromium" });
-
 type UrlLog = { created: string[]; revoked: string[] };
 const files: GeneratedArtifact[] = [
   {
@@ -49,11 +46,11 @@ async function setup(page: Page) {
     const revoke = URL.revokeObjectURL.bind(URL);
     URL.createObjectURL = (blob) => {
       const url = create(blob);
-      log.created.push(url);
+      if (blob instanceof Blob && blob.type === "application/pdf") log.created.push(url);
       return url;
     };
     URL.revokeObjectURL = (url) => {
-      log.revoked.push(url);
+      if (log.created.includes(url)) log.revoked.push(url);
       revoke(url);
     };
   });
@@ -176,80 +173,126 @@ const card = (page: Page, index: number) =>
   page.locator('[data-slot="office-artifact"]').nth(index);
 const preview = (page: Page) => page.getByRole("dialog", { name: "文档预览", exact: true });
 
-test("文档侧栏与引用互切、键盘调整、关闭回收并保留聊天输入区", async ({ page }, testInfo) => {
+async function expectReader(page: Page) {
+  const reader = preview(page).locator("embedpdf-viewer");
+  await expect(reader.locator("img").first()).toBeVisible({ timeout: 20000 });
+  await expect
+    .poll(() =>
+      reader
+        .locator("img")
+        .first()
+        .evaluate((image) => (image as HTMLImageElement).naturalWidth),
+    )
+    .toBeGreaterThan(0);
+  await expect
+    .poll(() =>
+      reader.evaluate((element) => {
+        try {
+          return (
+            element as unknown as { viewer: { get(name: string): { getPageCount(): number } } }
+          ).viewer
+            .get("stage")
+            .getPageCount();
+        } catch {
+          return 0;
+        }
+      }),
+    )
+    .toBe(2);
+  return reader;
+}
+
+test("统一资料面板支持文件列表、集成阅读器、引用、放大和阅读位置恢复", async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "桌面业务范围");
+  // This lifecycle check starts and disposes several real WASM readers.
+  test.setTimeout(90000);
   await page.setViewportSize({ width: 1600, height: 1000 });
   const state = await setup(page);
-  await card(page, 0).getByRole("button", { name: "预览", exact: true }).click();
-  await expect(preview(page).getByTitle("文档预览：项目周报.docx")).toHaveAttribute(
-    "src",
-    /^blob:/,
-  );
+  await page.getByRole("button", { name: "打开资料面板" }).click();
+  const panel = page.getByRole("dialog");
+  await expect(panel.getByRole("tab", { name: "文件 2", exact: true })).toBeVisible();
+  await expect(panel.locator('[data-slot="workspace-file-list"]')).toContainText("项目周报.docx");
+  await panel.getByRole("button", { name: /项目周报.docx/ }).click();
+  const reader = await expectReader(page);
   await expect(
     preview(page).getByRole("link", { name: "下载原文件 项目周报.docx" }),
   ).toHaveAttribute("href", /\/download$/);
-  const separator = preview(page).getByRole("separator", { name: "调整文档预览宽度" });
+  const separator = preview(page).getByRole("separator", { name: "调整资料面板宽度" });
   await separator.focus();
   await page.keyboard.press("End");
   await expect(separator).toHaveAttribute("aria-valuenow", "864");
   await page.keyboard.press("ArrowRight");
   await expect(separator).toHaveAttribute("aria-valuenow", "848");
   await expect(page.getByRole("textbox", { name: "发送给工作助手" })).toBeInViewport({ ratio: 1 });
+  expect(page.frames().some((frame) => frame.url().startsWith("chrome-extension://"))).toBe(false);
+  // Navigation uses the real embedded renderer, independent of browser PDF support.
+  await reader.getByRole("button", { name: "下一页", exact: true }).click();
   await expect
-    .poll(() => page.frames().some((frame) => frame.url().startsWith("chrome-extension://")))
-    .toBe(true);
-  const pdfViewer = page.frames().find((frame) => frame.url().startsWith("chrome-extension://"))!;
-  const pageNumber = pdfViewer.locator("viewer-page-selector input");
-  await expect(pageNumber).toHaveValue("1");
-  await expect(pdfViewer.locator("viewer-page-selector")).toContainText("2");
+    .poll(() =>
+      reader.evaluate((element) =>
+        (
+          element as unknown as { viewer: { get(name: string): { getCurrentPageIndex(): number } } }
+        ).viewer
+          .get("stage")
+          .getCurrentPageIndex(),
+      ),
+    )
+    .toBe(1);
   await page.screenshot({
-    path: testInfo.outputPath("document-sidebar.png"),
+    path: testInfo.outputPath("integrated-reader.png"),
     animations: "disabled",
   });
-  await pageNumber.fill("2");
-  await pageNumber.press("Enter");
-  await expect(pageNumber).toHaveValue("2");
-  await page.screenshot({
-    path: testInfo.outputPath("document-page-two.png"),
-    animations: "disabled",
-  });
-  await page.getByRole("button", { name: "打开引用面板" }).click();
-  await expect(preview(page)).toBeHidden();
-  await expect(page.getByRole("dialog", { name: "引用详情", exact: true })).toContainText(
-    "周报应包含风险。",
-  );
+  await panel.getByRole("button", { name: "展开资料面板" }).click();
+  await expect(panel.getByRole("button", { name: "还原资料面板" })).toBeVisible();
+  await panel.getByRole("button", { name: "还原资料面板" }).click();
+  await panel.getByRole("tab", { name: "引用 1", exact: true }).click();
+  await panel.getByRole("button", { name: /周报规范/ }).click();
+  await expect(panel).toContainText("周报应包含风险。");
   await expect
     .poll(() => urlLog(page))
     .toEqual({ created: [expect.any(String)], revoked: [expect.any(String)] });
+  await panel.getByRole("tab", { name: "文件 2", exact: true }).click();
+  await panel.getByRole("button", { name: /项目周报.docx/ }).click();
+  const reopened = await expectReader(page);
+  await expect
+    .poll(() =>
+      reopened.evaluate((element) =>
+        (
+          element as unknown as { viewer: { get(name: string): { getCurrentPageIndex(): number } } }
+        ).viewer
+          .get("stage")
+          .getCurrentPageIndex(),
+      ),
+    )
+    .toBe(1);
+  expect(state.reads.length).toBe(2);
+  await panel.getByRole("button", { name: "返回文件列表" }).click();
+  await expect(panel.locator('[data-slot="workspace-file-list"]')).toContainText("项目汇报.pptx");
+  await panel.getByRole("button", { name: "关闭资料面板" }).click();
+  await expect(panel).toBeHidden();
   await card(page, 1).getByRole("button", { name: "预览", exact: true }).click();
-  await expect(page.getByRole("dialog")).toHaveCount(1);
-  await expect(preview(page).getByTitle("文档预览：项目汇报.pptx")).toHaveAttribute(
-    "src",
-    /^blob:/,
-  );
-  await preview(page).getByRole("button", { name: "关闭文档预览" }).focus();
+  await expectReader(page);
+  await panel.getByRole("button", { name: "关闭资料面板" }).focus();
   await page.keyboard.press("Escape");
-  await expect(preview(page)).toBeHidden();
+  await expect(panel).toBeHidden();
   await expect(card(page, 1).getByRole("button", { name: "预览", exact: true })).toBeFocused();
   await card(page, 1).getByRole("button", { name: "预览", exact: true }).click();
-  await expect.poll(() => state.reads.length).toBe(3);
-  await expect(preview(page).locator("iframe")).toBeVisible();
+  await expectReader(page);
   await page.getByRole("button", { name: "其他会话", exact: true }).click();
   await expect(page).toHaveURL(/session=another-session/);
-  await expect(preview(page)).toBeHidden();
+  await expect(panel).toBeHidden();
   await expect
     .poll(async () => {
       const log = await urlLog(page);
       return log.revoked.length === log.created.length;
     })
     .toBe(true);
-  expect(page.context().pages()).toHaveLength(1);
   expect(state.errors).toEqual([]);
 });
 
-test("慢预览切换不会回写旧文件，过期、登录失效和无效PDF可重试，退出清空预览", async ({
-  page,
-}, testInfo) => {
+test("慢请求切换、撤权和失效登录可重试，关闭和退出销毁阅读器", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "桌面业务范围");
   await page.setViewportSize({ width: 1600, height: 1000 });
   const state = await setup(page);
@@ -261,19 +304,16 @@ test("慢预览切换不会回写旧文件，过期、登录失效和无效PDF�
   await expect(preview(page)).toContainText("正在加载文档预览…");
   await expect.poll(() => state.reads.length).toBe(1);
   await card(page, 1).getByRole("button", { name: "预览", exact: true }).click();
-  await expect(preview(page).getByTitle("文档预览：项目汇报.pptx")).toHaveAttribute(
-    "src",
-    /^blob:/,
-  );
+  await expectReader(page);
   release();
   await expect.poll(async () => (await urlLog(page)).created.length).toBe(1);
-  await preview(page).getByRole("button", { name: "关闭文档预览" }).click();
+  await preview(page).getByRole("button", { name: "关闭资料面板" }).click();
   state.status = 404;
   await card(page, 1).getByRole("button", { name: "预览", exact: true }).click();
   await expect(preview(page).getByRole("alert")).toContainText(
     "文件已过期、已删除或当前账号无权查看。",
   );
-  await expect(preview(page).locator("iframe")).toHaveCount(0);
+  await expect(preview(page).locator("embedpdf-viewer")).toHaveCount(0);
   state.status = 401;
   await preview(page).getByRole("button", { name: "重新加载" }).click();
   await expect(preview(page).getByRole("alert")).toContainText(
@@ -285,7 +325,7 @@ test("慢预览切换不会回写旧文件，过期、登录失效和无效PDF�
   await expect(preview(page).getByRole("alert")).toContainText("预览文件异常");
   state.malformed = false;
   await preview(page).getByRole("button", { name: "重新加载" }).click();
-  await expect(preview(page).locator("iframe")).toBeVisible();
+  await expectReader(page);
   await page.getByRole("button", { name: "退出登录", exact: true }).click();
   await expect(page.getByRole("button", { name: "登录", exact: true })).toBeVisible();
   await expect(preview(page)).toBeHidden();
@@ -298,7 +338,7 @@ test("慢预览切换不会回写旧文件，过期、登录失效和无效PDF�
   expect(state.errors).toEqual([]);
 });
 
-test("窄屏沿用官方Sheet，不支持内嵌PDF时提供下载入口", async ({ page }, testInfo) => {
+test("较窄窗口复用Sheet，浏览器无内置PDF也能阅读，分类可用键盘切换", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "桌面业务范围");
   await page.setViewportSize({ width: 1100, height: 900 });
   await page.addInitScript(() => {
@@ -309,15 +349,17 @@ test("窄屏沿用官方Sheet，不支持内嵌PDF时提供下载入口", async 
   });
   const state = await setup(page);
   await card(page, 0).getByRole("button", { name: "预览", exact: true }).click();
-  await expect(page.locator('[data-slot="sheet-content"]')).toContainText(
-    "当前浏览器不支持内嵌 PDF",
+  await expect(page.locator('[data-slot="sheet-content"]')).toBeVisible();
+  await expectReader(page);
+  await preview(page).getByRole("tab", { name: "文件 2", exact: true }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "网页 0", exact: true })).toHaveAttribute(
+    "data-state",
+    "active",
   );
-  await expect(preview(page).getByRole("link", { name: "下载 PDF 预览" })).toHaveAttribute(
-    "href",
-    /^blob:/,
-  );
-  await preview(page).getByRole("button", { name: "关闭文档预览" }).click();
-  await expect(preview(page)).toBeHidden();
+  await expect(page.getByRole("dialog")).toContainText("当前会话还没有网页来源。");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
   await expect(card(page, 0).getByRole("button", { name: "预览", exact: true })).toBeFocused();
   expect(state.errors).toEqual([]);
 });

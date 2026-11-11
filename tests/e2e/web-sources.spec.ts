@@ -220,6 +220,15 @@ test("网页搜索实时状态、图标、混合来源侧栏和历史回放一�
         { source_type: "url", citation_id: web.citation_id, url: web.url, title: web.title },
       ],
       summary: "网页正文已读取",
+      web_previews: [
+        {
+          url: web.url,
+          title: web.title,
+          content: "已读取的网页正文：先检查电源连接。",
+          truncated: true,
+          kind: "content",
+        },
+      ],
     });
     emit("tool.completed", {
       tool_call_id: "knowledge",
@@ -254,21 +263,19 @@ test("网页搜索实时状态、图标、混合来源侧栏和历史回放一�
     await expect(webBadge).toContainText("2");
     await webBadge.click();
     let dialog = page.getByRole("dialog");
-    await expect(dialog.getByRole("tab", { name: "网页来源 2" })).toHaveAttribute(
+    await expect(dialog.getByRole("tab", { name: "网页 2" })).toHaveAttribute(
       "data-state",
       "active",
     );
-    await expect(dialog.locator('[data-slot="web-source-links"]').getByRole("link")).toHaveCount(2);
-    await expect(dialog.getByRole("link", { name: /官方使用指南/ })).toHaveAttribute(
-      "href",
-      web.url,
+    await expect(dialog.getByRole("article", { name: "网页资料内容" })).toContainText(
+      "已读取的网页正文：先检查电源连接。",
     );
-    await expect(dialog.getByRole("link", { name: /官方使用指南/ })).toHaveAttribute(
-      "target",
-      "_blank",
-    );
+    await expect(dialog).toContainText("工具已读取的正文");
+    await expect(dialog).toContainText("内容已截取");
+    await expect(dialog.getByRole("button", { name: "在新标签页打开网页" })).toBeVisible();
     expect(detailReads).toBe(0);
-    await dialog.getByRole("tab", { name: "知识片段 2" }).click();
+    await dialog.getByRole("tab", { name: "引用 2" }).click();
+    await dialog.getByRole("button", { name: /维修手册/ }).click();
     await expect(dialog.locator('[data-slot="knowledge-source-content"]')).toContainText(
       "维修原文：检查电源。",
     );
@@ -278,7 +285,7 @@ test("网页搜索实时状态、图标、混合来源侧栏和历史回放一�
     await expect(dialog.locator('[data-slot="knowledge-source-content"]')).toHaveText(
       "资产原文：联系管理员。",
     );
-    const separator = page.getByRole("separator", { name: "调整引用面板宽度" });
+    const separator = page.getByRole("separator", { name: "调整资料面板宽度" });
     await separator.focus();
     const before = Number(await separator.getAttribute("aria-valuenow"));
     await separator.press("ArrowLeft");
@@ -287,13 +294,13 @@ test("网页搜索实时状态、图标、混合来源侧栏和历史回放一�
     await expectComposerVisible(page);
     const viewport = await page.locator('[data-slot="aui_thread-viewport"]').boundingBox();
     expect(viewport!.width).toBeGreaterThanOrEqual(480);
-    await dialog.getByRole("tab", { name: "网页来源 2" }).click();
+    await dialog.getByRole("tab", { name: "网页 2" }).click();
     await page.screenshot({ path: ".local/web-ui/wide-sources.png", animations: "disabled" });
     await page.setViewportSize({ width: 1024, height: 768 });
     dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
-    await expect(page.getByRole("separator", { name: "调整引用面板宽度" })).toHaveCount(0);
-    await expect(dialog.getByRole("link", { name: /官方使用指南/ })).toBeVisible();
+    await expect(page.getByRole("separator", { name: "调整资料面板宽度" })).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: /官方使用指南/ })).toBeVisible();
     await page.screenshot({ path: ".local/web-ui/narrow-sources.png", animations: "disabled" });
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
@@ -304,14 +311,14 @@ test("网页搜索实时状态、图标、混合来源侧栏和历史回放一�
     await expect(page.locator('[data-slot="run-activity-sources"]')).toContainText("2 个网页来源");
     await expect(page.locator('[data-slot="tool-fallback-args"]')).toHaveCount(0);
     await page.locator(".aui-md").getByRole("link", { name: "查看网页来源：官方使用指南" }).click();
-    await expect(page.getByRole("dialog").getByRole("tab", { name: "网页来源 2" })).toHaveAttribute(
+    await expect(page.getByRole("dialog").getByRole("tab", { name: "网页 2" })).toHaveAttribute(
       "data-state",
       "active",
     );
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "无来源会话", exact: true }).click();
     await expect(page).toHaveURL(/session=empty/);
-    await expect(page.getByRole("button", { name: "打开引用面板" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "打开资料面板" })).toBeVisible();
     await expect(page.locator('[data-slot="web-sources"]')).toHaveCount(0);
     expect(iconReads).toBeGreaterThan(0);
     expect(unexpectedRequests).toEqual([]);
@@ -514,11 +521,11 @@ test("仅归档会话也能搜索并按日期分组，退出与重新登录清�
   await expect(page.getByRole("textbox", { name: "用户名", exact: true })).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByText("账号原文内容", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "打开引用面板" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "打开资料面板" })).toHaveCount(0);
   await page.getByRole("textbox", { name: "用户名", exact: true }).fill("another-local-test-user");
   await page.getByLabel("密码", { exact: true }).fill("local-test-password");
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "发送给工作助手" })).toBeVisible();
   await expect(page.locator('[data-slot="knowledge-sources"]')).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "打开引用面板" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "打开资料面板" })).toBeVisible();
 });

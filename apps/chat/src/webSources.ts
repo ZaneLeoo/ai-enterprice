@@ -1,5 +1,5 @@
 import type { SourceMessagePart } from "@assistant-ui/react";
-import type { WebSource } from "./api";
+import type { WebPreviewContent, WebSource } from "./api";
 
 /** Web citations never become authenticated API requests or executable links. */
 export function webUrl(value: unknown): string | undefined {
@@ -67,6 +67,36 @@ export function webSourcePart(source: WebSource): SourceMessagePart {
     title: source.title,
     providerMetadata: { eap: { ...source } },
   };
+}
+
+/** Only bounded text returned with this tool's own citations may enter the inspector. */
+export function webPreviews(value: unknown, sources: unknown): WebPreviewContent[] {
+  if (!Array.isArray(value)) return [];
+  const sourceUrls = new Set(webSources(sources).map((source) => source.url));
+  const byUrl = new Map<string, WebPreviewContent>();
+  for (const raw of value.slice(0, 20)) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Record<string, unknown>;
+    const url = webUrl(item.url);
+    if (
+      !url ||
+      !sourceUrls.has(url) ||
+      typeof item.title !== "string" ||
+      !item.title.trim() ||
+      typeof item.content !== "string" ||
+      typeof item.truncated !== "boolean" ||
+      (item.kind !== "snippet" && item.kind !== "content")
+    )
+      continue;
+    byUrl.set(url, {
+      url,
+      title: item.title.slice(0, 300),
+      content: item.content.slice(0, 20000),
+      truncated: item.truncated || item.content.length > 20000,
+      kind: item.kind,
+    });
+  }
+  return [...byUrl.values()];
 }
 
 export function webSourceFromPart(part: SourceMessagePart): WebSource | undefined {

@@ -74,7 +74,9 @@ async def append_audit(
 async def audit_run_event(
     conn: Conn, run_id: str, seq: int, kind: str, data: dict[str, Any]
 ) -> None:
-    if not kind.startswith(("run.", "tool.", "confirmation.", "permission.", "quota.")):
+    if not kind.startswith(
+        ("run.", "tool.", "confirmation.", "question.", "permission.", "quota.")
+    ):
         return
     row = await fetch_one(
         conn,

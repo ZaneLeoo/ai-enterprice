@@ -1,21 +1,49 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { LoaderCircleIcon, XIcon } from "lucide-react";
+import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { ArrowLeftIcon, LoaderCircleIcon } from "lucide-react";
 import type { GeneratedArtifact } from "../../../api";
 import { Button } from "../../ui/button";
 import { ErrorState } from "./error-state";
 import { File, formatFileSize } from "./file";
+import type { PdfReadingPosition } from "./pdf-reader";
+
+const PdfReader = lazy(() => import("./pdf-reader"));
 
 const MAX_PREVIEW_BYTES = 12 * 1024 * 1024;
 class PreviewError extends Error {}
 
+class ReaderBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? (
+      <div className="p-4">
+        <ErrorState
+          title="无法加载阅读器"
+          detail="请刷新页面后重试，或下载原文件查看。"
+          retryLabel="刷新页面"
+          onRetry={() => window.location.reload()}
+        />
+      </div>
+    ) : (
+      this.props.children
+    );
+  }
+}
+
 export function ArtifactPreview({
   artifact,
   onClose,
+  position,
+  onPosition,
 }: {
   artifact: GeneratedArtifact;
   onClose: () => void;
+  position?: PdfReadingPosition | undefined;
+  onPosition: (value: PdfReadingPosition) => void;
 }) {
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<{
@@ -74,6 +102,9 @@ export function ArtifactPreview({
   return (
     <section data-slot="artifact-preview" className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-14 shrink-0 items-center gap-3 border-b px-4 py-3">
+        <Button variant="ghost" size="icon" aria-label="返回文件列表" onClick={onClose}>
+          <ArrowLeftIcon />
+        </Button>
         <File.Icon mimeType={artifact.mime_type} className="size-9 shrink-0 [&_svg]:size-5" />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-semibold" title={artifact.filename}>
@@ -83,22 +114,17 @@ export function ArtifactPreview({
             文档预览 · v{artifact.version} · {formatFileSize(artifact.bytes)}
           </p>
         </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="size-8 shrink-0"
-          aria-label="关闭文档预览"
-          onClick={onClose}
-        >
-          <XIcon />
-        </Button>
       </div>
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
         <p className="text-muted-foreground text-xs">PDF 预览 · 下载保留原文件格式</p>
         <Button variant="outline" size="sm" asChild>
           <File.Download
-            data={new URL(artifact.download_url, window.location.origin).href}
+            data={
+              new URL(
+                `/api/v1/artifacts/${encodeURIComponent(artifact.id)}/download`,
+                window.location.origin,
+              ).href
+            }
             mimeType={artifact.mime_type}
             filename={artifact.filename}
             sourceType="url"
@@ -125,23 +151,19 @@ export function ArtifactPreview({
           />
           正在加载文档预览…
         </p>
-      ) : navigator.pdfViewerEnabled ? (
-        <iframe
-          title={`文档预览：${artifact.filename}`}
-          src={`${current.url}#view=FitH&navpanes=0`}
-          referrerPolicy="no-referrer"
-          className="bg-muted min-h-0 w-full flex-1 border-0"
-        />
       ) : (
-        <div role="status" className="space-y-3 p-4">
-          <p className="text-muted-foreground text-sm">
-            当前浏览器不支持内嵌 PDF，请下载预览或原文件查看。
-          </p>
-          <Button variant="outline" size="sm" asChild>
-            <a href={current.url} download={`${artifact.filename}.pdf`}>
-              下载 PDF 预览
-            </a>
-          </Button>
+        <div aria-label={`文档预览：${artifact.filename}`} className="min-h-0 flex-1">
+          <ReaderBoundary>
+            <Suspense
+              fallback={
+                <p role="status" className="text-muted-foreground p-4 text-sm">
+                  正在加载阅读器…
+                </p>
+              }
+            >
+              <PdfReader url={current.url} position={position} onPosition={onPosition} />
+            </Suspense>
+          </ReaderBoundary>
         </div>
       )}
     </section>

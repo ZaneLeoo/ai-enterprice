@@ -71,7 +71,7 @@ export type Tool = {
   enabled: boolean;
   write_enabled?: boolean;
   read_only?: boolean;
-  effect?: "read" | "external_write" | "artifact_create";
+  effect?: "read" | "external_write" | "artifact_create" | "user_input" | "session_state";
   description?: string;
   input_schema?: Record<string, unknown>;
   current_version: number | null;
@@ -330,6 +330,30 @@ export type PanelProps = {
   busy: string;
   action: Action;
 };
+export function managedToolEffectLabel(tool: Pick<Tool, "effect">) {
+  switch (tool.effect) {
+    case "artifact_create":
+      return "会话文件生成";
+    case "user_input":
+      return "用户交互";
+    case "session_state":
+      return "会话状态";
+    default:
+      return null;
+  }
+}
+export function requiresToolWritePermission(tool: Pick<Tool, "effect" | "read_only">) {
+  return (
+    tool.effect === "external_write" || (tool.effect === undefined && tool.read_only === false)
+  );
+}
+export function toolEffectBadge(tool: Pick<Tool, "effect" | "read_only">) {
+  const managedLabel = managedToolEffectLabel(tool);
+  if (managedLabel) return { text: managedLabel, tone: "blue" as const };
+  return requiresToolWritePermission(tool)
+    ? { text: "写确认", tone: "amber" as const }
+    : { text: "只读", tone: "green" as const };
+}
 export const refValue = (ref: VersionRef) => `${ref.id}@${ref.version}`;
 export function readRefs(values: string[] = []): VersionRef[] {
   return values.map((value) => {

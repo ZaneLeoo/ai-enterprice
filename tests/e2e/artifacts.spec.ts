@@ -272,14 +272,20 @@ for (const { mode, format, tool, mime, icon } of cases) {
       await card.getByRole("button", { name: "预览", exact: true }).click();
       const preview = page.getByRole("dialog", { name: "文档预览", exact: true });
       await expect(preview).toContainText(`示例生产周报.${format}`);
-      await expect(preview.getByTitle(`文档预览：示例生产周报.${format}`)).toHaveAttribute(
-        "src",
-        /^blob:/,
-      );
+      const reader = preview.locator("embedpdf-viewer");
+      await expect(reader.locator("img").first()).toBeVisible({ timeout: 15000 });
+      await expect
+        .poll(() =>
+          reader
+            .locator("img")
+            .first()
+            .evaluate((image) => (image as HTMLImageElement).naturalWidth),
+        )
+        .toBeGreaterThan(0);
       await expect(page.getByRole("textbox", { name: "发送给工作助手" })).toBeInViewport({
         ratio: 1,
       });
-      await preview.getByRole("button", { name: "关闭文档预览" }).click();
+      await preview.getByRole("button", { name: "关闭资料面板" }).click();
       await expect(preview).toBeHidden();
       await expect(card.getByRole("button", { name: "预览", exact: true })).toBeFocused();
       await page.reload();

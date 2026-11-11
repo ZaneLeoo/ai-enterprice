@@ -1,0 +1,90 @@
+"use client";
+
+import { PDFViewer, type Viewer } from "@embedpdf/viewer-react";
+import { useEffect, useRef } from "react";
+
+export type PdfReadingPosition = { page: number; zoom: number };
+
+/** EmbedPDF owns page rendering, navigation, text selection and its worker lifetime. */
+export default function PdfReader({
+  url,
+  position,
+  onPosition,
+}: {
+  url: string;
+  position?: PdfReadingPosition | undefined;
+  onPosition: (value: PdfReadingPosition) => void;
+}) {
+  const saved = useRef(position);
+  const notify = useRef(onPosition);
+  useEffect(() => {
+    notify.current = onPosition;
+  }, [onPosition]);
+
+  function ready(viewer: Viewer) {
+    let restored = false;
+    // Viewer listeners end with the viewer; no document or worker survives unmount.
+    viewer.watch(
+      () => viewer.get("stage").getPageCount(),
+      (count) => {
+        if (!count || restored) return;
+        restored = true;
+        const stage = viewer.get("stage");
+        if (saved.current) {
+          stage.zoomTo(saved.current.zoom);
+          stage.goToPage(saved.current.page);
+        }
+      },
+      { immediate: true },
+    );
+    viewer.watch(
+      () => viewer.get("stage").getCamera(),
+      () => {
+        if (!restored) return;
+        const stage = viewer.get("stage");
+        notify.current({ page: stage.getCurrentPageIndex(), zoom: stage.getZoomLevel() });
+      },
+    );
+  }
+
+  return (
+    <PDFViewer
+      src={url}
+      className="h-full min-h-0 w-full flex-1"
+      style={{ display: "block", height: "100%" }}
+      locale="zh-CN"
+      theme={{
+        preference: "system",
+        tokens: {
+          accent: "var(--foreground)",
+          background: "var(--background)",
+          surface: "var(--background)",
+          text: "var(--foreground)",
+          "text-muted": "var(--muted-foreground)",
+          border: "var(--border)",
+          canvas: "var(--muted)",
+          font: "inherit",
+          radius: "6px",
+        },
+      }}
+      readOnly
+      features={{
+        "documents.open": false,
+        "documents.tabs": false,
+        "documents.download": false,
+        "documents.print": false,
+        annotations: false,
+        comments: false,
+        forms: false,
+        signatures: false,
+        attachments: false,
+        pages: false,
+        measurement: false,
+        snapshots: false,
+        redaction: false,
+      }}
+      warnBeforeLeaving={false}
+      onReady={ready}
+    />
+  );
+}

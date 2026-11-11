@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from typing import Annotated, Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.encoders import jsonable_encoder
@@ -13,6 +14,7 @@ from starlette.responses import StreamingResponse
 from eap_api.admin_auth import check_origin
 from eap_api.control_errors import ControlError
 from eap_api.identity_auth import PrincipalDep, get_principal
+from eap_api.interaction_contract import QuestionAnswer
 from eap_api.request_context import trace_id_context
 from eap_api.run_manager import RunManager, require_manager
 from eap_api.run_store import TERMINAL
@@ -46,6 +48,34 @@ class ConfirmationDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     approved: bool
     note: str | None = Field(default=None, max_length=500)
+
+
+@router.post("/questions/{question_id}/answer")
+async def question_answer(
+    question_id: UUID,
+    payload: QuestionAnswer,
+    request: Request,
+    manager: ManagerDep,
+    principal: PrincipalDep,
+    idempotency_key: Annotated[
+        str, Header(min_length=8, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    ],
+) -> dict[str, Any]:
+    check_origin(request)
+    from eap_api.control_db import fetch_one
+
+    async with manager.store.pool.connection() as conn:
+        row = await fetch_one(
+            conn,
+            "SELECT run_id FROM user_questions WHERE id=%s AND tenant_id=%s AND user_id=%s",
+            (str(question_id), principal.identity.tenant_id, principal.identity.user_id),
+        )
+    if row is None:
+        raise StoreError("question_not_found", 404)
+    run = await manager.runs.get(row["run_id"], principal.identity)
+    trace_id_context.set(run["trace_id"])
+    await ensure_session_access(manager.store, principal, run["session_id"])
+    return await manager.answer(principal.identity, str(question_id), payload, idempotency_key)
 
 
 @router.post("/confirmations/{confirmation_id}/decision")

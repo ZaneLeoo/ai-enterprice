@@ -33,7 +33,7 @@ Idempotency-Key: 94d9ca5b-0d56-455a-a034-92ae7ed497d8
 客户端发送失败后显式重试请求复用原键；SSE 连接和重新连接从不创建运行。
 
 状态：queued → running → succeeded / failed；取消经过 cancelling → cancelled；服务重启不能安全续跑时为 interrupted。
-单会话活动状态包括 queued/running/waiting_confirmation/cancelling，由事务锁和部分唯一索引双重约束。
+单会话活动状态包括 queued/running/waiting_confirmation/waiting_input/cancelling，由事务锁和部分唯一索引双重约束。
 终态只有一次，完成与取消竞争以数据库锁先后决定；已完成结果不会被晚到的取消覆盖。
 
 运行失败、停止或中断后可提交 retry_of。新 Run 使用新幂等键、相同输入；复用原用户消息，保存新的运行记录和 Runtime Thread。
@@ -62,7 +62,13 @@ data: {"run_id":"...","seq":7,"kind":"tool.completed","data":{"name":"calculator
 
 知识检索成功时，`tool.completed.data.sources` 最多包含20个去重来源：`citation_id`、`url`、`document_title`，以及可选的 `original_filename`、`document_version`、`ordinal`。它们从完整工具返回提取，不依赖2,000字符的调试 `summary`，不复制 Chunk 正文。Chat 映射为官方 `source` parts。点击来源或正文内的知识链接，通过当前登录态访问 `GET /api/v1/knowledge-bases/{kb_id}/sources/{job_id}/{ordinal}`；返回完整授权片段和文件/版本/位置，`Cache-Control: no-store`。撤权、删除或旧索引失效返回404，登录失效返回401，每次重新打开都重新校验。
 
-内置 `web_search` / `web_fetch` 成功时同样提供独立于摘要的 `data.sources`，网页来源为 `source_type="url"`、`citation_id`、公开 `url`、`title` 及可选站点名称/图标/发布时间。落库边界再次校验、去重和限量，失败与取消没有网页来源；原有知识库来源合同不变。后端已支持 SSE 与历史回放，Chat 网页来源适配另行接入。工具参数、配置、错误和完整来源字段见 [网络搜索工具](web-tools.md)。
+内置 `web_search` / `web_fetch` 成功时同样提供独立于摘要的 `data.sources`，网页来源为 `source_type="url"`、`citation_id`、公开 `url`、`title` 及可选站点名称/图标/发布时间。落库边界再次校验、去重和限量，失败与取消没有网页来源；原有知识库来源合同不变。成功结果还可提供 `data.web_previews` 纯文本正文/摘要快照，字段为 `url/title/content/kind/truncated`，必须匹配该事件来源，供 Chat 资料面板直接阅读，不额外执行联网调用。完整限制见 [资料面板](workspace-panel.md)，工具参数、配置和来源字段见 [网络搜索工具](web-tools.md)。
+
+## 内置交互工具补充（2026-11-12）
+
+`ask_user_question` 通过持久化 LangGraph interrupt 进入活动状态 `waiting_input`，新增 `question.required`、`question.completed`、`question.cancelled` 和 `run.waiting_input` 事件。问题事件包含 `question_id`、`run_id`、`tool_call_id`，required 携带完整问题，completed 携带答案。`transcript-events` 包含 `question.*`，与工具事件共同恢复表单和已处理状态。回答使用当前用户 Cookie、同源校验及 `Idempotency-Key` 调用 `POST /api/v1/questions/{uuid}/answer`，body 为 `{answers: Record<string,string>, cancelled?: boolean}`；返回 `question_id/run_id/status`。取消提问后原 Run 继续，停止整个 Run 仍走 `/runs/{id}/cancel`。
+
+`write_todos` 的成功 `tool.completed.data.result.todos` 保存完整受校验列表（最多 30 项），不受通用调试摘要截断影响。状态为 `pending/in_progress/completed`，最多一项进行中；新 Run 从当前用户同一会话最新持久化 Checkpoint 读取清单。effect 分别为 `user_input` 与 `session_state`，仍受资源授权、开关和配额控制，业务写操作 confirmation 合同继续独立。详细输入、幂等、过期及重启语义见 [交互工具](interaction-tools.md)。
 
 取消停止后续调度，保留部分文本和已写入的工具结果；不保证远端模型即时停止计费，不撤销已发生的外部效果。
 服务启动标记残留活动 Run 中断，不自动重新执行。正式分布式队列、跨进程取消、组织审批均不在 Phase 1。

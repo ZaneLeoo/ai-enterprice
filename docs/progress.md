@@ -4,6 +4,9 @@
 
 ## 当前状态
 
+- DSH 首批参考方案已实现（2026-11-12，IMP-050，接续 `6226582`）：按负责人选中的「轻量预览面板」接入文件/网页/引用清单、列表返回、宽度调整、放大还原和阅读位置恢复；官方 Canvas/Web Preview/File 与本地 EmbedPDF 集成阅读器替换原生 PDF 外观。网页仅阅读授权工具已返回的正文/摘要，知识和文件继续重新鉴权。新增受管 `ask_user_question` 真正暂停/回答/恢复及 `write_todos` 持久清单，Chat复用官方 Elicitation form/Todo list，后台正确区分用户交互、会话状态与业务写许可。
+- IMP-050验证：完整 `pnpm check` 前端45项/后端374项及静态检查通过；桌面38个不同用例覆盖通过（旧iframe断言修正与负载超时复查见改进记录），8081实际构建10项通过。隔离真实PG/Redis/HTTP/Deep Agents验证并发幂等、取消/过期/重启、恢复不重复、撤权、30项完整回放、跨Run更新/清空及迁移往返。新工具模型行为使用受控响应，既有真实模型工单/追问和停止回归通过。API/Chat本地镜像已更新，八服务健康、三端HTTP200和PG/Redis通过；既有授权未自动扩大。合同见 [资料面板](workspace-panel.md)、[交互工具](interaction-tools.md)，提交通过 `git log -1 --oneline -- apps/api/migrations/versions/0025_interaction_tools.py` 查询。后续文件读页/转换和上下文管理按推荐顺序另行推进。
+
 - 统一侧栏与 DSH 参考评审完成（2026-11-12，IMP-049，接续 `75cddb4`）：只读核查本地 DSH `e8f7b93a34` 的资源页签、PDF/Office/Excel 预览和内置工具；提供页签式工作区、轻量预览面板两份交互设计，独立 Chromium 验证切换/翻页/缩略图/放大还原/关闭重开及基础窄宽度。完整 `pnpm check` 通过（前端25项/后端343项及静态检查）。候选优先级为统一侧栏、结构化提问与任务清单，文件读页/转换、大输出按需读取与上下文压缩另行评估。当前仅完成调研与设计，待负责人选择后实施；Chat/API、运行服务及资源权限未改，Computer Use 暂缓。详见 [评审记录](dsh-sidebar-tools-review.md)。
 
 - 文档侧栏预览补充完成（2026-11-11，IMP-048，接续 `5b7c2f5`）：卡片「预览」接入共享右侧面板、原文件下载、宽度调整及引用互切；复用现有官方File/ErrorState/Button、Radix Dialog和shadcn Sheet，浏览器原生显示已生成PDF。每次打开重验当前权限，关闭/换文件/会话/退出取消请求并回收Blob。完整 `pnpm check` 通过（前端25项/后端343项及静态检查）；13项相关桌面回归和8081生产构建3项通过，含实际两页PDF显示/翻页、慢请求切换、异常重试、会话/退出清理及输入框可见。Chat镜像已更新，本地八服务健康、三端HTTP200及PG/Redis检查通过；测试事件/PDF为受控样例，不冒充新增真实模型内容质量验收。合同见 [办公文件](office-artifacts.md)，当前提交通过 `git log -1 --oneline -- apps/chat/src/components/assistant-ui/elements/artifact-preview.tsx` 查询。

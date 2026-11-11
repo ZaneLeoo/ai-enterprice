@@ -21,6 +21,8 @@ Phase 2 提供管理员后台、模型库、Agent 草稿与发布版本、Skill 
 
 ## 数据与服务
 
+2026-11-12补充：Chat 统一资料面板将文件、网页快照和鉴权知识片段作为独立内容来源，阅读器/资源请求按需创建并在关闭时清理，不增加后台预览服务。新增 `user_questions` 保存受管提问及幂等决定，Run 的 `waiting_input` 属于单活动状态；LangGraph Checkpoint 负责原图暂停恢复及会话任务清单，PostgreSQL 产品事件负责前端回放。详见 [资料面板](workspace-panel.md) 与 [交互工具](interaction-tools.md)。
+
 Compose 基础使用 admin、chat、api、mcp-mock、mcp-knowledge、postgres、redis 七个服务；可选artifacts profile增加私有Runner，Office任务容器由Runner临时创建/销毁。知识 MCP 独立进程，通过受保护运行凭证和当前授权读取 pgvector 资料。默认项目名 eap-dev；测试和生产命名约定分别为 eap-test 和 eap-prod，不能把名称切换等同于已达到生产就绪。
 
 PostgreSQL 存储 chat_sessions、chat_messages、chat_runs、chat_run_events；Checkpoint 使用官方 AsyncPostgresSaver 自身的迁移表。

@@ -121,7 +121,8 @@ function activityPartId(part: PartState) {
 function needsAttention(part: PartState) {
   return (
     part.type === "tool-call" &&
-    (part.status.type === "requires-action" ||
+    (part.toolName === "ask_user_question" ||
+      part.status.type === "requires-action" ||
       (part.approval && !part.approval.isAutomatic) ||
       part.interrupt)
   );
@@ -805,17 +806,32 @@ const ActivityAssistantPartsView: FC<{
 
   const parts = useMemo(() => {
     const shownJobs = new Set<string>();
+    const latestTodoIndex = messageParts.reduce(
+      (latest, part, index) =>
+        part.type === "tool-call" &&
+        part.toolName === "write_todos" &&
+        !part.isError &&
+        part.result !== undefined
+          ? index
+          : latest,
+      -1,
+    );
     return messageParts.flatMap((part, index) => {
       if (part.type === "source") return [];
       const id = activityPartId(part) ?? `unclassified:${index}`;
       const entry = activityPartId(part) ? presentation.entries[activityPartId(part)!] : undefined;
       const attention = !entry || entry.kind === "attention" || needsAttention(part);
       const isPresentTool = part.type === "tool-call" && part.toolName === "present";
+      const isTodoTool = part.type === "tool-call" && part.toolName === "write_todos";
       const jobId = officeJobId(part);
       const isOfficeTool = jobId != null;
       const firstJobCard = jobId != null && !shownJobs.has(jobId);
       if (jobId) shownJobs.add(jobId);
-      const canRenderPresent = !attention && (isRenderablePresentToolCall(part) || firstJobCard);
+      const canRenderPresent =
+        !attention &&
+        (isRenderablePresentToolCall(part) ||
+          firstJobCard ||
+          (isTodoTool && index === latestTodoIndex));
       const toolDisplayName =
         part.type === "tool-call"
           ? ((part.artifact as { displayName?: string } | undefined)?.displayName ?? part.toolName)
@@ -847,7 +863,7 @@ const ActivityAssistantPartsView: FC<{
               components={{
                 ...activityPartComponents,
                 tools:
-                  isPresentTool || isOfficeTool
+                  isPresentTool || isOfficeTool || isTodoTool
                     ? { Override: ToolFallbackComponent }
                     : { Fallback: ToolFallbackComponent },
               }}

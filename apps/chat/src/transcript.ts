@@ -1,7 +1,14 @@
 import type { ThreadMessageLike } from "@assistant-ui/react";
-import { isActive, type ChatMessage, type Run, type RunEvent, type UiComponentRef } from "./api";
+import {
+  isActive,
+  type ChatMessage,
+  type QuestionRequest,
+  type Run,
+  type RunEvent,
+  type UiComponentRef,
+} from "./api";
 import { knowledgeSources } from "./knowledgeSources";
-import { webSourcePart, webSources } from "./webSources";
+import { webPreviews, webSourcePart, webSources } from "./webSources";
 
 type Part = Exclude<ThreadMessageLike["content"], string>[number];
 
@@ -41,6 +48,7 @@ function assistantParts(
   run: Run,
   events: RunEvent[],
   canonical?: string,
+  currentRunId?: string,
 ): { parts: Part[]; presentation: ActivityPresentation } {
   const parts: Part[] = [];
   const indexes = new Map<string, number>();
@@ -48,6 +56,7 @@ function assistantParts(
   let reasoningCount = 0;
   let hasTool = false;
   const sourceParts = new Map<string, Part>();
+  const questionTools = new Map<string, string>();
   function componentRefs(value: unknown): UiComponentRef[] | undefined {
     if (!Array.isArray(value)) return undefined;
     const refs = value.filter(
@@ -132,6 +141,9 @@ function assistantParts(
           skillPath?: string;
           sources?: ReturnType<typeof knowledgeSources>;
           webSources?: ReturnType<typeof webSources>;
+          webPreviews?: ReturnType<typeof webPreviews>;
+          meta?: Record<string, unknown>;
+          question?: QuestionRequest;
         };
         const category = data.category ?? priorArtifact.category;
         const displayName = data.display_name ?? priorArtifact.displayName;
@@ -142,6 +154,10 @@ function assistantParts(
             : [];
         const matchedWebSources =
           kind === "tool.completed" && isWebTool ? webSources(data.sources) : [];
+        const matchedWebPreviews =
+          kind === "tool.completed" && isWebTool
+            ? webPreviews(data.web_previews, data.sources)
+            : [];
         return {
           type: "tool-call",
           toolCallId: id,
@@ -151,12 +167,19 @@ function assistantParts(
           >,
           argsText: data.args ? JSON.stringify(data.args, null, 2) : (prior?.argsText ?? ""),
           artifact: {
+            ...priorArtifact,
             eapToolEvent: kind,
+            ...(data.meta ? { meta: { ...priorArtifact.meta, ...data.meta } } : {}),
             ...(category ? { category } : {}),
             ...(displayName ? { displayName } : {}),
             ...(skillPath ? { skillPath } : {}),
             ...(data.artifact_job ? { artifactJob: data.artifact_job } : {}),
             ...(matchedWebSources.length ? { webSources: matchedWebSources } : {}),
+            ...(matchedWebPreviews.length ? { webPreviews: matchedWebPreviews } : {}),
+            ...((failed || kind === "tool.cancelled") &&
+            priorArtifact.question?.status === "pending"
+              ? { question: { ...priorArtifact.question, status: "inactive" } }
+              : {}),
             ...(matchedSources.length
               ? { sources: matchedSources }
               : priorArtifact.sources
@@ -185,12 +208,60 @@ function assistantParts(
             : {}),
         };
       });
+      const tool = parts[indexes.get(`tool:${id}`)!];
       entries[`tool-call:${id}`] = {
-        kind: "tool",
+        kind:
+          tool?.type === "tool-call" && tool.toolName === "ask_user_question"
+            ? "attention"
+            : "tool",
         label: entries[`tool-call:${id}`]?.label ?? toolActivityLabel(data),
         subkind: "tool",
         isError: ended ? failed : entries[`tool-call:${id}`]?.isError,
       };
+    } else if (
+      ["question.required", "question.completed", "question.cancelled"].includes(kind) &&
+      data.question_id
+    ) {
+      if (data.run_id && data.run_id !== run.id) continue;
+      const id = data.tool_call_id ?? questionTools.get(data.question_id);
+      if (!id) continue;
+      questionTools.set(data.question_id, id);
+      hasTool = true;
+      update(`tool:${id}`, (previous) => {
+        const prior = previous?.type === "tool-call" ? previous : undefined;
+        const priorArtifact = (prior?.artifact ?? {}) as { question?: QuestionRequest };
+        const previousQuestion = priorArtifact.question;
+        const question: QuestionRequest = {
+          question_id: data.question_id!,
+          run_id: run.id,
+          tool_call_id: id,
+          questions: data.questions ?? previousQuestion?.questions ?? [],
+          status:
+            kind === "question.required"
+              ? "pending"
+              : kind === "question.completed"
+                ? "answered"
+                : data.reason === "expired"
+                  ? "inactive"
+                  : "cancelled",
+          ...(data.answers
+            ? { answers: data.answers }
+            : previousQuestion?.answers
+              ? { answers: previousQuestion.answers }
+              : {}),
+        };
+        return {
+          type: "tool-call",
+          toolCallId: id,
+          toolName: "ask_user_question",
+          args: prior?.args ?? { questions: question.questions },
+          argsText: prior?.argsText ?? JSON.stringify({ questions: question.questions }),
+          artifact: { ...priorArtifact, question },
+          ...(prior?.result !== undefined ? { result: prior.result } : {}),
+          ...(prior?.isError !== undefined ? { isError: prior.isError } : {}),
+        };
+      });
+      entries[`tool-call:${id}`] = { kind: "attention", label: "补充信息", subkind: "tool" };
     } else if (kind.startsWith("confirmation.") && data.tool_call_id) {
       const id = data.tool_call_id;
       hasTool = true;
@@ -266,9 +337,21 @@ function assistantParts(
       }
     }
   }
-  if (!isActive(run)) {
+  if (!isActive(run) || run.status === "cancelling" || run.id !== currentRunId) {
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
+      if (part?.type === "tool-call") {
+        const artifact = part.artifact as { question?: QuestionRequest } | undefined;
+        if (artifact?.question?.status === "pending") {
+          parts[i] = {
+            ...part,
+            artifact: {
+              ...artifact,
+              question: { ...artifact.question, status: "inactive" },
+            },
+          };
+        }
+      }
       if (
         part?.type === "tool-call" &&
         part.approval &&
@@ -328,6 +411,7 @@ export function toThreadMessages(
       run,
       byRun.get(run.id) ?? [],
       assistant.get(run.id)?.content,
+      active?.id ?? runs.at(-1)?.id,
     );
     if (!parts.length && !isActive(run)) return;
     const hasPendingApproval = parts.some(
@@ -337,6 +421,12 @@ export function toThreadMessages(
         part.approval.approved === undefined &&
         part.approval.resolution === undefined,
     );
+    const hasPendingQuestion = parts.some(
+      (part) =>
+        part.type === "tool-call" &&
+        (part.artifact as { question?: QuestionRequest } | undefined)?.question?.status ===
+          "pending",
+    );
     items.push({
       time: assistant.get(run.id)?.created_at ?? run.finished_at ?? run.created_at,
       message: {
@@ -345,7 +435,10 @@ export function toThreadMessages(
         createdAt: new Date(run.created_at),
         content: parts,
         status: isActive(run)
-          ? run.status === "waiting_confirmation" || hasPendingApproval
+          ? run.status === "waiting_confirmation" ||
+            run.status === "waiting_input" ||
+            hasPendingApproval ||
+            hasPendingQuestion
             ? { type: "requires-action", reason: "interrupt" }
             : { type: "running" }
           : run.status === "succeeded"

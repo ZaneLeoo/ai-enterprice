@@ -19,6 +19,7 @@ from eap_api.control_ui_components import active_component
 from eap_api.generative_ui import TOOL_ID as PRESENT_TOOL_ID
 from eap_api.generative_ui import has_component
 from eap_api.identity import Principal
+from eap_api.interaction_contract import AskQuestion, interaction_tools
 from eap_api.knowledge_contract import KNOWLEDGE_MCP_URL, KNOWLEDGE_TOOL_ID
 from eap_api.mcp_catalog import (
     MOCK_TOOL_ID,
@@ -99,11 +100,19 @@ async def bound_tools(
     ui_components: Sequence[dict[str, Any]] = (),
     model_settings: ModelSettings | None = None,
     artifact_submit: SubmitArtifact | None = None,
+    ask_question: AskQuestion | None = None,
 ) -> list[BaseTool]:
     builtins = {
         f"builtin:{tool.name}": tool
-        for tool in builtin_tools(model_settings=model_settings, artifact_submit=artifact_submit)
+        for tool in builtin_tools(
+            model_settings=model_settings,
+            artifact_submit=artifact_submit,
+        )
     }
+    if ask_question is not None and "builtin:ask_user_question" in builtins:
+        builtins["builtin:ask_user_question"] = next(
+            tool for tool in interaction_tools(ask_question) if tool.name == "ask_user_question"
+        )
     tools: list[BaseTool] = []
     async with store.pool.connection() as conn:
         for ref in tool_refs_for_ui(refs, ui_components):

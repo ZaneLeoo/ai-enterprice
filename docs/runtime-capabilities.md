@@ -1,5 +1,7 @@
 # Phase 1 Runtime 能力核查
 
+2026-11-12补充（IMP-050）：新增受注册表和精确资源授权管理的 `ask_user_question` 与 `write_todos`。提问由产品表 `user_questions` 保存决定，LangGraph interrupt 真正暂停原运行，回答后在同一 Checkpoint Thread 恢复；取消、过期、重启和重复提交有独立控制。任务清单复用 LangChain TodoListMiddleware 的状态/提示能力，工具实现与版本仍由 EAP 注册表唯一提供，后续 Run 从同会话持久化状态加载。两者是受管交互/会话状态效果，不开放任意业务写操作。详见 [交互工具](interaction-tools.md)，下文阶段历史不作为当前未实现判断。
+
 2026-11-11补充：负责人已授权内置Office文件生成，新增三个文件工具在内部调用独立Docker执行Provider，模型代码只在一次性无网络任务容器中运行。普通Harness的execute/宿主文件/子Agent仍禁用；上传Skill脚本仍不执行。内部Office Skill随工具和镜像发布，不进入control_skills。完整边界与验证见 [办公文件](office-artifacts.md)，下文保留原阶段核查记录。
 
 Phase 2 更新：已接入 Deep Agents 官方 SkillsMiddleware，说明与参考资料从已绑定版本装入 StateBackend，按需读取。平台仅允许 `read_file` 访问这些精确路径，不挂载宿主文件系统，不开放目录枚举、写入或脚本执行。Harness Profile 的排除集合会在进程内累加合并，因此保持固定基础集合；每个 Run 的工具与路径范围由独立执行白名单控制。下文保留 Phase 1 核查历史。

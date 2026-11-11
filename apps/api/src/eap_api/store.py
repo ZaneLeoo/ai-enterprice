@@ -164,7 +164,7 @@ class ChatStore:
     ) -> None:
         cursor = await conn.execute(
             "SELECT 1 FROM chat_runs WHERE session_id=%s "
-            "AND status IN ('queued','running','waiting_confirmation','cancelling') LIMIT 1",
+            "AND status IN ('queued','running','waiting_confirmation','waiting_input','cancelling') LIMIT 1",
             (session_id,),
         )
         if await cursor.fetchone() is not None:

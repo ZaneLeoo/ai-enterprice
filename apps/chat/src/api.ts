@@ -33,6 +33,32 @@ export type WebSource = {
   site_icon?: string;
   published_at?: string;
 };
+export type WebPreviewContent = {
+  url: string;
+  title: string;
+  content: string;
+  truncated: boolean;
+  kind: "snippet" | "content";
+};
+export type UserQuestion = {
+  id: string;
+  header: string;
+  question: string;
+  options: { label: string; description: string }[];
+};
+export type QuestionRequest = {
+  question_id: string;
+  run_id: string;
+  tool_call_id: string;
+  questions: UserQuestion[];
+  status: "pending" | "answered" | "cancelled" | "inactive";
+  answers?: Record<string, string> | undefined;
+};
+export type QuestionAnswerResponse = {
+  question_id: string;
+  run_id: string;
+  status: "answered" | "cancelled";
+};
 export type Agent = {
   id: string;
   name: string;
@@ -91,6 +117,7 @@ export type RunEvent = {
     stage?: "before_tool";
     redacted_tool_errors?: number;
     args?: Record<string, unknown>;
+    meta?: Record<string, unknown>;
     status?: string;
     error_code?: string;
     name?: string;
@@ -104,6 +131,12 @@ export type RunEvent = {
     duration_ms?: number;
     ui_components?: UiComponentRef[];
     sources?: (KnowledgeSource | WebSource)[];
+    web_previews?: WebPreviewContent[];
+    question_id?: string;
+    run_id?: string;
+    questions?: UserQuestion[];
+    answers?: Record<string, string>;
+    reason?: string;
     confirmation_id?: string;
     prompt?: string;
     expires_at?: string;
@@ -148,7 +181,8 @@ export type ArtifactJob = {
   finished_at?: string | null;
 };
 export const isActive = (run: Run | null) =>
-  !!run && ["queued", "running", "waiting_confirmation", "cancelling"].includes(run.status);
+  !!run &&
+  ["queued", "running", "waiting_confirmation", "waiting_input", "cancelling"].includes(run.status);
 
 export type ApiErrorDetails = {
   message?: string | undefined;
@@ -267,6 +301,12 @@ export const controlErrors: Record<string, string> = {
   confirmation_rejected: "已拒绝此次写入操作，未执行写入。",
   confirmation_cancelled: "当前运行已停止，待确认操作已取消。",
   confirmation_parameters_changed: "操作参数或工具版本已变化，已停止执行，请重新发起。",
+  question_not_found: "未找到此提问，或当前账号没有访问权限。",
+  question_already_resolved: "此提问已处理或运行已结束，请刷新查看结果。",
+  question_cancelled: "此次提问已取消。",
+  question_expired: "此次提问已失效，请重新发起请求。",
+  question_parameters_changed: "问题内容已改变，请重新发起请求。",
+  invalid_question_answers: "请为每个问题选择一个选项或填写自定义回答。",
   tool_timeout: "工具执行超时；若涉及写操作，请先核实业务结果后再决定是否重试。",
   quota_exceeded: "当前用量或积分已达到上限，请联系管理员或等待额度重置。",
   rate_limited: "请求过于频繁，请稍后重试。",

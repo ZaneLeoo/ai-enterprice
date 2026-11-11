@@ -5,6 +5,7 @@ import {
   ApiError,
   isActive,
   type ChatMessage,
+  type QuestionAnswerResponse,
   type Run,
   type RunEvent,
   type Session,
@@ -38,6 +39,8 @@ export function useConversation(
     retryOf?: string | undefined;
   } | null>(null);
   const decisionKeys = useRef(new Map<string, string>());
+  const questionKeys = useRef(new Map<string, string>());
+  const questionSubmissions = useRef(new Set<string>());
   const mounted = useRef(true);
   const sendLock = useRef(false);
   const cancelRequested = useRef(false);
@@ -98,11 +101,12 @@ export function useConversation(
   }, [authBlocked, load]);
   const runId = run?.id;
   const runActive = isActive(run);
+  const awaitingInput = run?.status === "waiting_input";
   useEffect(() => {
     if (authBlocked || !sessionId || !runActive || runId === "optimistic-run") return;
-    const timer = window.setInterval(() => void load(false), 5000);
+    const timer = window.setInterval(() => void load(awaitingInput), 5000);
     return () => window.clearInterval(timer);
-  }, [authBlocked, sessionId, runActive, runId, load]);
+  }, [authBlocked, sessionId, runActive, runId, awaitingInput, load]);
   useEffect(() => {
     if (!runId || runId === "optimistic-run" || !runActive || authBlocked) return;
     const source = new EventSource(`/api/v1/runs/${runId}/events`);
@@ -131,7 +135,13 @@ export function useConversation(
                 item.kind === "message.completed"
                   ? (item.data.text ?? old.output)
                   : old.output + (item.kind === "message.delta" ? (item.data.text ?? "") : ""),
-              status: item.data.status ?? old.status,
+              status:
+                item.kind === "question.required"
+                  ? "waiting_input"
+                  : (item.kind === "question.completed" || item.kind === "question.cancelled") &&
+                      old.status === "waiting_input"
+                    ? "running"
+                    : (item.data.status ?? old.status),
               error_code: item.data.error_code ?? old.error_code,
             },
       );
@@ -269,6 +279,113 @@ export function useConversation(
       setTraceId(failure instanceof ApiError ? failure.traceId : null);
     }
   }
+  async function respondToQuestion(
+    questionId: string,
+    answers: Record<string, string>,
+    cancelled = false,
+  ): Promise<QuestionAnswerResponse> {
+    const required = events.find(
+      (event) =>
+        event.run_id === run?.id &&
+        event.kind === "question.required" &&
+        event.data.question_id === questionId,
+    );
+    const resolved = events.some(
+      (event) =>
+        event.run_id === run?.id &&
+        ["question.completed", "question.cancelled"].includes(event.kind) &&
+        event.data.question_id === questionId,
+    );
+    if (
+      !mounted.current ||
+      authBlocked ||
+      !run ||
+      run.session_id !== sessionId ||
+      !isActive(run) ||
+      run.status === "cancelling" ||
+      !required ||
+      resolved
+    )
+      throw new Error("此提问已处理或运行已结束，请刷新查看结果。");
+    if (questionSubmissions.current.has(questionId)) throw new Error("回答正在提交，请稍候。");
+    const cleanAnswers = Object.fromEntries(
+      Object.entries(answers).map(([id, value]) => [id, value.trim()]),
+    );
+    const questionIds = required.data.questions?.map((question) => question.id) ?? [];
+    if (
+      !cancelled &&
+      (!questionIds.length ||
+        Object.keys(cleanAnswers).length !== questionIds.length ||
+        questionIds.some(
+          (id) =>
+            !Object.hasOwn(cleanAnswers, id) ||
+            !cleanAnswers[id] ||
+            cleanAnswers[id]!.length > 2000,
+        ))
+    )
+      throw new Error("请为每个问题选择一个选项或填写自定义回答。");
+    const body = {
+      answers: cancelled ? {} : cleanAnswers,
+      ...(cancelled ? { cancelled: true } : {}),
+    };
+    const signature = JSON.stringify([
+      questionId,
+      cancelled,
+      Object.entries(body.answers).sort(([a], [b]) => a.localeCompare(b)),
+    ]);
+    let key = questionKeys.current.get(signature);
+    if (!key) {
+      key = crypto.randomUUID();
+      questionKeys.current.set(signature, key);
+    }
+    questionSubmissions.current.add(questionId);
+    try {
+      const response = await api<QuestionAnswerResponse>(
+        `/questions/${encodeURIComponent(questionId)}/answer`,
+        {
+          method: "POST",
+          headers: { "Idempotency-Key": key },
+          body: JSON.stringify(body),
+        },
+      );
+      if (
+        response.question_id !== questionId ||
+        response.run_id !== run.id ||
+        response.status !== (cancelled ? "cancelled" : "answered")
+      )
+        throw new Error("尚未确认回答已提交，请重试。");
+      if (mounted.current) {
+        await load();
+        onChangedRef.current();
+      }
+      return response;
+    } catch (failure) {
+      if (mounted.current) {
+        if (failure instanceof ApiError && failure.code === "user_auth_required")
+          onAuthRequiredRef.current?.();
+        else if (
+          failure instanceof ApiError &&
+          [
+            "question_already_resolved",
+            "question_not_found",
+            "question_cancelled",
+            "question_expired",
+          ].includes(failure.code)
+        )
+          void load();
+      }
+      throw new Error(
+        failure instanceof ApiError || failure instanceof TypeError
+          ? errorText(failure)
+          : failure instanceof Error
+            ? failure.message
+            : errorText(failure),
+        { cause: failure },
+      );
+    } finally {
+      questionSubmissions.current.delete(questionId);
+    }
+  }
   return {
     messages,
     runs,
@@ -284,6 +401,7 @@ export function useConversation(
     send,
     cancel,
     respondToConfirmation,
+    respondToQuestion,
     reload: load,
     resend: () =>
       pending.current ? send(pending.current.message, pending.current.retryOf) : load(),

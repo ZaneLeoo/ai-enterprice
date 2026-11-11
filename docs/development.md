@@ -221,6 +221,17 @@ pwsh -NoProfile -File scripts/verify-control-browser.ps1
 
 ## Phase 4 Embedding 与索引
 
+2026-11-12新增受管提问、任务清单与统一资料面板，服务启动自动登记两个内置工具，既有角色/Agent授权不自动扩大；管理员可在工具授权与Agent绑定中显式启用。没有额外服务或部署环境变量。数据库验证使用一次性数据库和离线模型响应驱动真实 Deep Agents，不调用供应商，不更改本地账号：
+
+```powershell
+docker compose build api
+$interactionCheckScripts = (Resolve-Path scripts).Path
+docker compose run --rm --no-deps -T -v "${interactionCheckScripts}:/checks:ro" api /app/.venv/bin/python /checks/verify-interaction-tools.py
+pnpm exec playwright test tests/e2e/interaction-tools.spec.ts tests/e2e/artifact-preview.spec.ts --project=desktop
+```
+
+详细暂停/恢复合同见 [交互工具](interaction-tools.md)，预览阅读器、网页快照及组件来源见 [资料面板](workspace-panel.md)。
+
 2026-11-11 新增办公文件生成：采用模型代码、随内置工具发布的格式Skill和一次性Docker任务容器；完整启动/授权/API/验证见 [内置办公文件](office-artifacts.md)。PowerShell初始化入口为 `pwsh -NoProfile -File scripts/init-artifacts.ps1`，会启用私有Runner和API，不自动扩大既有角色/Agent授权。Chat和后台需按通常流程重新构建；不在后台上传这三个内部Skill，也不启用通用execute。
 
 2026-11-11 新增内置网络搜索/网页读取，复用工具资源授权与 Run 事件。可使用 `EAP_WEB_API_KEY` 独立配置，留空时仅复用 DeepSeek 官方模型 Key；设置后重建 API 即可，Chat 无需凭据。接口和一次性数据库/真实 Search/Fetch 验证命令见 [网络工具](web-tools.md)。本次不包含 Chat 网页搜索 UI 接入。

@@ -109,7 +109,7 @@ async def admit_run(
         row = await fetch_one(
             conn,
             "SELECT count(*) AS count FROM chat_runs r JOIN chat_sessions s ON s.id=r.session_id "
-            "WHERE s.tenant_id=%s AND r.status IN ('queued','running','waiting_confirmation','cancelling') "
+            "WHERE s.tenant_id=%s AND r.status IN ('queued','running','waiting_confirmation','waiting_input','cancelling') "
             "AND (%s='tenant' OR (%s='user' AND s.user_id=%s) OR (%s='agent' AND COALESCE(r.snapshot->>'agent_id','_default')=%s))",
             (identity.tenant_id, scope, scope, scope_id, scope, scope_id),
         )

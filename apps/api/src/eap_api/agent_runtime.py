@@ -19,6 +19,7 @@ from deepagents.backends import StateBackend
 from deepagents.backends.utils import create_file_data
 from langchain.agents.middleware import ModelCallLimitMiddleware
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
+from langchain.agents.middleware.todo import Todo
 from langchain.agents.middleware.types import AgentMiddleware, ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
@@ -39,6 +40,12 @@ from eap_api.control_tools import BUILTIN_LABELS
 from eap_api.events import emit_event
 from eap_api.generative_ui import COMPONENT_ID as GENERATIVE_UI_ID
 from eap_api.generative_ui import PRESENT_GUIDANCE, has_component, presentation_result
+from eap_api.interaction_contract import (
+    INTERACTION_NAMES,
+    QUESTION_GUIDANCE,
+    GovernedTodoMiddleware,
+    interaction_result,
+)
 from eap_api.knowledge_contract import knowledge_sources
 from eap_api.model_adapter import create_chat_model
 from eap_api.model_config import ModelSettings
@@ -51,7 +58,7 @@ from eap_api.process_adapter import (
     redact_tool_error_json,
 )
 from eap_api.usage_meter import model_usage_event
-from eap_api.web_contract import WEB_GUIDANCE, WEB_TOOL_NAMES, web_sources
+from eap_api.web_contract import WEB_GUIDANCE, WEB_TOOL_NAMES, web_previews, web_sources
 
 ModelHandler = Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]]
 ModelGate = Callable[[ModelRequest[Any], ModelHandler], Awaitable[ModelResponse[Any]]]
@@ -185,10 +192,9 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             "ui_components": self.ui_components,
         }
         metadata = self.tool_metadata.get(request.tool_call["name"], {})
-        is_write = (
-            metadata.get("eap_read_only", True) is False
-            and metadata.get("eap_effect") != "artifact_create"
-        )
+        is_write = metadata.get("eap_read_only", True) is False and metadata.get(
+            "eap_effect"
+        ) not in {"artifact_create", "user_input", "session_state"}
         if is_write:
             info.update(
                 tool_id=metadata.get("eap_tool_id"), tool_version=metadata.get("eap_tool_version")
@@ -263,7 +269,19 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             if permit_token is not None:
                 write_permit.reset(permit_token)
         failed = isinstance(result, ToolMessage) and result.status == "error"
-        summary = result.content if isinstance(result, ToolMessage) else "工具已完成"
+        message = result if isinstance(result, ToolMessage) else None
+        if isinstance(result, Command):
+            update: Any = result.update
+            updates = cast(dict[str, Any], update) if isinstance(update, dict) else {}
+            message = next(
+                (
+                    item
+                    for item in updates.get("messages", [])
+                    if isinstance(item, ToolMessage) and item.tool_call_id == info["tool_call_id"]
+                ),
+                None,
+            )
+        summary = message.content if message is not None else "工具已完成"
         if isinstance(summary, str):
             try:
                 parsed = json.loads(summary)
@@ -275,6 +293,8 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             "summary": str(summary)[:2000],
             "duration_ms": round((perf_counter() - started_at) * 1000),
         }
+        if not failed and info["name"] in INTERACTION_NAMES and isinstance(summary, str):
+            terminal["result"] = interaction_result(str(info["name"]), json.loads(summary))
         sources = (
             (
                 knowledge_sources(str(info["name"]), summary)
@@ -285,6 +305,10 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         )
         if sources:
             terminal["sources"] = sources
+        if not failed and info["name"] in WEB_TOOL_NAMES:
+            previews = web_previews(str(info["name"]), summary)
+            if previews:
+                terminal["web_previews"] = previews
         if (
             not failed
             and metadata.get("eap_effect") == "artifact_create"
@@ -312,6 +336,30 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             await emit_event("tool.completed", terminal)
         return result
 
+    async def aafter_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        """A question suspends an entire tool turn, so reject mixed parallel batches."""
+        messages = state.get("messages", [])
+        last = next((item for item in reversed(messages) if isinstance(item, AIMessage)), None)
+        if (
+            last is None
+            or len(last.tool_calls) < 2
+            or not any(item["name"] == "ask_user_question" for item in last.tool_calls)
+        ):
+            return None
+        replies: list[ToolMessage] = []
+        for call in last.tool_calls:
+            info = {"tool_call_id": call["id"], "name": call["name"], **self._tool_info(call)}
+            await emit_event("tool.started", {**info, "args": call["args"]})
+            await emit_tool_failure(
+                self.failure_state,
+                {**info, "error_code": "question_requires_single_call", "duration_ms": 0},
+                "提问必须单独调用，请先向用户提问并等待回答。",
+            )
+            replies.append(
+                ToolMessage(content="提问必须单独调用。", tool_call_id=call["id"], status="error")
+            )
+        return {"messages": replies}
+
 
 class AgentRuntime:
     def __init__(
@@ -331,6 +379,7 @@ class AgentRuntime:
         model_gate: ModelGate | None = None,
         tool_timeout: Callable[[], Awaitable[float]] | None = None,
         usage_observer: Callable[[AIMessage], None] | None = None,
+        todos: list[Todo] | None = None,
     ) -> None:
         tools = [tool for tool in tools if tool.name != "present" or has_component(ui_components)]
         self.settings = settings or AgentSettings()
@@ -390,6 +439,8 @@ class AgentRuntime:
             and ARTIFACT_GUIDANCE not in system_prompt_text
         ):
             system_prompt_text = f"{system_prompt_text}\n{ARTIFACT_GUIDANCE}"
+        if any(tool.name == "ask_user_question" for tool in tools):
+            system_prompt_text = f"{system_prompt_text}\n{QUESTION_GUIDANCE}"
         self.has_tools = bool(tools or self.skill_documents)
         self.tool_middleware = AllowedToolsMiddleware(
             tools,
@@ -413,6 +464,11 @@ class AgentRuntime:
                 # paths from bound Skill versions pass our execution allowlist.
                 FilesystemMiddleware(backend=backend, tools=["read_file"]),
                 self.tool_middleware,
+                *(
+                    [GovernedTodoMiddleware(todos or [])]
+                    if any(tool.name == "write_todos" for tool in tools)
+                    else []
+                ),
                 ModelCallLimitMiddleware(
                     run_limit=self.settings.max_model_calls, exit_behavior="error"
                 ),

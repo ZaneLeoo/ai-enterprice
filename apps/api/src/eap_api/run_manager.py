@@ -21,10 +21,12 @@ from eap_api.control_tools import VersionRef, active_tool
 from eap_api.control_ui_components import active_component
 from eap_api.events import event_sink
 from eap_api.identity import Principal, resolve_principal
+from eap_api.interaction_contract import QuestionAnswer
 from eap_api.knowledge_context import runtime_ticket
 from eap_api.knowledge_contract import KNOWLEDGE_GUIDANCE, KNOWLEDGE_TOOL_ID
 from eap_api.mcp_policy import check_mcp_scope
 from eap_api.model_config import ModelSettings, load_model_settings
+from eap_api.questions import QuestionService, answer_question
 from eap_api.quotas import QuotaRuntime, RateLimiter, admit_run
 from eap_api.request_context import request_id_context, trace_id_context
 from eap_api.run_store import RunStore
@@ -172,6 +174,7 @@ class RunManager:
                     snapshot["identity"]["tenant_id"], snapshot["identity"]["user_id"]
                 )
                 confirmations = ConfirmationService(self.store, run["id"], identity)
+                questions = QuestionService(self.store, run["id"], identity)
                 quota = QuotaRuntime(
                     self.store,
                     run["id"],
@@ -255,6 +258,7 @@ class RunManager:
                     artifact_submit=lambda name, payload, call_id: self.artifacts.submit(
                         run["id"], name, payload, call_id
                     ),
+                    ask_question=questions.ask,
                 )
                 prompt = snapshot.get("prompt")
                 if any(tool.name in FORMATS for tool in tools):
@@ -282,6 +286,11 @@ class RunManager:
                     model_gate=quota.model_call,
                     usage_observer=quota.observe,
                     tool_timeout=quota.tool_timeout,
+                    todos=await self.runs.todos(
+                        run["session_id"], identity, exclude_run_id=run["id"]
+                    )
+                    if not resume and any(tool.name == "write_todos" for tool in tools)
+                    else None,
                 )
                 history = await self.runs.history(run["session_id"])
                 reply = await runtime.invoke(
@@ -326,12 +335,22 @@ class RunManager:
         self, identity: Identity, confirmation_id: str, approved: bool, note: str | None, key: str
     ) -> dict[str, Any]:
         result = await decide(self.store, identity, confirmation_id, approved, note, key)
-        run_id = result["run_id"]
+        await self.resume_decision(identity, result["run_id"])
+        return result
+
+    async def answer(
+        self, identity: Identity, question_id: str, payload: QuestionAnswer, key: str
+    ) -> dict[str, Any]:
+        result = await answer_question(self.store, identity, question_id, payload, key)
+        await self.resume_decision(identity, result["run_id"])
+        return result
+
+    async def resume_decision(self, identity: Identity, run_id: str) -> None:
         task = self.tasks.get(run_id)
         if task:
             await asyncio.shield(task)  # The interrupt checkpoint must commit before resuming.
         run = await self.runs.get(run_id, identity)
-        if run["status"] == "waiting_confirmation":
+        if run["status"] in {"waiting_confirmation", "waiting_input"}:
             snap = run["snapshot"]
             if snap.get("model_id"):
                 from eap_api.control_db import fetch_one
@@ -353,7 +372,7 @@ class RunManager:
             # start(resume=True) atomically claims the Run; parallel decisions cannot execute twice.
             active = self.tasks.get(run_id)
             if active is not None and not active.done():
-                return result
+                return
             resumed = asyncio.create_task(self.execute(run, model, limits, resume=True))
             self.tasks[run_id] = resumed
             resumed.add_done_callback(
@@ -361,7 +380,6 @@ class RunManager:
                     self.tasks.pop(run_id, None) if self.tasks.get(run_id) is completed else None
                 )
             )
-        return result
 
     async def expire_confirmations(self) -> None:
         while True:
@@ -380,6 +398,25 @@ class RunManager:
             run_ids = [row["run_id"] for row in await cur.fetchall()]
         for run_id in run_ids:
             await self.runs.finish(run_id, "failed", "confirmation_expired", expire_pending=True)
+        async with self.store.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT DISTINCT q.run_id FROM user_questions q JOIN chat_runs r ON r.id=q.run_id "
+                "WHERE r.status IN ('running','waiting_input') AND q.expires_at<=now() "
+                "AND (q.status='pending' OR (q.status IN ('answered','cancelled') AND q.consumed_at IS NULL))"
+            )
+            question_runs = [row["run_id"] for row in await cur.fetchall()]
+        for run_id in question_runs:
+            await self.runs.finish(run_id, "failed", "question_expired", expire_question=True)
+            async with self.store.pool.connection() as conn:
+                expired = await fetch_one(
+                    conn,
+                    "SELECT 1 FROM chat_runs WHERE id=%s AND status='failed' AND error_code='question_expired'",
+                    (run_id,),
+                )
+            task = self.tasks.get(run_id)
+            if expired and task is not None:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
 
     async def cancel(self, run_id: str, identity: Identity) -> dict[str, Any]:
         await self.runs.request_cancel(run_id, identity)

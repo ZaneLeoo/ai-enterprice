@@ -15,6 +15,7 @@ from eap_api.admin_auth import ADMIN_PATH, require_admin
 from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_models import Label
+from eap_api.interaction_contract import INTERACTION_NAMES, QuestionResult, TodoListInput
 from eap_api.store import ChatStore
 from eap_api.tools import builtin_tools
 
@@ -40,6 +41,10 @@ class ToolSpec(BaseModel):
     def effect(self) -> str:
         if self.contract == "artifact:1":
             return "artifact_create"
+        if self.contract == "code:user_input:1":
+            return "user_input"
+        if self.contract == "code:session_state:1":
+            return "session_state"
         return "read" if self.read_only else "external_write"
 
     @property
@@ -87,6 +92,8 @@ async def tool_row(conn: Conn, tool_id: str) -> ToolView:
         """SELECT t.*,
             COALESCE((v.spec->>'read_only')::boolean, true) AS read_only,
             CASE WHEN t.source='builtin' AND v.spec->>'contract'='artifact:1' THEN 'artifact_create'
+              WHEN t.source='builtin' AND v.spec->>'contract'='code:user_input:1' THEN 'user_input'
+              WHEN t.source='builtin' AND v.spec->>'contract'='code:session_state:1' THEN 'session_state'
               WHEN (v.spec->>'read_only')::boolean=false THEN 'external_write' ELSE 'read' END AS effect,
             COALESCE(v.spec->>'description', '') AS description,
             COALESCE(v.spec->'input_schema', '{}'::jsonb) AS input_schema
@@ -160,6 +167,8 @@ BUILTIN_LABELS = {
     "create_document": "生成 Word 文档",
     "create_spreadsheet": "生成 Excel 表格",
     "create_presentation": "生成 PowerPoint 幻灯片",
+    "ask_user_question": "向用户提问",
+    "write_todos": "更新任务清单",
 }
 # Bump the corresponding contract when changing a tool's implementation.
 BUILTIN_CONTRACTS = {
@@ -171,13 +180,15 @@ BUILTIN_CONTRACTS = {
     "create_document": "artifact:1",
     "create_spreadsheet": "artifact:1",
     "create_presentation": "artifact:1",
+    "ask_user_question": "code:user_input:1",
+    "write_todos": "code:session_state:1",
 }
 
 
 def builtin_spec(tool: BaseTool) -> ToolSpec:
     if isinstance(tool.args_schema, dict):
-        # present uses the official flat merged JSON Schema; execution performs
-        # the stricter per-component and recursive validation in normalize_node.
+        # Code-owned flat schemas can hide injected runtime arguments while
+        # implementations perform their stricter validation at execution.
         input_schema = tool.args_schema
         Draft202012Validator.check_schema(input_schema)  # pyright: ignore[reportUnknownMemberType]
     else:
@@ -188,7 +199,13 @@ def builtin_spec(tool: BaseTool) -> ToolSpec:
     return ToolSpec(
         description=tool.description,
         input_schema=input_schema,
-        read_only=(tool.metadata or {}).get("eap_effect") != "artifact_create",
+        read_only=(tool.metadata or {}).get("eap_effect")
+        not in {"artifact_create", "user_input", "session_state"},
+        output_schema=(
+            (TodoListInput if tool.name == "write_todos" else QuestionResult).model_json_schema()
+            if tool.name in INTERACTION_NAMES
+            else None
+        ),
         contract=BUILTIN_CONTRACTS[tool.name],
     )
 
@@ -229,6 +246,8 @@ async def list_tools(db: ControlDB) -> list[ToolView]:
             """SELECT t.*,
                 COALESCE((v.spec->>'read_only')::boolean, true) AS read_only,
                 CASE WHEN t.source='builtin' AND v.spec->>'contract'='artifact:1' THEN 'artifact_create'
+                  WHEN t.source='builtin' AND v.spec->>'contract'='code:user_input:1' THEN 'user_input'
+                  WHEN t.source='builtin' AND v.spec->>'contract'='code:session_state:1' THEN 'session_state'
                   WHEN (v.spec->>'read_only')::boolean=false THEN 'external_write' ELSE 'read' END AS effect,
                 COALESCE(v.spec->>'description', '') AS description,
                 COALESCE(v.spec->'input_schema', '{}'::jsonb) AS input_schema
