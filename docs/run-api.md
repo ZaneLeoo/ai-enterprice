@@ -62,6 +62,8 @@ data: {"run_id":"...","seq":7,"kind":"tool.completed","data":{"name":"calculator
 
 知识检索成功时，`tool.completed.data.sources` 最多包含20个去重来源：`citation_id`、`url`、`document_title`，以及可选的 `original_filename`、`document_version`、`ordinal`。它们从完整工具返回提取，不依赖2,000字符的调试 `summary`，不复制 Chunk 正文。Chat 映射为官方 `source` parts。点击来源或正文内的知识链接，通过当前登录态访问 `GET /api/v1/knowledge-bases/{kb_id}/sources/{job_id}/{ordinal}`；返回完整授权片段和文件/版本/位置，`Cache-Control: no-store`。撤权、删除或旧索引失效返回404，登录失效返回401，每次重新打开都重新校验。
 
+内置 `web_search` / `web_fetch` 成功时同样提供独立于摘要的 `data.sources`，网页来源为 `source_type="url"`、`citation_id`、公开 `url`、`title` 及可选站点名称/图标/发布时间。落库边界再次校验、去重和限量，失败与取消没有网页来源；原有知识库来源合同不变。后端已支持 SSE 与历史回放，Chat 网页来源适配另行接入。工具参数、配置、错误和完整来源字段见 [网络搜索工具](web-tools.md)。
+
 取消停止后续调度，保留部分文本和已写入的工具结果；不保证远端模型即时停止计费，不撤销已发生的外部效果。
 服务启动标记残留活动 Run 中断，不自动重新执行。正式分布式队列、跨进程取消、组织审批均不在 Phase 1。
 

@@ -248,6 +248,7 @@ class RunManager:
                     else None,
                     confirmations,
                     ui_components=snapshot.get("ui_components", []),
+                    model_settings=model,
                 )
                 prompt = snapshot.get("prompt")
                 if any(ref.id == KNOWLEDGE_TOOL_ID for ref in refs):

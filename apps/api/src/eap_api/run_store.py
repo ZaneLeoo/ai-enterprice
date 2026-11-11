@@ -15,6 +15,7 @@ from eap_api.knowledge_contract import KNOWLEDGE_TOOL_NAME, source_cards
 from eap_api.redaction import redact
 from eap_api.store import ChatStore, Identity, StoreError
 from eap_api.usage import record_model_usage, settle_reservation
+from eap_api.web_contract import WEB_TOOL_NAMES, web_source_cards
 
 TERMINAL = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
 SnapshotFactory = Callable[
@@ -83,6 +84,10 @@ def tool_event_data(kind: str, data: dict[str, Any]) -> dict[str, Any]:
     sources = cleaned_data.pop("sources", None)
     if kind == "tool.completed" and data.get("name") == KNOWLEDGE_TOOL_NAME:
         cards = source_cards(sources)
+        if cards:
+            cleaned_data["sources"] = cards
+    elif kind == "tool.completed" and data.get("name") in WEB_TOOL_NAMES:
+        cards = web_source_cards(sources)
         if cards:
             cleaned_data["sources"] = cards
     for field in ("args", "summary"):

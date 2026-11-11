@@ -1,4 +1,4 @@
-"""Read-only deterministic tools: no eval, executable code or host file access."""
+"""Read-only built-ins: no eval, executable code or host file access."""
 
 import ast
 import json
@@ -8,6 +8,8 @@ from decimal import Decimal, DecimalException, localcontext
 from langchain_core.tools import BaseTool, tool
 
 from eap_api.generative_ui import COMPONENT_ID, normalize_node, present_parameters
+from eap_api.model_config import ModelSettings
+from eap_api.web_search import create_web_tools
 
 
 def calculate(expression: str) -> str:
@@ -96,5 +98,5 @@ def present(**node: object) -> str:
 present.metadata = {"eap_ui_component": COMPONENT_ID}
 
 
-def builtin_tools() -> list[BaseTool]:
-    return [get_current_time, calculator, present]
+def builtin_tools(*, model_settings: ModelSettings | None = None) -> list[BaseTool]:
+    return [get_current_time, calculator, present, *create_web_tools(model_settings=model_settings)]

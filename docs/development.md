@@ -221,6 +221,8 @@ pwsh -NoProfile -File scripts/verify-control-browser.ps1
 
 ## Phase 4 Embedding 与索引
 
+2026-11-11 新增内置网络搜索/网页读取，复用工具资源授权与 Run 事件。可使用 `EAP_WEB_API_KEY` 独立配置，留空时仅复用 DeepSeek 官方模型 Key；设置后重建 API 即可，Chat 无需凭据。接口和一次性数据库/真实 Search/Fetch 验证命令见 [网络工具](web-tools.md)。本次不包含 Chat 网页搜索 UI 接入。
+
 2026-11-09 工作台补充：知识库现在保存分段和检索策略，分段规则变更需重建索引；全文检索不调用外部 Embedding。可选精排使用服务端 `EAP_RERANK_BASE_URL`、`EAP_RERANK_MODEL` 和 `EAP_RERANK_API_KEY`，Compose 同时注入 API 与 mcp-knowledge，未配置时返回明确的基础排序降级原因。完整参数与 Gemini 接入说明见 [知识库工作台接口](knowledge-workbench-api.md)。隔离合同验收：
 
 ```powershell

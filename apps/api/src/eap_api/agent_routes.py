@@ -31,7 +31,7 @@ async def get_runtime(request: Request) -> AgentRuntime:
     runtime: AgentRuntime | None = getattr(request.app.state, "agent_runtime", None)
     if runtime is None:
         model_settings = load_model_settings()
-        tools = builtin_tools()
+        tools = builtin_tools(model_settings=model_settings)
         if get_settings().mcp_url:
             tools.extend(await mcp_tools(get_settings().mcp_url))
         runtime = AgentRuntime(model_settings, tools=tools)

@@ -132,9 +132,17 @@ BUILTIN_LABELS = {
     "calculator": "计算器",
     "get_current_time": "当前时间",
     "present": "界面与图表展示",
+    "web_search": "网络搜索",
+    "web_fetch": "网页读取",
 }
 # Bump the corresponding contract when changing a tool's implementation.
-BUILTIN_CONTRACTS = {"calculator": "code:1", "get_current_time": "code:1", "present": "code:1"}
+BUILTIN_CONTRACTS = {
+    "calculator": "code:1",
+    "get_current_time": "code:1",
+    "present": "code:1",
+    "web_search": "code:1",
+    "web_fetch": "code:1",
+}
 
 
 def builtin_spec(tool: BaseTool) -> ToolSpec:

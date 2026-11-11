@@ -50,6 +50,7 @@ from eap_api.process_adapter import (
     redact_tool_error_json,
 )
 from eap_api.usage_meter import model_usage_event
+from eap_api.web_contract import WEB_GUIDANCE, WEB_TOOL_NAMES, web_sources
 
 ModelHandler = Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]]
 ModelGate = Callable[[ModelRequest[Any], ModelHandler], Awaitable[ModelResponse[Any]]]
@@ -268,7 +269,14 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             "summary": str(summary)[:2000],
             "duration_ms": round((perf_counter() - started_at) * 1000),
         }
-        sources = knowledge_sources(str(info["name"]), summary)
+        sources = (
+            (
+                knowledge_sources(str(info["name"]), summary)
+                or web_sources(str(info["name"]), summary)
+            )
+            if not failed
+            else []
+        )
         if sources:
             terminal["sources"] = sources
         if (
@@ -350,6 +358,11 @@ class AgentRuntime:
         )
         if PROCESS_GUIDANCE not in system_prompt_text:
             system_prompt_text = f"{system_prompt_text}\n{PROCESS_GUIDANCE}"
+        if (
+            any(tool.name in WEB_TOOL_NAMES for tool in tools)
+            and WEB_GUIDANCE not in system_prompt_text
+        ):
+            system_prompt_text = f"{system_prompt_text}\n{WEB_GUIDANCE}"
         if (
             any(tool.name == "present" for tool in tools)
             and PRESENT_GUIDANCE not in system_prompt_text

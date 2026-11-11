@@ -27,6 +27,7 @@ from eap_api.mcp_catalog import (
     remote_tools,
 )
 from eap_api.mcp_policy import check_mcp_scope
+from eap_api.model_config import ModelSettings
 from eap_api.store import ChatStore, Identity
 from eap_api.tools import builtin_tools
 
@@ -95,8 +96,11 @@ async def bound_tools(
     confirmations: ConfirmationService | None = None,
     *,
     ui_components: Sequence[dict[str, Any]] = (),
+    model_settings: ModelSettings | None = None,
 ) -> list[BaseTool]:
-    builtins = {f"builtin:{tool.name}": tool for tool in builtin_tools()}
+    builtins = {
+        f"builtin:{tool.name}": tool for tool in builtin_tools(model_settings=model_settings)
+    }
     tools: list[BaseTool] = []
     async with store.pool.connection() as conn:
         for ref in tool_refs_for_ui(refs, ui_components):
