@@ -115,7 +115,7 @@ test("长回答流式生成、展开过程和停止时输入区始终可见", as
     await expect(stop).toBeInViewport({ ratio: 1 });
     await stop.click();
     await expect(page.getByRole("button", { name: "重试本次问题" })).toBeVisible();
-    await page.getByText("运行记录 · 1 次", { exact: true }).click();
+    await expect(page.getByText(/运行记录 ·/)).toHaveCount(0);
     await expectComposerInViewport(page);
     await page.setViewportSize({ width: 1280, height: 600 });
     await expectComposerInViewport(page);
@@ -170,5 +170,6 @@ test("长历史回答滚动和恢复时输入区固定且末尾内容不被遮�
     })
     .toBe(true);
   await expectComposerInViewport(page);
+  await expect(page.getByText(/运行记录 ·/)).toHaveCount(0);
   await page.screenshot({ path: ".local/composer-history-layout.png", animations: "disabled" });
 });

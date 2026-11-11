@@ -1,7 +1,7 @@
-import { Component, useState, type ReactNode } from "react";
-import { AlertTriangleIcon, HistoryIcon, RotateCcwIcon } from "lucide-react";
+import { Component, type ReactNode } from "react";
+import { AlertTriangleIcon, RotateCcwIcon } from "lucide-react";
 import { controlErrors, formatQuotaError, isActive, type Run, type RunEvent } from "./api";
-import { field, mono, paper } from "./components/assistant-ui/elements/surfaces";
+import { mono, paper } from "./components/assistant-ui/elements/surfaces";
 import { Button } from "./components/ui/button";
 import { cn } from "./lib/utils";
 
@@ -25,53 +25,6 @@ const errors: Record<string, string> = {
   empty_response: "模型没有返回有效回复，请重试。",
   output_limit: "模型已达到输出上限，已保留生成的内容。可以缩小问题范围后重试。",
 };
-
-export function RunHistory({ runs }: { runs: Run[] }) {
-  const [expanded, setExpanded] = useState<string | null>(null);
-  if (!runs.length) return null;
-  return (
-    <details className="text-muted-foreground group border-border/60 border-t pt-1.5 text-xs">
-      <summary className="hover:text-foreground flex cursor-pointer list-none items-center gap-1.5 py-1 transition-colors select-none">
-        <HistoryIcon aria-hidden="true" className="size-3.5 shrink-0 opacity-70" />
-        <span>运行记录 · {runs.length} 次</span>
-      </summary>
-      <div className="mt-1 flex flex-col gap-1 pb-1">
-        {runs.map((run, index) => (
-          <div key={run.id} className={cn(field, "rounded-xl px-1.5 py-1")}>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 w-full justify-between px-2 text-xs font-normal"
-              onClick={() => setExpanded(expanded === run.id ? null : run.id)}
-              aria-expanded={expanded === run.id}
-            >
-              <span>
-                第 {index + 1} 次 · {statuses[run.status] ?? run.status}
-              </span>
-              <span className={cn(mono, "text-muted-foreground tabular-nums")}>
-                {new Date(run.created_at).toLocaleTimeString("zh-CN", {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
-              </span>
-            </Button>
-            {expanded === run.id && (
-              <p
-                className={cn(
-                  mono,
-                  "trace-id text-muted-foreground px-2 pt-0.5 pb-1 wrap-anywhere",
-                )}
-              >
-                运行 ID：{run.id} · 事件：{run.seq}
-                {run.trace_id ? ` · Trace ID：${run.trace_id}` : ""}
-              </p>
-            )}
-          </div>
-        ))}
-      </div>
-    </details>
-  );
-}
 
 export function RunOutcome({
   run,

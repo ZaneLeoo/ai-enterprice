@@ -140,8 +140,7 @@ test("键盘换行和停止生成", async ({ page }, testInfo) => {
   await expect(stop).toBeVisible({ timeout: 10000 });
   await stop.click();
   await expect(stop).toHaveCount(0, { timeout: 10000 });
-  await page.getByText("运行记录 · 2 次", { exact: true }).click();
-  await page.getByRole("button", { name: /第 1 次/ }).click();
-  await expect(page.locator(".trace-id")).toContainText("运行 ID");
+  await expect(page.getByText(/运行记录 ·/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "重试本次问题" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "发送给工作助手" })).toBeEnabled();
 });

@@ -42,7 +42,7 @@ import {
 } from "./api";
 import { toThreadMessages } from "./transcript";
 import { useConversation } from "./useConversation";
-import { MessageFallback, RunHistory, RunOutcome } from "./RunDetails";
+import { MessageFallback, RunOutcome } from "./RunDetails";
 import { cn } from "./lib/utils";
 import {
   ModelSelectorContent,
@@ -235,6 +235,7 @@ function Workspace({
     authRequired,
   );
   const running = isActive(chat.run);
+  const showRunOutcome = chat.run != null && !running && chat.run.status !== "succeeded";
   const waitingConfirmation = chat.run?.status === "waiting_confirmation";
   const messages = useMemo(
     () => toThreadMessages(chat.messages, chat.runs, chat.run, chat.events),
@@ -403,7 +404,7 @@ function Workspace({
                         <Thread autoFocus={false} components={{ ComposerExtra: AgentSelector }} />
                       </MessageFallback>
                     </div>
-                    {(chat.error || (!chat.connected && running) || chat.runs.length > 0) && (
+                    {(chat.error || (!chat.connected && running) || showRunOutcome) && (
                       <div className="mx-auto flex max-h-[25dvh] w-full max-w-[44rem] shrink-0 flex-col gap-1.5 overflow-auto px-4 pb-2 text-sm">
                         {chat.error && (
                           <ErrorState
@@ -428,7 +429,6 @@ function Workspace({
                           }}
                           disabled={chat.sending}
                         />
-                        <RunHistory runs={chat.runs} />
                       </div>
                     )}
                   </>

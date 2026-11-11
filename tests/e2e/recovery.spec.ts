@@ -435,7 +435,8 @@ test("模型失败显示原因并显式创建新运行重试", async ({ page }, 
   await page.goto("http://127.0.0.1:5174/?session=error-session");
   await expect(page.getByText("模型服务暂时不可用，请稍后重试。")).toBeVisible();
   await page.getByRole("button", { name: "重试本次问题" }).click();
-  await expect(page.getByText("运行记录 · 2 次")).toBeVisible();
+  await expect(page.getByText("已停止", { exact: true })).toBeVisible();
+  await expect(page.getByText(/运行记录 ·/)).toHaveCount(0);
   expect(created).toBe(1);
 });
 
