@@ -377,4 +377,10 @@ Chat 端随后完成官方 `@assistant-ui/generative-ui@0.0.9` renderer 接入�
 
 发现与补充阶段为 Phase 4/5 负责人试用（2026-11-11），前序 `78a9b84`。负责人截图指出输入区下方的「运行记录 · N 次」占用空间且不属于日常对话所需信息。移除该入口及不再使用的 RunHistory 实现；正常完成时不挂载空的底部状态容器，异常、重连和停止后的重试继续显示。后端 Run、Trace、事件与审计记录保持原有保存和权限规则。
 
-复用原有 composer-layout/recovery 浏览器用例检查入口消失、长回答与停止后的输入区可见、失败重试和确认回执，9项桌面测试通过；同步调整真实模型聊天验收中对旧入口的断言。当前未新增镜像或后端协议，完整门禁及本地预览结果在后续调研提交补录。提交用 `git log -1 --oneline -- apps/chat/src/RunDetails.tsx` 查询。
+复用原有 composer-layout/recovery 浏览器用例检查入口消失、长回答与停止后的输入区可见、失败重试和确认回执，9项桌面测试通过；同步调整真实模型聊天验收中对旧入口的断言。完整门禁前端25项/后端316项与静态检查通过。本地Chat镜像构建并更新，8081实际构建页面2项布局检查、七服务健康、三端HTTP200及PG/Redis检查通过。界面测试使用受控SSE，无新增后端协议；提交 `1272785`。
+
+## IMP-045 办公文件生成与可替换沙箱调研
+
+发现与补充阶段为 Phase 4/5 后续能力探索（2026-11-11）。负责人提出 DOCX/XLSX/PPTX 内置工具并要求先比较其他AI产品及沙箱需求。直接获取官方文档与公开文件 Skills，核对 OpenAI/Claude/Gemini 代码执行和文件交付、Word/Excel/PPT生成库、公式重算、Deep Agents Sandbox Backend及assistant-ui官方Artifact card/File；没有将外部Skill内容作为执行指令或安装脚本。
+
+新增[文件生成调研](artifact-generation-design.md)，区分固定可信渲染与不可信模型代码，提出独立Artifact Service、版本/鉴权下载、Worker和执行Provider，以及三格式纵向验证、后续内置工具与官方卡片的顺序。锁定Deep Agents版本只读确认存在BaseSandbox接口，当前StateBackend没有execute；未变更Agent授权、未安装新库或部署沙箱，未声称生成验收已通过。供应商选择、保留期和正式开放范围待验证与负责人决策。提交用 `git log -1 --oneline -- docs/artifact-generation-design.md` 查询。
