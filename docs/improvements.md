@@ -418,3 +418,11 @@ API/Chat构建与本地更新完成，八服务健康、HTTP200、PG/Redis及无
 每次打开以same-origin/no-store重新请求受保护的preview端点，校验MIME、PDF标记和12MB大小上限后创建临时Blob地址，未改后端鉴权或响应头。关闭、换文件、引用互切、换会话和退出均取消旧请求并回收Blob；401、过期/撤权、格式异常及网络错误原位提示并支持重试，无内嵌PDF能力时提供预览下载。
 
 完整 `pnpm check` 通过（前端25项/后端343项及静态检查），13项相关桌面回归和8081生产构建3项通过。使用完整Chromium实际查看两页有效PDF，检查页数/翻页并人工核对两页截图；同时覆盖三格式入口、引用互切、宽度键盘调整、输入区、慢请求不回写、重新打开重查、404/401/无效PDF重试、换会话/退出及Blob回收，PDF能力缺失时验证Sheet和下载回退。受控事件与PDF只验证界面，不新增真实模型或Office排版质量结论。Chat镜像更新完成，八服务健康、三端HTTP200和PG/Redis检查通过。当前提交通过 `git log -1 --oneline -- apps/chat/src/components/assistant-ui/elements/artifact-preview.tsx` 查询。
+
+## IMP-049 统一工作区设计与 DSH 源码参考评审
+
+发现与补充阶段为 Phase 4/5 后续办公文件试用（2026-11-12），前序 `75cddb4`。负责人希望替换原生 PDF 外观，并为未来文档、网页和引用提供统一侧栏，要求先看设计；随后指定本地 DSH 仓库评估侧栏及内置工具，Computer Use 明确暂缓。
+
+只读检查 DSH `0.2.2-rc.2` / `e8f7b93a34` 的页签注册/导航/持久化、PDF.js、Office转换、Excel只读网格，以及提问、待办、文件交付、Office工具和上下文管理。提出复用资源身份/去重、按会话状态、阅读器分离和懒加载；保留 EAP 的 assistant-ui/shadcn 外壳、不可变产物与重新鉴权，未搬入 DSH/Cordis 运行体系。区分 DSH 文件 present 与 EAP Generative UI present，确认现有 XLSX 沙箱已经公式重算。
+
+制作页签式工作区与轻量预览面板两份交互设计，用独立 Chromium 验证资料切换、引用上下文、分页/缩略图、放大还原、关闭重开和文件列表导航；1024/736/390/320宽度按钮无横向越界且无脚本异常，人工检查截图。完整 `pnpm check` 通过（前端25项/后端343项及静态检查），`git diff --check` 通过。设计使用示例内容，只验证交互方案，不称为新功能上线、真实文件读取或DSH运行验收。后续候选为结构化提问/待办、文件读页/转换、可恢复大输出及上下文压缩，待负责人决策后分别实现。详见 [评审记录](dsh-sidebar-tools-review.md)。本次未修改前后端功能、部署或资源授权，设计确认后再进入实施；提交可通过 `git log -1 --oneline -- docs/dsh-sidebar-tools-review.md` 查询。
