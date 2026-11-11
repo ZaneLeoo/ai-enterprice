@@ -384,3 +384,5 @@ Chat 端随后完成官方 `@assistant-ui/generative-ui@0.0.9` renderer 接入�
 发现与补充阶段为 Phase 4/5 后续能力探索（2026-11-11）。负责人提出 DOCX/XLSX/PPTX 内置工具并要求先比较其他AI产品及沙箱需求。直接获取官方文档与公开文件 Skills，核对 OpenAI/Claude/Gemini 代码执行和文件交付、Word/Excel/PPT生成库、公式重算、Deep Agents Sandbox Backend及assistant-ui官方Artifact card/File；没有将外部Skill内容作为执行指令或安装脚本。
 
 新增[文件生成调研](artifact-generation-design.md)，区分固定可信渲染与不可信模型代码，提出独立Artifact Service、版本/鉴权下载、Worker和执行Provider，以及三格式纵向验证、后续内置工具与官方卡片的顺序。锁定Deep Agents版本只读确认存在BaseSandbox接口，当前StateBackend没有execute；未变更Agent授权、未安装新库或部署沙箱，未声称生成验收已通过。供应商选择、保留期和正式开放范围待验证与负责人决策。提交用 `git log -1 --oneline -- docs/artifact-generation-design.md` 查询。
+
+调研提交 `54b31bd` 后，负责人追加选择B「模型代码 + Sandbox」，不以A先上线为前提。本地只读确认已有Docker Desktop Linux/amd64执行环境，以及锁定Deep Agents所需的BaseSandbox方法；补充沙箱来源与职责说明，建议独立Runner管理自托管Docker任务容器作为受控验证起点，后续通过Provider切换托管或加强隔离环境。未创建容器执行模型代码、未新增收费资源或变更平台运行权限；本次为路线记录，实际Sandbox仍待实现验证。

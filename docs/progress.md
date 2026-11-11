@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- 办公文件生成调研（2026-11-11，IMP-045）：已核对 OpenAI/Claude/Gemini 的公开执行与文件能力、Anthropic 文件 Skills、Deep Agents Sandbox 接口和 assistant-ui Artifact card/File。建议以统一产物服务、独立生成 Worker 与可替换执行 Provider 接入 DOCX/XLSX/PPTX；固定可信渲染不必开放模型代码，自由代码生成需沙箱。路线、小型验证与未决边界见[调研设计](artifact-generation-design.md)。本轮未新增文件 Tool、生成依赖、沙箱服务或代码执行权限。
+- 办公文件生成路线（2026-11-11，IMP-045，调研提交 `54b31bd`）：负责人追加选择B「模型代码 + Sandbox」，不采用先交付A再决定B的顺序。已核对现有Docker Linux容器环境及锁定Deep Agents的Sandbox接口；建议以自托管任务容器做首轮受控验证，独立Runner管理执行，可替换托管服务，平台保留产物与授权。方案与未决边界见[调研设计](artifact-generation-design.md)。尚未新增文件Tool、生成依赖、沙箱服务或代码执行权限。
 
 - Chat 输入区底部清理已交付（2026-11-11，IMP-044，`1272785`）：按负责人截图移除「运行记录 · N 次」及正常完成后的空白容器，继续显示错误、重连、停止与重试。输入框/长回答/恢复/确认等9项桌面回归、8081实际构建页面2项布局检查及完整门禁通过（前端25项、后端316项与静态检查）。本地Chat镜像已更新，七服务健康、三端HTTP200及PG/Redis检查通过。文档、表格与幻灯片生成另行调研，未开放代码执行。
 
