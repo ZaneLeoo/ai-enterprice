@@ -46,6 +46,19 @@ class ProbeResult(BaseModel):
     latency_ms: int
 
 
+class DiscoveredModel(BaseModel):
+    id: str = Field(min_length=1, max_length=256)
+    owned_by: str | None = None
+    context_length: int | None = None
+    vision: bool | None = None
+
+
+class DiscoveryResult(BaseModel):
+    status: Literal["ok"] = "ok"
+    latency_ms: int
+    models: list[DiscoveredModel]
+
+
 class _Message(BaseModel):
     model_config = ConfigDict(strict=True)
     role: Literal["assistant"]
@@ -58,6 +71,47 @@ class _Choice(BaseModel):
 
 class _Completion(BaseModel):
     choices: list[_Choice] = Field(min_length=1)
+
+
+class _RawArchitecture(BaseModel):
+    modality: str | None = None
+    input_modalities: list[str] | None = None
+
+
+class _RawModelItem(BaseModel):
+    id: str | None = None
+    name: str | None = None
+    owned_by: str | None = None
+    context_length: int | None = None
+    max_context_length: int | None = None
+    input_token_limit: int | None = None
+    architecture: _RawArchitecture | None = None
+    supported_generation_methods: list[str] | None = None
+    input_modalities: list[str] | None = None
+
+
+class _ModelsEnvelope(BaseModel):
+    data: list[_RawModelItem] | None = None
+    models: list[_RawModelItem] | None = None
+
+
+def _raise_for_probe_status(status: int) -> None:
+    code: ProbeErrorCode
+    if 300 <= status < 400:
+        code = "redirect_rejected"
+    elif status == 401:
+        code = "authentication_failed"
+    elif status == 403:
+        code = "access_denied"
+    elif status == 404:
+        code = "endpoint_or_model_not_found"
+    elif status == 429:
+        code = "rate_limited"
+    elif status >= 500:
+        code = "upstream_unavailable"
+    else:
+        code = "request_rejected"
+    raise ModelProbeError(code)
 
 
 def probe_model(
@@ -91,27 +145,89 @@ def probe_model(
         raise ModelProbeError("connection_failed") from None
 
     status = response.status_code
-    code: ProbeErrorCode
-    if 300 <= status < 400:
-        code = "redirect_rejected"
-    elif status == 401:
-        code = "authentication_failed"
-    elif status == 403:
-        code = "access_denied"
-    elif status == 404:
-        code = "endpoint_or_model_not_found"
-    elif status == 429:
-        code = "rate_limited"
-    elif status >= 500:
-        code = "upstream_unavailable"
-    elif not response.is_success:
-        code = "request_rejected"
-    else:
-        try:
-            completion = _Completion.model_validate_json(response.content)
-            if not completion.choices[0].message.content.strip():
-                raise ModelProbeError("invalid_response")
-        except ValidationError:
-            raise ModelProbeError("invalid_response") from None
-        return ProbeResult(latency_ms=round((perf_counter() - started) * 1000))
-    raise ModelProbeError(code)
+    if not response.is_success or 300 <= status < 400:
+        _raise_for_probe_status(status)
+    try:
+        completion = _Completion.model_validate_json(response.content)
+        if not completion.choices[0].message.content.strip():
+            raise ModelProbeError("invalid_response")
+    except ValidationError:
+        raise ModelProbeError("invalid_response") from None
+    return ProbeResult(latency_ms=round((perf_counter() - started) * 1000))
+
+
+def discover_models(
+    settings: ModelSettings, *, transport: httpx.BaseTransport | None = None
+) -> DiscoveryResult:
+    """Query upstream GET /models endpoint to discover available model IDs."""
+    started = perf_counter()
+    models_url = str(settings.base_url).rstrip("/") + "/models"
+    secret = settings.api_key.get_secret_value()
+    headers = {"Authorization": f"Bearer {secret}"}
+    if settings.base_url.host == "api.anthropic.com":
+        headers["x-api-key"] = secret
+        headers["anthropic-version"] = "2023-06-01"
+    try:
+        with httpx.Client(
+            timeout=min(settings.timeout_seconds, 15.0),
+            follow_redirects=False,
+            transport=transport,
+        ) as client:
+            response = client.get(
+                models_url,
+                headers=headers,
+            )
+    except httpx.TimeoutException:
+        raise ModelProbeError("timeout") from None
+    except httpx.RequestError:
+        raise ModelProbeError("connection_failed") from None
+
+    status = response.status_code
+    if not response.is_success or 300 <= status < 400:
+        _raise_for_probe_status(status)
+    try:
+        envelope = _ModelsEnvelope.model_validate_json(response.content)
+    except ValidationError:
+        raise ModelProbeError("invalid_response") from None
+
+    raw_items = envelope.data if envelope.data is not None else (envelope.models or [])
+    seen: set[str] = set()
+    discovered: list[DiscoveredModel] = []
+    for item in raw_items:
+        raw_id = (item.id or item.name or "").strip()
+        raw_id = raw_id.removeprefix("models/")
+        if not raw_id or len(raw_id) > 256 or any(ord(ch) < 32 for ch in raw_id) or raw_id in seen:
+            continue
+        seen.add(raw_id)
+        raw_ctx = item.context_length or item.max_context_length or item.input_token_limit
+        context_length = (
+            int(raw_ctx) if isinstance(raw_ctx, int) and 512 <= raw_ctx <= 20_000_000 else None
+        )
+        vision: bool | None = None
+        if item.input_modalities and any(
+            m.lower() in ("image", "vision", "video") for m in item.input_modalities
+        ):
+            vision = True
+        elif item.architecture is not None:
+            modality = (item.architecture.modality or "").lower()
+            in_mods = item.architecture.input_modalities
+            if "image" in modality or (
+                in_mods and any(m.lower() in ("image", "vision") for m in in_mods)
+            ):
+                vision = True
+        discovered.append(
+            DiscoveredModel(
+                id=raw_id,
+                owned_by=item.owned_by.strip()[:100]
+                if item.owned_by and item.owned_by.strip()
+                else None,
+                context_length=context_length,
+                vision=vision,
+            )
+        )
+    if not discovered:
+        raise ModelProbeError("invalid_response")
+    return DiscoveryResult(
+        latency_ms=round((perf_counter() - started) * 1000),
+        models=discovered,
+    )

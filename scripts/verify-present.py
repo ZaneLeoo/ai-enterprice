@@ -302,8 +302,19 @@ async def verify(live_model):
                         "enabled": False,
                     },
                 )
+                async with app.state.chat_store.pool.connection() as seeded_conn:
+                    await seeded_conn.execute(
+                        "INSERT INTO control_ui_components(id,name,display_name,source,enabled) "
+                        "VALUES('assistant-ui:spec-sheet','spec_sheet','历史组件','assistant-ui',false)"
+                    )
                 await seed_ui_components(app.state.chat_store)
                 await seed_builtin_tools(app.state.chat_store)
+                legacy = next(
+                    item
+                    for item in await request(admin, "GET", "/admin/ui-components")
+                    if item["id"] == "assistant-ui:spec-sheet"
+                )
+                assert legacy["display_name"] == "历史组件" and not legacy["enabled"]
                 reseeded = next(
                     item
                     for item in await request(admin, "GET", "/admin/ui-components")

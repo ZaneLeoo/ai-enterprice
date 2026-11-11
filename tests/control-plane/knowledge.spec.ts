@@ -126,3 +126,100 @@ test("知识库管理：上传索引、权限、检索来源和 Agent 绑定", a
   expect(agent.draft.knowledge_bases).toEqual([base.id]);
   expect(errors).toEqual([]);
 });
+
+test("全屏三步向导：父子分段实时预览、子块召回详情弹窗与经济倒排模式", async ({
+  page,
+}, testInfo) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.goto("http://127.0.0.1:5173");
+  await page.getByLabel("管理员账号").fill(credentials.username);
+  await page.getByLabel("密码", { exact: true }).fill(credentials.password);
+  await page.getByRole("button", { name: /^登\s*录$/ }).click();
+  await page.getByRole("tab", { name: "知识库", exact: true }).click();
+
+  // 1. 进入全屏三步创建向导（验证全局侧栏已收起）
+  await page.getByRole("button", { name: "创建知识库（向导）", exact: true }).click();
+  await expect(page.getByRole("tablist", { name: "控制台导航" })).toHaveCount(0);
+
+  const sampleMd = [
+    "# 第一章 数控设备保养规范（设备编号 EQ-CNC-204）",
+    "五轴联动加工中心 EQ-CNC-204 每累计运行 40 小时必须执行一次一级保养。\n一级保养由设备维护员负责清理导轨切屑与检查润滑液位。",
+    "# 第二章 仓库月度盘点规则（库区 WMS-A03）",
+    "原材料立体库区 WMS-A03 定于每月最后一个工作日启动盲盘。\n盘点发现账实不符时须生成差异单并流转至财务部核准调账。",
+  ].join("\n\n");
+
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "factory-sop-handbook.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from(sampleMd),
+  });
+  await page.getByLabel("文档标题", { exact: true }).fill("车间设备与盘点SOP");
+  await page.getByRole("button", { name: /下一步/ }).click();
+
+  // Step 2: 切换为「父子分段」，验证右侧实时预览渲染 Parent-Chunk 与 C-1 子块
+  await page.getByRole("button", { name: /父子分段/ }).click();
+  await page.getByLabel("父分段最大长度", { exact: true }).fill("120");
+  await page.getByLabel("子分段最大长度", { exact: true }).fill("60");
+  await page.getByRole("button", { name: /预览块/ }).click();
+  await expect(page.getByText("Parent-Chunk-01")).toBeVisible();
+  await expect(page.getByText("Parent-Chunk-02")).toBeVisible();
+  await expect(page.getByText("C-1").first()).toBeVisible();
+  await expect(page.getByText("C-2").first()).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("knowledge-wizard-step2-parent-child.png"),
+    fullPage: true,
+    animations: "disabled",
+  });
+
+  await page.getByRole("button", { name: "保存并处理", exact: true }).click();
+  await expect(page.getByText("🎉 知识库已创建")).toBeVisible();
+  await page.getByRole("button", { name: /前往文档/ }).click();
+
+  // 验证进入全屏单知识库工作台（无全局侧边栏，显示「父子」标签）
+  await expect(page.getByRole("tablist", { name: "控制台导航" })).toHaveCount(0);
+  const docRow = page.getByRole("row").filter({ hasText: "车间设备与盘点SOP" });
+  await expect(docRow).toContainText("父子");
+  await expect(docRow).toContainText("已索引", { timeout: 60000 });
+
+  // 进入全屏「召回测试」视图，验证命中子段落展示及「打开」段落详情双栏弹窗
+  await page.getByRole("button", { name: "召回测试", exact: true }).click();
+  await page.getByLabel("问题", { exact: true }).fill("EQ-CNC-204 运行多久执行一级保养？");
+  await page.getByRole("button", { name: /^检\s*索$/ }).click();
+  await expect(page.getByText(/Parent-Chunk-/).first()).toBeVisible({ timeout: 45000 });
+  await expect(page.getByText(/命中 \d+ 个子段落/).first()).toBeVisible();
+  await page.getByRole("button", { name: /打开/ }).first().click();
+  const detailDialog = page.getByRole("dialog", { name: "段落详情" });
+  await expect(detailDialog).toContainText("40 小时");
+  await page.screenshot({
+    path: testInfo.outputPath("knowledge-parent-child-hit-modal.png"),
+    fullPage: true,
+    animations: "disabled",
+  });
+  await detailDialog.locator(".ant-modal-close").click();
+  await expect(detailDialog).toBeHidden();
+
+  // 返回知识库列表，再验证「经济模式（倒排索引）」创建与免向量召回
+  await page.getByRole("button", { name: "知识库", exact: true }).click();
+  await expect(page.getByRole("tablist", { name: "控制台导航" })).toBeVisible();
+  await page.getByRole("button", { name: "创建知识库（向导）", exact: true }).click();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "wms-economical.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from(sampleMd),
+  });
+  await page.getByLabel("文档标题", { exact: true }).fill("经济倒排盘点手册");
+  await page.getByRole("button", { name: /下一步/ }).click();
+  await page.getByText("经济", { exact: true }).click();
+  await expect(page.getByText("倒排索引", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "保存并处理", exact: true }).click();
+  await page.getByRole("button", { name: /前往文档/ }).click();
+  const econRow = page.getByRole("row").filter({ hasText: "经济倒排盘点手册" });
+  await expect(econRow).toContainText("已索引", { timeout: 30000 });
+  await page.getByRole("button", { name: "召回测试", exact: true }).click();
+  await page.getByLabel("问题", { exact: true }).fill("WMS-A03 账实不符谁核准调账？");
+  await page.getByRole("button", { name: /^检\s*索$/ }).click();
+  await expect(page.getByText("财务部").first()).toBeVisible({ timeout: 30000 });
+  expect(errors).toEqual([]);
+});

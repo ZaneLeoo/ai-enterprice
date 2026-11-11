@@ -7,10 +7,6 @@ from eap_api.control_ui_components import COMPONENT_SEEDS, ComponentManifest
 def test_code_published_component_manifests_have_stable_renderer_and_schema() -> None:
     ids = {item[0] for item in COMPONENT_SEEDS}
     assert ids == {
-        "assistant-ui:spec-sheet",
-        "assistant-ui:data-table",
-        "assistant-ui:timeline",
-        "assistant-ui:job-progress",
         "assistant-ui:generative-ui",
         "eap:work-order-card",
     }

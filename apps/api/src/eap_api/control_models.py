@@ -23,7 +23,13 @@ from eap_api.config import Settings, get_settings
 from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.model_config import ModelSettings, load_model_settings
-from eap_api.model_probe import ModelProbeError, ProbeResult, probe_model
+from eap_api.model_probe import (
+    DiscoveryResult,
+    ModelProbeError,
+    ProbeResult,
+    discover_models,
+    probe_model,
+)
 from eap_api.secret_vault import seal, unseal
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
@@ -39,6 +45,9 @@ class ModelConfig(BaseModel):
     provider: Literal["auto", "openai-compatible", "deepseek"] = "auto"
     model_name: str = Field(min_length=1, max_length=256)
     thinking: bool = True
+    credential_name: str | None = Field(default=None, max_length=100)
+    vision: bool | None = None
+    context_window: int | None = Field(default=None, ge=512, le=20_000_000)
     timeout_seconds: float = Field(default=30, ge=1, le=120, allow_inf_nan=False)
     probe_max_tokens: int = Field(default=128, ge=16, le=4096)
     temperature: float | None = Field(default=None, ge=0, le=2, allow_inf_nan=False)
@@ -82,6 +91,7 @@ class ModelWrite(BaseModel):
     enabled: bool = True
     config: ModelConfig
     api_key: SecretStr | None = Field(default=None, max_length=4096)
+    source_model_id: str | None = Field(default=None, max_length=100)
 
 
 class ModelView(BaseModel):
@@ -92,6 +102,14 @@ class ModelView(BaseModel):
     config: ModelConfig
     updated_at: datetime
     has_key: Literal[True] = True
+
+
+class ModelDiscoverRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    base_url: HttpUrl
+    provider: Literal["auto", "openai-compatible", "deepseek"] = "auto"
+    api_key: SecretStr | None = Field(default=None, max_length=4096)
+    source_model_id: str | None = Field(default=None, max_length=100)
 
 
 def missing_model() -> ControlError:
@@ -112,10 +130,16 @@ async def model_version(conn: Conn, model_id: str, version: int | None = None) -
 
 
 async def insert_model(conn: Conn, payload: ModelWrite, settings: Settings) -> ModelView:
-    if payload.api_key is None:
+    api_key = payload.api_key
+    if api_key is None and payload.source_model_id:
+        source_row = await model_version(conn, payload.source_model_id)
+        source_cfg = ModelConfig.model_validate(source_row["config"])
+        if str(source_cfg.base_url).rstrip("/") == str(payload.config.base_url).rstrip("/"):
+            api_key = unseal(settings, source_row["encrypted_key"])
+    if api_key is None:
         raise ControlError(422, "model_key_required", "请输入模型 API Key。")
-    payload.config.runtime_settings(payload.api_key, settings)
-    encrypted = seal(settings, payload.api_key)
+    payload.config.runtime_settings(api_key, settings)
+    encrypted = seal(settings, api_key)
     model_id = str(uuid4())
     await conn.execute(
         "INSERT INTO control_models(id,display_name,enabled) VALUES(%s,%s,%s)",
@@ -240,5 +264,32 @@ async def test_model_connection(model_id: str, db: ControlDB, settings: Settings
     model = config.runtime_settings(unseal(settings, row["encrypted_key"]), settings)
     try:
         return await asyncio.to_thread(probe_model, model)
+    except ModelProbeError as error:
+        raise ControlError(502, error.code, str(error)) from None
+
+
+@router.post("/discover")
+async def discover_provider_models(
+    payload: ModelDiscoverRequest, db: ControlDB, settings: SettingsDep
+) -> DiscoveryResult:
+    api_key = payload.api_key
+    if api_key is None:
+        if not payload.source_model_id:
+            raise ControlError(422, "model_key_required", "请输入模型 API Key。")
+        async with db.pool.connection() as conn:
+            row = await model_version(conn, payload.source_model_id)
+        stored_config = ModelConfig.model_validate(row["config"])
+        if str(stored_config.base_url).rstrip("/") != str(payload.base_url).rstrip("/"):
+            raise ControlError(422, "model_key_required", "更改模型地址时，请重新输入 API Key。")
+        api_key = unseal(settings, row["encrypted_key"])
+
+    probe_cfg = ModelConfig(
+        base_url=payload.base_url,
+        provider=payload.provider,
+        model_name="model-discovery",
+    )
+    runtime = probe_cfg.runtime_settings(api_key, settings)
+    try:
+        return await asyncio.to_thread(discover_models, runtime)
     except ModelProbeError as error:
         raise ControlError(502, error.code, str(error)) from None

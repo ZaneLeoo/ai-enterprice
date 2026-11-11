@@ -1,5 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Descriptions, Drawer, Form, Input, Space, Table, Tag, message } from "antd";
+import {
+  Button,
+  Descriptions,
+  Drawer,
+  Flex,
+  Form,
+  Input,
+  Space,
+  Table,
+  Tooltip,
+  Typography,
+  message,
+} from "antd";
+import { HelpCircle, Search } from "lucide-react";
 import { AdminApiError, adminApi, describeError } from "./api";
 import type { AuditListResponse, AuditRecord } from "./catalog";
 
@@ -71,12 +84,16 @@ export function AuditPanel({ onExpired }: { onExpired: () => void }) {
   return (
     <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
       {contextHolder}
-      <Alert
-        type="info"
-        showIcon
-        title="追加式审计与 Trace 追溯"
-        description="审计记录独立于聊天会话保存，数据库拒绝更新与删除；删除会话后仍可按 Trace ID 或运行 ID 检索完整操作链路，敏感凭据已自动脱敏。"
-      />
+      <Flex align="center" gap={6}>
+        <Typography.Text strong style={{ fontSize: 14 }}>
+          追加式审计与 Trace 追溯
+        </Typography.Text>
+        <Tooltip title="审计记录独立于聊天会话保存，数据库拒绝更新与删除；删除会话后仍可按 Trace ID 或运行 ID 检索完整操作链路，敏感凭据已自动脱敏。">
+          <span className="eap-help-icon">
+            <HelpCircle size={14} />
+          </span>
+        </Tooltip>
+      </Flex>
       <Form<AuditFilterFields>
         form={form}
         layout="inline"
@@ -104,7 +121,7 @@ export function AuditPanel({ onExpired }: { onExpired: () => void }) {
         </Form.Item>
         <Form.Item>
           <Space>
-            <Button type="primary" htmlType="submit" loading={loading}>
+            <Button type="primary" icon={<Search size={13} />} htmlType="submit" loading={loading}>
               查询审计
             </Button>
             <Button
@@ -120,6 +137,7 @@ export function AuditPanel({ onExpired }: { onExpired: () => void }) {
       </Form>
       <Table<AuditRecord>
         rowKey="id"
+        size="small"
         loading={loading}
         dataSource={items}
         pagination={{
@@ -140,7 +158,7 @@ export function AuditPanel({ onExpired }: { onExpired: () => void }) {
           {
             title: "动作",
             dataIndex: "action",
-            render: (value: string) => <Tag>{value}</Tag>,
+            render: (value: string) => <span className="eap-meta-pill">{value}</span>,
           },
           {
             title: "操作者",
@@ -155,8 +173,10 @@ export function AuditPanel({ onExpired }: { onExpired: () => void }) {
             title: "状态",
             render: (_, row) => (
               <Space size={4}>
-                {row.status && <Tag>{row.status}</Tag>}
-                {row.error_code && <Tag color="red">{row.error_code}</Tag>}
+                {row.status && <span className="eap-meta-pill">{row.status}</span>}
+                {row.error_code && (
+                  <span className="eap-corner-badge is-warning">{row.error_code}</span>
+                )}
               </Space>
             ),
           },

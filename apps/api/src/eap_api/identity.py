@@ -34,6 +34,7 @@ class UserView(BaseModel):
     username: str
     display_name: str
     enabled: bool
+    role_ids: list[str] = Field(default_factory=list)
 
 
 class ResourceGrant(BaseModel):

@@ -28,7 +28,11 @@ class Settings(BaseSettings):
     rerank_model: str = "BAAI/bge-reranker-v2-m3"
     rerank_api_key: SecretStr = SecretStr("")
     resource_key: SecretStr = SecretStr("")
-    model_allowed_hosts: str = "api.deepseek.com,api.openai.com"
+    model_allowed_hosts: str = (
+        "api.deepseek.com,api.openai.com,dashscope.aliyuncs.com,"
+        "api.moonshot.cn,api.siliconflow.cn,open.bigmodel.cn,"
+        "ark.cn-beijing.volces.com,generativelanguage.googleapis.com,api.anthropic.com"
+    )
     database_url: SecretStr = SecretStr("postgresql+psycopg://eap@127.0.0.1:5432/eap")
     redis_url: SecretStr = SecretStr("redis://redis:6379/0")
 

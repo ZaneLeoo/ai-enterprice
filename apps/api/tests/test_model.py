@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from eap_api.model_adapter import create_chat_model
 from eap_api.model_check import main
 from eap_api.model_config import ModelConfigurationError, ModelSettings, load_model_settings
-from eap_api.model_probe import ModelProbeError, ProbeErrorCode, probe_model
+from eap_api.model_probe import ModelProbeError, ProbeErrorCode, discover_models, probe_model
 
 TEST_KEY = "offline-test-credential"
 
@@ -162,6 +162,41 @@ def test_probe_sends_one_authenticated_request_and_discards_response(
     assert len(requests) == 1
 
 
+def test_discover_models_parses_openai_and_gemini_lists(settings: ModelSettings) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        assert str(request.url) == "https://model.example.invalid/v1/models"
+        assert request.headers["authorization"] == f"Bearer {TEST_KEY}"
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"id": "deepseek-chat", "owned_by": "deepseek", "context_length": 131072},
+                    {"id": "deepseek-reasoner", "owned_by": "deepseek"},
+                    {
+                        "id": "models/gemini-2.5-pro",
+                        "owned_by": "google",
+                        "input_token_limit": 1048576,
+                        "input_modalities": ["text", "image"],
+                    },
+                    {"id": "deepseek-chat", "owned_by": "duplicate"},
+                ]
+            },
+        )
+
+    result = discover_models(settings, transport=httpx.MockTransport(handle))
+    assert result.status == "ok"
+    assert [item.id for item in result.models] == [
+        "deepseek-chat",
+        "deepseek-reasoner",
+        "gemini-2.5-pro",
+    ]
+    assert result.models[0].context_length == 131072
+    assert result.models[0].vision is None
+    assert result.models[2].context_length == 1048576
+    assert result.models[2].vision is True
+
+
 @pytest.mark.parametrize(
     ("status", "code"),
     [
@@ -176,8 +211,9 @@ def test_probe_sends_one_authenticated_request_and_discards_response(
         (503, "upstream_unavailable"),
     ],
 )
+@pytest.mark.parametrize("operation", ["probe", "discover"])
 def test_upstream_failure_is_sanitized_without_retry_or_redirect(
-    settings: ModelSettings, status: int, code: ProbeErrorCode
+    settings: ModelSettings, status: int, code: ProbeErrorCode, operation: str
 ) -> None:
     requests: list[httpx.Request] = []
 
@@ -190,7 +226,8 @@ def test_upstream_failure_is_sanitized_without_retry_or_redirect(
         )
 
     with pytest.raises(ModelProbeError) as caught:
-        probe_model(settings, transport=httpx.MockTransport(handle))
+        probe = discover_models if operation == "discover" else probe_model
+        probe(settings, transport=httpx.MockTransport(handle))
     assert caught.value.code == code
     assert TEST_KEY not in str(caught.value)
     assert "provider-private-response" not in str(caught.value)
@@ -201,14 +238,19 @@ def test_upstream_failure_is_sanitized_without_retry_or_redirect(
     ("exception", "code"),
     [(httpx.ReadTimeout, "timeout"), (httpx.ConnectError, "connection_failed")],
 )
+@pytest.mark.parametrize("operation", ["probe", "discover"])
 def test_transport_errors_are_sanitized(
-    settings: ModelSettings, exception: type[httpx.RequestError], code: ProbeErrorCode
+    settings: ModelSettings,
+    exception: type[httpx.RequestError],
+    code: ProbeErrorCode,
+    operation: str,
 ) -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         raise exception(TEST_KEY, request=request)
 
     with pytest.raises(ModelProbeError) as caught:
-        probe_model(settings, transport=httpx.MockTransport(handle))
+        probe = discover_models if operation == "discover" else probe_model
+        probe(settings, transport=httpx.MockTransport(handle))
     assert caught.value.code == code
     assert TEST_KEY not in str(caught.value)
 
@@ -224,12 +266,16 @@ def test_transport_errors_are_sanitized(
         '{"choices": [{"message": {"role": "assistant", "content": 123}}]}',
     ],
 )
-def test_invalid_success_response_is_not_accepted(settings: ModelSettings, body: str) -> None:
+@pytest.mark.parametrize("operation", ["probe", "discover"])
+def test_invalid_success_response_is_not_accepted(
+    settings: ModelSettings, body: str, operation: str
+) -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text=body)
 
     with pytest.raises(ModelProbeError) as caught:
-        probe_model(settings, transport=httpx.MockTransport(handle))
+        probe = discover_models if operation == "discover" else probe_model
+        probe(settings, transport=httpx.MockTransport(handle))
     assert caught.value.code == "invalid_response"
     assert "private-value" not in str(caught.value)
 

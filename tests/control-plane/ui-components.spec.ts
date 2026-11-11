@@ -25,9 +25,6 @@ test("Generative UI Registry：官方组件配置与默认 Agent 真实折线图
     "assistant-ui",
   );
   await expect(page.getByRole("row").filter({ hasText: "工单卡片" })).toContainText("eap");
-  await expect(page.getByRole("row").filter({ hasText: "Spec Sheet" })).toContainText(
-    "assistant-ui",
-  );
   await expect(page.getByRole("switch", { name: "启用 工单卡片" })).toBeChecked();
   const workOrderRow = page.getByRole("row").filter({ hasText: "工单卡片" });
   await workOrderRow.getByRole("button", { name: "版本历史" }).click();

@@ -60,6 +60,9 @@ class ToolView(ToolUpdate):
     server_id: str | None
     current_version: int | None
     observed_version: int | None
+    read_only: bool = True
+    description: str = ""
+    input_schema: dict[str, Any] = Field(default_factory=dict)
     updated_at: datetime
 
 
@@ -72,7 +75,18 @@ class ToolVersion(BaseModel):
 
 
 async def tool_row(conn: Conn, tool_id: str) -> ToolView:
-    row = await fetch_one(conn, "SELECT * FROM control_tools WHERE id=%s", (tool_id,))
+    row = await fetch_one(
+        conn,
+        """SELECT t.*,
+            COALESCE((v.spec->>'read_only')::boolean, true) AS read_only,
+            COALESCE(v.spec->>'description', '') AS description,
+            COALESCE(v.spec->'input_schema', '{}'::jsonb) AS input_schema
+        FROM control_tools t
+        LEFT JOIN control_tool_versions v
+          ON v.tool_id = t.id AND v.version = COALESCE(t.current_version, t.observed_version)
+        WHERE t.id = %s""",
+        (tool_id,),
+    )
     if row is None:
         raise ControlError(404, "tool_not_found", "工具不存在。")
     return ToolView.model_validate(row)
@@ -195,7 +209,17 @@ async def seed_builtin_tools(store: ChatStore) -> None:
 @router.get("")
 async def list_tools(db: ControlDB) -> list[ToolView]:
     async with db.pool.connection() as conn:
-        rows = await fetch_all(conn, "SELECT * FROM control_tools ORDER BY source,display_name,id")
+        rows = await fetch_all(
+            conn,
+            """SELECT t.*,
+                COALESCE((v.spec->>'read_only')::boolean, true) AS read_only,
+                COALESCE(v.spec->>'description', '') AS description,
+                COALESCE(v.spec->'input_schema', '{}'::jsonb) AS input_schema
+            FROM control_tools t
+            LEFT JOIN control_tool_versions v
+              ON v.tool_id = t.id AND v.version = COALESCE(t.current_version, t.observed_version)
+            ORDER BY t.source, t.display_name, t.id""",
+        )
     return [ToolView.model_validate(row) for row in rows]
 
 

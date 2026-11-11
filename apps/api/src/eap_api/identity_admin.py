@@ -81,8 +81,11 @@ async def list_users(db: ControlDB) -> list[UserView]:
     async with db.pool.connection() as conn:
         rows = await fetch_all(
             conn,
-            "SELECT id,tenant_id,username,display_name,enabled FROM identity_users "
-            "WHERE tenant_id=%s ORDER BY username",
+            "SELECT u.id,u.tenant_id,u.username,u.display_name,u.enabled,"
+            "COALESCE(array_agg(ur.role_id ORDER BY ur.role_id) FILTER (WHERE ur.role_id IS NOT NULL), '{}') AS role_ids "
+            "FROM identity_users u "
+            "LEFT JOIN identity_user_roles ur ON ur.tenant_id=u.tenant_id AND ur.user_id=u.id "
+            "WHERE u.tenant_id=%s GROUP BY u.tenant_id,u.id ORDER BY u.username",
             (tenant_id(),),
         )
     return [UserView.model_validate(row) for row in rows]

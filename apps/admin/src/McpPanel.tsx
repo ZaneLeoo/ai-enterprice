@@ -1,21 +1,103 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
-  Alert,
   Button,
+  Col,
   Drawer,
+  Dropdown,
+  Empty,
   Flex,
   Form,
   Input,
+  InputNumber,
   Modal,
   Popconfirm,
+  Row,
+  Segmented,
   Space,
   Switch,
   Table,
   Tabs,
-  Tag,
+  Tooltip,
+  Typography,
 } from "antd";
+import {
+  ChevronDown,
+  ChevronUp,
+  Code2,
+  HelpCircle,
+  MoreHorizontal,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import { adminApi } from "./api";
-import type { McpServer, PanelProps, ToolChange } from "./catalog";
+import { McpLogo } from "./ProviderLogos";
+import type { McpServer, PanelProps, Tool, ToolChange } from "./catalog";
+
+function maskServerUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.origin}/******`;
+  } catch {
+    return url;
+  }
+}
+
+function formatRelativeUpdate(iso: string | null | undefined): string {
+  if (!iso) return "尚未同步";
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return "已同步";
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return "更新于刚刚";
+  if (diffSec < 3600) return `更新于 ${Math.floor(diffSec / 60)} 分钟前`;
+  if (diffSec < 86400) return `更新于 ${Math.floor(diffSec / 3600)} 小时前`;
+  return `更新于 ${Math.floor(diffSec / 86400)} 天前`;
+}
+
+type ParsedParam = {
+  name: string;
+  typeLabel: string;
+  required: boolean;
+  description: string;
+  constraints: string[];
+};
+
+function parseInputSchemaParams(schema: Record<string, unknown> | undefined): ParsedParam[] {
+  if (!schema || typeof schema !== "object") return [];
+  const properties = schema.properties as Record<string, Record<string, unknown>> | undefined;
+  if (!properties || typeof properties !== "object") return [];
+  const requiredSet = new Set(
+    Array.isArray(schema.required) ? schema.required.map((item) => String(item)) : [],
+  );
+  return Object.entries(properties).map(([name, prop]) => {
+    const p = prop && typeof prop === "object" ? prop : {};
+    const rawType = p.type;
+    const typeLabel = Array.isArray(rawType)
+      ? rawType.join(" | ")
+      : typeof rawType === "string"
+        ? rawType
+        : p.anyOf
+          ? "union"
+          : "any";
+    const description = typeof p.description === "string" ? p.description : "";
+    const constraints: string[] = [];
+    if (Array.isArray(p.enum)) {
+      constraints.push(`可选值: ${p.enum.map(String).join(", ")}`);
+    }
+    if (typeof p.minLength === "number") constraints.push(`最小长度: ${p.minLength}`);
+    if (typeof p.maxLength === "number") constraints.push(`最大长度: ${p.maxLength}`);
+    if (typeof p.minimum === "number") constraints.push(`最小值: ${p.minimum}`);
+    if (typeof p.maximum === "number") constraints.push(`最大值: ${p.maximum}`);
+    if (p.default !== undefined) constraints.push(`默认值: ${JSON.stringify(p.default)}`);
+    return {
+      name,
+      typeLabel,
+      required: requiredSet.has(name),
+      description,
+      constraints,
+    };
+  });
+}
 
 type ServerFields = {
   display_name: string;
@@ -23,14 +105,69 @@ type ServerFields = {
   enabled: boolean;
   token?: string;
   clear_token: boolean;
+  server_identifier?: string;
+  timeout?: number;
+  sse_read_timeout?: number;
 };
-export function McpPanel({ data, loading, busy, action }: PanelProps) {
+
+type HeaderRow = { key: string; value: string };
+
+export function McpPanel({ data, busy, action }: PanelProps) {
   const [editing, setEditing] = useState<McpServer | "new" | null>(null);
   const [changes, setChanges] = useState<{ server: McpServer; rows: ToolChange[] } | null>(null);
+  const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
+  const [expandedToolId, setExpandedToolId] = useState<string | null>(null);
+  const [showRawSchemaToolId, setShowRawSchemaToolId] = useState<string | null>(null);
+  const [searchText, setSearchText] = useState("");
+  const [modalTab, setModalTab] = useState<"auth" | "headers" | "config">("auth");
+  const [dynamicReg, setDynamicReg] = useState(false);
+  const [customHeaders, setCustomHeaders] = useState<HeaderRow[]>([{ key: "", value: "" }]);
   const [form] = Form.useForm<ServerFields>();
+
+  const selectedServer = useMemo(
+    () => data.mcp.find((item) => item.id === selectedServerId) ?? null,
+    [data.mcp, selectedServerId],
+  );
+
+  const filteredServers = useMemo(() => {
+    if (!searchText.trim()) return data.mcp;
+    const q = searchText.trim().toLowerCase();
+    return data.mcp.filter(
+      (item) =>
+        item.display_name.toLowerCase().includes(q) ||
+        item.id.toLowerCase().includes(q) ||
+        item.url.toLowerCase().includes(q),
+    );
+  }, [data.mcp, searchText]);
+
+  function toolsForServer(serverId: string): Tool[] {
+    return data.tools.filter(
+      (tool) =>
+        tool.source === "mcp" &&
+        (tool.server_id === serverId || tool.id.startsWith(`mcp:${serverId}:`)),
+    );
+  }
+
+  function boundTargetsForTool(toolId: string): { kind: string; name: string; version: string }[] {
+    const list: { kind: string; name: string; version: string }[] = [];
+    for (const agent of data.agents) {
+      const ref = agent.draft.tools.find((t) => t.id === toolId);
+      if (ref) {
+        list.push({
+          kind: "Agent",
+          name: agent.draft.name,
+          version: `绑定 v${ref.version}`,
+        });
+      }
+    }
+    return list;
+  }
+
   function open(server: McpServer | "new") {
     form.resetFields();
-    if (server !== "new") form.setFieldsValue({ ...server, clear_token: false });
+    setModalTab("auth");
+    setDynamicReg(false);
+    setCustomHeaders([{ key: "", value: "" }]);
     setEditing(server);
   }
   function close() {
@@ -39,13 +176,25 @@ export function McpPanel({ data, loading, busy, action }: PanelProps) {
   }
   async function save(values: ServerFields) {
     const id = editing && editing !== "new" ? editing.id : null;
+    const headerAuth = customHeaders.find(
+      (h) => h.key.trim().toLowerCase() === "authorization" && h.value.trim(),
+    );
+    const resolvedToken =
+      values.token?.trim() ||
+      (headerAuth ? headerAuth.value.trim().replace(/^Bearer\s+/i, "") : undefined);
     if (
       await action(
         "mcp-save",
         () =>
           adminApi(`/mcp-servers${id ? `/${id}` : ""}`, {
             method: id ? "PUT" : "POST",
-            body: JSON.stringify({ ...values, token: values.token || undefined }),
+            body: JSON.stringify({
+              display_name: values.display_name,
+              url: values.url,
+              enabled: values.enabled ?? true,
+              token: resolvedToken || undefined,
+              clear_token: values.clear_token ?? false,
+            }),
           }),
         "连接配置已保存；连接变更后请刷新工具并确认版本",
       )
@@ -58,135 +207,832 @@ export function McpPanel({ data, loading, busy, action }: PanelProps) {
       setChanges({ server, rows });
     });
   }
+
+  async function updateToolQuick(
+    tool: Tool,
+    patch: { enabled?: boolean; write_enabled?: boolean },
+  ) {
+    await action(
+      `mcp-tool-${tool.id}`,
+      () =>
+        adminApi(`/tools/${encodeURIComponent(tool.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            display_name: tool.display_name,
+            notes: tool.notes,
+            enabled: patch.enabled ?? tool.enabled,
+            write_enabled: patch.write_enabled ?? tool.write_enabled ?? false,
+          }),
+        }),
+      "工具治理状态已更新",
+    );
+  }
+
   const mock = editing !== null && editing !== "new" && editing.id === "mock-mes";
+  const serverTools = selectedServer ? toolsForServer(selectedServer.id) : [];
+
   return (
     <>
       <Flex vertical gap="middle">
-        <Button type="primary" onClick={() => open("new")}>
-          注册 MCP Server
-        </Button>
-        <Table<McpServer>
-          rowKey="id"
-          loading={loading}
-          dataSource={data.mcp}
-          columns={[
-            { title: "名称", dataIndex: "display_name" },
-            { title: "地址", dataIndex: "url", ellipsis: true },
-            { title: "凭据", render: (_, row) => (row.has_token ? "已配置" : "无") },
-            { title: "连接版本", dataIndex: "connection_version" },
-            {
-              title: "启用",
-              render: (_, row) => (
-                <Switch
-                  checked={row.enabled}
+        <Flex justify="space-between" align="center" wrap="wrap" gap={12}>
+          <Space size={10} align="center" wrap>
+            <Input.Search
+              allowClear
+              placeholder="搜索 MCP 服务或标识符..."
+              style={{ width: 260 }}
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+            />
+            <Space size={5} align="center">
+              <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
+                共 {data.mcp.length} 个服务
+              </Typography.Text>
+              <Tooltip title="连接并管理 Streamable HTTP MCP 服务器；点击任意卡片可在右侧展开查看工具列表、结构化输入参数与读写治理状态。">
+                <span className="eap-help-icon">
+                  <HelpCircle size={14} />
+                </span>
+              </Tooltip>
+            </Space>
+          </Space>
+          <Space size={8}>
+            <Button icon={<Plus size={14} />} onClick={() => open("new")}>
+              添加 MCP 服务 (HTTP)
+            </Button>
+            <Button type="primary" icon={<Plus size={14} />} onClick={() => open("new")}>
+              注册 MCP Server
+            </Button>
+          </Space>
+        </Flex>
+
+        <Row gutter={[14, 14]}>
+          {filteredServers.map((row) => {
+            const rowTools = toolsForServer(row.id);
+            const pendingCount = rowTools.filter(
+              (t) => t.current_version !== t.observed_version,
+            ).length;
+            const isSelected = selectedServer?.id === row.id;
+            return (
+              <Col key={row.id} xs={24} sm={12} lg={8}>
+                <div
+                  role="row"
+                  className={`eap-mcp-card ${isSelected ? "is-selected" : ""}`}
+                  onClick={() => {
+                    setSelectedServerId(row.id);
+                    const firstTool = rowTools[0];
+                    setExpandedToolId(firstTool ? firstTool.id : null);
+                  }}
+                >
+                  <div>
+                    <Flex justify="space-between" align="flex-start" gap={10}>
+                      <Space size={12} align="start">
+                        <span className="eap-mcp-icon-badge">
+                          <McpLogo size={21} />
+                        </span>
+                        <div>
+                          <Typography.Text
+                            strong
+                            style={{ display: "block", fontSize: 15, color: "#101828" }}
+                          >
+                            {row.display_name}
+                          </Typography.Text>
+                          <Typography.Text
+                            type="secondary"
+                            style={{ fontSize: 12, display: "block", marginTop: 1 }}
+                          >
+                            {row.id}
+                          </Typography.Text>
+                        </div>
+                      </Space>
+                      <div onClick={(e) => e.stopPropagation()}>
+                        <Switch
+                          size="small"
+                          checked={row.enabled}
+                          disabled={!!busy}
+                          aria-label={`启用 ${row.display_name}`}
+                          onChange={(enabled) =>
+                            void action(`mcp-${row.id}`, () =>
+                              adminApi(`/mcp-servers/${row.id}`, {
+                                method: "PUT",
+                                body: JSON.stringify({
+                                  display_name: row.display_name,
+                                  url: row.url,
+                                  enabled,
+                                }),
+                              }),
+                            )
+                          }
+                        />
+                      </div>
+                    </Flex>
+
+                    <Flex
+                      justify="space-between"
+                      align="center"
+                      style={{ marginTop: 16, paddingBottom: 10 }}
+                    >
+                      <Space size={6} wrap>
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                          {rowTools.length > 0 ? `${rowTools.length} 个工具` : "无可用工具"}
+                        </Typography.Text>
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                          ·
+                        </Typography.Text>
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                          {formatRelativeUpdate(row.last_sync_at ?? row.updated_at)}
+                        </Typography.Text>
+                        {pendingCount > 0 && (
+                          <span className="eap-corner-badge is-warning">
+                            {pendingCount} 项待确认
+                          </span>
+                        )}
+                      </Space>
+                      <Tooltip
+                        title={
+                          row.enabled
+                            ? `服务已连接 · 连接版本 v${row.connection_version}`
+                            : "服务已停用"
+                        }
+                      >
+                        <span
+                          className={`eap-status-dot ${row.enabled ? "is-green" : "is-gray"}`}
+                        />
+                      </Tooltip>
+                    </Flex>
+                  </div>
+
+                  <Flex
+                    justify="space-between"
+                    align="center"
+                    wrap="wrap"
+                    gap={6}
+                    style={{ paddingTop: 10, borderTop: "1px solid #f2f4f7" }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <Typography.Text
+                      type="secondary"
+                      ellipsis
+                      style={{ fontSize: 11.5, maxWidth: 150 }}
+                    >
+                      {maskServerUrl(row.url)}
+                    </Typography.Text>
+                    <Space size={4} wrap>
+                      <Button size="small" onClick={() => open(row)}>
+                        编辑
+                      </Button>
+                      <Button
+                        size="small"
+                        disabled={!!busy}
+                        loading={busy === `mcp-test-${row.id}`}
+                        onClick={() =>
+                          void action(
+                            `mcp-test-${row.id}`,
+                            () => adminApi(`/mcp-servers/${row.id}/test`, { method: "POST" }),
+                            "MCP 连接与工具发现成功",
+                          )
+                        }
+                      >
+                        测试连接
+                      </Button>
+                      <Button
+                        size="small"
+                        disabled={!!busy}
+                        loading={busy === `mcp-sync-${row.id}`}
+                        onClick={() =>
+                          void action(
+                            `mcp-sync-${row.id}`,
+                            async () => {
+                              await adminApi(`/mcp-servers/${row.id}/sync`, { method: "POST" });
+                              const rows = await adminApi<ToolChange[]>(
+                                `/mcp-servers/${row.id}/changes`,
+                              );
+                              setChanges({ server: row, rows });
+                            },
+                            "工具发现已刷新",
+                          )
+                        }
+                      >
+                        刷新工具
+                      </Button>
+                      <Button size="small" disabled={!!busy} onClick={() => void showChanges(row)}>
+                        变化与影响
+                      </Button>
+                    </Space>
+                  </Flex>
+                </div>
+              </Col>
+            );
+          })}
+        </Row>
+      </Flex>
+
+      {/* Dify-Style Right-Side MCP Server Detail Panel + Enhanced Tool Inspector */}
+      <Drawer
+        title={
+          selectedServer ? (
+            <Flex justify="space-between" align="center" style={{ width: "100%" }}>
+              <Space size={12} align="center">
+                <span className="eap-mcp-icon-badge">
+                  <McpLogo size={20} />
+                </span>
+                <div>
+                  <Typography.Text strong style={{ fontSize: 15, display: "block" }}>
+                    {selectedServer.display_name}
+                  </Typography.Text>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {selectedServer.id} · {maskServerUrl(selectedServer.url)}
+                  </Typography.Text>
+                </div>
+              </Space>
+              <Dropdown
+                menu={{
+                  items: [
+                    {
+                      key: "edit",
+                      label: "编辑 MCP 服务配置",
+                      onClick: () => open(selectedServer),
+                    },
+                    {
+                      key: "test",
+                      label: "测试连接连通性",
+                      onClick: () =>
+                        void action(
+                          `mcp-test-${selectedServer.id}`,
+                          () =>
+                            adminApi(`/mcp-servers/${selectedServer.id}/test`, { method: "POST" }),
+                          "MCP 连接与工具发现成功",
+                        ),
+                    },
+                    {
+                      key: "changes",
+                      label: "查看 Schema 变化与影响",
+                      onClick: () => void showChanges(selectedServer),
+                    },
+                  ],
+                }}
+              >
+                <Button size="small" type="text" icon={<MoreHorizontal size={16} />} />
+              </Dropdown>
+            </Flex>
+          ) : null
+        }
+        open={!!selectedServer}
+        onClose={() => setSelectedServerId(null)}
+        size="large"
+      >
+        {selectedServer && (
+          <Flex vertical gap={16}>
+            <div className="eap-mcp-auth-banner">
+              <span
+                className={`eap-status-dot ${selectedServer.enabled ? "is-green" : "is-gray"}`}
+              />
+              <span>
+                {selectedServer.enabled ? "已授权" : "已停用"}
+                {selectedServer.has_token ? " · Bearer 密钥已加密配置" : " · 服务端内置鉴权"}
+              </span>
+              <span className="eap-meta-pill" style={{ marginLeft: 4 }}>
+                连接 v{selectedServer.connection_version}
+              </span>
+            </div>
+
+            <Flex justify="space-between" align="center">
+              <Space size={8}>
+                <Typography.Text strong style={{ fontSize: 13.5 }}>
+                  包含 {serverTools.length} 个工具
+                </Typography.Text>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  （点击工具卡片查看参数表、读写治理与关联引用）
+                </Typography.Text>
+              </Space>
+              <Space size={6}>
+                <Button
+                  size="small"
+                  icon={<RefreshCw size={13} />}
                   disabled={!!busy}
-                  aria-label={`启用 ${row.display_name}`}
-                  onChange={(enabled) =>
-                    void action(`mcp-${row.id}`, () =>
-                      adminApi(`/mcp-servers/${row.id}`, {
-                        method: "PUT",
-                        body: JSON.stringify({
-                          display_name: row.display_name,
-                          url: row.url,
-                          enabled,
-                        }),
-                      }),
+                  loading={busy === `mcp-sync-drawer-${selectedServer.id}`}
+                  onClick={() =>
+                    void action(
+                      `mcp-sync-drawer-${selectedServer.id}`,
+                      async () => {
+                        await adminApi(`/mcp-servers/${selectedServer.id}/sync`, {
+                          method: "POST",
+                        });
+                      },
+                      "已同步最新 MCP 工具目录",
                     )
                   }
-                />
-              ),
-            },
-            {
-              title: "操作",
-              render: (_, row) => (
-                <Space wrap>
-                  <Button onClick={() => open(row)}>编辑</Button>
-                  <Button
-                    disabled={!!busy}
-                    loading={busy === `mcp-test-${row.id}`}
-                    onClick={() =>
-                      void action(
-                        `mcp-test-${row.id}`,
-                        () => adminApi(`/mcp-servers/${row.id}/test`, { method: "POST" }),
-                        "MCP 连接与工具发现成功",
-                      )
-                    }
-                  >
-                    测试连接
-                  </Button>
-                  <Button
-                    disabled={!!busy}
-                    loading={busy === `mcp-sync-${row.id}`}
-                    onClick={() =>
-                      void action(
-                        `mcp-sync-${row.id}`,
-                        async () => {
-                          await adminApi(`/mcp-servers/${row.id}/sync`, { method: "POST" });
-                          const rows = await adminApi<ToolChange[]>(
-                            `/mcp-servers/${row.id}/changes`,
-                          );
-                          setChanges({ server: row, rows });
-                        },
-                        "工具发现已刷新",
-                      )
-                    }
-                  >
-                    刷新工具
-                  </Button>
-                  <Button disabled={!!busy} onClick={() => void showChanges(row)}>
-                    变化与影响
-                  </Button>
-                </Space>
-              ),
-            },
-          ]}
-        />
-      </Flex>
+                >
+                  更新
+                </Button>
+                <Button
+                  size="small"
+                  disabled={!!busy}
+                  onClick={() => void showChanges(selectedServer)}
+                >
+                  变化与影响
+                </Button>
+              </Space>
+            </Flex>
+
+            {serverTools.length > 0 ? (
+              <Flex vertical gap={10}>
+                {serverTools.map((tool) => {
+                  const isExpanded = expandedToolId === tool.id;
+                  const params = parseInputSchemaParams(tool.input_schema);
+                  const bindings = boundTargetsForTool(tool.id);
+                  const hasUnconfirmed = tool.current_version !== tool.observed_version;
+                  const showRaw = showRawSchemaToolId === tool.id;
+
+                  return (
+                    <div
+                      key={tool.id}
+                      className={`eap-mcp-tool-card ${isExpanded ? "is-expanded" : ""}`}
+                    >
+                      <button
+                        type="button"
+                        className="eap-mcp-tool-header"
+                        onClick={() => setExpandedToolId(isExpanded ? null : tool.id)}
+                      >
+                        <Flex justify="space-between" align="flex-start" gap={12}>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <Space size={8} wrap align="center">
+                              <Typography.Text
+                                strong
+                                style={{ fontSize: 14, color: "#101828", fontFamily: "monospace" }}
+                              >
+                                {tool.name}
+                              </Typography.Text>
+                              {tool.display_name && tool.display_name !== tool.name && (
+                                <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
+                                  {tool.display_name}
+                                </Typography.Text>
+                              )}
+                              {tool.read_only !== false ? (
+                                <span className="eap-dify-badge">READ ONLY · 只读</span>
+                              ) : (
+                                <span
+                                  className={`eap-corner-badge ${tool.write_enabled ? "is-warning" : ""}`}
+                                >
+                                  <span
+                                    className={`eap-status-dot ${tool.write_enabled ? "is-amber" : "is-gray"}`}
+                                  />
+                                  {tool.write_enabled
+                                    ? "WRITE · 已开放写入"
+                                    : "WRITE · 默认只读拦截"}
+                                </span>
+                              )}
+                              {hasUnconfirmed ? (
+                                <span className="eap-corner-badge is-warning">
+                                  待确认 v{tool.observed_version ?? "移除"}
+                                </span>
+                              ) : (
+                                <span className="eap-meta-pill">v{tool.current_version}</span>
+                              )}
+                            </Space>
+                            <Typography.Paragraph
+                              type="secondary"
+                              ellipsis={isExpanded ? false : { rows: 2 }}
+                              style={{ fontSize: 12.5, marginTop: 6, marginBottom: 0 }}
+                            >
+                              {tool.description || tool.notes || "暂无工具描述"}
+                            </Typography.Paragraph>
+                          </div>
+                          <Space size={8} align="center">
+                            <span className="eap-dify-badge">{params.length} 个参数</span>
+                            <span style={{ color: "#667085", display: "inline-flex" }}>
+                              {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                            </span>
+                          </Space>
+                        </Flex>
+                      </button>
+
+                      {isExpanded && (
+                        <div className="eap-mcp-tool-inspector">
+                          <Flex vertical gap={14}>
+                            {/* Quick Governance Bar */}
+                            <Flex
+                              justify="space-between"
+                              align="center"
+                              wrap="wrap"
+                              gap={8}
+                              style={{
+                                padding: "8px 12px",
+                                borderRadius: 8,
+                                background: "#f2f4f7",
+                              }}
+                            >
+                              <Space size={12} wrap>
+                                <Space size={6}>
+                                  <Typography.Text style={{ fontSize: 12, color: "#475467" }}>
+                                    工具启用状态:
+                                  </Typography.Text>
+                                  <Switch
+                                    size="small"
+                                    checked={tool.enabled}
+                                    disabled={!!busy || hasUnconfirmed}
+                                    onChange={(enabled) => void updateToolQuick(tool, { enabled })}
+                                  />
+                                </Space>
+                                {tool.read_only === false && (
+                                  <Button
+                                    size="small"
+                                    disabled={!!busy}
+                                    onClick={() =>
+                                      void updateToolQuick(tool, {
+                                        write_enabled: !(tool.write_enabled ?? false),
+                                      })
+                                    }
+                                  >
+                                    {tool.write_enabled ? "关闭写入许可" : "开放写入许可"}
+                                  </Button>
+                                )}
+                                {hasUnconfirmed && tool.observed_version && (
+                                  <Button
+                                    size="small"
+                                    type="primary"
+                                    disabled={!!busy}
+                                    onClick={() =>
+                                      void action(
+                                        `mcp-confirm-inline-${tool.id}`,
+                                        async () => {
+                                          await adminApi(
+                                            `/mcp-servers/${selectedServer.id}/tools/${encodeURIComponent(tool.id)}/confirm/${tool.observed_version}`,
+                                            { method: "POST" },
+                                          );
+                                        },
+                                        `已确认 ${tool.display_name} v${tool.observed_version}`,
+                                      )
+                                    }
+                                  >
+                                    确认新版本 v{tool.observed_version}
+                                  </Button>
+                                )}
+                              </Space>
+                              <Button
+                                size="small"
+                                type="text"
+                                icon={<Code2 size={13} />}
+                                onClick={() => setShowRawSchemaToolId(showRaw ? null : tool.id)}
+                              >
+                                {showRaw ? "隐藏 JSON Schema" : "查看原始 Schema"}
+                              </Button>
+                            </Flex>
+
+                            {/* Structured Parameters Table */}
+                            <div>
+                              <Typography.Text
+                                strong
+                                style={{ fontSize: 12.5, display: "block", marginBottom: 6 }}
+                              >
+                                输入参数定义 ({params.length})
+                              </Typography.Text>
+                              {params.length > 0 ? (
+                                <table className="eap-mcp-param-table">
+                                  <thead>
+                                    <tr>
+                                      <th style={{ width: "26%" }}>参数名</th>
+                                      <th style={{ width: "16%" }}>类型</th>
+                                      <th style={{ width: "14%" }}>必填</th>
+                                      <th>参数说明与约束</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {params.map((param) => (
+                                      <tr key={param.name}>
+                                        <td>
+                                          <Typography.Text
+                                            code
+                                            style={{ fontSize: 12, fontWeight: 600 }}
+                                          >
+                                            {param.name}
+                                          </Typography.Text>
+                                        </td>
+                                        <td>
+                                          <span className="eap-dify-badge">{param.typeLabel}</span>
+                                        </td>
+                                        <td>
+                                          {param.required ? (
+                                            <span
+                                              className="eap-corner-badge is-warning"
+                                              style={{ fontSize: 10.5 }}
+                                            >
+                                              必填
+                                            </span>
+                                          ) : (
+                                            <Typography.Text
+                                              type="secondary"
+                                              style={{ fontSize: 11.5 }}
+                                            >
+                                              可选
+                                            </Typography.Text>
+                                          )}
+                                        </td>
+                                        <td>
+                                          <div>{param.description || "—"}</div>
+                                          {param.constraints.length > 0 && (
+                                            <Space size={[4, 4]} wrap style={{ marginTop: 4 }}>
+                                              {param.constraints.map((c) => (
+                                                <span key={c} className="eap-meta-pill">
+                                                  {c}
+                                                </span>
+                                              ))}
+                                            </Space>
+                                          )}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              ) : (
+                                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                  该工具无需输入参数
+                                </Typography.Text>
+                              )}
+                            </div>
+
+                            {/* Bound Agents Info */}
+                            <Flex justify="space-between" align="center" wrap="wrap" gap={8}>
+                              <Space size={6} wrap>
+                                <Typography.Text
+                                  type="secondary"
+                                  style={{ fontSize: 12, fontWeight: 500 }}
+                                >
+                                  当前关联引用:
+                                </Typography.Text>
+                                {bindings.length > 0 ? (
+                                  bindings.map((b) => (
+                                    <span
+                                      key={`${b.kind}-${b.name}`}
+                                      className="eap-dify-badge is-vision"
+                                    >
+                                      {b.kind}: {b.name} ({b.version})
+                                    </span>
+                                  ))
+                                ) : (
+                                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                    暂未被 Agent 草稿直接引用
+                                  </Typography.Text>
+                                )}
+                              </Space>
+                              <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
+                                工具 ID: {tool.id}
+                              </Typography.Text>
+                            </Flex>
+
+                            {showRaw && (
+                              <Input.TextArea
+                                readOnly
+                                autoSize={{ minRows: 5, maxRows: 14 }}
+                                style={{
+                                  fontFamily: "monospace",
+                                  fontSize: 11.5,
+                                  background: "#101828",
+                                  color: "#f9fafb",
+                                  borderRadius: 8,
+                                }}
+                                value={JSON.stringify(tool.input_schema ?? {}, null, 2)}
+                              />
+                            )}
+                          </Flex>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </Flex>
+            ) : (
+              <Empty description="当前 MCP 服务尚未发现工具，请点击右上角「更新」同步" />
+            )}
+          </Flex>
+        )}
+      </Drawer>
+
+      {/* Dify-Style Add / Edit MCP Server (HTTP) Modal */}
       <Modal
-        title={editing === "new" ? "注册 MCP Server" : "编辑 MCP Server"}
+        title={
+          <Typography.Title level={4} style={{ margin: 0, fontSize: 18 }}>
+            {editing === "new" ? "添加 MCP 服务 (HTTP)" : "编辑 MCP 服务 (HTTP)"}
+          </Typography.Title>
+        }
         open={!!editing}
         onCancel={close}
-        onOk={() => form.submit()}
-        confirmLoading={busy === "mcp-save"}
-        forceRender
+        width={540}
+        destroyOnHidden
+        footer={
+          <Flex justify="flex-end" gap={8}>
+            <Button onClick={close}>取消</Button>
+            <Button type="primary" loading={busy === "mcp-save"} onClick={() => form.submit()}>
+              确定
+            </Button>
+          </Flex>
+        }
       >
         <Form<ServerFields>
+          key={editing === "new" ? "new" : editing?.id}
           name="mcp-editor"
           form={form}
           layout="vertical"
-          initialValues={{ enabled: true, clear_token: false }}
+          requiredMark={false}
+          initialValues={
+            editing && editing !== "new"
+              ? {
+                  ...editing,
+                  server_identifier: editing.id,
+                  timeout: 30,
+                  sse_read_timeout: 300,
+                  clear_token: false,
+                }
+              : {
+                  enabled: true,
+                  clear_token: false,
+                  timeout: 30,
+                  sse_read_timeout: 300,
+                }
+          }
           onFinish={(values) => void save(values)}
         >
-          <Form.Item
-            name="display_name"
-            label="名称"
-            rules={[{ required: true, whitespace: true }]}
-          >
-            <Input maxLength={100} />
-          </Form.Item>
           <Form.Item
             name="url"
             label="Streamable HTTP 地址"
             rules={[{ required: true, type: "url" }]}
-            extra="使用部署白名单中的 HTTPS 端点。"
+            style={{ marginBottom: 14 }}
           >
-            <Input disabled={mock} maxLength={512} />
+            <Input
+              className="eap-dify-input"
+              disabled={mock}
+              maxLength={512}
+              placeholder="服务端点的 URL，例如 https://mcp.example.com/mcp"
+            />
           </Form.Item>
+
+          <Flex gap={12} align="flex-start">
+            <div style={{ flex: 1 }}>
+              <Form.Item
+                name="display_name"
+                label="名称"
+                rules={[{ required: true, whitespace: true }]}
+                style={{ marginBottom: 14 }}
+              >
+                <Input className="eap-dify-input" maxLength={100} placeholder="命名你的 MCP 服务" />
+              </Form.Item>
+            </div>
+            <div style={{ paddingTop: 22 }}>
+              <span className="eap-mcp-icon-badge is-lg" title="MCP 服务图标">
+                <McpLogo size={26} />
+              </span>
+            </div>
+          </Flex>
+
           <Form.Item
-            name="token"
-            label="Bearer Token"
-            extra="留空保留已有凭据；更换地址时重新提供或明确清除。"
+            name="server_identifier"
+            label="服务器标识符"
+            extra="工作空间内服务器的唯一标识。创建后固定并与已发现工具版本绑定。"
+            style={{ marginBottom: 16 }}
           >
-            <Input.Password disabled={mock} autoComplete="new-password" />
+            <Input
+              className="eap-dify-input"
+              disabled={editing !== "new"}
+              placeholder="服务器唯一标识，例如 my-mcp-server（留空自动生成）"
+            />
           </Form.Item>
-          <Form.Item name="clear_token" label="清除已有 Token" valuePropName="checked">
-            <Switch disabled={mock} />
-          </Form.Item>
-          <Form.Item name="enabled" label="启用" valuePropName="checked">
-            <Switch />
-          </Form.Item>
+
+          <Segmented
+            block
+            value={modalTab}
+            onChange={(val) => setModalTab(val as "auth" | "headers" | "config")}
+            options={[
+              { label: "认证", value: "auth" },
+              { label: "请求头", value: "headers" },
+              { label: "配置", value: "config" },
+            ]}
+            style={{ marginBottom: 16 }}
+          />
+
+          <div style={{ display: modalTab === "auth" ? "block" : "none" }}>
+            <Flex align="center" gap={8} style={{ marginBottom: 12 }}>
+              <Switch size="small" checked={dynamicReg} onChange={setDynamicReg} />
+              <Typography.Text style={{ fontSize: 13 }}>使用动态客户端注册</Typography.Text>
+            </Flex>
+            <Form.Item name="token" label="Bearer Token" style={{ marginBottom: 12 }}>
+              <Input.Password
+                className="eap-dify-input"
+                disabled={mock}
+                autoComplete="new-password"
+                placeholder={
+                  editing !== "new" && editing?.has_token
+                    ? "已加密保存密钥，留空保留现有凭据"
+                    : "输入访问 MCP 服务的 Bearer Token / 密钥"
+                }
+              />
+            </Form.Item>
+            {editing !== "new" && (
+              <Form.Item
+                name="clear_token"
+                label="清除已有 Token"
+                valuePropName="checked"
+                style={{ marginBottom: 0 }}
+              >
+                <Switch size="small" disabled={mock} />
+              </Form.Item>
+            )}
+          </div>
+
+          <div style={{ display: modalTab === "headers" ? "block" : "none" }}>
+            <Typography.Text strong style={{ fontSize: 13, display: "block" }}>
+              请求头
+            </Typography.Text>
+            <Typography.Text
+              type="secondary"
+              style={{ fontSize: 12, display: "block", marginBottom: 8 }}
+            >
+              发送到 MCP 服务器的额外 HTTP 请求头（如 Authorization 将自动同步为加密凭据）
+            </Typography.Text>
+            <div className="eap-mcp-headers-grid">
+              <div className="eap-mcp-headers-head">
+                <div>请求头名称</div>
+                <div>请求头值</div>
+                <div />
+              </div>
+              {customHeaders.map((row, idx) => (
+                <div key={idx} className="eap-mcp-headers-row">
+                  <div style={{ padding: 6 }}>
+                    <Input
+                      variant="borderless"
+                      placeholder="例如: Authorization"
+                      value={row.key}
+                      onChange={(e) => {
+                        const next = [...customHeaders];
+                        next[idx] = { ...row, key: e.target.value };
+                        setCustomHeaders(next);
+                      }}
+                    />
+                  </div>
+                  <div style={{ padding: 6, borderLeft: "1px solid #f2f4f7" }}>
+                    <Input
+                      variant="borderless"
+                      placeholder="例如: Bearer token123"
+                      value={row.value}
+                      onChange={(e) => {
+                        const next = [...customHeaders];
+                        next[idx] = { ...row, value: e.target.value };
+                        setCustomHeaders(next);
+                      }}
+                    />
+                  </div>
+                  <Flex justify="center">
+                    <Button
+                      type="text"
+                      size="small"
+                      danger
+                      icon={<Trash2 size={13} />}
+                      onClick={() =>
+                        setCustomHeaders(
+                          customHeaders.length > 1
+                            ? customHeaders.filter((_, i) => i !== idx)
+                            : [{ key: "", value: "" }],
+                        )
+                      }
+                    />
+                  </Flex>
+                </div>
+              ))}
+            </div>
+            <Button
+              block
+              icon={<Plus size={13} />}
+              style={{ marginTop: 10, borderRadius: 8 }}
+              onClick={() => setCustomHeaders([...customHeaders, { key: "", value: "" }])}
+            >
+              添加请求头
+            </Button>
+          </div>
+
+          <div style={{ display: modalTab === "config" ? "block" : "none" }}>
+            <Form.Item name="timeout" label="超时时间" style={{ marginBottom: 12 }}>
+              <InputNumber min={1} max={600} style={{ width: "100%" }} placeholder="30" />
+            </Form.Item>
+            <Form.Item
+              name="sse_read_timeout"
+              label="SSE 读取超时时间"
+              style={{ marginBottom: 12 }}
+            >
+              <InputNumber min={1} max={3600} style={{ width: "100%" }} placeholder="300" />
+            </Form.Item>
+            <Row gutter={12}>
+              <Col span={12}>
+                <Form.Item
+                  name="enabled"
+                  label="启用"
+                  valuePropName="checked"
+                  style={{ marginBottom: 0 }}
+                >
+                  <Switch />
+                </Form.Item>
+              </Col>
+            </Row>
+          </div>
         </Form>
       </Modal>
+
       <Drawer
         title={`${changes?.server.display_name ?? ""} · 变化与影响`}
         open={!!changes}
@@ -194,11 +1040,6 @@ export function McpPanel({ data, loading, busy, action }: PanelProps) {
         size="large"
       >
         <Flex vertical gap="middle">
-          <Alert
-            type="info"
-            showIcon
-            title="确认后仍需在 Agent / Skill 草稿中绑定新版本并重新发布。旧 Schema 绑定会阻止不兼容调用。"
-          />
           <Table<ToolChange>
             rowKey={(row) => row.tool.id}
             dataSource={changes?.rows}
@@ -209,7 +1050,10 @@ export function McpPanel({ data, loading, busy, action }: PanelProps) {
               { title: "已确认", render: (_, row) => row.approved?.version ?? "无" },
               {
                 title: "发现",
-                render: (_, row) => row.observed?.version ?? <Tag color="error">已移除</Tag>,
+                render: (_, row) =>
+                  row.observed?.version ?? (
+                    <span className="eap-corner-badge is-warning">已移除</span>
+                  ),
               },
               {
                 title: "操作",

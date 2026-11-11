@@ -78,7 +78,7 @@ services:
       EAP_WEB_API_KEY: ${EAP_WEB_API_KEY:-}
       EAP_WEB_TIMEOUT_SECONDS: ${EAP_WEB_TIMEOUT_SECONDS:-12}
       EAP_RESOURCE_KEY: ${EAP_RESOURCE_KEY:-}
-      EAP_MODEL_ALLOWED_HOSTS: &model-allowed-hosts ${EAP_MODEL_ALLOWED_HOSTS:-api.deepseek.com,api.openai.com}
+      EAP_MODEL_ALLOWED_HOSTS: &model-allowed-hosts ${EAP_MODEL_ALLOWED_HOSTS:-api.deepseek.com,api.openai.com,dashscope.aliyuncs.com,api.moonshot.cn,api.siliconflow.cn,open.bigmodel.cn,ark.cn-beijing.volces.com,generativelanguage.googleapis.com,api.anthropic.com}
       EAP_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-eap}:${POSTGRES_PASSWORD:?Run scripts/init-env.ps1 first}@postgres:5432/${POSTGRES_DB:-eap}
       EAP_MODEL_BASE_URL: ${EAP_MODEL_BASE_URL:-}
       EAP_MODEL_PROVIDER: ${EAP_MODEL_PROVIDER:-auto}

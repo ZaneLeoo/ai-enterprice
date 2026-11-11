@@ -155,54 +155,6 @@ COMPONENT_SEEDS: tuple[tuple[str, str, str, str, str, ComponentManifest], ...] =
         ),
     ),
     (
-        "assistant-ui:spec-sheet",
-        "spec_sheet",
-        "Spec Sheet",
-        "assistant-ui",
-        "官方结构化字段展示组件。",
-        ComponentManifest(
-            renderer_key="assistant-ui.spec-sheet",
-            source_package="@assistant-ui/react",
-            data_schema={"type": "object", "additionalProperties": True},
-        ),
-    ),
-    (
-        "assistant-ui:data-table",
-        "data_table",
-        "Data Table",
-        "assistant-ui",
-        "官方表格数据展示组件。",
-        ComponentManifest(
-            renderer_key="assistant-ui.data-table",
-            source_package="@assistant-ui/react",
-            data_schema={"type": "array", "items": {"type": "object"}},
-        ),
-    ),
-    (
-        "assistant-ui:timeline",
-        "timeline",
-        "Timeline",
-        "assistant-ui",
-        "官方时间线展示组件。",
-        ComponentManifest(
-            renderer_key="assistant-ui.timeline",
-            source_package="@assistant-ui/react",
-            data_schema={"type": "array", "items": {"type": "object"}},
-        ),
-    ),
-    (
-        "assistant-ui:job-progress",
-        "job_progress",
-        "Job Progress",
-        "assistant-ui",
-        "官方任务进度展示组件。",
-        ComponentManifest(
-            renderer_key="assistant-ui.job-progress",
-            source_package="@assistant-ui/react",
-            data_schema={"type": "object", "properties": {"percent": {"type": "number"}}},
-        ),
-    ),
-    (
         "eap:work-order-card",
         "work_order_card",
         "工单卡片",
@@ -233,6 +185,8 @@ COMPONENT_SEEDS: tuple[tuple[str, str, str, str, str, ComponentManifest], ...] =
 
 async def seed_ui_components(store: ChatStore) -> None:
     async with store.pool.connection() as conn, conn.transaction():
+        # Retired seeds may still be referenced by published Agents or history.
+        # Stop creating them in new databases without deleting existing records.
         for component_id, name, display_name, source, description, manifest in COMPONENT_SEEDS:
             await conn.execute(
                 "INSERT INTO control_ui_components(id,name,display_name,source,description,enabled) "

@@ -1,40 +1,384 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  Alert,
   Button,
+  Checkbox,
+  Col,
+  Drawer,
   Flex,
   Form,
   Input,
   InputNumber,
   Modal,
   Popconfirm,
+  Popover,
+  Row,
   Select,
   Space,
   Switch,
-  Table,
-  Tag,
+  Tooltip,
+  Typography,
 } from "antd";
+import {
+  Brain,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Compass,
+  Download,
+  ExternalLink,
+  Eye,
+  HelpCircle,
+  Lock,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  Wrench,
+} from "lucide-react";
 import { adminApi } from "./api";
 import type { Model, ModelConfig, PanelProps } from "./catalog";
+import {
+  readStoredDefaultModels,
+  resolveDefaultModelId,
+  SYSTEM_DEFAULT_MODELS_EVENT,
+} from "./knowledgeConfig";
+import { SystemModelSettingsModal } from "./ModelSelector";
+import { VendorLogo } from "./ProviderLogos";
+import {
+  BUILTIN_PROVIDERS,
+  type BuiltinProviderMeta,
+  type ModelTypeLabel,
+  type ResolvedModelSpecs,
+  type VendorKey,
+  resolveModelBrandKey,
+  resolveModelSpecs,
+  resolveProviderGroupKey,
+} from "./providerCatalog";
 
 type ModelFields = {
   display_name: string;
   enabled: boolean;
   config: ModelConfig;
-  api_key?: string;
+  api_key?: string | undefined;
+  source_model_id?: string | undefined;
 };
 
-export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
+type DiscoveredModelItem = {
+  id: string;
+  owned_by?: string | null;
+  context_length?: number | null;
+  vision?: boolean | null;
+};
+
+type DiscoveryResponse = {
+  status: "ok";
+  latency_ms: number;
+  models: DiscoveredModelItem[];
+};
+
+function renderCapabilityBadges(specs: ResolvedModelSpecs, showVisionLabel = true) {
+  return (
+    <>
+      <span className="eap-dify-badge">{specs.modelType}</span>
+      {specs.modelType === "LLM" && (
+        <span className={`eap-dify-badge ${specs.reasoning ? "is-reasoning" : ""}`}>
+          {specs.reasoning ? "REASONING" : "CHAT"}
+        </span>
+      )}
+      {specs.contextLabel && (
+        <Tooltip title={`最大上下文窗口：${(specs.contextTokens ?? 0).toLocaleString()} Tokens`}>
+          <span className="eap-dify-badge is-context is-feature-icon">{specs.contextLabel}</span>
+        </Tooltip>
+      )}
+      {specs.vision && (
+        <Tooltip title="支持多模态视觉图像输入 (Vision)">
+          <span className="eap-dify-badge is-vision is-feature-icon">
+            <Eye size={11} />
+            {showVisionLabel && <span>VISION</span>}
+          </span>
+        </Tooltip>
+      )}
+      {specs.toolCall && (
+        <Tooltip title="支持工具调用 (Tool Call / Function Calling)">
+          <span className="eap-dify-badge is-feature-icon">
+            <Wrench size={10} />
+          </span>
+        </Tooltip>
+      )}
+    </>
+  );
+}
+
+function matchProviderKeyForModel(m: Model): VendorKey {
+  const byHost = resolveProviderGroupKey(m.config.base_url);
+  if (byHost !== "custom") return byHost;
+  const byBrand = resolveModelBrandKey(m.config.model_name, m.display_name, m.config.base_url);
+  if (BUILTIN_PROVIDERS.some((p) => p.key === byBrand)) return byBrand;
+  return "custom";
+}
+
+export function ModelsPanel({ data, busy, action }: PanelProps) {
   const [editing, setEditing] = useState<Model | "new" | null>(null);
+  const [presetVendor, setPresetVendor] = useState<VendorKey>("deepseek");
+  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
+  const [defaultModelModalOpen, setDefaultModelModalOpen] = useState(false);
+  const [storedDefaults, setStoredDefaults] = useState(() => readStoredDefaultModels());
+  useEffect(() => {
+    const handler = () => setStoredDefaults(readStoredDefaultModels());
+    window.addEventListener(SYSTEM_DEFAULT_MODELS_EVENT, handler);
+    return () => window.removeEventListener(SYSTEM_DEFAULT_MODELS_EVENT, handler);
+  }, []);
+  const defaultModels = useMemo(
+    () => ({
+      llm: resolveDefaultModelId(data.models, "LLM", storedDefaults),
+      embedding: resolveDefaultModelId(data.models, "TEXT EMBEDDING", storedDefaults),
+      rerank: resolveDefaultModelId(data.models, "RERANK", storedDefaults),
+    }),
+    [data.models, storedDefaults],
+  );
   const [form] = Form.useForm<ModelFields>();
+
+  // Model Discovery Drawer state
+  const [discoveryOpen, setDiscoveryOpen] = useState(false);
+  const [discoveryVendor, setDiscoveryVendor] = useState<VendorKey>("deepseek");
+  const [discoveryBaseUrl, setDiscoveryBaseUrl] = useState("https://api.deepseek.com");
+  const [discoveryProtocol, setDiscoveryProtocol] = useState<
+    "auto" | "openai-compatible" | "deepseek"
+  >("deepseek");
+  const [discoveryApiKey, setDiscoveryApiKey] = useState("");
+  const [discoverySourceModelId, setDiscoverySourceModelId] = useState<string | undefined>(
+    undefined,
+  );
+  const [discoveredList, setDiscoveredList] = useState<DiscoveredModelItem[]>([]);
+  const [discoveryLatency, setDiscoveryLatency] = useState<number | null>(null);
+  const [selectedDiscoveredIds, setSelectedDiscoveredIds] = useState<string[]>([]);
+  const [discoverySearch, setDiscoverySearch] = useState("");
+  const [discoveryTypeFilter, setDiscoveryTypeFilter] = useState<"ALL" | ModelTypeLabel>("ALL");
+  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
+  const [discovering, setDiscovering] = useState(false);
+
+  // Dify-style API Key Authorization Modal state
+  const [credModalProvider, setCredModalProvider] = useState<BuiltinProviderMeta | null>(null);
+  const [credName, setCredName] = useState("API KEY 1");
+  const [credApiKey, setCredApiKey] = useState("");
+  const [credBaseUrl, setCredBaseUrl] = useState("");
+  const [credError, setCredError] = useState<string | null>(null);
+  const [credPopoverOpen, setCredPopoverOpen] = useState<Record<string, boolean>>({});
+  const [cachedVendorCreds, setCachedVendorCreds] = useState<
+    Record<string, { name: string; apiKey: string; baseUrl: string }>
+  >({});
+
+  const groupedModels = useMemo(() => {
+    const map: Record<string, Model[]> = {};
+    for (const p of BUILTIN_PROVIDERS) {
+      map[p.key] = [];
+    }
+    map.custom = [];
+    for (const m of data.models) {
+      const key = matchProviderKeyForModel(m);
+      if (!map[key]) map[key] = [];
+      map[key].push(m);
+    }
+    return map;
+  }, [data.models]);
+
+  const sortedProviders = useMemo(() => {
+    return [...BUILTIN_PROVIDERS].sort((a, b) => {
+      const aCount = groupedModels[a.key]?.length ?? 0;
+      const bCount = groupedModels[b.key]?.length ?? 0;
+      if (aCount > 0 && bCount === 0) return -1;
+      if (aCount === 0 && bCount > 0) return 1;
+      return 0;
+    });
+  }, [groupedModels]);
+
+  function isCardExpanded(key: string, modelCount: number): boolean {
+    if (key in expandedKeys) return expandedKeys[key]!;
+    return modelCount > 0;
+  }
+
+  function toggleCard(key: string, modelCount: number) {
+    const current = isCardExpanded(key, modelCount);
+    setExpandedKeys((prev) => ({ ...prev, [key]: !current }));
+  }
+
   function open(model: Model | "new") {
     form.resetFields();
-    if (model !== "new") form.setFieldsValue(model);
+    if (model !== "new") {
+      setPresetVendor(matchProviderKeyForModel(model));
+    } else {
+      setPresetVendor("deepseek");
+    }
     setEditing(model);
   }
+
   function close() {
     setEditing(null);
     form.resetFields();
   }
+
+  function applyVendorInDrawer(provider: BuiltinProviderMeta) {
+    setPresetVendor(provider.key);
+    const existingForProvider = groupedModels[provider.key] ?? [];
+    const reusableSource = existingForProvider.find(
+      (m) => m.config.base_url.replace(/\/+$/, "") === provider.defaultBaseUrl.replace(/\/+$/, ""),
+    );
+    form.setFieldsValue({
+      source_model_id: reusableSource?.id,
+      config: {
+        ...form.getFieldValue("config"),
+        provider: provider.defaultProviderProtocol,
+        base_url: provider.defaultBaseUrl,
+      },
+    });
+  }
+
+  async function probeModelsFor(
+    baseUrl: string,
+    protocol: "auto" | "openai-compatible" | "deepseek",
+    apiKey: string,
+    sourceModelId?: string,
+  ) {
+    setDiscoveryError(null);
+    setDiscovering(true);
+    try {
+      const res = await adminApi<DiscoveryResponse>("/models/discover", {
+        method: "POST",
+        body: JSON.stringify({
+          base_url: baseUrl,
+          provider: protocol,
+          api_key: apiKey.trim() || undefined,
+          source_model_id: apiKey.trim() ? undefined : sourceModelId,
+        }),
+      });
+      setDiscoveredList(res.models);
+      setDiscoveryLatency(res.latency_ms);
+      const existingNames = new Set(data.models.map((m) => m.config.model_name));
+      const freshIds = res.models
+        .map((item) => item.id)
+        .filter((id) => !existingNames.has(id))
+        .slice(0, 3);
+      setSelectedDiscoveredIds(freshIds);
+    } catch (err) {
+      setDiscoveryError(err instanceof Error ? err.message : "探测远端 /models 接口失败");
+    } finally {
+      setDiscovering(false);
+    }
+  }
+
+  function openDiscovery(provider: BuiltinProviderMeta) {
+    const existingModels = groupedModels[provider.key] ?? [];
+    const primaryModel = existingModels[0];
+    const cached = cachedVendorCreds[provider.key];
+    const targetUrl = primaryModel
+      ? primaryModel.config.base_url
+      : cached?.baseUrl || provider.defaultBaseUrl;
+    const targetProtocol = primaryModel
+      ? primaryModel.config.provider
+      : provider.defaultProviderProtocol;
+    setDiscoveryVendor(provider.key);
+    setDiscoveryBaseUrl(targetUrl);
+    setDiscoveryProtocol(targetProtocol);
+    setDiscoverySourceModelId(primaryModel?.id);
+    setDiscoveryApiKey(cached?.apiKey ?? "");
+    setDiscoveredList([]);
+    setDiscoveryLatency(null);
+    setSelectedDiscoveredIds([]);
+    setDiscoverySearch("");
+    setDiscoveryError(null);
+    setDiscoveryOpen(true);
+    if (primaryModel?.id) {
+      void probeModelsFor(targetUrl, targetProtocol, "", primaryModel.id);
+    } else if (cached?.apiKey) {
+      void probeModelsFor(targetUrl, targetProtocol, cached.apiKey, undefined);
+    }
+  }
+
+  function switchDiscoveryVendor(provider: BuiltinProviderMeta) {
+    const existingModels = groupedModels[provider.key] ?? [];
+    const primaryModel = existingModels[0];
+    const cached = cachedVendorCreds[provider.key];
+    const targetUrl = primaryModel
+      ? primaryModel.config.base_url
+      : cached?.baseUrl || provider.defaultBaseUrl;
+    const targetProtocol = primaryModel
+      ? primaryModel.config.provider
+      : provider.defaultProviderProtocol;
+    setDiscoveryVendor(provider.key);
+    setDiscoveryBaseUrl(targetUrl);
+    setDiscoveryProtocol(targetProtocol);
+    setDiscoverySourceModelId(primaryModel?.id);
+    setDiscoveryApiKey(cached?.apiKey ?? "");
+    setDiscoveredList([]);
+    setDiscoveryLatency(null);
+    setSelectedDiscoveredIds([]);
+    setDiscoveryError(null);
+    if (primaryModel?.id) {
+      void probeModelsFor(targetUrl, targetProtocol, "", primaryModel.id);
+    } else if (cached?.apiKey) {
+      void probeModelsFor(targetUrl, targetProtocol, cached.apiKey, undefined);
+    }
+  }
+
+  async function runModelDiscovery() {
+    await probeModelsFor(
+      discoveryBaseUrl,
+      discoveryProtocol,
+      discoveryApiKey,
+      discoverySourceModelId,
+    );
+  }
+
+  async function batchRegisterDiscovered() {
+    if (selectedDiscoveredIds.length === 0) return;
+    const providerMeta = BUILTIN_PROVIDERS.find((p) => p.key === discoveryVendor);
+    const prefix = providerMeta ? providerMeta.name : "发现模型";
+    const existingForVendor = groupedModels[discoveryVendor] ?? [];
+    const credLabel =
+      existingForVendor[0]?.config.credential_name ||
+      cachedVendorCreds[discoveryVendor]?.name ||
+      "API KEY 1";
+    const discoveredById = new Map(discoveredList.map((item) => [item.id, item]));
+    const saved = await action(
+      "model-batch-discover",
+      async () => {
+        for (const modelId of selectedDiscoveredIds) {
+          const shortName = modelId.includes("/") ? modelId.split("/").pop()! : modelId;
+          const displayName = `${prefix} · ${shortName}`.slice(0, 100);
+          const upstreamItem = discoveredById.get(modelId);
+          const specs = resolveModelSpecs(modelId, undefined, upstreamItem);
+          await adminApi("/models", {
+            method: "POST",
+            body: JSON.stringify({
+              display_name: displayName,
+              enabled: true,
+              api_key: discoveryApiKey.trim() || undefined,
+              source_model_id: discoveryApiKey.trim() ? undefined : discoverySourceModelId,
+              config: {
+                base_url: discoveryBaseUrl,
+                provider: discoveryProtocol,
+                model_name: modelId,
+                thinking: specs.reasoning,
+                credential_name: credLabel,
+                vision: specs.vision,
+                context_window: specs.contextTokens,
+                timeout_seconds: 30,
+                probe_max_tokens: 128,
+                temperature: null,
+              },
+            }),
+          });
+        }
+      },
+      `已成功接入 ${selectedDiscoveredIds.length} 个模型`,
+    );
+    if (saved) {
+      setDiscoveryOpen(false);
+    }
+  }
+
   async function save(values: ModelFields) {
     const id = editing && editing !== "new" ? editing.id : null;
     const saved = await action(
@@ -42,191 +386,1034 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
       () =>
         adminApi(`/models${id ? `/${id}` : ""}`, {
           method: id ? "PUT" : "POST",
-          body: JSON.stringify({ ...values, api_key: values.api_key || undefined }),
+          body: JSON.stringify({
+            display_name: values.display_name,
+            enabled: values.enabled,
+            config: values.config,
+            api_key: values.api_key || undefined,
+            source_model_id:
+              !id && !values.api_key && values.source_model_id ? values.source_model_id : undefined,
+          }),
         }),
       "模型已保存",
     );
     if (saved) close();
   }
-  return (
-    <>
-      <Flex vertical gap="middle">
-        <Space>
-          <Button type="primary" onClick={() => open("new")}>
-            新建模型
+
+  function openCredentialModal(provider: BuiltinProviderMeta) {
+    const existingModels = groupedModels[provider.key] ?? [];
+    const primaryModel = existingModels[0];
+    const cached = cachedVendorCreds[provider.key];
+    setCredPopoverOpen((prev) => ({ ...prev, [provider.key]: false }));
+    setCredModalProvider(provider);
+    setCredName(primaryModel?.config.credential_name || cached?.name || "API KEY 1");
+    setCredApiKey(cached?.apiKey ?? "");
+    setCredBaseUrl(primaryModel?.config.base_url || cached?.baseUrl || provider.defaultBaseUrl);
+    setCredError(null);
+  }
+
+  async function saveProviderCredential() {
+    if (!credModalProvider) return;
+    const provider = credModalProvider;
+    const existingModels = groupedModels[provider.key] ?? [];
+    const primaryModel = existingModels[0];
+    const trimmedKey = credApiKey.trim();
+    const trimmedUrl = (credBaseUrl.trim() || provider.defaultBaseUrl).replace(/\/+$/, "");
+    const trimmedCredName = credName.trim() || "API KEY 1";
+
+    if (!trimmedKey && !primaryModel) {
+      setCredError("请输入您的 API Key");
+      return;
+    }
+    setCredError(null);
+
+    if (existingModels.length > 0) {
+      const ok = await action(
+        `provider-cred-${provider.key}`,
+        async () => {
+          for (const m of existingModels) {
+            await adminApi(`/models/${m.id}`, {
+              method: "PUT",
+              body: JSON.stringify({
+                display_name: m.display_name,
+                enabled: m.enabled,
+                api_key: trimmedKey || undefined,
+                config: {
+                  ...m.config,
+                  base_url: trimmedUrl,
+                  credential_name: trimmedCredName,
+                },
+              }),
+            });
+          }
+        },
+        `${provider.name} API 密钥凭据已保存`,
+      );
+      if (ok) {
+        setCredModalProvider(null);
+      }
+      return;
+    }
+
+    setDiscovering(true);
+    try {
+      const res = await adminApi<DiscoveryResponse>("/models/discover", {
+        method: "POST",
+        body: JSON.stringify({
+          base_url: trimmedUrl,
+          provider: provider.defaultProviderProtocol,
+          api_key: trimmedKey,
+        }),
+      });
+      setCachedVendorCreds((prev) => ({
+        ...prev,
+        [provider.key]: { name: trimmedCredName, apiKey: trimmedKey, baseUrl: trimmedUrl },
+      }));
+      setCredModalProvider(null);
+      setDiscoveryVendor(provider.key);
+      setDiscoveryBaseUrl(trimmedUrl);
+      setDiscoveryProtocol(provider.defaultProviderProtocol);
+      setDiscoveryApiKey(trimmedKey);
+      setDiscoverySourceModelId(undefined);
+      setDiscoveredList(res.models);
+      setDiscoveryLatency(res.latency_ms);
+      const existingNames = new Set(data.models.map((m) => m.config.model_name));
+      setSelectedDiscoveredIds(
+        res.models
+          .map((item) => item.id)
+          .filter((id) => !existingNames.has(id))
+          .slice(0, 3),
+      );
+      setDiscoveryError(null);
+      setDiscoveryOpen(true);
+    } catch (err) {
+      setCredError(err instanceof Error ? err.message : "API 密钥验证或探测失败，请检查密钥与地址");
+    } finally {
+      setDiscovering(false);
+    }
+  }
+
+  async function removeProviderCredential(provider: BuiltinProviderMeta) {
+    const existingModels = groupedModels[provider.key] ?? [];
+    if (!existingModels.length) return;
+    setCredPopoverOpen((prev) => ({ ...prev, [provider.key]: false }));
+    await action(
+      `provider-cred-del-${provider.key}`,
+      async () => {
+        for (const m of existingModels) {
+          await adminApi(`/models/${m.id}`, { method: "DELETE" });
+        }
+      },
+      `已移除 ${provider.name} 凭据与关联模型`,
+    );
+  }
+
+  const currentDiscoveryMeta =
+    BUILTIN_PROVIDERS.find((p) => p.key === discoveryVendor) ?? BUILTIN_PROVIDERS[0]!;
+  const existingModelNames = useMemo(
+    () => new Set(data.models.map((m) => m.config.model_name)),
+    [data.models],
+  );
+  const filteredDiscovered = useMemo(() => {
+    const q = discoverySearch.trim().toLowerCase();
+    return discoveredList.filter((item) => {
+      if (q && !item.id.toLowerCase().includes(q)) return false;
+      if (discoveryTypeFilter !== "ALL") {
+        const specs = resolveModelSpecs(item.id, undefined, {
+          context_length: item.context_length,
+          vision: item.vision,
+        });
+        if (specs.modelType !== discoveryTypeFilter) return false;
+      }
+      return true;
+    });
+  }, [discoveredList, discoverySearch, discoveryTypeFilter]);
+
+  function renderModelRow(m: Model) {
+    const brandKey = resolveModelBrandKey(m.config.model_name, m.display_name, m.config.base_url);
+    const specs = resolveModelSpecs(m.config.model_name, {
+      thinking: m.config.thinking,
+      vision: m.config.vision,
+      context_window: m.config.context_window,
+    });
+    const isDefaultModel =
+      defaultModels.llm === m.id ||
+      defaultModels.embedding === m.id ||
+      defaultModels.rerank === m.id;
+    return (
+      <div key={m.id} role="row" className="eap-dify-model-row">
+        <Space size={8} wrap>
+          <VendorLogo vendor={brandKey} size={16} style={{ width: 26, height: 26 }} />
+          <Typography.Text strong style={{ fontSize: 13.5 }}>
+            {m.display_name}
+          </Typography.Text>
+          <span className="eap-code-pill" style={{ fontSize: 11.5 }}>
+            {m.config.model_name}
+          </span>
+          {isDefaultModel && (
+            <span
+              className="eap-meta-pill"
+              style={{
+                background: "#eff4ff",
+                color: "#155eef",
+                borderColor: "#b2ccff",
+              }}
+            >
+              默认
+            </span>
+          )}
+          <Space size={4} wrap>
+            {renderCapabilityBadges(specs)}
+          </Space>
+          <span className="eap-meta-pill">v{m.current_version}</span>
+        </Space>
+        <Space size={8} wrap>
+          <Button size="small" onClick={() => open(m)}>
+            编辑
           </Button>
           <Button
-            loading={busy === "model-import"}
+            size="small"
             disabled={!!busy}
+            loading={busy === `model-test-${m.id}`}
             onClick={() =>
               void action(
-                "model-import",
-                () => adminApi("/models/import-local", { method: "POST" }),
-                "已导入本机模型",
+                `model-test-${m.id}`,
+                () => adminApi(`/models/${m.id}/test`, { method: "POST" }),
+                "模型连接成功",
               )
             }
           >
-            导入本机模型
+            测试连接
           </Button>
+          <Popconfirm
+            title="删除此模型？"
+            description="已被 Agent 引用的模型不能删除。"
+            onConfirm={() =>
+              action(
+                `model-delete-${m.id}`,
+                () => adminApi(`/models/${m.id}`, { method: "DELETE" }),
+                "模型已删除",
+              )
+            }
+          >
+            <Button size="small" danger disabled={!!busy}>
+              删除
+            </Button>
+          </Popconfirm>
+          <Switch
+            size="small"
+            aria-label={`启用 ${m.display_name}`}
+            checked={m.enabled}
+            disabled={!!busy}
+            onChange={(enabled) =>
+              void action(`model-${m.id}`, () =>
+                adminApi(`/models/${m.id}`, {
+                  method: "PUT",
+                  body: JSON.stringify({
+                    display_name: m.display_name,
+                    config: m.config,
+                    enabled,
+                  }),
+                }),
+              )
+            }
+          />
         </Space>
-        <Table<Model>
-          rowKey="id"
-          loading={loading}
-          dataSource={data.models}
-          columns={[
-            { title: "名称", dataIndex: "display_name" },
-            { title: "模型", render: (_, row) => row.config.model_name },
-            { title: "版本", dataIndex: "current_version" },
-            { title: "密钥", render: (_, row) => <Tag>{row.has_key ? "已配置" : "未配置"}</Tag> },
-            {
-              title: "启用",
-              render: (_, row) => (
-                <Switch
-                  aria-label={`启用 ${row.display_name}`}
-                  checked={row.enabled}
-                  disabled={!!busy}
-                  onChange={(enabled) =>
-                    void action(`model-${row.id}`, () =>
-                      adminApi(`/models/${row.id}`, {
-                        method: "PUT",
-                        body: JSON.stringify({
-                          display_name: row.display_name,
-                          config: row.config,
-                          enabled,
-                        }),
-                      }),
-                    )
-                  }
+      </div>
+    );
+  }
+
+  const customModels = groupedModels.custom ?? [];
+
+  return (
+    <>
+      <Flex vertical gap="middle">
+        <Flex justify="space-between" align="center" wrap="wrap" gap={12}>
+          <Space size={8} align="center">
+            <Typography.Text strong style={{ fontSize: 14 }}>
+              模型供应商 · 已接入模型 ({data.models.length})
+            </Typography.Text>
+            <span className="eap-meta-pill">内置 {BUILTIN_PROVIDERS.length} 家主流厂商</span>
+            <Tooltip title="配置为 Agent 提供推理能力的语言模型端点与密钥；支持 DeepSeek 与 OpenAI 兼容协议。">
+              <span className="eap-help-icon">
+                <HelpCircle size={14} />
+              </span>
+            </Tooltip>
+          </Space>
+          <Space wrap>
+            <Button icon={<Brain size={14} />} onClick={() => setDefaultModelModalOpen(true)}>
+              默认模型设置
+              {(!defaultModels.llm || !defaultModels.embedding || !defaultModels.rerank) && (
+                <span
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: "50%",
+                    background: "#f79009",
+                    display: "inline-block",
+                    marginLeft: 4,
+                  }}
                 />
-              ),
-            },
-            {
-              title: "操作",
-              render: (_, row) => (
-                <Space wrap>
-                  <Button onClick={() => open(row)}>编辑</Button>
-                  <Button
-                    disabled={!!busy}
-                    loading={busy === `model-test-${row.id}`}
-                    onClick={() =>
-                      void action(
-                        `model-test-${row.id}`,
-                        () => adminApi(`/models/${row.id}/test`, { method: "POST" }),
-                        "模型连接成功",
-                      )
-                    }
-                  >
-                    测试连接
-                  </Button>
-                  <Popconfirm
-                    title="删除此模型？"
-                    description="已被 Agent 引用的模型不能删除。"
-                    onConfirm={() =>
-                      action(
-                        `model-delete-${row.id}`,
-                        () => adminApi(`/models/${row.id}`, { method: "DELETE" }),
-                        "模型已删除",
-                      )
-                    }
-                  >
-                    <Button danger disabled={!!busy}>
-                      删除
-                    </Button>
-                  </Popconfirm>
+              )}
+            </Button>
+            <Button type="primary" icon={<Plus size={14} />} onClick={() => open("new")}>
+              新建模型
+            </Button>
+            <Button
+              icon={<Compass size={14} />}
+              onClick={() => openDiscovery(sortedProviders[0] ?? BUILTIN_PROVIDERS[0]!)}
+            >
+              发现模型
+            </Button>
+            <Button
+              icon={<Download size={14} />}
+              loading={busy === "model-import"}
+              disabled={!!busy}
+              onClick={() =>
+                void action(
+                  "model-import",
+                  () => adminApi("/models/import-local", { method: "POST" }),
+                  "已导入本机模型",
+                )
+              }
+            >
+              导入本机模型
+            </Button>
+          </Space>
+        </Flex>
+
+        <Flex vertical gap={12}>
+          {customModels.length > 0 && (
+            <div className="eap-provider-card is-configured">
+              <div
+                className="eap-provider-header"
+                style={{ background: "linear-gradient(135deg, #f5f8ff 0%, #ffffff 100%)" }}
+              >
+                <Space size={14} align="start">
+                  <VendorLogo vendor="custom" size={24} />
+                  <div>
+                    <Space size={8} align="center">
+                      <Typography.Text strong style={{ fontSize: 15 }}>
+                        自定义 OpenAI 兼容供应商
+                      </Typography.Text>
+                      <span className="eap-meta-pill">openai-compatible</span>
+                    </Space>
+                    <div style={{ marginTop: 4 }}>
+                      <Space size={6} wrap>
+                        <span className="eap-meta-pill">LLM</span>
+                        <span className="eap-meta-pill">CHAT</span>
+                        <span className="eap-meta-pill">REASONING</span>
+                      </Space>
+                    </div>
+                  </div>
                 </Space>
-              ),
-            },
-          ]}
-        />
+                <Space size={10}>
+                  <span className="eap-corner-badge is-published">
+                    <span className="eap-status-dot is-green" />
+                    API-KEY · {customModels.length}
+                  </span>
+                  <Button size="small" icon={<Plus size={13} />} onClick={() => open("new")}>
+                    添加模型
+                  </Button>
+                </Space>
+              </div>
+              <div className="eap-provider-models-panel">
+                {customModels.map((m) => renderModelRow(m))}
+              </div>
+            </div>
+          )}
+
+          {sortedProviders.map((provider) => {
+            const providerModels = groupedModels[provider.key] ?? [];
+            const expanded = isCardExpanded(provider.key, providerModels.length);
+            const credentialLabel = providerModels[0]?.config.credential_name || "API KEY 1";
+
+            return (
+              <div
+                key={provider.key}
+                className={`eap-provider-card ${providerModels.length > 0 ? "is-configured" : ""}`}
+              >
+                <div
+                  className="eap-provider-header"
+                  style={{
+                    background:
+                      providerModels.length > 0
+                        ? provider.accentBg
+                        : "linear-gradient(135deg, #f9fafb 0%, #ffffff 100%)",
+                  }}
+                >
+                  <Space size={14} align="start">
+                    <VendorLogo vendor={provider.key} size={24} />
+                    <div>
+                      <Space size={8} align="center" wrap>
+                        <Typography.Text strong style={{ fontSize: 15 }}>
+                          {provider.name}
+                        </Typography.Text>
+                        <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
+                          {provider.enName}
+                        </Typography.Text>
+                        <span className="eap-code-pill" style={{ fontSize: 11 }}>
+                          {provider.host}
+                        </span>
+                      </Space>
+                      <Typography.Text
+                        type="secondary"
+                        style={{ display: "block", fontSize: 12, marginTop: 2 }}
+                      >
+                        {provider.description}
+                      </Typography.Text>
+                      <Space size={6} wrap style={{ marginTop: 8 }}>
+                        {provider.capabilities.map((cap) => (
+                          <span key={cap} className="eap-meta-pill">
+                            {cap}
+                          </span>
+                        ))}
+                      </Space>
+                    </div>
+                  </Space>
+
+                  {/* Dify-style right-side Credential Box */}
+                  <div className="eap-dify-cred-box">
+                    <div className="eap-dify-cred-label">
+                      <span
+                        className={`eap-status-dot ${
+                          providerModels.length > 0 ? "is-green" : "is-gray"
+                        }`}
+                      />
+                      <span>{providerModels.length > 0 ? credentialLabel : "需要 API 密钥"}</span>
+                    </div>
+                    {providerModels.length > 0 ? (
+                      <Popover
+                        trigger="click"
+                        placement="bottomRight"
+                        open={!!credPopoverOpen[provider.key]}
+                        onOpenChange={(v) =>
+                          setCredPopoverOpen((prev) => ({ ...prev, [provider.key]: v }))
+                        }
+                        content={
+                          <div className="eap-dify-cred-popover">
+                            <div className="eap-dify-cred-popover-title">API 密钥</div>
+                            <div className="eap-dify-cred-item">
+                              <Space size={6}>
+                                <Check size={14} color="#155eef" />
+                                <span className="eap-status-dot is-green" />
+                                <Typography.Text style={{ fontSize: 13 }}>
+                                  {credentialLabel}
+                                </Typography.Text>
+                              </Space>
+                              <Space size={4}>
+                                <Tooltip title="编辑 API 密钥凭据">
+                                  <Button
+                                    type="text"
+                                    size="small"
+                                    icon={<SlidersHorizontal size={13} />}
+                                    onClick={() => openCredentialModal(provider)}
+                                  />
+                                </Tooltip>
+                                <Popconfirm
+                                  title="删除此供应商凭据？"
+                                  description="已被 Agent 引用的模型不能删除。"
+                                  onConfirm={() => void removeProviderCredential(provider)}
+                                >
+                                  <Button
+                                    type="text"
+                                    size="small"
+                                    danger
+                                    icon={<Trash2 size={13} />}
+                                  />
+                                </Popconfirm>
+                              </Space>
+                            </div>
+                            <Button block onClick={() => openCredentialModal(provider)}>
+                              添加 API 密钥
+                            </Button>
+                          </div>
+                        }
+                      >
+                        <button type="button" className="eap-dify-cred-btn">
+                          <SlidersHorizontal size={13} />
+                          <span>配置</span>
+                        </button>
+                      </Popover>
+                    ) : (
+                      <button
+                        type="button"
+                        className="eap-dify-cred-btn"
+                        onClick={() => openCredentialModal(provider)}
+                      >
+                        <SlidersHorizontal size={13} />
+                        <span>配置</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Dify-style bottom action bar: N 个模型 (left) + 添加模型 / 发现模型 (right) */}
+                <div className="eap-provider-footer-bar">
+                  {providerModels.length > 0 ? (
+                    <span
+                      className="eap-provider-toggle"
+                      style={{ marginTop: 0 }}
+                      onClick={() => toggleCard(provider.key, providerModels.length)}
+                    >
+                      {providerModels.length} 个模型
+                      {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                    </span>
+                  ) : (
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      配置 API 密钥后可从远端发现或添加模型
+                    </Typography.Text>
+                  )}
+                  <Space size={10}>
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<Compass size={13} />}
+                      onClick={() => openDiscovery(provider)}
+                    >
+                      发现模型
+                    </Button>
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<Plus size={13} />}
+                      onClick={() => {
+                        open("new");
+                        setTimeout(() => applyVendorInDrawer(provider), 0);
+                      }}
+                    >
+                      添加模型
+                    </Button>
+                  </Space>
+                </div>
+
+                {expanded && providerModels.length > 0 && (
+                  <div className="eap-provider-models-panel">
+                    {providerModels.map((m) => renderModelRow(m))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </Flex>
       </Flex>
-      <Modal
-        title={editing === "new" ? "新建模型" : "编辑模型"}
+
+      {/* 新建 / 编辑模型 Drawer */}
+      <Drawer
+        title={
+          <Space size={8}>
+            <VendorLogo vendor={presetVendor} size={18} style={{ width: 28, height: 28 }} />
+            <span>{editing === "new" ? "新建模型" : "编辑模型"}</span>
+          </Space>
+        }
         open={!!editing}
-        onCancel={close}
-        onOk={() => form.submit()}
-        confirmLoading={busy === "model-save"}
-        forceRender
+        onClose={close}
+        size="large"
+        destroyOnHidden
+        footer={
+          <Flex justify="flex-end" gap={8}>
+            <Button onClick={close}>取消</Button>
+            <Button type="primary" loading={busy === "model-save"} onClick={() => form.submit()}>
+              确定
+            </Button>
+          </Flex>
+        }
       >
+        {editing === "new" && (
+          <div className="eap-config-section" style={{ marginBottom: 14 }}>
+            <Typography.Text
+              strong
+              style={{ display: "block", fontSize: 12.5, marginBottom: 8, color: "#344054" }}
+            >
+              快速选择内置模型供应商
+            </Typography.Text>
+            <Space size={[8, 8]} wrap>
+              {BUILTIN_PROVIDERS.map((p) => (
+                <span
+                  key={p.key}
+                  className={`eap-vendor-pill ${presetVendor === p.key ? "is-active" : ""}`}
+                  onClick={() => applyVendorInDrawer(p)}
+                >
+                  <VendorLogo vendor={p.key} size={14} style={{ width: 22, height: 22 }} />
+                  {p.name}
+                </span>
+              ))}
+            </Space>
+          </div>
+        )}
+
         <Form<ModelFields>
+          key={editing === "new" ? "new" : editing?.id}
           name="model-editor"
           form={form}
           layout="vertical"
           onFinish={(values) => void save(values)}
-          initialValues={{
-            enabled: true,
-            config: {
-              provider: "auto",
-              thinking: true,
-              timeout_seconds: 30,
-              probe_max_tokens: 128,
-              temperature: null,
-            },
-          }}
+          initialValues={
+            editing && editing !== "new"
+              ? editing
+              : {
+                  enabled: true,
+                  config: {
+                    provider: "auto",
+                    thinking: true,
+                    timeout_seconds: 30,
+                    probe_max_tokens: 128,
+                    temperature: null,
+                  },
+                }
+          }
         >
-          <Form.Item
-            name="display_name"
-            label="名称"
-            rules={[{ required: true, whitespace: true }]}
-          >
-            <Input maxLength={100} />
+          <Form.Item name="source_model_id" hidden>
+            <Input />
           </Form.Item>
-          <Form.Item name={["config", "provider"]} label="供应商" rules={[{ required: true }]}>
-            <Select
-              options={[
-                { value: "auto", label: "自动识别" },
-                { value: "deepseek", label: "DeepSeek" },
-                { value: "openai-compatible", label: "OpenAI 兼容协议" },
+          <div className="eap-config-section">
+            <Form.Item
+              name="display_name"
+              label="名称"
+              rules={[{ required: true, whitespace: true }]}
+            >
+              <Input maxLength={100} placeholder="如 DeepSeek V3 / 通义千问 Plus / Kimi K2" />
+            </Form.Item>
+            <Form.Item name={["config", "provider"]} label="供应商" rules={[{ required: true }]}>
+              <Select
+                options={[
+                  { value: "auto", label: "自动识别" },
+                  { value: "deepseek", label: "DeepSeek" },
+                  { value: "openai-compatible", label: "OpenAI 兼容协议" },
+                ]}
+              />
+            </Form.Item>
+            <Form.Item
+              name={["config", "base_url"]}
+              label="API 地址"
+              rules={[{ required: true, type: "url" }]}
+            >
+              <Input placeholder="https://api.deepseek.com" />
+            </Form.Item>
+            <Form.Item
+              name={["config", "model_name"]}
+              label="模型 ID"
+              rules={[{ required: true, whitespace: true }]}
+            >
+              <Input maxLength={256} placeholder="如 deepseek-chat / qwen-plus / kimi-k2" />
+            </Form.Item>
+            <Form.Item
+              name="api_key"
+              label="API Key"
+              rules={[
+                {
+                  validator: async (_, value: string | undefined) => {
+                    if (editing !== "new") return;
+                    const sourceId = form.getFieldValue("source_model_id") as string | undefined;
+                    if (value?.trim() || sourceId) return;
+                    throw new Error("请输入 API Key");
+                  },
+                },
               ]}
-            />
-          </Form.Item>
-          <Form.Item
-            name={["config", "base_url"]}
-            label="API 地址"
-            rules={[{ required: true, type: "url" }]}
-            extra="使用部署配置允许的 HTTPS 地址；更换地址或供应商时重新输入密钥。"
-          >
-            <Input placeholder="https://api.deepseek.com" />
-          </Form.Item>
-          <Form.Item
-            name={["config", "model_name"]}
-            label="模型 ID"
-            rules={[{ required: true, whitespace: true }]}
-          >
-            <Input maxLength={256} />
-          </Form.Item>
-          <Form.Item
-            name="api_key"
-            label="API Key"
-            rules={[{ required: editing === "new" }]}
-            extra={editing !== "new" ? "留空保留现有密钥。" : undefined}
-          >
-            <Input.Password autoComplete="new-password" />
-          </Form.Item>
-          <Form.Item name={["config", "thinking"]} label="推理" valuePropName="checked">
-            <Switch />
-          </Form.Item>
-          <Form.Item name={["config", "temperature"]} label="Temperature">
-            <InputNumber min={0} max={2} step={0.1} />
-          </Form.Item>
-          <Form.Item
-            name={["config", "timeout_seconds"]}
-            label="请求超时（秒）"
-            rules={[{ required: true }]}
-          >
-            <InputNumber min={1} max={120} />
-          </Form.Item>
-          <Form.Item
-            name={["config", "probe_max_tokens"]}
-            label="连接测试输出上限"
-            rules={[{ required: true }]}
-          >
-            <InputNumber min={16} max={4096} />
-          </Form.Item>
-          <Form.Item name="enabled" label="启用" valuePropName="checked">
-            <Switch />
-          </Form.Item>
+              style={{ marginBottom: 0 }}
+            >
+              <Input.Password
+                autoComplete="new-password"
+                placeholder={
+                  editing !== "new"
+                    ? "留空保留现有密钥"
+                    : form.getFieldValue("source_model_id")
+                      ? "留空将自动复用该供应商已保存的 API 密钥"
+                      : "输入模型供应商 API 密钥"
+                }
+              />
+            </Form.Item>
+          </div>
+
+          <div className="eap-config-section">
+            <Row gutter={12}>
+              <Col span={8}>
+                <Form.Item
+                  name={["config", "thinking"]}
+                  label="推理思考 (Reasoning)"
+                  valuePropName="checked"
+                >
+                  <Switch />
+                </Form.Item>
+              </Col>
+              <Col span={8}>
+                <Form.Item
+                  name={["config", "vision"]}
+                  label="多模态视觉 (Vision)"
+                  valuePropName="checked"
+                >
+                  <Switch />
+                </Form.Item>
+              </Col>
+              <Col span={8}>
+                <Form.Item name="enabled" label="启用" valuePropName="checked">
+                  <Switch />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item
+                  name={["config", "context_window"]}
+                  label="上下文长度 (Tokens，留空按 model-bank 自动识别)"
+                >
+                  <InputNumber
+                    min={512}
+                    max={20000000}
+                    step={1024}
+                    placeholder="如 131072 (128K) / 1000000 (1M)"
+                    style={{ width: "100%" }}
+                  />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item name={["config", "temperature"]} label="Temperature">
+                  <InputNumber min={0} max={2} step={0.1} style={{ width: "100%" }} />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item
+                  name={["config", "timeout_seconds"]}
+                  label="请求超时（秒）"
+                  rules={[{ required: true }]}
+                  style={{ marginBottom: 0 }}
+                >
+                  <InputNumber min={1} max={120} style={{ width: "100%" }} />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item
+                  name={["config", "probe_max_tokens"]}
+                  label="连接测试输出上限"
+                  rules={[{ required: true }]}
+                  style={{ marginBottom: 0 }}
+                >
+                  <InputNumber min={16} max={4096} style={{ width: "100%" }} />
+                </Form.Item>
+              </Col>
+            </Row>
+          </div>
         </Form>
+      </Drawer>
+
+      {/* 模型发现 Drawer */}
+      <Drawer
+        title={
+          <Space size={8}>
+            <VendorLogo vendor={discoveryVendor} size={18} style={{ width: 28, height: 28 }} />
+            <span>{currentDiscoveryMeta.name} · 发现远端模型 (/models)</span>
+          </Space>
+        }
+        open={discoveryOpen}
+        onClose={() => setDiscoveryOpen(false)}
+        size="large"
+        destroyOnHidden
+        footer={
+          <Flex justify="space-between" align="center">
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              已勾选 {selectedDiscoveredIds.length} 个待接入模型
+            </Typography.Text>
+            <Space>
+              <Button onClick={() => setDiscoveryOpen(false)}>关闭</Button>
+              <Button
+                type="primary"
+                disabled={selectedDiscoveredIds.length === 0 || !!busy}
+                loading={busy === "model-batch-discover"}
+                onClick={() => void batchRegisterDiscovered()}
+              >
+                批量接入选中模型 ({selectedDiscoveredIds.length})
+              </Button>
+            </Space>
+          </Flex>
+        }
+      >
+        <Flex vertical gap={14}>
+          <div className="eap-config-section" style={{ marginBottom: 0 }}>
+            <Typography.Text
+              strong
+              style={{ display: "block", fontSize: 12.5, marginBottom: 8, color: "#344054" }}
+            >
+              1. 选择要探测的模型供应商
+            </Typography.Text>
+            <Space size={[8, 8]} wrap style={{ marginBottom: 12 }}>
+              {BUILTIN_PROVIDERS.map((p) => (
+                <span
+                  key={p.key}
+                  className={`eap-vendor-pill ${discoveryVendor === p.key ? "is-active" : ""}`}
+                  onClick={() => switchDiscoveryVendor(p)}
+                >
+                  <VendorLogo vendor={p.key} size={14} style={{ width: 22, height: 22 }} />
+                  {p.name}
+                </span>
+              ))}
+            </Space>
+
+            <Flex gap={10} align="flex-end">
+              <div style={{ flex: 1 }}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  API Base URL
+                </Typography.Text>
+                <Input
+                  style={{ marginTop: 4 }}
+                  value={discoveryBaseUrl}
+                  onChange={(e) => setDiscoveryBaseUrl(e.target.value)}
+                  placeholder={currentDiscoveryMeta.defaultBaseUrl}
+                />
+              </div>
+              {!discoverySourceModelId && (
+                <div style={{ flex: 1 }}>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    API Key
+                  </Typography.Text>
+                  <Input.Password
+                    style={{ marginTop: 4 }}
+                    value={discoveryApiKey}
+                    onChange={(e) => setDiscoveryApiKey(e.target.value)}
+                    placeholder={`在此输入您的 ${currentDiscoveryMeta.name} API Key`}
+                  />
+                </div>
+              )}
+              <Button
+                type="primary"
+                icon={<Sparkles size={14} />}
+                loading={discovering}
+                onClick={() => void runModelDiscovery()}
+              >
+                探测远端 /models
+              </Button>
+            </Flex>
+          </div>
+
+          {discoveryError && <Alert type="warning" showIcon message={discoveryError} />}
+
+          <div className="eap-config-section" style={{ marginBottom: 0 }}>
+            <Flex justify="space-between" align="center" style={{ marginBottom: 10 }}>
+              <Space size={8}>
+                <Typography.Text strong style={{ fontSize: 13 }}>
+                  远端官方接口返回模型 ({discoveredList.length})
+                </Typography.Text>
+                {discoveryLatency !== null && (
+                  <span className="eap-corner-badge is-published">
+                    探测成功 · {discoveryLatency} ms
+                  </span>
+                )}
+              </Space>
+              {discoveredList.length > 5 && (
+                <Space size={6} wrap>
+                  {(
+                    [
+                      { key: "ALL", label: "全部" },
+                      { key: "LLM", label: "LLM" },
+                      { key: "TEXT EMBEDDING", label: "Embedding" },
+                      { key: "RERANK", label: "Rerank" },
+                    ] as const
+                  ).map((tab) => (
+                    <span
+                      key={tab.key}
+                      className="eap-meta-pill"
+                      style={
+                        discoveryTypeFilter === tab.key
+                          ? {
+                              cursor: "pointer",
+                              background: "#eff4ff",
+                              color: "#155eef",
+                              borderColor: "#b2ccff",
+                            }
+                          : { cursor: "pointer" }
+                      }
+                      onClick={() => setDiscoveryTypeFilter(tab.key)}
+                    >
+                      {tab.label}
+                    </span>
+                  ))}
+                  <Input
+                    size="small"
+                    prefix={<Search size={12} />}
+                    placeholder="筛选模型 ID..."
+                    style={{ width: 170 }}
+                    value={discoverySearch}
+                    onChange={(e) => setDiscoverySearch(e.target.value)}
+                  />
+                </Space>
+              )}
+            </Flex>
+
+            {discoveredList.length === 0 ? (
+              <div
+                style={{
+                  padding: "28px 16px",
+                  textAlign: "center",
+                  color: "#667085",
+                  fontSize: 12.5,
+                  background: "#f9fafb",
+                  borderRadius: 8,
+                  border: "1px dashed #e4e7ec",
+                }}
+              >
+                点击上方「探测远端 /models」，实时调用该供应商官方 GET /models
+                接口获取当前账号可用模型列表
+              </div>
+            ) : (
+              filteredDiscovered.map((item) => {
+                const alreadyAdded = existingModelNames.has(item.id);
+                const checked = selectedDiscoveredIds.includes(item.id);
+                const itemSpecs = resolveModelSpecs(item.id, undefined, item);
+                return (
+                  <div
+                    key={item.id}
+                    className="eap-dify-model-row"
+                    style={{ cursor: alreadyAdded ? "default" : "pointer" }}
+                    onClick={() => {
+                      if (alreadyAdded) return;
+                      setSelectedDiscoveredIds((prev) =>
+                        prev.includes(item.id)
+                          ? prev.filter((id) => id !== item.id)
+                          : [...prev, item.id],
+                      );
+                    }}
+                  >
+                    <Space size={8} wrap>
+                      <Checkbox checked={checked} disabled={alreadyAdded} />
+                      <VendorLogo
+                        vendor={resolveModelBrandKey(item.id, item.id, discoveryBaseUrl)}
+                        size={15}
+                        style={{ width: 25, height: 25 }}
+                      />
+                      <Typography.Text strong style={{ fontSize: 13 }}>
+                        {item.id}
+                      </Typography.Text>
+                      <Space size={4} wrap>
+                        {renderCapabilityBadges(itemSpecs)}
+                      </Space>
+                    </Space>
+                    <Space size={6}>
+                      <span className="eap-meta-pill">
+                        {item.owned_by ?? currentDiscoveryMeta.enName}
+                      </span>
+                      {alreadyAdded ? (
+                        <span className="eap-corner-badge is-published">已接入</span>
+                      ) : (
+                        <span className="eap-meta-pill">可勾选接入</span>
+                      )}
+                    </Space>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </Flex>
+      </Drawer>
+
+      {/* Dify 风格：API 密钥授权配置 Modal */}
+      <Modal
+        open={!!credModalProvider}
+        onCancel={() => setCredModalProvider(null)}
+        footer={null}
+        width={520}
+        centered
+        destroyOnHidden
+        title={null}
+      >
+        {credModalProvider && (
+          <div>
+            <div style={{ marginBottom: 18 }}>
+              <Typography.Title level={4} style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>
+                API 密钥授权配置
+              </Typography.Title>
+              <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+                配置凭据后，工作空间中的所有成员都可以在编排应用时使用此供应商模型。
+              </Typography.Text>
+            </div>
+
+            {credError && (
+              <Alert type="warning" showIcon message={credError} style={{ marginBottom: 14 }} />
+            )}
+
+            <Flex vertical gap={14}>
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 500, color: "#344054", marginBottom: 6 }}>
+                  凭据名称
+                </div>
+                <Input
+                  className="eap-dify-input"
+                  value={credName}
+                  onChange={(e) => setCredName(e.target.value)}
+                  placeholder="请输入，如 API KEY 1"
+                />
+              </div>
+
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 500, color: "#344054", marginBottom: 6 }}>
+                  API Key <span style={{ color: "#f04438" }}>*</span>
+                </div>
+                <Input.Password
+                  className="eap-dify-input"
+                  value={credApiKey}
+                  onChange={(e) => setCredApiKey(e.target.value)}
+                  placeholder={
+                    (groupedModels[credModalProvider.key]?.length ?? 0) > 0
+                      ? "在此输入新的 API Key（留空则保留当前已加密存储的密钥）"
+                      : "在此输入您的 API Key"
+                  }
+                />
+              </div>
+
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 500, color: "#344054", marginBottom: 6 }}>
+                  API Base URL
+                </div>
+                <Input
+                  className="eap-dify-input"
+                  value={credBaseUrl}
+                  onChange={(e) => setCredBaseUrl(e.target.value)}
+                  placeholder={`Base URL, e.g. ${credModalProvider.defaultBaseUrl}`}
+                />
+              </div>
+            </Flex>
+
+            <Flex justify="space-between" align="center" style={{ marginTop: 22 }}>
+              {credModalProvider.keyHelpUrl ? (
+                <a
+                  href={credModalProvider.keyHelpUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                    fontSize: 13,
+                    color: "#155eef",
+                    fontWeight: 500,
+                  }}
+                >
+                  从{credModalProvider.name}获取 API Key <ExternalLink size={13} />
+                </a>
+              ) : (
+                <span />
+              )}
+              <Space size={8}>
+                <Button onClick={() => setCredModalProvider(null)}>取消</Button>
+                <Button
+                  type="primary"
+                  loading={discovering || busy === `provider-cred-${credModalProvider.key}`}
+                  onClick={() => void saveProviderCredential()}
+                >
+                  保存
+                </Button>
+              </Space>
+            </Flex>
+
+            <div className="eap-dify-encrypted-footer">
+              <Lock size={12} />
+              <span>您的密钥将使用 AES-GCM 密钥保险箱技术进行加密和存储。</span>
+            </div>
+          </div>
+        )}
       </Modal>
+
+      <SystemModelSettingsModal
+        open={defaultModelModalOpen}
+        onClose={() => setDefaultModelModalOpen(false)}
+        models={data.models}
+      />
     </>
   );
 }

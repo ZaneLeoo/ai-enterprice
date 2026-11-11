@@ -4,6 +4,9 @@ export type ModelConfig = {
   provider: "auto" | "openai-compatible" | "deepseek";
   model_name: string;
   thinking: boolean;
+  credential_name?: string | null;
+  vision?: boolean | null;
+  context_window?: number | null;
   timeout_seconds: number;
   probe_max_tokens: number;
   temperature: number | null;
@@ -64,8 +67,12 @@ export type Tool = {
   display_name: string;
   notes: string;
   source: "builtin" | "mcp";
+  server_id?: string | null;
   enabled: boolean;
   write_enabled?: boolean;
+  read_only?: boolean;
+  description?: string;
+  input_schema?: Record<string, unknown>;
   current_version: number | null;
   observed_version: number | null;
 };
@@ -86,6 +93,7 @@ export type McpServer = {
   has_token: boolean;
   connection_version: number;
   last_sync_at: string | null;
+  updated_at?: string;
 };
 export type ToolChange = {
   tool: Tool;
@@ -100,6 +108,27 @@ export type ToolChange = {
     current: boolean;
   }[];
 };
+export type ResourceType = "agent" | "skill" | "tool" | "knowledge_base" | "ui_component";
+export type ResourceGrant = {
+  resource_type: ResourceType;
+  resource_id: string;
+};
+export type IdentityUser = {
+  id: string;
+  tenant_id: string;
+  username: string;
+  display_name: string;
+  enabled: boolean;
+  role_ids?: string[];
+};
+export type IdentityRole = {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  permissions: string[];
+  resources: ResourceGrant[];
+};
 export type Catalog = {
   models: Model[];
   agents: Agent[];
@@ -108,8 +137,48 @@ export type Catalog = {
   mcp: McpServer[];
   knowledge: KnowledgeBase[];
   uiComponents: UiComponent[];
+  users: IdentityUser[];
+  roles: IdentityRole[];
 };
-export type KnowledgeBase = { id: string; name: string; description: string; enabled: boolean };
+export type KnowledgeSearchMethod = "semantic" | "full_text" | "hybrid" | "inverted_index";
+export type KnowledgeRerankingMode = "weighted_score" | "reranking_model";
+export type KnowledgeIndexingTechnique = "high_quality" | "economical";
+export type KnowledgeChunkingConfig = {
+  mode: "general" | "parent_child";
+  separator: string;
+  max_chunk_chars: number;
+  chunk_overlap: number;
+  remove_extra_spaces: boolean;
+  remove_urls_emails: boolean;
+  parent_mode?: "paragraph" | "full_doc";
+  parent_separator?: string;
+  parent_max_chunk_chars?: number;
+  child_separator?: string;
+  child_max_chunk_chars?: number;
+};
+export type KnowledgeRetrievalConfig = {
+  search_method: KnowledgeSearchMethod;
+  top_k: number;
+  score_threshold_enabled: boolean;
+  score_threshold: number;
+  reranking_mode: KnowledgeRerankingMode;
+  vector_weight: number;
+  keyword_weight: number;
+  reranking_enable: boolean;
+  reranking_model: string | null;
+  reranking_model_id?: string | null;
+};
+export type KnowledgeBase = {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  chunking_config?: KnowledgeChunkingConfig;
+  retrieval_config?: KnowledgeRetrievalConfig;
+  indexing_technique?: KnowledgeIndexingTechnique;
+  keyword_number?: number;
+  embedding_model_id?: string | null;
+};
 export type UiComponent = {
   id: string;
   name: string;
