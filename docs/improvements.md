@@ -386,3 +386,15 @@ Chat 端随后完成官方 `@assistant-ui/generative-ui@0.0.9` renderer 接入�
 新增[文件生成调研](artifact-generation-design.md)，区分固定可信渲染与不可信模型代码，提出独立Artifact Service、版本/鉴权下载、Worker和执行Provider，以及三格式纵向验证、后续内置工具与官方卡片的顺序。锁定Deep Agents版本只读确认存在BaseSandbox接口，当前StateBackend没有execute；未变更Agent授权、未安装新库或部署沙箱，未声称生成验收已通过。供应商选择、保留期和正式开放范围待验证与负责人决策。提交用 `git log -1 --oneline -- docs/artifact-generation-design.md` 查询。
 
 调研提交 `54b31bd` 后，负责人追加选择B「模型代码 + Sandbox」，不以A先上线为前提。本地只读确认已有Docker Desktop Linux/amd64执行环境，以及锁定Deep Agents所需的BaseSandbox方法；补充沙箱来源与职责说明，建议独立Runner管理自托管Docker任务容器作为受控验证起点，后续通过Provider切换托管或加强隔离环境。未创建容器执行模型代码、未新增收费资源或变更平台运行权限；本次为路线记录，实际Sandbox仍待实现验证。
+
+## IMP-046 内置办公文件工具与隔离代码生成
+
+发现与补充阶段为Phase 4/5后续能力试用（2026-11-11），调研/确认前序 `54b31bd` / `c680767`。负责人确认模型代码、Claude公开格式Skill和自托管Docker路线，并明确内部Skill随工具发布，不进入后台Skill资源管理。
+
+新增create_document/create_spreadsheet/create_presentation，复用工具注册表/角色授权/Agent绑定；以artifact_create区分会话资源创建和外部业务写操作。固定上游Skill commit/许可证/文件哈希，未安装上游脚本。平台受信任进程生成/修正代码并结算用量，私有Runner独占Docker管理权；一次性无网络、非root、只读根目录和资源限额任务容器执行代码、重算公式及转换预览。平台二次验证后保存不可变产物，授权下载/预览重查当前身份与资源权限；取消、清理重试、重启中断与保留期均落到持久任务，主Run结束不会提前释放文件任务用量预留。
+
+Chat采用官方Artifact card/File和makeAssistantToolUI，提供真实阶段、取消、刷新恢复与下载；后台仅补充工具效果分类，未重新设计UI。真实模型测试发现thinking耗尽代码预算和PPT文本重叠，分别采用默认关闭代码子任务thinking/明确空输出失败、基础文本框碰撞校验与模型修正。复杂请求的主聊天预算仍由Agent配置，未静默调整全局默认值。
+
+确定性真实PG/HTTP/Deep Agents/Docker验收通过：运行时确认非root/无凭据/无socket/无网络/只读根目录和资源限额，覆盖三格式与重叠修正、v2不可变修改、取消、Runner清理失败重试、取消模型流的估算计量、重启中断、归属/撤权/退出和活动会话删除拒绝。数据库升级/回退/再升级通过。真实DeepSeek最终三格式均1次代码调用通过，DOCX24.85秒/5630Token、XLSX20.57秒/4393Token、PPTX23.67秒/9133Token；Excel公式值60，PPTX原生图表和可编辑文本，预览分别1/1/2页。完整门禁前端25项/后端342项和静态检查通过，6项相关桌面浏览器回归及两端生产镜像构建通过；本地八服务健康、三端HTTP200和PG/Redis检查通过，无遗留任务容器。负责人要求本轮先完成能力闭环，文件排版和内容质量不继续精修。
+
+完整合同与复现命令见 [办公文件](office-artifacts.md)。本次逻辑提交用 `git log -1 --oneline -- apps/api/src/eap_api/artifact_service.py` 查询，不推送、不合并main、不进入Phase6。Docker共享内核、模型排版质量、Office兼容矩阵与企业模板仍有明确边界。

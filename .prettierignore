@@ -9,3 +9,5 @@ playwright-report
 pnpm-lock.yaml
 uv.lock
 *.tsbuildinfo
+apps/api/src/eap_api/resources/office_skills
+infra/artifacts/package-lock.json

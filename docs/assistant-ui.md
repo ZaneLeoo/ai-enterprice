@@ -1,5 +1,7 @@
 # Chat UI 组件来源
 
+2026-11-11 办公文件（IMP-046）：新增官方 [Artifact card](https://www.assistant-ui.com/elements/artifact-card)，源码固定于 assistant-ui commit `ec601b37f6b664bf138334a5b2bb6e82f2732c25` 的 `packages/ui/src/components/react/assistant-ui/elements/artifact-card.tsx`（MIT）。注册表当时返回404，因此直接核对并取官方仓库源码；本地只适配现有cn/按钮导入、中文文案和真实阶段meta，不显示虚构字数。`office-tool.aui.tsx` 是平台数据适配，复用 `makeAssistantToolUI`、ArtifactCard、既有官方复合File与shadcn Button；生成完成后才显示同源授权下载/PDF链接，支持取消、有限重连、历史恢复与撤权错误。内层过程保留ToolFallback轻量节点，正文卡片只出现一次。详情见 [办公文件实现](office-artifacts.md)。
+
 Phase 5 补充官方 `@assistant-ui/generative-ui@0.0.9` 的 present 词表链路：后端输出受控节点树，Chat 由 Gemini 使用官方 `elements/generative-ui.tsx`、`styledGenerativeUILibrary` 和 `renderGenerativeUI` 接入。完整参数、`tool.completed.data.result`、授权与回放契约见 [present 联调说明](generative-ui-present.md)。本后端提交不代表 Chat 渲染已接入。
 
 聊天使用 [assistant-ui 官方安装页](https://www.assistant-ui.com/docs/installation)提供的注册表方案：保留 EAP 的 FastAPI、PostgreSQL 与 SSE，使用官方 React `Thread`、`ThreadList` 和依赖组件。没有用官方新项目模板替换整个应用。

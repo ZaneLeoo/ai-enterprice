@@ -8,7 +8,8 @@ EAP_PRD_v1.7_Decision_Supplement.md。后者的明确调整优先。V2 规划不
 ## 当前范围
 
 Phase 1 已获负责人验收；Phase 2 控制平面（2.1–2.9）已获确认并完成本地交付。
-Phase 3.1–3.8 后端及安全合同已完成，按与 Gemini 评审一致的契约交付；新增 Chat 和后台页面由 Gemini 接入，产品阶段验收仍待页面联调与负责人确认。Phase 4.1–4.7 和 Phase 5.1–5.3 工程完成，真实企业文档与业务评测集尚待提供。本任务不修改 apps/chat、apps/admin 和 tests/e2e，不自动进入 Phase 6。
+Phase 3.1–3.8 后端及安全合同已完成，按与 Gemini 评审一致的契约交付；治理Chat和后台页面已由Gemini接入，产品阶段验收仍待负责人确认。Phase 4.1–4.7 和 Phase 5.1–5.3 工程完成，真实企业文档与业务评测集尚待提供，不自动进入 Phase 6。
+负责人后续授权的补充任务允许必要的Chat/Admin功能对接及浏览器测试，继续优先复用官方组件；当前办公文件按「模型代码 + 内置格式Skill + Docker任务沙箱」实施，内部Skill随内置工具发布，不进入后台Skill管理。文件排版质量暂不作为本轮重点，不自动扩大到通用execute或Phase6。
 沿用固定 Monorepo、React/TypeScript/Vite/Ant Design、Python 3.12/uv/FastAPI、PostgreSQL/Redis 技术栈。
 
 ## 执行与提交

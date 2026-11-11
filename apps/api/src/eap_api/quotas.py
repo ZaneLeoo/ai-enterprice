@@ -200,7 +200,7 @@ async def settle_model_budget(conn: Conn, call_id: str, tokens: int, credits: De
 async def release_run_budgets(conn: Conn, run_id: str) -> None:
     for row in await fetch_all(
         conn,
-        "SELECT id FROM governance_model_calls WHERE run_id=%s AND status='reserved'",
+        "SELECT id FROM governance_model_calls WHERE run_id=%s AND status='reserved' AND artifact_job_id IS NULL",
         (run_id,),
     ):
         await settle_model_budget(conn, row["id"], 0, Decimal(0))
@@ -215,10 +215,13 @@ class QuotaRuntime:
         agent_id: str | None,
         model: ModelSettings,
         max_output_tokens: int,
+        *,
+        artifact_job_id: str | None = None,
     ) -> None:
         self.store, self.run_id, self.identity, self.agent_id = store, run_id, identity, agent_id
         self.model, self.max_output_tokens = model, max_output_tokens
         self.partial_text, self.partial_reasoning = "", ""
+        self.artifact_job_id = artifact_job_id
 
     def observe(self, chunk: AIMessage) -> None:
         self.partial_text += chunk.text
@@ -296,8 +299,8 @@ class QuotaRuntime:
                     (input_budget + output_budget, self.identity.tenant_id, scope, scope_id),
                 )
             await conn.execute(
-                "INSERT INTO governance_model_calls(id,run_id,tenant_id,user_id,agent_id,reserved_tokens,output_budget,status) "
-                "VALUES(%s,%s,%s,%s,%s,%s,%s,'reserved')",
+                "INSERT INTO governance_model_calls(id,run_id,tenant_id,user_id,agent_id,reserved_tokens,output_budget,status,artifact_job_id) "
+                "VALUES(%s,%s,%s,%s,%s,%s,%s,'reserved',%s)",
                 (
                     call_id,
                     self.run_id,
@@ -306,6 +309,7 @@ class QuotaRuntime:
                     self.agent_id or "_default",
                     input_budget + output_budget,
                     output_budget,
+                    self.artifact_job_id,
                 ),
             )
         message: AIMessage | None = None

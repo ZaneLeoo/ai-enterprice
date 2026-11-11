@@ -9,6 +9,7 @@ from jsonschema import Draft202012Validator
 from langchain_core.tools import BaseTool, StructuredTool
 from mcp.types import TextContent
 
+from eap_api.artifact_contract import SubmitArtifact
 from eap_api.config import Settings
 from eap_api.confirmations import ConfirmationService
 from eap_api.control_db import Conn, fetch_all, fetch_one
@@ -97,9 +98,11 @@ async def bound_tools(
     *,
     ui_components: Sequence[dict[str, Any]] = (),
     model_settings: ModelSettings | None = None,
+    artifact_submit: SubmitArtifact | None = None,
 ) -> list[BaseTool]:
     builtins = {
-        f"builtin:{tool.name}": tool for tool in builtin_tools(model_settings=model_settings)
+        f"builtin:{tool.name}": tool
+        for tool in builtin_tools(model_settings=model_settings, artifact_submit=artifact_submit)
     }
     tools: list[BaseTool] = []
     async with store.pool.connection() as conn:
@@ -117,6 +120,7 @@ async def bound_tools(
                             "eap_tool_id": ref.id,
                             "eap_tool_version": ref.version,
                             "eap_read_only": version.spec.read_only,
+                            "eap_effect": version.spec.effect,
                         }
                     }
                 )

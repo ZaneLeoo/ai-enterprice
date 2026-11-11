@@ -10,6 +10,8 @@ from psycopg import AsyncConnection
 
 from eap_api.agent_catalog import resolve_agent_for_principal, resolve_agent_version_for_principal
 from eap_api.agent_runtime import AgentPaused, AgentRunError, AgentRuntime, AgentSettings
+from eap_api.artifact_contract import FORMATS
+from eap_api.artifact_service import ArtifactService
 from eap_api.config import Settings
 from eap_api.confirmations import ConfirmationService, decide
 from eap_api.control_db import fetch_one
@@ -47,6 +49,7 @@ class RunManager:
         self.stopping = False
         self.rate_limiter = RateLimiter(settings)
         self.expiry_task: asyncio.Task[None] | None = None
+        self.artifacts = ArtifactService(store, settings)
 
     async def open(self) -> None:
         self.owner = await self.store.pool.getconn()
@@ -249,8 +252,17 @@ class RunManager:
                     confirmations,
                     ui_components=snapshot.get("ui_components", []),
                     model_settings=model,
+                    artifact_submit=lambda name, payload, call_id: self.artifacts.submit(
+                        run["id"], name, payload, call_id
+                    ),
                 )
                 prompt = snapshot.get("prompt")
+                if any(tool.name in FORMATS for tool in tools):
+                    file_context = await self.artifacts.context(run["session_id"], identity)
+                    if file_context:
+                        prompt = (
+                            prompt or "你是企业工作助手，准确、简洁地用中文回答。"
+                        ) + file_context
                 if any(ref.id == KNOWLEDGE_TOOL_ID for ref in refs):
                     prompt = (
                         (prompt or "你是企业工作助手，准确、简洁地用中文回答。")
@@ -375,7 +387,12 @@ class RunManager:
         if task:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-        await self.runs.finish(run_id, "cancelled")
+        try:
+            await self.artifacts.cancel_run(run_id)
+        finally:
+            # Runner outages leave child cleanup pending; they must not keep
+            # the parent model streaming after the user has pressed Stop.
+            await self.runs.finish(run_id, "cancelled")
         return await self.runs.get(run_id, identity)
 
     async def close(self) -> None:

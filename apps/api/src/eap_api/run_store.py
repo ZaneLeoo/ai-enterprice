@@ -9,6 +9,7 @@ from uuid import uuid4
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
+from eap_api.artifact_contract import FORMATS, job_receipt
 from eap_api.audit import audit_run_event
 from eap_api.generative_ui import has_component, presentation_result
 from eap_api.knowledge_contract import KNOWLEDGE_TOOL_NAME, source_cards
@@ -82,6 +83,11 @@ def tool_event_data(kind: str, data: dict[str, Any]) -> dict[str, Any]:
     cleaned_data = {**data}
     result = cleaned_data.pop("result", None)
     sources = cleaned_data.pop("sources", None)
+    artifact_job = cleaned_data.pop("artifact_job", None)
+    if kind == "tool.completed" and data.get("name") in FORMATS:
+        receipt = job_receipt(artifact_job)
+        if receipt:
+            cleaned_data["artifact_job"] = receipt
     if kind == "tool.completed" and data.get("name") == KNOWLEDGE_TOOL_NAME:
         cards = source_cards(sources)
         if cards:

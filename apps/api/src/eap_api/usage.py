@@ -305,12 +305,12 @@ async def record_model_usage(
     await refresh_account(conn, Identity(tenant_id, user_id))
     reservation = await fetch_one(
         conn,
-        "SELECT amount,spent FROM usage_credit_reservations WHERE run_id=%s FOR UPDATE",
+        "SELECT amount,spent,status FROM usage_credit_reservations WHERE run_id=%s FOR UPDATE",
         (run_id,),
     )
     released = (
         min(credits, max(reservation["amount"] - reservation["spent"], Decimal(0)))
-        if reservation
+        if reservation and reservation["status"] == "reserved"
         else Decimal(0)
     )
     await conn.execute(

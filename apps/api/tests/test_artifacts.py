@@ -1,0 +1,340 @@
+"""Security and lifecycle boundaries of managed Office jobs, without a model key."""
+
+import asyncio
+import hashlib
+import io
+import json
+import stat
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from langchain_core.messages import ToolMessage
+from langgraph.prebuilt.tool_node import ToolCallRequest
+from pypdf import PdfWriter
+from pypdf.generic import ArrayObject, DictionaryObject, NameObject, TextStringObject
+
+from eap_api.agent_runtime import AllowedToolsMiddleware
+from eap_api.artifact_contract import OfficeInput, artifact_call_id, job_receipt, office_tools
+from eap_api.artifact_service import RESOURCE_ROOT, ArtifactService, extract_code
+from eap_api.artifact_storage import ArtifactStorage, validate_office, validate_outputs
+from eap_api.config import Settings
+from eap_api.control_errors import ControlError
+from eap_api.control_tools import builtin_spec
+from eap_api.events import event_sink
+from eap_api.run_manager import RunManager
+from eap_api.run_store import tool_event_data
+from eap_api.store import Identity
+
+
+def package(extension: str, extra: dict[str, str] | None = None) -> bytes:
+    stream = io.BytesIO()
+    main = {"docx": "word/document.xml", "xlsx": "xl/workbook.xml", "pptx": "ppt/presentation.xml"}[
+        extension
+    ]
+    with zipfile.ZipFile(stream, "w") as archive:
+        for name, value in {
+            "[Content_Types].xml": "<Types/>",
+            main: "<root/>",
+            **(extra or {}),
+        }.items():
+            archive.writestr(name, value)
+    return stream.getvalue()
+
+
+def test_builtin_creation_is_distinct_from_business_write_and_has_object_schema() -> None:
+    for tool in office_tools():
+        spec = builtin_spec(tool)
+        assert not spec.read_only and spec.effect == "artifact_create"
+        assert spec.input_schema["type"] == "object"
+        assert "tenant_id" not in spec.input_schema["properties"]
+        assert "code" not in spec.input_schema["properties"]
+        assert "image" not in spec.input_schema["properties"]
+
+
+def test_managed_tool_runs_under_guard_and_receipt_never_claims_file_success() -> None:
+    async def check() -> None:
+        captured: list[tuple[str, dict[str, Any]]] = []
+        guarded = False
+        job_id = str(uuid4())
+
+        async def guard() -> None:
+            nonlocal guarded
+            guarded = True
+
+        async def submit(name: str, payload: OfficeInput, call_id: str) -> dict[str, Any]:
+            assert guarded and name == "create_document" and call_id == "call"
+            assert payload.title == "报告"
+            return {"job_id": job_id, "status": "queued"}
+
+        async def sink(kind: str, data: dict[str, Any]) -> None:
+            captured.append((kind, data))
+
+        tool = office_tools(submit)[0].model_copy(
+            update={"metadata": {"eap_effect": "artifact_create", "eap_read_only": False}}
+        )
+        middleware = AllowedToolsMiddleware([tool], guard=guard)
+        call = {
+            "id": "call",
+            "type": "tool_call",
+            "name": tool.name,
+            "args": {"title": "报告", "instructions": "示例"},
+        }
+        request = ToolCallRequest(
+            tool_call=cast(Any, call), tool=tool, state={}, runtime=cast(Any, None)
+        )
+
+        async def handler(request: ToolCallRequest) -> ToolMessage:
+            return ToolMessage(
+                content=await tool.ainvoke(request.tool_call["args"]), tool_call_id="call"
+            )
+
+        token = event_sink.set(sink)
+        try:
+            await middleware.awrap_tool_call(request, handler)
+        finally:
+            event_sink.reset(token)
+        assert artifact_call_id.get() is None
+        assert [kind for kind, _ in captured] == ["tool.started", "tool.completed"]
+        assert captured[-1][1]["artifact_job"] == {"job_id": job_id, "status": "queued"}
+        assert "artifacts" not in captured[-1][1]
+
+    asyncio.run(check())
+
+
+def test_job_receipt_filters_arbitrary_urls_and_replay_preserves_only_valid_metadata() -> None:
+    job_id = str(uuid4())
+    receipt = {"job_id": job_id, "status": "queued", "download_url": "file:///etc/passwd"}
+    assert job_receipt(receipt) == {"job_id": job_id, "status": "queued"}
+    assert job_receipt({**receipt, "job_id": "../../other"}) is None
+    assert job_receipt({**receipt, "status": "succeeded"}) is None
+    data = tool_event_data("tool.completed", {"name": "create_document", "artifact_job": receipt})
+    assert data["artifact_job"] == {"job_id": job_id, "status": "queued"}
+    assert "artifact_job" not in tool_event_data(
+        "tool.failed", {"name": "create_document", "artifact_job": receipt}
+    )
+
+
+@pytest.mark.parametrize("extension", ["docx", "xlsx", "pptx"])
+def test_office_packages_require_the_claimed_format(extension: str) -> None:
+    assert validate_office(package(extension), cast(Any, extension)) == {"formula_count": 0}
+    with pytest.raises(ValueError):
+        validate_office(package(extension), "xlsx" if extension != "xlsx" else "pptx")
+
+
+@pytest.mark.parametrize(
+    "name,value",
+    [
+        ("../escape.xml", "<root/>"),
+        ("word/vbaProject.bin", "malicious"),
+        ("word/activeX/activeX1.xml", "<root/>"),
+        ("word/document.xml", '<!DOCTYPE r [<!ENTITY x "x">]><r>&x;</r>'),
+        (
+            "word/_rels/document.xml.rels",
+            '<Relationships><Relationship Type="image" TargetMode="External" Target="file:///etc/passwd"/></Relationships>',
+        ),
+        ("payload.html", "<script>alert(1)</script>"),
+    ],
+)
+def test_hostile_office_outputs_are_rejected(name: str, value: str) -> None:
+    with pytest.raises(ValueError):
+        validate_office(package("docx", {name: value}), "docx")
+
+
+def test_formula_cache_and_error_checks() -> None:
+    prefix = '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row>'
+    suffix = "</row></sheetData></worksheet>"
+    for value in ["<c><f>SUM(A1:A2)</f></c>", '<c t="e"><v>#REF!</v></c>']:
+        with pytest.raises(ValueError):
+            validate_office(
+                package("xlsx", {"xl/worksheets/sheet1.xml": prefix + value + suffix}), "xlsx"
+            )
+    good = "<c><f>SUM(A1:A2)</f><v>60</v></c>"
+    assert (
+        validate_office(
+            package("xlsx", {"xl/worksheets/sheet1.xml": prefix + good + suffix}), "xlsx"
+        )["formula_count"]
+        == 1
+    )
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "WEBSERVICE(&quot;https://example.com&quot;)",
+        "'[external.xlsx]Sheet1'!A1",
+        "cmd|' /C calc'!A0",
+    ],
+)
+def test_active_formulas_are_rejected(formula: str) -> None:
+    sheet = (
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        f"<sheetData><row><c><f>{formula}</f><v>60</v></c></row></sheetData></worksheet>"
+    )
+    with pytest.raises(ValueError, match="External or executable"):
+        validate_office(package("xlsx", {"xl/worksheets/sheet1.xml": sheet}), "xlsx")
+
+
+def test_word_active_fields_are_rejected() -> None:
+    xml = (
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        "<w:body><w:p><w:instrText>DDEAUTO cmd </w:instrText>"
+        "<w:instrText>/c calc</w:instrText></w:p></w:body></w:document>"
+    )
+    with pytest.raises(ValueError, match="External or executable"):
+        validate_office(package("docx", {"word/document.xml": xml}), "docx")
+
+
+@pytest.mark.parametrize("scripted", [False, True])
+def test_preview_allows_page_navigation_and_rejects_pdf_javascript(scripted: bool) -> None:
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=100, height=100)
+    assert page.indirect_reference is not None
+    writer.root_object[NameObject("/OpenAction")] = (
+        DictionaryObject(
+            {
+                NameObject("/S"): NameObject("/JavaScript"),
+                NameObject("/JS"): TextStringObject("app.alert('untrusted');"),
+            }
+        )
+        if scripted
+        else ArrayObject([page.indirect_reference, NameObject("/Fit")])
+    )
+    output = io.BytesIO()
+    writer.write(output)
+    files = {
+        "result.docx": package("docx"),
+        "result.pdf": output.getvalue(),
+        "thumbnail.png": b"\x89PNG\r\n\x1a\n",
+    }
+    if scripted:
+        with pytest.raises(ValueError, match="Active PDF"):
+            validate_outputs(files, "docx")
+    else:
+        assert validate_outputs(files, "docx")["preview_pages"] == 1
+
+
+def test_presentation_text_collision_requests_repair_without_rejecting_background() -> None:
+    # Regression for the live model's rate placed over the remaining-quantity box.
+    def slide(second_y: int) -> str:
+        return (
+            '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+            'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>'
+            '<p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="500" cy="500"/>'
+            "</a:xfrm></p:spPr></p:sp>"
+            + "".join(
+                '<p:sp><p:spPr><a:xfrm><a:off x="0" y="' + str(y) + '"/>'
+                '<a:ext cx="200" cy="100"/></a:xfrm></p:spPr><p:txBody>'
+                "<a:p><a:r><a:t>" + text + "</a:t></a:r></a:p></p:txBody></p:sp>"
+                for y, text in [(0, "180"), (second_y, "64%")]
+            )
+            + "</p:spTree></p:cSld></p:sld>"
+        )
+
+    with pytest.raises(ValueError, match="Overlapping text boxes"):
+        validate_office(package("pptx", {"ppt/slides/slide1.xml": slide(40)}), "pptx")
+    validate_office(package("pptx", {"ppt/slides/slide1.xml": slide(150)}), "pptx")
+
+
+def test_symlink_in_office_package_is_rejected() -> None:
+    stream = io.BytesIO(package("docx"))
+    with zipfile.ZipFile(stream, "a") as archive:
+        entry = zipfile.ZipInfo("word/linked")
+        entry.external_attr = (stat.S_IFLNK | 0o777) << 16
+        archive.writestr(entry, "/etc/passwd")
+    with pytest.raises(ValueError):
+        validate_office(stream.getvalue(), "docx")
+
+
+def test_file_versions_cannot_be_overwritten_and_paths_cannot_escape(tmp_path: Path) -> None:
+    async def check() -> None:
+        storage = ArtifactStorage(str(tmp_path / "artifacts"))
+        artifact_id = str(uuid4())
+        await storage.write(artifact_id, {"result.docx": b"first"})
+        with pytest.raises(FileExistsError):
+            await storage.write(artifact_id, {"result.docx": b"replaced"})
+        assert storage.file(artifact_id, "result.docx").read_bytes() == b"first"
+        with pytest.raises(ValueError):
+            storage.directory("../../outside")
+        with pytest.raises(ControlError):
+            storage.file(artifact_id, "../outside")
+        await storage.remove(artifact_id)
+        assert not (storage.root / artifact_id).exists()
+
+    asyncio.run(check())
+
+
+def test_internal_resources_are_pinned_unmodified_and_have_licenses() -> None:
+    manifest = json.loads((RESOURCE_ROOT / "upstream.json").read_text(encoding="utf-8-sig"))
+    assert len(manifest["commit"]) == 40
+    for item in manifest["files"]:
+        assert (
+            hashlib.sha256((RESOURCE_ROOT / item["path"]).read_bytes()).hexdigest()
+            == item["sha256"]
+        )
+    for extension in ("docx", "xlsx", "pptx"):
+        assert "Apache License" in (RESOURCE_ROOT / extension / "LICENSE.txt").read_text()
+
+
+def test_model_code_needs_one_bounded_program() -> None:
+    assert extract_code('```python\nprint("x")\n```') == ("python", 'print("x")')
+    with pytest.raises(ValueError):
+        extract_code("I generated a file: /host/result.docx")
+    with pytest.raises(ValueError):
+        extract_code("```bash\nrm -rf /\n```")
+
+
+def test_revocation_interrupts_an_active_external_operation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def check() -> None:
+        stopped = False
+        svc = ArtifactService(cast(Any, None), Settings())
+
+        async def revoked(_job: dict[str, Any]) -> Any:
+            raise ControlError(403, "resource_forbidden", "撤权")
+
+        async def external() -> None:
+            nonlocal stopped
+            try:
+                await asyncio.sleep(10)
+            finally:
+                stopped = True
+
+        monkeypatch.setattr(svc, "guard", revoked)
+        with pytest.raises(ControlError):
+            await svc.monitored({}, external())
+        assert stopped
+
+    asyncio.run(check())
+
+
+def test_runner_outage_cannot_keep_the_parent_model_running(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def check() -> None:
+        manager = RunManager(cast(Any, None), Settings())
+        finished = AsyncMock()
+        manager.runs = cast(Any, SimpleNamespace(request_cancel=AsyncMock(), finish=finished))
+        monkeypatch.setattr(
+            manager.artifacts,
+            "cancel_run",
+            AsyncMock(side_effect=ControlError(503, "artifact_cancel_unavailable", "pending")),
+        )
+        task = asyncio.create_task(asyncio.sleep(10))
+        manager.tasks["run"] = cast(Any, task)
+        try:
+            with pytest.raises(ControlError, match="artifact_cancel_unavailable"):
+                await manager.cancel("run", Identity("tenant", "user"))
+            assert task.cancelled()
+            finished.assert_awaited_once_with("run", "cancelled")
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            await manager.rate_limiter.close()
+
+    asyncio.run(check())

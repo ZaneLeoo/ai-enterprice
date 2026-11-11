@@ -21,7 +21,7 @@ Phase 2 提供管理员后台、模型库、Agent 草稿与发布版本、Skill 
 
 ## 数据与服务
 
-Compose 使用 admin、chat、api、mcp-mock、mcp-knowledge、postgres、redis 七个服务。知识 MCP 独立进程，通过受保护运行凭证和当前授权读取 pgvector 资料。默认项目名 eap-dev；测试和生产命名约定分别为 eap-test 和 eap-prod，不能把名称切换等同于已达到生产就绪。
+Compose 基础使用 admin、chat、api、mcp-mock、mcp-knowledge、postgres、redis 七个服务；可选artifacts profile增加私有Runner，Office任务容器由Runner临时创建/销毁。知识 MCP 独立进程，通过受保护运行凭证和当前授权读取 pgvector 资料。默认项目名 eap-dev；测试和生产命名约定分别为 eap-test 和 eap-prod，不能把名称切换等同于已达到生产就绪。
 
 PostgreSQL 存储 chat_sessions、chat_messages、chat_runs、chat_run_events；Checkpoint 使用官方 AsyncPostgresSaver 自身的迁移表。
 控制平面存储 control_models/model_versions、control_agents/agent_versions、control_skills/skill_versions、control_tools/tool_versions、control_mcp_servers；知识库元数据存储 knowledge_bases、knowledge_documents、knowledge_document_versions 及文档授权关系。配置与文档版本不可变，启用状态与生效指针单独维护。Fernet 加密模型 Key 和 MCP Token，密钥由部署配置提供，不进入公开响应或 Run 快照。
@@ -33,6 +33,8 @@ API 是单 worker，持有 PostgreSQL advisory lock 防止第二个运行管理�
 PostgreSQL/Redis 使用命名卷，容器重建保留数据。基础镜像固定 SHA256 摘要，业务镜像为 eap/admin、eap/chat、eap/api，开发 tag 为 dev。后续正式发布使用明确版本或 Commit SHA。
 
 ## API 契约
+
+2026-11-11 办公文件补充：`artifact_service.py` 保存持久任务并通过模型适配/QuotaRuntime生成代码；`ExecutionProvider`隔离执行，`DockerProvider`对接私有Runner。只有Runner拥有Docker socket；无网络任务容器只处理授权源文件副本，平台验证后保存到独立artifact-data卷。`artifact_jobs`和`artifacts`分别管理任务与不可变文件版本，`governance_model_calls.artifact_job_id`关联独立计量。对外仍是受管理的内置文件工具，不改变普通Deep Agents的StateBackend或开放通用execute。接口、取消/重启和边界见 [办公文件](office-artifacts.md)。
 
 公开接口前缀为 `/api/v1`。`GET /api/v1/health` 返回：
 

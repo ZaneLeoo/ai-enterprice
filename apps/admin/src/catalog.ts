@@ -71,6 +71,7 @@ export type Tool = {
   enabled: boolean;
   write_enabled?: boolean;
   read_only?: boolean;
+  effect?: "read" | "external_write" | "artifact_create";
   description?: string;
   input_schema?: Record<string, unknown>;
   current_version: number | null;

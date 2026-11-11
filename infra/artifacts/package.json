@@ -1,0 +1,12 @@
+{
+  "name": "eap-office-sandbox",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "docx": "9.15.3",
+    "pptxgenjs": "4.0.1"
+  },
+  "overrides": {
+    "image-size": "2.1.0"
+  }
+}

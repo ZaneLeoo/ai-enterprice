@@ -1,4 +1,4 @@
-"""Read-only built-ins: no eval, executable code or host file access."""
+"""Code-published tools; untrusted Office code only executes through isolated jobs."""
 
 import ast
 import json
@@ -7,6 +7,7 @@ from decimal import Decimal, DecimalException, localcontext
 
 from langchain_core.tools import BaseTool, tool
 
+from eap_api.artifact_contract import SubmitArtifact, office_tools
 from eap_api.generative_ui import COMPONENT_ID, normalize_node, present_parameters
 from eap_api.model_config import ModelSettings
 from eap_api.web_search import create_web_tools
@@ -98,5 +99,13 @@ def present(**node: object) -> str:
 present.metadata = {"eap_ui_component": COMPONENT_ID}
 
 
-def builtin_tools(*, model_settings: ModelSettings | None = None) -> list[BaseTool]:
-    return [get_current_time, calculator, present, *create_web_tools(model_settings=model_settings)]
+def builtin_tools(
+    *, model_settings: ModelSettings | None = None, artifact_submit: SubmitArtifact | None = None
+) -> list[BaseTool]:
+    return [
+        get_current_time,
+        calculator,
+        present,
+        *create_web_tools(model_settings=model_settings),
+        *office_tools(artifact_submit),
+    ]

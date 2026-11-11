@@ -155,6 +155,7 @@ function assistantParts(
             ...(category ? { category } : {}),
             ...(displayName ? { displayName } : {}),
             ...(skillPath ? { skillPath } : {}),
+            ...(data.artifact_job ? { artifactJob: data.artifact_job } : {}),
             ...(matchedWebSources.length ? { webSources: matchedWebSources } : {}),
             ...(matchedSources.length
               ? { sources: matchedSources }

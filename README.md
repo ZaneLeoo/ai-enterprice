@@ -59,7 +59,8 @@ pwsh -NoProfile -File scripts/ci-check.ps1 -IncludeE2E -IncludeDocker
 - [Run 接口契约](docs/run-api.md)：会话、幂等、SSE、取消和重试。
 - [聊天组件来源](docs/assistant-ui.md)：官方 Chat Starter、默认主题和 EAP 接入边界。
 - [官方 Generative UI / present](docs/generative-ui-present.md)：模型图表词表、工具与组件授权、完整结果和前端接入契约。
-- [办公文件生成调研](docs/artifact-generation-design.md)：DOCX/XLSX/PPTX 生成路径、沙箱取舍、产物服务及候选验证计划，尚未实现。
+- [内置办公文件](docs/office-artifacts.md)：模型代码、内置格式Skill、Docker任务沙箱、授权下载、官方文件卡片及验收命令。
+- [办公文件生成调研](docs/artifact-generation-design.md)：路线B的选择依据、沙箱取舍和后续候选。
 - [控制平面接口](docs/control-plane-api.md)：后台登录、资源配置、发布、版本绑定和 MCP 变化确认。
 - [需求快照](docs/requirements/README.md)：原 PRD、已确认补充与后续扩展。
 - [提交检查](docs/git-review-checklist.md)：任务级独立中文提交与审阅流程。

@@ -9,7 +9,8 @@ COPY apps/api/src ./src
 COPY apps/api/alembic.ini ./
 COPY apps/api/migrations ./migrations
 RUN uv sync --locked --no-dev --no-editable && useradd --uid 10001 --create-home eap \
-    && mkdir -p /var/lib/eap/knowledge && chown 10001:10001 /var/lib/eap/knowledge
+    && mkdir -p /var/lib/eap/knowledge /var/lib/eap/artifacts \
+    && chown 10001:10001 /var/lib/eap/knowledge /var/lib/eap/artifacts
 USER 10001:10001
 EXPOSE 8000
 CMD ["/app/.venv/bin/uvicorn", "eap_api.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

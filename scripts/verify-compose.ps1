@@ -24,8 +24,9 @@ try {
     if ($config.services.postgres.ports -or $config.services.redis.ports) {
         throw 'Database ports must not be published.'
     }
-    $containers = @(docker compose ps --format json | ForEach-Object { $_ | ConvertFrom-Json })
-    if ($containers.Count -ne 7) { throw 'Expected seven running containers.' }
+    $containers = @(docker compose --profile artifacts ps --format json | ForEach-Object { $_ | ConvertFrom-Json })
+    $expectedCount = if ($config.services.api.environment.EAP_ARTIFACT_ENABLED -eq 'true') { 8 } else { 7 }
+    if ($containers.Count -ne $expectedCount) { throw "Expected $expectedCount running containers." }
     foreach ($container in $containers) {
         if ($container.State -ne 'running' -or $container.Health -ne 'healthy') {
             throw "Container is not healthy: $($container.Service)"

@@ -100,6 +100,7 @@ export type RunEvent = {
     tool_call_id?: string;
     summary?: string;
     result?: unknown;
+    artifact_job?: { job_id: string; status: "queued" };
     duration_ms?: number;
     ui_components?: UiComponentRef[];
     sources?: (KnowledgeSource | WebSource)[];
@@ -114,6 +115,34 @@ export type RunEvent = {
     retry_after_seconds?: number;
   };
   created_at: string;
+};
+export type GeneratedArtifact = {
+  id: string;
+  filename: string;
+  mime_type: string;
+  bytes: number;
+  version: number;
+  download_url: string;
+  preview_url: string;
+  thumbnail_url: string;
+};
+export type ArtifactJob = {
+  id: string;
+  title: string;
+  format: "docx" | "xlsx" | "pptx";
+  status:
+    | "queued"
+    | "generating"
+    | "executing"
+    | "validating"
+    | "cancelling"
+    | "succeeded"
+    | "failed"
+    | "cancelled"
+    | "interrupted";
+  attempt: number;
+  error_code: string | null;
+  artifact: GeneratedArtifact | null;
 };
 export const isActive = (run: Run | null) =>
   !!run && ["queued", "running", "waiting_confirmation", "cancelling"].includes(run.status);
@@ -251,7 +280,7 @@ export function errorText(error: unknown): string {
   }
   const labels: Record<string, string> = {
     ...controlErrors,
-    session_busy: "这个会话仍在运行，请等待完成或先停止。",
+    session_busy: "这个会话仍有运行或文件生成任务，请等待完成或先停止。",
     idempotency_conflict: "请求内容与先前发送的不一致，请刷新后重试。",
     model_not_configured: "模型尚未配置，请联系管理员。",
     chat_not_ready: "工作助手尚未就绪，请稍后重试。",

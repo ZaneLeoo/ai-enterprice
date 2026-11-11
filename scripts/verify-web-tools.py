@@ -85,8 +85,8 @@ async def verify():
             },
         )
 
-    def bound_builtins(*, model_settings=None):
-        ordinary = [tool for tool in builtin_tools() if tool.name not in WEB_TOOL_NAMES]
+    def bound_builtins(*, model_settings=None, artifact_submit=None):
+        ordinary = [tool for tool in builtin_tools(artifact_submit=artifact_submit) if tool.name not in WEB_TOOL_NAMES]
         return ordinary + create_web_tools(
             model_settings=model_settings,
             configured=WebSettings(api_key=SecretStr(TEST_KEY)),

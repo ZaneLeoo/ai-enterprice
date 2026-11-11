@@ -51,7 +51,10 @@ export function SkillsPanel({ data, busy, action }: PanelProps) {
         versionBadge: `v${ver}`,
         badges: [
           { text: isBuiltin ? "内置" : serverName, tone: isBuiltin ? "blue" : "purple" },
-          { text: t.read_only ? "只读" : "写确认", tone: t.read_only ? "green" : "amber" },
+          {
+            text: t.effect === "artifact_create" ? "文件生成" : t.read_only ? "只读" : "写确认",
+            tone: t.effect === "artifact_create" ? "blue" : t.read_only ? "green" : "amber",
+          },
         ],
         description: `工具函数名：${t.name}`,
         icon: (

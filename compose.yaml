@@ -52,6 +52,8 @@ services:
     cap_drop: [ALL]
     volumes:
       - knowledge-data:/var/lib/eap/knowledge
+      - artifact-data:/var/lib/eap/artifacts
+    networks: [default, artifact-control]
     tmpfs:
       - /tmp:size=32m,mode=1777
     ports:
@@ -68,6 +70,13 @@ services:
       EAP_ADMIN_COOKIE_SECURE: ${EAP_ADMIN_COOKIE_SECURE:-false}
       EAP_IDENTITY_TENANT_ID: ${EAP_IDENTITY_TENANT_ID:-demo-enterprise}
       EAP_KNOWLEDGE_STORAGE_DIR: /var/lib/eap/knowledge
+      EAP_ARTIFACT_ENABLED: ${EAP_ARTIFACT_ENABLED:-false}
+      EAP_ARTIFACT_STORAGE_DIR: /var/lib/eap/artifacts
+      EAP_ARTIFACT_RUNNER_URL: http://artifact-runner:8030
+      EAP_ARTIFACT_RUNNER_TOKEN: ${EAP_ARTIFACT_RUNNER_TOKEN:-}
+      EAP_ARTIFACT_TIMEOUT_SECONDS: ${EAP_ARTIFACT_TIMEOUT_SECONDS:-600}
+      EAP_ARTIFACT_RETENTION_DAYS: ${EAP_ARTIFACT_RETENTION_DAYS:-7}
+      EAP_ARTIFACT_CODE_THINKING: ${EAP_ARTIFACT_CODE_THINKING:-false}
       EAP_EMBEDDING_BASE_URL: ${EAP_EMBEDDING_BASE_URL:-https://api.siliconflow.cn/v1}
       EAP_EMBEDDING_MODEL: ${EAP_EMBEDDING_MODEL:-Qwen/Qwen3-Embedding-4B}
       EAP_EMBEDDING_DIMENSIONS: ${EAP_EMBEDDING_DIMENSIONS:-1024}
@@ -110,6 +119,49 @@ services:
       timeout: 3s
       retries: 5
       start_period: 10s
+
+  artifact-runner:
+    <<: *service
+    profiles: [artifacts]
+    image: eap/artifact-runner:${EAP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: infra/artifacts/runner.Dockerfile
+    read_only: true
+    cap_drop: [ALL]
+    networks: [artifact-control]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    environment:
+      EAP_ARTIFACT_RUNNER_TOKEN: ${EAP_ARTIFACT_RUNNER_TOKEN:-}
+      EAP_ARTIFACT_RUNNER_NAMESPACE: ${COMPOSE_PROJECT_NAME:-eap-dev}
+      EAP_ARTIFACT_SANDBOX_IMAGE: eap/office-sandbox:dev
+    healthcheck:
+      test:
+        [
+          CMD,
+          python,
+          -c,
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8030/healthz', timeout=2)",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  office-sandbox:
+    profiles: [artifact-image]
+    image: eap/office-sandbox:dev
+    build:
+      context: .
+      dockerfile: infra/artifacts/sandbox.Dockerfile
+    # Build target only. The Runner supplies all isolation flags for each task.
+    entrypoint: [/bin/false]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
 
   mcp-mock:
     <<: *service
@@ -208,5 +260,10 @@ services:
 
 volumes:
   knowledge-data:
+  artifact-data:
   postgres-data:
   redis-data:
+
+networks:
+  artifact-control:
+    internal: true

@@ -14,6 +14,7 @@ import { WebSourceIcon } from "./web-search";
 import { webSourceFromPart } from "../../../webSources";
 import { hostOf } from "../utils/href";
 import { isRenderablePresentToolCall } from "./present-schema";
+import { officeJobId } from "./office-tool.aui";
 import {
   Reasoning,
   ReasoningContent,
@@ -796,7 +797,8 @@ const ActivityAssistantPartsContent: FC<{
           : undefined;
         const attention = !entry || entry.kind === "attention" || needsAttention(part);
         const isPresentTool = part.type === "tool-call" && part.toolName === "present";
-        const canRenderPresent = !attention && isRenderablePresentToolCall(part);
+        const isOfficeTool = officeJobId(part) != null;
+        const canRenderPresent = !attention && (isRenderablePresentToolCall(part) || isOfficeTool);
         const toolDisplayName =
           part.type === "tool-call"
             ? ((part.artifact as { displayName?: string } | undefined)?.displayName ??
@@ -828,9 +830,10 @@ const ActivityAssistantPartsContent: FC<{
                 index={index}
                 components={{
                   ...activityPartComponents,
-                  tools: isPresentTool
-                    ? { Override: ToolFallbackComponent }
-                    : { Fallback: ToolFallbackComponent },
+                  tools:
+                    isPresentTool || isOfficeTool
+                      ? { Override: ToolFallbackComponent }
+                      : { Fallback: ToolFallbackComponent },
                 }}
               />
             ),

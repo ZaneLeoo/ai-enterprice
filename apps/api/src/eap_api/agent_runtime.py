@@ -32,6 +32,7 @@ from openai import APIError, APITimeoutError
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from eap_api.artifact_contract import ARTIFACT_GUIDANCE, FORMATS, artifact_call_id, job_receipt
 from eap_api.confirmations import WritePermit, write_permit
 from eap_api.control_errors import ControlError
 from eap_api.control_tools import BUILTIN_LABELS
@@ -184,16 +185,20 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             "ui_components": self.ui_components,
         }
         metadata = self.tool_metadata.get(request.tool_call["name"], {})
-        is_write = metadata.get("eap_read_only", True) is False
+        is_write = (
+            metadata.get("eap_read_only", True) is False
+            and metadata.get("eap_effect") != "artifact_create"
+        )
         if is_write:
             info.update(
                 tool_id=metadata.get("eap_tool_id"), tool_version=metadata.get("eap_tool_version")
             )
         started_at = perf_counter()
         permit_token = None
-        if not is_write:
-            await emit_event("tool.started", {**info, "args": request.tool_call["args"]})
+        artifact_token = artifact_call_id.set(str(request.tool_call["id"]))
         try:
+            if not is_write:
+                await emit_event("tool.started", {**info, "args": request.tool_call["args"]})
             if self.guard:
                 await self.guard()
             if is_write:
@@ -254,6 +259,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
                 content="工具调用失败", tool_call_id=request.tool_call["id"], status="error"
             )
         finally:
+            artifact_call_id.reset(artifact_token)
             if permit_token is not None:
                 write_permit.reset(permit_token)
         failed = isinstance(result, ToolMessage) and result.status == "error"
@@ -279,6 +285,17 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         )
         if sources:
             terminal["sources"] = sources
+        if (
+            not failed
+            and metadata.get("eap_effect") == "artifact_create"
+            and isinstance(summary, str)
+        ):
+            try:
+                receipt = job_receipt(json.loads(summary))
+            except ValueError:
+                receipt = None
+            if receipt:
+                terminal["artifact_job"] = receipt
         if (
             not failed
             and info["name"] == "present"
@@ -368,6 +385,11 @@ class AgentRuntime:
             and PRESENT_GUIDANCE not in system_prompt_text
         ):
             system_prompt_text = f"{system_prompt_text}\n{PRESENT_GUIDANCE}"
+        if (
+            any(tool.name in FORMATS for tool in tools)
+            and ARTIFACT_GUIDANCE not in system_prompt_text
+        ):
+            system_prompt_text = f"{system_prompt_text}\n{ARTIFACT_GUIDANCE}"
         self.has_tools = bool(tools or self.skill_documents)
         self.tool_middleware = AllowedToolsMiddleware(
             tools,

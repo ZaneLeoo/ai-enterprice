@@ -19,6 +19,7 @@ from eap_api.admin_auth import router as auth_router
 from eap_api.agent_public_routes import router as public_agents_router
 from eap_api.agent_routes import router as agent_router
 from eap_api.agent_runtime import AgentRunError, AgentRuntime
+from eap_api.artifact_routes import router as artifact_router
 from eap_api.audit import append_audit
 from eap_api.audit import router as audit_router
 from eap_api.config import get_settings
@@ -98,9 +99,13 @@ def create_app() -> FastAPI:
                 await seed_ui_components(store)
                 await seed_mock_server(store, settings)
                 await seed_knowledge_server(store, settings)
+                await manager.artifacts.open()
+                app.state.artifacts = manager.artifacts
                 app.state.run_manager = manager
             yield
         finally:
+            if manager is not None:
+                await manager.artifacts.close()
             if index_worker is not None:
                 await index_worker.close()
             if manager is not None:
@@ -165,7 +170,7 @@ def create_app() -> FastAPI:
                     data={"status": str(response.status_code)},
                 )
         request_id_context.reset(context_token)
-        if request.url.path.startswith(ADMIN_PATH):
+        if request.url.path.startswith((ADMIN_PATH, "/api/v1/artifacts")):
             response.headers["Cache-Control"] = "no-store"
         logger.info(
             json.dumps(
@@ -266,4 +271,5 @@ def create_app() -> FastAPI:
             app.include_router(agent_router)
         app.include_router(session_router)
         app.include_router(run_router)
+        app.include_router(artifact_router)
     return app

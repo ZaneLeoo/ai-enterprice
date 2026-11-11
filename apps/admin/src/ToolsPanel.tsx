@@ -11,6 +11,7 @@ import {
   Segmented,
   Space,
   Switch,
+  Tag,
   Table,
   Tooltip,
   Typography,
@@ -154,7 +155,9 @@ export function ToolsPanel({ data, loading, busy, action }: PanelProps) {
                     <span className="eap-meta-pill">
                       v{tool.current_version ?? "待确认"} / {tool.observed_version ?? "已移除"}
                     </span>
-                    {tool.read_only !== false ? (
+                    {tool.effect === "artifact_create" ? (
+                      <Tag>会话文件生成</Tag>
+                    ) : tool.read_only !== false ? (
                       <span className="eap-dify-badge">READ ONLY · 只读</span>
                     ) : (
                       <span
@@ -283,7 +286,7 @@ export function ToolsPanel({ data, loading, busy, action }: PanelProps) {
             <Form.Item name="notes" label="管理备注">
               <Input.TextArea rows={3} maxLength={500} />
             </Form.Item>
-            {editing?.read_only === false && (
+            {editing?.read_only === false && editing.effect !== "artifact_create" && (
               <Form.Item
                 name="write_enabled"
                 label="允许业务写入操作（调用前需经用户确认，服务端校验 idempotency_key 防止重复提交）"
@@ -311,7 +314,12 @@ export function ToolsPanel({ data, loading, busy, action }: PanelProps) {
             { title: "说明", render: (_, row) => row.spec.description },
             {
               title: "只读",
-              render: (_, row) => (row.spec.read_only ? "是" : "否（需开启写入许可并经用户确认）"),
+              render: (_, row) =>
+                history?.tool.effect === "artifact_create"
+                  ? "会话文件生成（受工具授权与配额控制）"
+                  : row.spec.read_only
+                    ? "是"
+                    : "否（需开启写入许可并经用户确认）",
             },
           ]}
           expandable={{

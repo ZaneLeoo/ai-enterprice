@@ -1,5 +1,7 @@
 # Phase 1 Runtime 能力核查
 
+2026-11-11补充：负责人已授权内置Office文件生成，新增三个文件工具在内部调用独立Docker执行Provider，模型代码只在一次性无网络任务容器中运行。普通Harness的execute/宿主文件/子Agent仍禁用；上传Skill脚本仍不执行。内部Office Skill随工具和镜像发布，不进入control_skills。完整边界与验证见 [办公文件](office-artifacts.md)，下文保留原阶段核查记录。
+
 Phase 2 更新：已接入 Deep Agents 官方 SkillsMiddleware，说明与参考资料从已绑定版本装入 StateBackend，按需读取。平台仅允许 `read_file` 访问这些精确路径，不挂载宿主文件系统，不开放目录枚举、写入或脚本执行。Harness Profile 的排除集合会在进程内累加合并，因此保持固定基础集合；每个 Run 的工具与路径范围由独立执行白名单控制。下文保留 Phase 1 核查历史。
 
 已发布 Agent 的模型/Skill/Tool 版本在新建 Run 的事务中固定；每次模型与工具调度边界重查资源状态。登记 MCP 在同一协议连接内先核对远端 Schema，再次检查开关后调用，接口漂移会拒绝执行。旧的无状态开发入口在启用数据库聊天时关闭。当前固定演示身份不代表 Phase 3 企业授权已完成。

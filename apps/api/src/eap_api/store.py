@@ -169,3 +169,9 @@ class ChatStore:
         )
         if await cursor.fetchone() is not None:
             raise StoreError("session_busy", 409)
+        cursor = await conn.execute(
+            "SELECT 1 FROM artifact_jobs WHERE session_id=%s AND (status IN ('queued','generating','executing','validating','cancelling') OR cleanup_pending) LIMIT 1",
+            (session_id,),
+        )
+        if await cursor.fetchone() is not None:
+            raise StoreError("session_busy", 409)

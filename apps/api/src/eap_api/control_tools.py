@@ -37,6 +37,12 @@ class ToolSpec(BaseModel):
     contract: str
 
     @property
+    def effect(self) -> str:
+        if self.contract == "artifact:1":
+            return "artifact_create"
+        return "read" if self.read_only else "external_write"
+
+    @property
     def fingerprint(self) -> str:
         encoded = json.dumps(
             self.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
@@ -61,6 +67,7 @@ class ToolView(ToolUpdate):
     current_version: int | None
     observed_version: int | None
     read_only: bool = True
+    effect: str = "read"
     description: str = ""
     input_schema: dict[str, Any] = Field(default_factory=dict)
     updated_at: datetime
@@ -79,6 +86,8 @@ async def tool_row(conn: Conn, tool_id: str) -> ToolView:
         conn,
         """SELECT t.*,
             COALESCE((v.spec->>'read_only')::boolean, true) AS read_only,
+            CASE WHEN t.source='builtin' AND v.spec->>'contract'='artifact:1' THEN 'artifact_create'
+              WHEN (v.spec->>'read_only')::boolean=false THEN 'external_write' ELSE 'read' END AS effect,
             COALESCE(v.spec->>'description', '') AS description,
             COALESCE(v.spec->'input_schema', '{}'::jsonb) AS input_schema
         FROM control_tools t
@@ -128,7 +137,7 @@ async def active_tool(conn: Conn, ref: VersionRef) -> tuple[ToolView, ToolVersio
             raise ControlError(
                 409, "tool_version_unavailable", "MCP 连接配置已变更，请重新发现并绑定。"
             )
-    if not version.spec.read_only and not tool.write_enabled:
+    if version.spec.effect == "external_write" and not tool.write_enabled:
         raise ControlError(
             409, "tool_write_disabled", f"工具 {tool.display_name} 未获管理员明确开放写入。"
         )
@@ -148,6 +157,9 @@ BUILTIN_LABELS = {
     "present": "界面与图表展示",
     "web_search": "网络搜索",
     "web_fetch": "网页读取",
+    "create_document": "生成 Word 文档",
+    "create_spreadsheet": "生成 Excel 表格",
+    "create_presentation": "生成 PowerPoint 幻灯片",
 }
 # Bump the corresponding contract when changing a tool's implementation.
 BUILTIN_CONTRACTS = {
@@ -156,6 +168,9 @@ BUILTIN_CONTRACTS = {
     "present": "code:1",
     "web_search": "code:1",
     "web_fetch": "code:1",
+    "create_document": "artifact:1",
+    "create_spreadsheet": "artifact:1",
+    "create_presentation": "artifact:1",
 }
 
 
@@ -173,7 +188,7 @@ def builtin_spec(tool: BaseTool) -> ToolSpec:
     return ToolSpec(
         description=tool.description,
         input_schema=input_schema,
-        read_only=True,
+        read_only=(tool.metadata or {}).get("eap_effect") != "artifact_create",
         contract=BUILTIN_CONTRACTS[tool.name],
     )
 
@@ -213,6 +228,8 @@ async def list_tools(db: ControlDB) -> list[ToolView]:
             conn,
             """SELECT t.*,
                 COALESCE((v.spec->>'read_only')::boolean, true) AS read_only,
+                CASE WHEN t.source='builtin' AND v.spec->>'contract'='artifact:1' THEN 'artifact_create'
+                  WHEN (v.spec->>'read_only')::boolean=false THEN 'external_write' ELSE 'read' END AS effect,
                 COALESCE(v.spec->>'description', '') AS description,
                 COALESCE(v.spec->'input_schema', '{}'::jsonb) AS input_schema
             FROM control_tools t
@@ -238,7 +255,7 @@ async def update_tool(tool_id: str, payload: ToolUpdate, db: ControlDB) -> ToolV
             if tool.current_version is None or tool.current_version != tool.observed_version:
                 raise ControlError(409, "tool_pending_confirmation", "请先确认当前发现的工具版本。")
             spec = (await tool_version(conn, tool_id, tool.current_version)).spec
-            if not spec.read_only and (
+            if spec.effect == "external_write" and (
                 not payload.write_enabled
                 or "idempotency_key" not in spec.input_schema.get("properties", {})
             ):

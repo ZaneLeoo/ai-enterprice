@@ -350,8 +350,8 @@ export function AgentsPanel({ data, busy, action }: PanelProps) {
             tone: isBuiltin ? "blue" : "purple",
           },
           {
-            text: t.read_only ? "只读" : "写确认",
-            tone: t.read_only ? "green" : "amber",
+            text: t.effect === "artifact_create" ? "文件生成" : t.read_only ? "只读" : "写确认",
+            tone: t.effect === "artifact_create" ? "blue" : t.read_only ? "green" : "amber",
           },
           ...(hasGenerativeUi ? [{ text: "✨ Generative UI", tone: "blue" as const }] : []),
         ],

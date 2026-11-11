@@ -23,6 +23,7 @@ import {
   ReferenceSidebarProvider,
 } from "./components/assistant-ui/elements/knowledge-sources";
 import { PresentToolUI } from "./components/assistant-ui/elements/present-tool.aui";
+import { OfficeToolUIs } from "./components/assistant-ui/elements/office-tool.aui";
 import { paper } from "./components/assistant-ui/elements/surfaces";
 import { Thread } from "./components/assistant-ui/elements/thread.aui";
 import { ThreadListSidebar } from "./components/assistant-ui/elements/threadlist-sidebar.aui";
@@ -353,6 +354,7 @@ function Workspace({
         >
           <WorkOrderCardToolUI />
           <PresentToolUI />
+          <OfficeToolUIs />
           <SidebarProvider className="h-dvh min-h-0 overflow-hidden">
             <ThreadListSidebar user={user} usage={usage} onLogout={onLogout} />
             <SidebarInset className="min-h-0 min-w-0 flex-row overflow-hidden">

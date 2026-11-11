@@ -20,6 +20,14 @@ class Settings(BaseSettings):
     admin_cookie_secure: bool = False
     identity_tenant_id: str = "demo-enterprise"
     knowledge_storage_dir: str = ".local/knowledge"
+    artifact_enabled: bool = False
+    artifact_storage_dir: str = ".local/artifacts"
+    artifact_runner_url: str = "http://artifact-runner:8030"
+    artifact_runner_token: SecretStr = SecretStr("")
+    artifact_sandbox_image: str = "eap/office-sandbox:dev"
+    artifact_timeout_seconds: int = Field(default=600, ge=60, le=1200)
+    artifact_retention_days: int = Field(default=7, ge=1, le=365)
+    artifact_code_thinking: bool = False
     embedding_base_url: str = "https://api.siliconflow.cn/v1"
     embedding_model: str = "Qwen/Qwen3-Embedding-4B"
     embedding_dimensions: int = Field(default=1024, ge=1024, le=1024)
