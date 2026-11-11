@@ -1,5 +1,8 @@
 import { expect, test } from "@playwright/test";
 import type { ArtifactJob } from "../../apps/chat/src/api";
+import { previewPdf } from "./fixtures/preview-pdf";
+
+test.use({ channel: "chromium" });
 
 const cases = [
   {
@@ -147,6 +150,8 @@ for (const { mode, format, tool, mime, icon } of cases) {
             ? { status: 404, json: { error: { code: "artifact_not_found" } } }
             : { json: job },
         );
+      } else if (path.endsWith(`/${artifactId}/preview`)) {
+        await route.fulfill({ contentType: "application/pdf", body: previewPdf() });
       } else if (path.endsWith(`/${artifactId}/download`)) {
         await route.fulfill({
           contentType: mime,
@@ -258,16 +263,25 @@ for (const { mode, format, tool, mime, icon } of cases) {
         timeout: 6000,
       });
       await expect(card.getByRole("progressbar")).toHaveCount(0);
-      await expect(card.getByRole("link", { name: "预览 PDF" })).toContainText("预览 PDF");
+      await expect(card.getByRole("button", { name: "预览", exact: true })).toBeVisible();
       await expect(card.locator(".lucide-file-type-2")).toHaveCount(1);
       await expect(page.locator('[data-slot="run-activity"]')).toHaveAttribute(
         "data-status",
         "complete",
       );
-      await expect(card.getByRole("link", { name: "预览 PDF" })).toHaveAttribute(
-        "href",
-        job.artifact!.preview_url,
+      await card.getByRole("button", { name: "预览", exact: true }).click();
+      const preview = page.getByRole("dialog", { name: "文档预览", exact: true });
+      await expect(preview).toContainText(`示例生产周报.${format}`);
+      await expect(preview.getByTitle(`文档预览：示例生产周报.${format}`)).toHaveAttribute(
+        "src",
+        /^blob:/,
       );
+      await expect(page.getByRole("textbox", { name: "发送给工作助手" })).toBeInViewport({
+        ratio: 1,
+      });
+      await preview.getByRole("button", { name: "关闭文档预览" }).click();
+      await expect(preview).toBeHidden();
+      await expect(card.getByRole("button", { name: "预览", exact: true })).toBeFocused();
       await page.reload();
       await expect(card).toHaveCount(1);
       await expect(card).toContainText(`${format.toUpperCase()} · v1`);

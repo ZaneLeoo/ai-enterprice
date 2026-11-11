@@ -10,6 +10,7 @@ import { Button } from "../../ui/button";
 import { ArtifactCard } from "./artifact-card";
 import { File, formatFileSize } from "./file";
 import { JobProgress } from "./job-progress";
+import { useReferenceSidebar } from "./knowledge-sources";
 import { ToolFallback } from "./tool-fallback.aui";
 
 const officeNames = new Set(["create_document", "create_spreadsheet", "create_presentation"]);
@@ -53,6 +54,7 @@ function OfficeJobCard({
   format: ArtifactJob["format"];
 }) {
   const state = useOfficeJobs()!;
+  const sidebar = useReferenceSidebar();
   const record = state.records[jobId];
   const job = record?.job;
   const [cancelError, setCancelError] = useState("");
@@ -149,11 +151,9 @@ function OfficeJobCard({
         )}
         {artifact && !error && (
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" asChild>
-              <a href={artifact.preview_url} target="_blank" rel="noopener noreferrer">
-                <File.Icon mimeType="application/pdf" className="[&_svg]:size-4" />
-                预览 PDF
-              </a>
+            <Button variant="outline" size="sm" onClick={() => sidebar?.openArtifact(artifact)}>
+              <File.Icon mimeType="application/pdf" className="[&_svg]:size-4" />
+              预览
             </Button>
             <Button variant="ghost" size="sm" asChild>
               <File.Download

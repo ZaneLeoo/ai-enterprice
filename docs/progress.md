@@ -4,6 +4,8 @@
 
 ## 当前状态
 
+- 文档侧栏预览补充完成（2026-11-11，IMP-048，接续 `5b7c2f5`）：卡片「预览」接入共享右侧面板、原文件下载、宽度调整及引用互切；复用现有官方File/ErrorState/Button、Radix Dialog和shadcn Sheet，浏览器原生显示已生成PDF。每次打开重验当前权限，关闭/换文件/会话/退出取消请求并回收Blob。完整 `pnpm check` 通过（前端25项/后端343项及静态检查）；13项相关桌面回归和8081生产构建3项通过，含实际两页PDF显示/翻页、慢请求切换、异常重试、会话/退出清理及输入框可见。Chat镜像已更新，本地八服务健康、三端HTTP200及PG/Redis检查通过；测试事件/PDF为受控样例，不冒充新增真实模型内容质量验收。合同见 [办公文件](office-artifacts.md)，当前提交通过 `git log -1 --oneline -- apps/chat/src/components/assistant-ui/elements/artifact-preview.tsx` 查询。
+
 - 办公文件试用反馈修复完成（2026-11-11，IMP-047，接续 `5135dd9`）：广州PPT请求确有两次独立模型提交，旧幂等仅识别调用ID。增加同Run/工具/file_key幂等及可逆唯一约束；默认main复用任务，显式不同标识仍可生成多份。同任务只订阅/展示一张官方Artifact card/File，Job Progress展示真实四阶段与已用时，补充DOCX/XLSX/PPTX/PDF类型图标和卡片内操作；主聊天完成不再覆盖文件生成中/失败/取消/未知状态。取消接口失败后后台清理完成也能正确恢复终态。
 - IMP-047验证：完整 `pnpm check` 前端25项/后端343项及所有静态检查通过；隔离真实PG/HTTP/Deep Agents/Docker覆盖不同ID/略变文案的重复受理、显式两份文件、三格式、不可变v2、取消/恢复/授权与计量，迁移保留历史重复记录并升级/回退通过。10项相关桌面回归和8081实际生产构建2项通过；UI事件及模型程序为受控输入，不称为新增真实模型内容质量验收。API/Chat镜像构建并更新，本地八服务健康、三端HTTP200、PG/Redis通过，无遗留任务容器。本地「通用Agent」v7→v8仅续接原有三个文件工具的v2引用，保留其他配置与授权，当前Chat用户资源解析通过。历史重复任务未删除；本轮不继续精修文件排版。合同见 [办公文件](office-artifacts.md)，当前提交通过 `git log -1 --oneline -- apps/api/migrations/versions/0024_artifact_delivery_key.py` 查询。
 

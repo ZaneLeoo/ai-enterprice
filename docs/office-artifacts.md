@@ -1,6 +1,6 @@
 # 内置办公文件生成与 Docker 任务沙箱
 
-2026-11-11，Phase 4/5 后续补充，IMP-046/047。负责人确认采用「模型代码 + 内置格式 Skill + Sandbox」。这是受管理的会话文件能力，不是开放通用终端或执行上传 Skill 脚本。
+2026-11-11，Phase 4/5 后续补充，IMP-046/047/048。负责人确认采用「模型代码 + 内置格式 Skill + Sandbox」。这是受管理的会话文件能力，不是开放通用终端或执行上传 Skill 脚本。
 
 ## 使用与授权
 
@@ -28,6 +28,10 @@
 Anthropic 的三个 `SKILL.md` 是工具的内部格式参考，固定在代码和镜像中；**不登记到 `control_skills`，不出现在后台 Skill 管理或 Agent 的 Skill 绑定中**。上游 commit 为 `2c5958ecac7cee2b583967a2c4981d0f4a75c579`，原文、Apache-2.0许可证和哈希清单位于 `apps/api/src/eap_api/resources/office_skills`。没有安装上游可执行脚本；本平台环境约束优先于参考文档里的安装、网络和脚本说明。
 
 ## 本地启动
+
+生成成功后，点击文件卡片的「预览」在聊天右侧查看文件；原Word/Excel/PPT由沙箱转换成PDF供浏览器预览，下载仍保留可编辑的DOCX/XLSX/PPTX。浏览器原生PDF工具栏支持翻页、缩放及打印。侧栏提供原文件下载、关闭、拖动/键盘调整宽度；与知识/网页引用共用一个面板，桌面并排时为聊天保留至少480px，空间不足使用既有Sheet。
+
+每次打开以当前登录态和no-store重新访问受保护的preview端点；错误/过期/撤权可原位提示和重试。临时Blob地址仅留在当前页面，关闭、换文件、切换引用/会话或退出即取消请求并回收。浏览器不支持内嵌PDF时提供PDF预览下载；该能力是静态预览，不是Office在线编辑。
 
 在仓库根目录的 PowerShell 执行：
 
@@ -121,6 +125,7 @@ Get-Content -Raw scripts/verify-artifacts.py | docker compose exec -T api /app/.
 Get-Content -Raw scripts/verify-artifacts.py | docker compose exec -T api /app/.venv/bin/python - --live --format pptx
 Get-Content -Raw scripts/verify-migrations.py | docker compose exec -T api /app/.venv/bin/python -
 pnpm exec playwright test tests/e2e/artifacts.spec.ts tests/e2e/streaming-sources.spec.ts tests/e2e/composer-layout.spec.ts --project=desktop
+pnpm exec playwright test tests/e2e/artifact-preview.spec.ts --project=desktop
 pnpm check
 ```
 

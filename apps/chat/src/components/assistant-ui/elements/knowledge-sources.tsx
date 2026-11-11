@@ -26,6 +26,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { Sources } from "./sources.aui";
+import { ArtifactPreview } from "./artifact-preview";
 import { WebSourceIcon, WebSourceLinks } from "./web-search";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
@@ -35,6 +36,7 @@ import {
   api,
   ApiError,
   errorText,
+  type GeneratedArtifact,
   type KnowledgeSource,
   type KnowledgeSourceDetail,
   type WebSource,
@@ -74,15 +76,16 @@ const ReferenceSidebarContext = createContext<{
   activeHref: string | null;
   revision: number;
   sources: readonly PeerSourceItem[];
+  artifact: GeneratedArtifact | null;
   width: number;
   openReference: (href: string, title?: string, peers?: readonly PeerSourceItem[]) => void;
+  openArtifact: (artifact: GeneratedArtifact) => void;
   closeReference: () => void;
   restoreFocus: () => void;
   setWidth: (width: number) => void;
 } | null>(null);
 
 const MIN_WIDTH = 320;
-const MAX_WIDTH = 720;
 const DEFAULT_WIDTH = 440;
 
 export function ReferenceSidebarProvider({ children }: { children: ReactNode }) {
@@ -90,12 +93,19 @@ export function ReferenceSidebarProvider({ children }: { children: ReactNode }) 
   const [activeHref, setActiveHref] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [sources, setSources] = useState<readonly PeerSourceItem[]>([]);
-  const [width, setWidthState] = useState(DEFAULT_WIDTH);
+  const [artifact, setArtifact] = useState<GeneratedArtifact | null>(null);
+  const [referenceWidth, setReferenceWidth] = useState(DEFAULT_WIDTH);
+  const [artifactWidth, setArtifactWidth] = useState(640);
   const opener = useRef<HTMLElement | null>(null);
-  const setWidth = useCallback((value: number) => {
-    if (Number.isFinite(value))
-      setWidthState(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(value))));
-  }, []);
+  const setWidth = useCallback(
+    (value: number) => {
+      if (!Number.isFinite(value)) return;
+      const width = Math.min(artifact ? 1000 : 720, Math.max(MIN_WIDTH, Math.round(value)));
+      if (artifact) setArtifactWidth(width);
+      else setReferenceWidth(width);
+    },
+    [artifact],
+  );
   const openReference = useCallback(
     (href: string, title?: string, peers?: readonly PeerSourceItem[]) => {
       const path = knowledgeSourcePath(href, window.location.origin);
@@ -116,14 +126,24 @@ export function ReferenceSidebarProvider({ children }: { children: ReactNode }) 
         ...new Map([...(peers ?? []), target].map((item) => [item.href, item])).values(),
       ]);
       setActiveHref(target.href);
+      setArtifact(null);
       setRevision((value) => value + 1);
       setOpen(true);
     },
     [],
   );
+  const openArtifact = useCallback((value: GeneratedArtifact) => {
+    const activeElement = document.activeElement;
+    if (activeElement instanceof HTMLElement && !activeElement.closest('[role="dialog"]'))
+      opener.current = activeElement;
+    setArtifact(value);
+    setRevision((previous) => previous + 1);
+    setOpen(true);
+  }, []);
   const closeReference = useCallback(() => {
     setOpen(false);
     setActiveHref(null);
+    setArtifact(null);
   }, []);
   const restoreFocus = useCallback(() => {
     if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
@@ -134,8 +154,10 @@ export function ReferenceSidebarProvider({ children }: { children: ReactNode }) 
       activeHref,
       revision,
       sources,
-      width,
+      artifact,
+      width: artifact ? artifactWidth : referenceWidth,
       openReference,
+      openArtifact,
       closeReference,
       restoreFocus,
       setWidth,
@@ -145,8 +167,11 @@ export function ReferenceSidebarProvider({ children }: { children: ReactNode }) 
       activeHref,
       revision,
       sources,
-      width,
+      artifact,
+      artifactWidth,
+      referenceWidth,
       openReference,
+      openArtifact,
       closeReference,
       restoreFocus,
       setWidth,
@@ -178,20 +203,21 @@ export function ReferenceSidebarHeaderToggle() {
   if (!sidebar) return null;
   const list = sidebar.sources.length ? sidebar.sources : latestSources;
   if (!list.length) return null;
+  const showingReferences = sidebar.open && !sidebar.artifact;
   return (
     <Button
       type="button"
-      variant={sidebar.open ? "secondary" : "ghost"}
+      variant={showingReferences ? "secondary" : "ghost"}
       size="sm"
-      aria-label={sidebar.open ? "收起引用面板" : "打开引用面板"}
-      aria-expanded={sidebar.open}
+      aria-label={showingReferences ? "收起引用面板" : "打开引用面板"}
+      aria-expanded={showingReferences}
       onClick={() =>
-        sidebar.open
+        showingReferences
           ? sidebar.closeReference()
           : sidebar.openReference(list[0]!.href, list[0]!.title, list)
       }
     >
-      {sidebar.open ? (
+      {showingReferences ? (
         <PanelRightCloseIcon aria-hidden="true" />
       ) : (
         <PanelRightOpenIcon aria-hidden="true" />
@@ -216,11 +242,25 @@ export function ReferenceInspectorSidebar() {
   const screenWidth = useSyncExternalStore(subscribeToWidth, viewportWidth, serverWidth);
   const availableWidth = screenWidth - (leftSidebar.open && !leftSidebar.isMobile ? 256 : 0);
   const compact = availableWidth < 960;
-  const maxWidth = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, availableWidth - 480));
+  const maxWidth = Math.max(
+    MIN_WIDTH,
+    Math.min(sidebar?.artifact ? 1000 : 720, availableWidth - 480),
+  );
   const width = Math.min(sidebar?.width ?? DEFAULT_WIDTH, maxWidth);
   const drag = useRef<{ x: number; width: number } | null>(null);
   if (!sidebar) return null;
-  const content = sidebar.open ? <ReferencePanelContent /> : null;
+  const title = sidebar.artifact ? "文档预览" : "引用详情";
+  const content = sidebar.open ? (
+    sidebar.artifact ? (
+      <ArtifactPreview
+        key={`${sidebar.revision}:${sidebar.artifact.id}`}
+        artifact={sidebar.artifact}
+        onClose={sidebar.closeReference}
+      />
+    ) : (
+      <ReferencePanelContent />
+    )
+  ) : null;
   const restore = (event: Event) => {
     event.preventDefault();
     sidebar.restoreFocus();
@@ -234,12 +274,13 @@ export function ReferenceInspectorSidebar() {
         }}
       >
         <SheetContent
-          className="w-[min(440px,100vw)] max-w-full gap-0 p-0 sm:max-w-full"
+          className="max-w-full gap-0 p-0 sm:max-w-full"
+          style={{ width: `min(${sidebar.artifact ? 640 : 440}px, 100vw)` }}
           aria-describedby={undefined}
           onCloseAutoFocus={restore}
           showCloseButton={false}
         >
-          <SheetTitle className="sr-only">引用详情</SheetTitle>
+          <SheetTitle className="sr-only">{title}</SheetTitle>
           {content}
         </SheetContent>
       </Sheet>
@@ -259,12 +300,12 @@ export function ReferenceInspectorSidebar() {
         style={{ width }}
         className="bg-background border-border relative flex h-full min-h-0 shrink-0 flex-col border-l outline-none"
       >
-        <Dialog.Title className="sr-only">引用详情</Dialog.Title>
+        <Dialog.Title className="sr-only">{title}</Dialog.Title>
         <div
           role="separator"
           tabIndex={0}
           aria-orientation="vertical"
-          aria-label="调整引用面板宽度"
+          aria-label={sidebar.artifact ? "调整文档预览宽度" : "调整引用面板宽度"}
           aria-valuemin={MIN_WIDTH}
           aria-valuemax={maxWidth}
           aria-valuenow={width}
