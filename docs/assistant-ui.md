@@ -28,3 +28,13 @@ DeepSeek 默认启用 thinking；可在 API 服务配置 `EAP_MODEL_THINKING=fal
 2026-11-11 引用接入：新增官方注册表 [`sources.aui.tsx`](https://r.assistant-ui.com/sources.json) 和其 shadcn Badge 依赖，沿用已安装 assistant-ui 的 `source` part / `MessagePrimitive.PartByIndex` API，无须升级框架。Sources 保留官方默认样式；仅将官方 favicon 回调去掉无必要的手动 memo 以兼容当前 React lint。知识库来源使用官方 `Sources.Root` / `Sources.Title` 组合文件图标，避免向外部 favicon 服务发送内部来源信息。
 
 `knowledge-sources.tsx` 是 EAP 的数据与权限适配：正文里的本地知识链接和消息底部的去重来源都打开现有官方 shadcn Dialog，显示原文件名、版本、分段/字符位置及完整原文片段。内容按文本展示；每次打开重新请求当前权限，关闭时取消请求并清空正文，404/401原位提示。普通 Markdown 链接保持原行为。历史消息即使没有新增 sources 元数据，已有的知识 Markdown 链接也可以打开详情。
+
+2026-11-11 侧栏复核与联网适配（IMP-040）接续上述入口：采用 Gemini 的右侧引用面板布局，在桌面宽度足够时使用官方 Radix 非模态 Dialog 分栏，空间不足时使用已有 shadcn Sheet；类型切换使用 Radix Tabs，按钮、标签、来源链接使用现有官方组件。面板只称「知识片段」，不把片段列表命名为「全文定位」；同一回答中的多文档来源保持各自标题及分段编号。面板调整支持 Pointer Capture、方向键和 Home/End，并为聊天正文保留至少480px；关闭/换源取消原文请求，再次打开以 no-store 重查权限。退出与重新登录重建工作区，移除旧引用和正文状态。
+
+新增官方 [Web search](https://www.assistant-ui.com/elements/web-search) 元素，源码来自 [assistant-ui/packages/ui](https://github.com/assistant-ui/assistant-ui/blob/main/packages/ui/src/components/react/assistant-ui/elements/web-search.tsx)，沿用仓库 MIT 许可证、查询胶囊/状态行/结果列表结构和灰阶样式。EAP 适配限定为中文文案、将官方 Sources 组合到结果行提供可点击链接与真实站点图标，以及按 URL 生成稳定列表 key（同域名可以有多条结果）。不增加新的搜索执行器，不升级 Runtime，也不迁移 Clone 模板。
+
+`webSources.ts` 验证 `source_type="url"`、WEB 引用 ID、HTTP(S) 链接与可选图标，丢弃不属于展示合同的字段。`transcript.ts` 只从成功 `web_search` / `web_fetch` 事件的独立 `data.sources` 产生官方 source parts，网页元数据保存在 `providerMetadata.eap`，工具活动内的结构化来源存入 artifact；不解析可能已截断的调试 summary。搜索/读取重复 URL 归并并保留已有图标，知识来源继续使用受保护的本地详情端点。
+
+消息底部与正文中的已知网页引用打开「网页来源」页签，列表直接链接原站并展示站点名称、图标和供应商提供的日期；工具过程中的 Web search 使用真实 args.query、生命周期及结果数，失败/取消沿用 ToolFallback 状态，不误报为无结果。不假造逐条搜索流、网页摘要或已读全文。图标只使用服务端提供且校验通过的地址，禁用第三方 favicon 查询并设置 no-referrer；图标缺失/加载失败使用官方字母回退。引用列表可与知识片段同时存在，刷新历史复用相同适配路径。
+
+左侧沿用官方 ThreadListSidebar/ThreadList，补齐 `updated_at → lastMessageAt`，使已有今天/昨天/更早分组生效；只有归档会话时同样保留官方搜索框。

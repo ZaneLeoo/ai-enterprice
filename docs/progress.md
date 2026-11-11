@@ -4,6 +4,8 @@
 
 ## 当前状态
 
+- 已交付（2026-11-11，IMP-040，前序 `f6cb023`）：复核 Gemini 的引用侧栏并接入官方 Web search/Sources。已完成真实网页来源元数据、搜索/读取 URL 去重、图标、混合引用页签、SSE与历史回放；修正未实现的「全文定位」入口、分栏过度挤压、键盘调整、退出与重新登录的来源清理，并补齐左侧归档搜索及日期分组数据。运行结束但工具未返回结果时如实显示未完成，不误报成功/无结果。`pnpm check` 全量通过（前端25项、后端299项及静态检查），相关桌面浏览器13项通过；只含本次暂存源码的生产构建和3项新增浏览器用例同样通过，避免依赖其他未提交界面草稿。本地Chat镜像和8081已更新，七服务健康、三端HTTP200及PG/Redis检查通过。新增来源无需修改后端协议；服务端工具授权与绑定继续生效，不进入Phase6。提交通过 `git log -1 --oneline -- apps/chat/src/webSources.ts` 查询。
+
 - 已交付（2026-11-11，IMP-039，前序 `779585d`）：新增 DeepSeek Search/Fetch 后端与只读 `builtin:web_search` / `builtin:web_fetch`，独立搜索凭据优先、仅复用 DeepSeek 官方模型 Key；统一返回来源元数据，复用权限、禁用、超时、取消、脱敏审计及 SSE/历史回放。新增59项后端测试，`pnpm check` 全量通过（前端13项、后端299项与静态检查）；隔离真实PG/Redis/HTTP/Deep Agents验证默认/自定义绑定、未授权拒绝、生成期间禁用、来源回放和会话隔离；实际 DeepSeek Search返回2个有效来源/2个站点图标，Fetch返回4,000字并标注截断。API镜像已更新，部署库两个工具均为启用、只读、v1；七服务、三端HTTP和数据库/Redis检查通过。本次不修改 Chat/Admin 或前端测试，不更改现有用户授权和Agent绑定，不进入Phase6。搜索按次成本尚未接入平台积分扣减；接口和限制见[网络工具](web-tools.md)，提交通过 `git log -1 --oneline -- apps/api/src/eap_api/web_search.py` 查询。
 
 - 当前修复（2026-11-11，IMP-038，前序 `111aa25`）：已修复工具 Agent 首轮正文整轮缓存、过程摘要与正文共用ID，知识引用接通官方 source parts。正文随模型chunk即时发送、过程独立ID、失败JSON增量过滤；来源元数据独立持久化并接入官方 Sources，正文引用及来源图标打开现有shadcn Dialog查看当前授权的完整原文。`pnpm check` 全部通过（前端13项、后端240项，含静态检查）；相关桌面浏览器10项通过（过程/输入框/完整原文/图标/刷新/撤权/登录失效）。隔离真实PG与独立MCP验证来源持久化和no-store详情；真实DeepSeek 340字/193个delta，约1.3秒开始出字、2.8秒结束，过程/正文ID无冲突。本地API/Chat及两个MCP已更新，七服务健康、8081/8000 HTTP200、PostgreSQL/Redis检查通过。契约见[过程适配](process-adapter.md)与[官方组件来源](assistant-ui.md)；本次独立提交，不包含已有Admin/模型库/图表界面草稿。

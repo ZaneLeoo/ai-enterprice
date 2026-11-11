@@ -1,6 +1,7 @@
 import type { ThreadMessageLike } from "@assistant-ui/react";
 import { isActive, type ChatMessage, type Run, type RunEvent, type UiComponentRef } from "./api";
 import { knowledgeSources } from "./knowledgeSources";
+import { webSourcePart, webSources } from "./webSources";
 
 type Part = Exclude<ThreadMessageLike["content"], string>[number];
 
@@ -104,6 +105,18 @@ function assistantParts(
             title: `${source.document_title}${source.document_version ? ` · v${source.document_version}` : ""}`,
           });
       }
+      const isWebTool = data.name === "web_search" || data.name === "web_fetch";
+      if (kind === "tool.completed" && isWebTool) {
+        for (const source of webSources(data.sources)) {
+          const previous = sourceParts.get(source.url);
+          const previousMeta =
+            previous?.type === "source" ? previous.providerMetadata?.eap : undefined;
+          sourceParts.set(
+            source.url,
+            webSourcePart({ ...webSources([previousMeta])[0], ...source }),
+          );
+        }
+      }
       const id = data.tool_call_id;
       hasTool = true;
       const failed = kind === "tool.failed";
@@ -117,10 +130,18 @@ function assistantParts(
           category?: "tool" | "skill";
           displayName?: string;
           skillPath?: string;
+          sources?: ReturnType<typeof knowledgeSources>;
+          webSources?: ReturnType<typeof webSources>;
         };
         const category = data.category ?? priorArtifact.category;
         const displayName = data.display_name ?? priorArtifact.displayName;
         const skillPath = data.skill_path ?? priorArtifact.skillPath;
+        const matchedSources =
+          kind === "tool.completed" && data.name === "knowledge_search"
+            ? knowledgeSources(data.sources)
+            : [];
+        const matchedWebSources =
+          kind === "tool.completed" && isWebTool ? webSources(data.sources) : [];
         return {
           type: "tool-call",
           toolCallId: id,
@@ -134,6 +155,12 @@ function assistantParts(
             ...(category ? { category } : {}),
             ...(displayName ? { displayName } : {}),
             ...(skillPath ? { skillPath } : {}),
+            ...(matchedWebSources.length ? { webSources: matchedWebSources } : {}),
+            ...(matchedSources.length
+              ? { sources: matchedSources }
+              : priorArtifact.sources
+                ? { sources: priorArtifact.sources }
+                : {}),
             ...(componentRefs(data.ui_components)
               ? { uiComponents: componentRefs(data.ui_components) }
               : priorArtifact.uiComponents

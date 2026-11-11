@@ -38,12 +38,13 @@ export const ThreadList: FC = () => {
   const [search, setSearch] = useState("");
   const hasThreads = useAuiState((s) => s.threads.threadIds.length > 0);
   const hasArchived = useAuiState((s) => s.threads.archivedThreadIds.length > 0);
+  const hasAnyThreads = hasThreads || hasArchived;
 
   return (
     <ThreadListRoot>
       <ThreadListNew />
-      {hasThreads && <ThreadListSearch value={search} onValueChange={setSearch} />}
-      <ThreadListItems searchQuery={hasThreads ? search : ""} />
+      {hasAnyThreads && <ThreadListSearch value={search} onValueChange={setSearch} />}
+      <ThreadListItems searchQuery={hasAnyThreads ? search : ""} />
       {hasArchived && (
         <>
           <div className="text-muted-foreground px-2.5 pt-4 pb-1 text-xs font-medium">已归档</div>

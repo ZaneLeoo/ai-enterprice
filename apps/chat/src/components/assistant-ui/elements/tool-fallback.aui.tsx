@@ -37,8 +37,12 @@ import {
   CollapsibleTrigger,
 } from "./collapsible-root";
 import { field, mono } from "./surfaces";
+import { KnowledgeToolSourcesList } from "./knowledge-sources";
+import { WebSearch, WebSourceLinks } from "./web-search";
+import { hostOf } from "../utils/href";
 import { Button } from "../../ui/button";
 import { Textarea } from "../../ui/textarea";
+import type { KnowledgeSource, WebSource } from "../../../api";
 
 const ANIMATION_DURATION = 200;
 
@@ -137,7 +141,18 @@ function summarizeToolInline(
   args?: ToolCallMessagePart["args"],
   result?: unknown,
   isRunning?: boolean,
+  sourcesCount?: number,
 ): string | null {
+  if (toolName === "knowledge_search" && typeof sourcesCount === "number" && sourcesCount > 0) {
+    return `检索到 ${sourcesCount} 个片段`;
+  }
+  if (
+    (toolName === "web_search" || toolName === "web_fetch") &&
+    typeof sourcesCount === "number" &&
+    sourcesCount > 0
+  ) {
+    return `${sourcesCount} 个网页来源`;
+  }
   const parsed = parseJsonObject(result);
   if (parsed) {
     if (typeof parsed.error === "string") return parsed.error;
@@ -212,6 +227,7 @@ function ToolFallbackTrigger({
   args,
   result,
   durationMs,
+  sourcesCount,
   status,
   responseDeliveryStatus,
   className,
@@ -224,6 +240,7 @@ function ToolFallbackTrigger({
   args?: ToolCallMessagePart["args"];
   result?: unknown;
   durationMs?: number | undefined;
+  sourcesCount?: number | undefined;
   status?: ToolCallMessagePartStatus;
   responseDeliveryStatus?: ToolCallMessagePart["responseDeliveryStatus"];
 }) {
@@ -250,7 +267,9 @@ function ToolFallbackTrigger({
     isSkill && skillPath && skillPath !== "SKILL.md" ? `${baseName} / ${skillPath}` : baseName;
 
   const Icon = statusIconMap[statusType];
-  const inlineSummary = isSkill ? null : summarizeToolInline(toolName, args, result, isRunning);
+  const inlineSummary = isSkill
+    ? null
+    : summarizeToolInline(toolName, args, result, isRunning, sourcesCount);
   const label =
     responseDeliveryStatus === "queued"
       ? "待发送"
@@ -1225,21 +1244,26 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
         category?: "tool" | "skill";
         displayName?: string;
         skillPath?: string;
+        sources?: KnowledgeSource[];
+        webSources?: WebSource[];
       }
     | undefined;
   const isCancelled =
     toolEvent?.eapToolEvent === "tool.cancelled" ||
     (status?.type === "incomplete" && status.reason === "cancelled");
+  const isUnfinished = toolEvent?.eapToolEvent === "tool.started" && status?.type === "complete";
+  const visibleResult = isUnfinished ? "运行已结束，未收到工具的完成结果。" : result;
   const displayStatus = isCancelled
     ? ({ type: "incomplete", reason: "cancelled" } as const)
-    : isError
+    : isError || isUnfinished
       ? ({ type: "incomplete", reason: "error" } as const)
       : status;
   const isRequiresAction = status?.type === "requires-action";
+  const isWebTool = toolName === "web_search" || toolName === "web_fetch";
   const shouldRenderApproval =
     approval != null || (isRequiresAction && offersInterruptAction(status, approval, interrupt));
 
-  const [open, setOpen] = useState(isRequiresAction);
+  const [open, setOpen] = useState(isRequiresAction || (isWebTool && status?.type === "running"));
   const [prevRequiresAction, setPrevRequiresAction] = useState(isRequiresAction);
   if (isRequiresAction !== prevRequiresAction) {
     setPrevRequiresAction(isRequiresAction);
@@ -1276,13 +1300,36 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
         displayName={toolEvent?.displayName}
         skillPath={toolEvent?.skillPath}
         args={args}
-        result={result}
+        result={visibleResult}
         durationMs={toolEvent?.durationMs}
+        sourcesCount={toolEvent?.sources?.length ?? toolEvent?.webSources?.length}
         status={displayStatus}
         responseDeliveryStatus={responseDeliveryStatus}
       />
       <ToolFallbackContent>
         <ToolFallbackError status={displayStatus} />
+        {toolEvent?.sources && toolEvent.sources.length > 0 && (
+          <KnowledgeToolSourcesList sources={toolEvent.sources} />
+        )}
+        {isWebTool &&
+          !isError &&
+          !isCancelled &&
+          displayStatus?.type !== "incomplete" &&
+          (toolName === "web_search" ? (
+            <WebSearch
+              query={typeof args.query === "string" ? args.query : ""}
+              results={(toolEvent?.webSources ?? []).map((source) => ({
+                title: source.title,
+                domain: hostOf(source.url) ?? source.site_name ?? "",
+                source,
+              }))}
+              visibleResults={toolEvent?.webSources?.length ?? 0}
+              searching={status?.type === "running"}
+              cycle={0}
+            />
+          ) : (
+            <WebSourceLinks sources={toolEvent?.webSources ?? []} />
+          ))}
         <ToolFallbackArgs argsText={argsText} className={cn(isCancelled && "opacity-60")} />
         {shouldRenderApproval && (
           <ToolFallbackApproval
@@ -1309,7 +1356,7 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
             }}
           />
         )}
-        <ToolFallbackResult result={result} />
+        <ToolFallbackResult result={visibleResult} />
       </ToolFallbackContent>
     </ToolFallbackRoot>
   );

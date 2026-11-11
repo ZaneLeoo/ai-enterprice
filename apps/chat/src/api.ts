@@ -24,6 +24,15 @@ export type KnowledgeSourceDetail = {
   end_char: number;
   content: string;
 };
+export type WebSource = {
+  source_type: "url";
+  citation_id: string;
+  url: string;
+  title: string;
+  site_name?: string;
+  site_icon?: string;
+  published_at?: string;
+};
 export type Agent = {
   id: string;
   name: string;
@@ -93,7 +102,7 @@ export type RunEvent = {
     result?: unknown;
     duration_ms?: number;
     ui_components?: UiComponentRef[];
-    sources?: KnowledgeSource[];
+    sources?: (KnowledgeSource | WebSource)[];
     confirmation_id?: string;
     prompt?: string;
     expires_at?: string;

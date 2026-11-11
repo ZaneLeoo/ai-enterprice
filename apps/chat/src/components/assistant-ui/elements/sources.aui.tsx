@@ -46,7 +46,7 @@ const SourceIcon = forwardRef<
   HTMLSpanElement,
   ComponentProps<"span"> & {
     url: string;
-    faviconUrl?: ((domain: string) => string) | undefined;
+    faviconUrl?: ((domain: string) => string | undefined) | undefined;
   }
 >(function SourceIcon({ url, className, faviconUrl = defaultFaviconUrl, ...props }, ref) {
   const domain = hostOf(url);
@@ -83,6 +83,7 @@ const SourceIcon = forwardRef<
       alt=""
       className={cn("size-3 shrink-0 rounded-sm", className)}
       onError={() => setErrorSrc(src)}
+      referrerPolicy="no-referrer"
       {...(props as ComponentProps<"img">)}
       ref={imageRef}
     />

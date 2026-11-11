@@ -1,6 +1,6 @@
 # 内置网络搜索与网页读取
 
-2026-11-11，IMP-039。后端提供 `builtin:web_search`（网络搜索）和 `builtin:web_fetch`（网页读取），第一版使用 DeepSeek 官方 Search / Fetch。两者独立于 Agent 的回答模型，可供 DeepSeek、Qwen 或其他支持 Tool Calling 的模型使用。本次不接入或修改 Chat/Admin 页面。
+2026-11-11，IMP-039。后端提供 `builtin:web_search`（网络搜索）和 `builtin:web_fetch`（网页读取），第一版使用 DeepSeek 官方 Search / Fetch。两者独立于 Agent 的回答模型，可供 DeepSeek、Qwen 或其他支持 Tool Calling 的模型使用。后端提交 `f6cb023` 不包含页面；随后按负责人授权在 IMP-040 接入 Chat，管理后台沿用已有工具授权/绑定配置。
 
 官方依据：[使用指南](https://api-docs.deepseek.com/zh-cn/guides/search/)、[Search Schema](https://api-docs.deepseek.com/api/search.md)、[价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing)。网络工具使用原始 JSON API，不依赖 MCP Server，不开启浏览器自动化，不建设任意 HTTP Tool。
 
@@ -95,6 +95,14 @@ SSE 和 `/sessions/{id}/transcript-events` 使用相同的持久化数据，重�
 ## 错误与计费边界
 
 `web_not_configured`、`web_access_denied`、`web_balance_insufficient`、`web_rate_limited`、`web_timeout`、`web_page_unavailable`、`web_request_rejected`、`web_invalid_response` 和 `web_unavailable` 是受控错误码。供应商错误正文及凭据不会透传；现有工具边界发出一次 `tool.failed`，模型可以给出自然语言说明。治理超时继续使用 `tool_timeout`，取消使用 `tool.cancelled`。
+
+## Chat 展示适配
+
+复用 assistant-ui 官方 Web search、Sources、ToolFallback 与现有 RunActivity：工具执行时显示真实搜索词及状态，成功后从独立 `sources` 字段展示站点来源，`web_fetch` 同样提供可打开原站的来源链接。消息底部归并搜索/读取的相同 URL，正文的已知来源链接与底部入口都能打开引用侧栏；网页和知识片段分属两个官方 Tabs 页签，不会将公开 URL 送入知识库详情 API。
+
+历史回放与 SSE 共用适配层，不从2000字符 summary 猜测结果。成功但没有来源时显示无结果，失败/取消保留真实工具状态；不把抓取正文或未经提供的摘要伪装成完整预览。来源链接在新标签页打开；站点图标缺失或失败有回退，知识引用不触发外部图标请求。UI 不改变服务端工具权限：仍需在后台给用户授权，并在自定义 Agent 版本中绑定对应工具。
+
+前端验证命令：`pnpm exec playwright test tests/e2e/web-sources.spec.ts tests/e2e/streaming-sources.spec.ts tests/e2e/composer-layout.spec.ts tests/e2e/recovery.spec.ts --project=desktop`。受控事件测试不替代真实模型的自主检索质量验收。组件来源和具体适配见 [Chat UI 组件来源](assistant-ui.md)。
 
 截至上述文档日期，Search 和 Fetch 各为每 1,000 次成功且有结果的请求 5 元。供应商按次计费，模型读取资料另产生 Token 费用。本次复用现有模型用量/配额和工具审计，不将搜索请求假装为 Token，也不硬编码供应商价格扣减平台积分；按次价格版本和工具积分流水需另行扩展。
 

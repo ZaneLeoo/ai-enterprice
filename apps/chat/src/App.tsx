@@ -17,6 +17,11 @@ import { LockKeyholeIcon } from "lucide-react";
 import { AgentStatus } from "./components/assistant-ui/elements/agent-status";
 import { ConnectionState } from "./components/assistant-ui/elements/connection-state";
 import { ErrorState } from "./components/assistant-ui/elements/error-state";
+import {
+  ReferenceInspectorSidebar,
+  ReferenceSidebarHeaderToggle,
+  ReferenceSidebarProvider,
+} from "./components/assistant-ui/elements/knowledge-sources";
 import { PresentToolUI } from "./components/assistant-ui/elements/present-tool.aui";
 import { paper } from "./components/assistant-ui/elements/surfaces";
 import { Thread } from "./components/assistant-ui/elements/thread.aui";
@@ -249,6 +254,7 @@ function Workspace({
         status: "regular" as const,
         id: session.id,
         title: session.title,
+        ...(session.updated_at ? { lastMessageAt: new Date(session.updated_at) } : {}),
       })),
     archivedThreads: sessions
       .filter((session) => session.status === "archived")
@@ -256,6 +262,7 @@ function Workspace({
         status: "archived" as const,
         id: session.id,
         title: session.title,
+        ...(session.updated_at ? { lastMessageAt: new Date(session.updated_at) } : {}),
       })),
     onSwitchToNewThread: create,
     onSwitchToThread: async (id) => {
@@ -340,87 +347,97 @@ function Workspace({
       }}
     >
       <AssistantRuntimeProvider runtime={runtime}>
-        <WorkOrderCardToolUI />
-        <PresentToolUI />
-        <SidebarProvider className="h-dvh min-h-0 overflow-hidden">
-          <ThreadListSidebar user={user} usage={usage} onLogout={onLogout} />
-          <SidebarInset>
-            <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b px-5">
-                <div className="flex items-center gap-2">
-                  <SidebarTrigger />
-                  <h1 className="text-sm font-semibold">工作助手</h1>
-                </div>
-                <AgentStatus
-                  aria-hidden="true"
-                  state={running ? "working" : chat.run?.status === "failed" ? "failed" : "done"}
-                  label={
-                    waitingConfirmation
-                      ? `${activeAgentName} · 等待确认`
-                      : running
-                        ? `${activeAgentName} · 执行中`
-                        : activeAgentName
-                  }
-                />
-              </header>
-              {sidebarError && (
-                <p role="alert" className="text-destructive px-5 py-2 text-sm">
-                  {sidebarError}
-                </p>
-              )}
-              {authRequired ? (
-                <ChatLoginCard onLoggedIn={onLoggedIn} />
-              ) : (
-                <>
-                  <div className="min-h-0 flex-1">
-                    <MessageFallback
-                      text={messages
-                        .map((message) =>
-                          typeof message.content === "string"
-                            ? message.content
-                            : message.content
-                                .filter((part) => part.type === "text")
-                                .map((part) => part.text)
-                                .join("\n"),
-                        )
-                        .join("\n\n")}
-                    >
-                      <Thread autoFocus={false} components={{ ComposerExtra: AgentSelector }} />
-                    </MessageFallback>
+        <ReferenceSidebarProvider
+          key={authRequired ? "locked" : `${user?.tenant_id ?? ""}:${user?.user_id ?? ""}`}
+        >
+          <WorkOrderCardToolUI />
+          <PresentToolUI />
+          <SidebarProvider className="h-dvh min-h-0 overflow-hidden">
+            <ThreadListSidebar user={user} usage={usage} onLogout={onLogout} />
+            <SidebarInset className="min-h-0 min-w-0 flex-row overflow-hidden">
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b px-5">
+                  <div className="flex items-center gap-2">
+                    <SidebarTrigger />
+                    <h1 className="text-sm font-semibold">工作助手</h1>
                   </div>
-                  {(chat.error || (!chat.connected && running) || chat.runs.length > 0) && (
-                    <div className="mx-auto flex max-h-[25dvh] w-full max-w-[44rem] shrink-0 flex-col gap-1.5 overflow-auto px-4 pb-2 text-sm">
-                      {chat.error && (
-                        <ErrorState
-                          title="请求异常"
-                          detail={
-                            <span className="flex flex-wrap items-center gap-2">
-                              <span>{chat.error}</span>
-                              {chat.requestId && <small>请求 ID：{chat.requestId}</small>}
-                              {chat.traceId && <small>Trace ID：{chat.traceId}</small>}
-                            </span>
-                          }
-                          retryLabel="重试请求"
-                          onRetry={() => void chat.resend()}
-                        />
-                      )}
-                      {!chat.connected && running && <ConnectionState phase="reconnecting" />}
-                      <RunOutcome
-                        run={chat.run}
-                        events={chat.events}
-                        onRetry={() => {
-                          if (chat.run) void chat.send(chat.run.input, chat.run.id);
-                        }}
-                        disabled={chat.sending}
-                      />
-                      <RunHistory runs={chat.runs} />
+                  <div className="flex items-center gap-2">
+                    <AgentStatus
+                      aria-hidden="true"
+                      state={
+                        running ? "working" : chat.run?.status === "failed" ? "failed" : "done"
+                      }
+                      label={
+                        waitingConfirmation
+                          ? `${activeAgentName} · 等待确认`
+                          : running
+                            ? `${activeAgentName} · 执行中`
+                            : activeAgentName
+                      }
+                    />
+                    {!authRequired && <ReferenceSidebarHeaderToggle />}
+                  </div>
+                </header>
+                {sidebarError && (
+                  <p role="alert" className="text-destructive px-5 py-2 text-sm">
+                    {sidebarError}
+                  </p>
+                )}
+                {authRequired ? (
+                  <ChatLoginCard onLoggedIn={onLoggedIn} />
+                ) : (
+                  <>
+                    <div className="min-h-0 flex-1">
+                      <MessageFallback
+                        text={messages
+                          .map((message) =>
+                            typeof message.content === "string"
+                              ? message.content
+                              : message.content
+                                  .filter((part) => part.type === "text")
+                                  .map((part) => part.text)
+                                  .join("\n"),
+                          )
+                          .join("\n\n")}
+                      >
+                        <Thread autoFocus={false} components={{ ComposerExtra: AgentSelector }} />
+                      </MessageFallback>
                     </div>
-                  )}
-                </>
-              )}
-            </main>
-          </SidebarInset>
-        </SidebarProvider>
+                    {(chat.error || (!chat.connected && running) || chat.runs.length > 0) && (
+                      <div className="mx-auto flex max-h-[25dvh] w-full max-w-[44rem] shrink-0 flex-col gap-1.5 overflow-auto px-4 pb-2 text-sm">
+                        {chat.error && (
+                          <ErrorState
+                            title="请求异常"
+                            detail={
+                              <span className="flex flex-wrap items-center gap-2">
+                                <span>{chat.error}</span>
+                                {chat.requestId && <small>请求 ID：{chat.requestId}</small>}
+                                {chat.traceId && <small>Trace ID：{chat.traceId}</small>}
+                              </span>
+                            }
+                            retryLabel="重试请求"
+                            onRetry={() => void chat.resend()}
+                          />
+                        )}
+                        {!chat.connected && running && <ConnectionState phase="reconnecting" />}
+                        <RunOutcome
+                          run={chat.run}
+                          events={chat.events}
+                          onRetry={() => {
+                            if (chat.run) void chat.send(chat.run.input, chat.run.id);
+                          }}
+                          disabled={chat.sending}
+                        />
+                        <RunHistory runs={chat.runs} />
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+              {!authRequired && <ReferenceInspectorSidebar />}
+            </SidebarInset>
+          </SidebarProvider>
+        </ReferenceSidebarProvider>
       </AssistantRuntimeProvider>
     </AgentSelection.Provider>
   );
@@ -525,6 +542,9 @@ export function App() {
   );
   const handleLoggedIn = useCallback(
     (session: UserSession) => {
+      setSelected(null);
+      setWorkspaceKey(`new-${Date.now()}`);
+      window.history.replaceState(null, "", window.location.pathname);
       setUser(session);
       setAuthRequired(false);
       setError("");
@@ -557,6 +577,7 @@ export function App() {
     setSessions([]);
     setAgents([]);
     setSelected(null);
+    setWorkspaceKey(`new-${Date.now()}`);
     window.history.replaceState(null, "", window.location.pathname);
   }
   return (

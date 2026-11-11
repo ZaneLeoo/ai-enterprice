@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { toThreadMessages } from "./transcript";
-import { knowledgeSourcePath, knowledgeSources } from "./knowledgeSources";
+import { knowledgeSourceOrdinal, knowledgeSourcePath, knowledgeSources } from "./knowledgeSources";
 import type { Run, RunEvent } from "./api";
 
 const source = {
@@ -12,6 +12,8 @@ const source = {
 
 it("只为本地知识引用提供详情入口，保留普通链接", () => {
   expect(knowledgeSourcePath(source.url)).toBe(source.url);
+  expect(knowledgeSourceOrdinal(source.url)).toBe(0);
+  expect(knowledgeSourceOrdinal("/api/v1/knowledge-bases/kb/sources/job/12")).toBe(12);
   expect(knowledgeSourcePath(`https://chat.test${source.url}`, "https://chat.test")).toBe(
     source.url,
   );

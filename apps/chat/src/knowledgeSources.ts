@@ -1,6 +1,8 @@
 import type { KnowledgeSource } from "./api";
 
 const sourcePath = /^\/api\/v1\/knowledge-bases\/[A-Za-z0-9_-]+\/sources\/[A-Za-z0-9_-]+\/[0-9]+$/;
+const sourceOrdinalMatch =
+  /^\/api\/v1\/knowledge-bases\/[A-Za-z0-9_-]+\/sources\/[A-Za-z0-9_-]+\/([0-9]+)$/;
 
 /** Accept only local source detail endpoints, never model-selected external APIs. */
 export function knowledgeSourcePath(href: string | undefined, origin?: string) {
@@ -22,6 +24,18 @@ export function knowledgeSourcePath(href: string | undefined, origin?: string) {
     // Ordinary Markdown links remain ordinary links.
   }
   return undefined;
+}
+
+export function knowledgeSourceOrdinal(
+  href: string | undefined,
+  origin?: string,
+): number | undefined {
+  const path = knowledgeSourcePath(href, origin);
+  if (!path) return undefined;
+  const match = sourceOrdinalMatch.exec(path);
+  if (!match?.[1]) return undefined;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
 export function knowledgeSources(value: unknown): KnowledgeSource[] {
