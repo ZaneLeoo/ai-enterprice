@@ -29,6 +29,9 @@ ARTIFACT_GUIDANCE = (
     "已授权查询取得的实际数据，示例数据必须明确标注。主聊天只提交文件内容、数据和版式需求，"
     "不编写或展开生成程序；独立后台任务负责写代码、执行和修正。工具返回的是后台任务受理回执，"
     "不是文件生成成功；告诉用户可在文件卡片查看进度，完成后下载。不要编造下载链接。"
+    "同一轮同一份文件只提交一次；收到任务ID后不要因为仍在排队或生成就再次调用。"
+    "file_key 是本轮同种格式文件的稳定标识，单份文件使用默认 main，重试保持相同标识；"
+    "只有用户明确要求多份独立的同格式文件时才分别指定不同 file_key。"
     "修改先前文件时传入其 source_artifact_id，旧版本保持不变。"
 )
 
@@ -38,6 +41,11 @@ class OfficeInput(BaseModel):
     title: str = Field(min_length=1, max_length=100)
     instructions: str = Field(min_length=1, max_length=20000)
     source_artifact_id: str | None = Field(default=None, max_length=36)
+    file_key: str = Field(
+        default="main",
+        pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$",
+        description="本轮同格式文件的稳定标识；单份用 main，重复提交保持相同值，多份独立文件才用不同值。",
+    )
 
 
 def office_tools(submit: SubmitArtifact | None = None) -> list[BaseTool]:

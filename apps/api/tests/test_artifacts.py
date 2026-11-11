@@ -15,6 +15,7 @@ from uuid import uuid4
 import pytest
 from langchain_core.messages import ToolMessage
 from langgraph.prebuilt.tool_node import ToolCallRequest
+from pydantic import ValidationError
 from pypdf import PdfWriter
 from pypdf.generic import ArrayObject, DictionaryObject, NameObject, TextStringObject
 
@@ -54,6 +55,17 @@ def test_builtin_creation_is_distinct_from_business_write_and_has_object_schema(
         assert "tenant_id" not in spec.input_schema["properties"]
         assert "code" not in spec.input_schema["properties"]
         assert "image" not in spec.input_schema["properties"]
+
+
+def test_file_key_defaults_to_one_delivery_and_supports_explicit_multiple_files() -> None:
+    assert OfficeInput(title="报告", instructions="示例").file_key == "main"
+    assert (
+        OfficeInput(title="附件", instructions="示例", file_key="appendix-2").file_key
+        == "appendix-2"
+    )
+    for key in ("", "../other", "a" * 65):
+        with pytest.raises(ValidationError):
+            OfficeInput(title="报告", instructions="示例", file_key=key)
 
 
 def test_managed_tool_runs_under_guard_and_receipt_never_claims_file_success() -> None:

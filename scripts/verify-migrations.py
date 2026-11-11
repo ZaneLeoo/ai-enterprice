@@ -47,6 +47,19 @@ def main():
                     "INSERT INTO usage_records(id,run_id,model_call_id,tenant_id,user_id,provider,model_name,input_tokens,cached_input_tokens,reasoning_tokens,output_tokens,total_tokens,credits) "
                     "VALUES('migration-usage','migration-run','call','demo-enterprise','migration-user','test','test',2,0,0,1,3,0.0010)"
                 )
+            command.upgrade(Config("alembic.ini"), "0023_artifact_cleanup")
+            with psycopg.connect(test_dsn) as check:
+                for index in range(2):
+                    check.execute(
+                        "INSERT INTO artifact_jobs(id,tenant_id,user_id,session_id,run_id,tool_call_id,tool_id,tool_version,format,title,instructions,status,skill_commit,sandbox_image,expires_at) "
+                        "VALUES(%s,'demo-enterprise','migration-user','migration-session','migration-run',%s,'builtin:create_document',1,'docx','report','fixture','failed','fixture','fixture',now()+interval '1 day')",
+                        (str(uuid4()), f"legacy-call-{index}"),
+                    )
+            command.upgrade(Config("alembic.ini"), "head")
+            with psycopg.connect(test_dsn) as check:
+                keys = check.execute("SELECT file_key FROM artifact_jobs").fetchall()
+                assert len(keys) == 2 and len(set(keys)) == 2
+            command.downgrade(Config("alembic.ini"), "0023_artifact_cleanup")
             command.upgrade(Config("alembic.ini"), "head")
             with psycopg.connect(test_dsn) as check:
                 rows = check.execute(

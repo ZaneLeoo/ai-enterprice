@@ -1,5 +1,7 @@
 # Chat UI 组件来源
 
+2026-11-11 文件反馈修复（IMP-047）：新增官方 [Job progress](https://www.assistant-ui.com/elements/job-progress)，源于与Artifact card相同的固定commit `ec601b37f6b664bf138334a5b2bb6e82f2732c25`、`packages/ui/src/components/react/assistant-ui/elements/job-progress.tsx`（MIT）。适配本地导入、中文、灰阶进度和按阶段计数的无障碍语义；四阶段来自真实任务状态，未估算阶段内百分比/ETA。Artifact card扩展icon/actions/children组合槽、两行标题和宽度，去除不可点击卡片的悬浮跳动；File补充Office/PDF的Lucide类型选择与可选类型标签。仍使用官方卡片/文件/进度组件和shadcn按钮，不引入另一套卡片UI或品牌资源。共享订阅和Run Activity的文件状态属于EAP数据适配，不改主聊天Run异步协议。
+
 2026-11-11 办公文件（IMP-046）：新增官方 [Artifact card](https://www.assistant-ui.com/elements/artifact-card)，源码固定于 assistant-ui commit `ec601b37f6b664bf138334a5b2bb6e82f2732c25` 的 `packages/ui/src/components/react/assistant-ui/elements/artifact-card.tsx`（MIT）。注册表当时返回404，因此直接核对并取官方仓库源码；本地只适配现有cn/按钮导入、中文文案和真实阶段meta，不显示虚构字数。`office-tool.aui.tsx` 是平台数据适配，复用 `makeAssistantToolUI`、ArtifactCard、既有官方复合File与shadcn Button；生成完成后才显示同源授权下载/PDF链接，支持取消、有限重连、历史恢复与撤权错误。内层过程保留ToolFallback轻量节点，正文卡片只出现一次。详情见 [办公文件实现](office-artifacts.md)。
 
 Phase 5 补充官方 `@assistant-ui/generative-ui@0.0.9` 的 present 词表链路：后端输出受控节点树，Chat 由 Gemini 使用官方 `elements/generative-ui.tsx`、`styledGenerativeUILibrary` 和 `renderGenerativeUI` 接入。完整参数、`tool.completed.data.result`、授权与回放契约见 [present 联调说明](generative-ui-present.md)。本后端提交不代表 Chat 渲染已接入。

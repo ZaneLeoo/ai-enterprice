@@ -5,6 +5,9 @@ import { cva, type VariantProps } from "class-variance-authority";
 import {
   FileIcon,
   FileTextIcon,
+  FileType2Icon,
+  FileSpreadsheetIcon,
+  PresentationIcon,
   ImageIcon,
   MusicIcon,
   VideoIcon,
@@ -43,7 +46,16 @@ function getMimeTypeIcon(mimeType: string): FC<{ className?: string }> {
     return ImageIcon;
   }
   if (type === "application/pdf") {
+    return FileType2Icon;
+  }
+  if (type.includes("wordprocessingml") || type === "application/msword") {
     return FileTextIcon;
+  }
+  if (type.includes("spreadsheetml") || type === "application/vnd.ms-excel") {
+    return FileSpreadsheetIcon;
+  }
+  if (type.includes("presentationml") || type === "application/vnd.ms-powerpoint") {
+    return PresentationIcon;
   }
   if (type === "application/json") {
     return BracesIcon;
@@ -159,19 +171,26 @@ function FileRoot({ className, variant, size, children, ...props }: FileRootProp
 
 type FileIconDisplayProps = React.ComponentProps<"span"> & {
   mimeType?: string;
+  label?: string;
 };
 
-function FileIconDisplay({ mimeType, className, children, ...props }: FileIconDisplayProps) {
+function FileIconDisplay({ mimeType, label, className, children, ...props }: FileIconDisplayProps) {
   const IconComponent = mimeType ? getMimeTypeIcon(mimeType) : FileIcon;
 
   return (
     <span
       data-slot="file-icon"
-      className={cn("text-muted-foreground shrink-0", className)}
+      className={cn(
+        "text-muted-foreground shrink-0",
+        label && "bg-muted flex size-12 flex-col items-center justify-center gap-1 rounded-lg",
+        className,
+      )}
+      aria-hidden="true"
       {...props}
     >
       {/* eslint-disable-next-line react-hooks/static-components -- The helper only selects module-level icon components. */}
       {children ?? <IconComponent className="size-5" />}
+      {label && <span className="text-[9px] leading-none font-semibold">{label}</span>}
     </span>
   );
 }

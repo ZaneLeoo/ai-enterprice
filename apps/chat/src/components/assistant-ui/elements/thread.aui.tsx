@@ -15,6 +15,8 @@ import { webSourceFromPart } from "../../../webSources";
 import { hostOf } from "../utils/href";
 import { isRenderablePresentToolCall } from "./present-schema";
 import { officeJobId } from "./office-tool.aui";
+import { OfficeJobsProvider } from "../../../OfficeJobsProvider";
+import { terminalOfficeJobs, useOfficeJobs } from "../../../officeJobs";
 import {
   Reasoning,
   ReasoningContent,
@@ -773,9 +775,23 @@ const ActivityAssistantParts: FC<{
 const ActivityAssistantPartsContent: FC<{
   presentation: ActivityPresentation;
   ToolFallbackComponent: ToolCallMessagePartComponent;
+}> = (props) => {
+  const messageParts = useAuiState((s) => s.message.parts);
+  const jobIds = messageParts.flatMap((part) => officeJobId(part) ?? []);
+  return (
+    <OfficeJobsProvider jobIds={jobIds}>
+      <ActivityAssistantPartsView {...props} />
+    </OfficeJobsProvider>
+  );
+};
+
+const ActivityAssistantPartsView: FC<{
+  presentation: ActivityPresentation;
+  ToolFallbackComponent: ToolCallMessagePartComponent;
 }> = ({ presentation, ToolFallbackComponent }) => {
   const messageParts = useAuiState((s) => s.message.parts);
   const messageStatus = useAuiState((s) => s.message.status);
+  const officeJobs = useOfficeJobs()!;
   const [open, setOpen] = useState(false);
   const activityRef = useRef<HTMLDivElement>(null);
   const lockScroll = useScrollLock(activityRef, 200);
@@ -787,73 +803,73 @@ const ActivityAssistantPartsContent: FC<{
     [lockScroll],
   );
 
-  const parts = useMemo(
-    () =>
-      messageParts.flatMap((part, index) => {
-        if (part.type === "source") return [];
-        const id = activityPartId(part) ?? `unclassified:${index}`;
-        const entry = activityPartId(part)
-          ? presentation.entries[activityPartId(part)!]
+  const parts = useMemo(() => {
+    const shownJobs = new Set<string>();
+    return messageParts.flatMap((part, index) => {
+      if (part.type === "source") return [];
+      const id = activityPartId(part) ?? `unclassified:${index}`;
+      const entry = activityPartId(part) ? presentation.entries[activityPartId(part)!] : undefined;
+      const attention = !entry || entry.kind === "attention" || needsAttention(part);
+      const isPresentTool = part.type === "tool-call" && part.toolName === "present";
+      const jobId = officeJobId(part);
+      const isOfficeTool = jobId != null;
+      const firstJobCard = jobId != null && !shownJobs.has(jobId);
+      if (jobId) shownJobs.add(jobId);
+      const canRenderPresent = !attention && (isRenderablePresentToolCall(part) || firstJobCard);
+      const toolDisplayName =
+        part.type === "tool-call"
+          ? ((part.artifact as { displayName?: string } | undefined)?.displayName ?? part.toolName)
           : undefined;
-        const attention = !entry || entry.kind === "attention" || needsAttention(part);
-        const isPresentTool = part.type === "tool-call" && part.toolName === "present";
-        const isOfficeTool = officeJobId(part) != null;
-        const canRenderPresent = !attention && (isRenderablePresentToolCall(part) || isOfficeTool);
-        const toolDisplayName =
-          part.type === "tool-call"
-            ? ((part.artifact as { displayName?: string } | undefined)?.displayName ??
-              part.toolName)
-            : undefined;
-        const query =
-          part.type === "tool-call" &&
-          (part.toolName === "web_search" || part.toolName === "knowledge_search") &&
-          typeof part.args.query === "string"
-            ? part.args.query
-            : undefined;
-        return [
-          {
-            id,
-            kind: entry?.kind ?? "attention",
-            subkind: entry?.subkind,
-            isError: part.type === "tool-call" && Boolean(part.isError),
-            label: entry?.label ?? "其他执行信息",
-            attention,
-            active: part.type === "tool-call" && part.status.type === "running",
-            preview: toolDisplayName
-              ? `${toolDisplayName}${query ? ` · ${query}` : ""}`
-              : part.type === "text"
-                ? part.text
-                : entry?.label,
-            content: (
-              <MessagePrimitive.PartByIndex
-                key={id}
-                index={index}
-                components={{
-                  ...activityPartComponents,
-                  tools:
-                    isPresentTool || isOfficeTool
-                      ? { Override: ToolFallbackComponent }
-                      : { Fallback: ToolFallbackComponent },
-                }}
-              />
-            ),
-            presentContent: canRenderPresent ? (
-              <MessagePrimitive.PartByIndex
-                key={`present:${id}`}
-                index={index}
-                components={{
-                  ...activityPartComponents,
-                  tools: { Fallback: ToolFallbackComponent },
-                }}
-              />
-            ) : null,
-          },
-        ];
-      }),
-    [ToolFallbackComponent, messageParts, presentation.entries],
-  );
+      const query =
+        part.type === "tool-call" &&
+        (part.toolName === "web_search" || part.toolName === "knowledge_search") &&
+        typeof part.args.query === "string"
+          ? part.args.query
+          : undefined;
+      return [
+        {
+          id,
+          kind: entry?.kind ?? "attention",
+          subkind: entry?.subkind,
+          isError: part.type === "tool-call" && Boolean(part.isError),
+          label: entry?.label ?? "其他执行信息",
+          attention,
+          active: part.type === "tool-call" && part.status.type === "running",
+          preview: toolDisplayName
+            ? `${toolDisplayName}${query ? ` · ${query}` : ""}`
+            : part.type === "text"
+              ? part.text
+              : entry?.label,
+          content: (
+            <MessagePrimitive.PartByIndex
+              key={id}
+              index={index}
+              components={{
+                ...activityPartComponents,
+                tools:
+                  isPresentTool || isOfficeTool
+                    ? { Override: ToolFallbackComponent }
+                    : { Fallback: ToolFallbackComponent },
+              }}
+            />
+          ),
+          presentContent: canRenderPresent ? (
+            <MessagePrimitive.PartByIndex
+              key={`present:${id}`}
+              index={index}
+              components={{
+                ...activityPartComponents,
+                tools: { Fallback: ToolFallbackComponent },
+              }}
+            />
+          ) : null,
+        },
+      ];
+    });
+  }, [ToolFallbackComponent, messageParts, presentation.entries]);
 
-  const status = activityStatus(messageStatus ?? { type: "complete", reason: "unknown" });
+  const mainStatus = activityStatus(messageStatus ?? { type: "complete", reason: "unknown" });
+  let status = mainStatus;
   const entries: RunActivityEntry[] = parts.flatMap((part) =>
     part.kind === "commentary" || part.kind === "tool"
       ? [
@@ -869,6 +885,33 @@ const ActivityAssistantPartsContent: FC<{
       : [],
   );
   const toolCount = parts.filter((part) => part.kind === "tool").length;
+  const jobIds = [...new Set(messageParts.flatMap((part) => officeJobId(part) ?? []))];
+  const jobRecords = jobIds.map((id) => officeJobs.records[id]);
+  const pendingJobs = jobRecords.filter(
+    (record) =>
+      !record || (!record.error && record.job && !terminalOfficeJobs.has(record.job.status)),
+  ).length;
+  const unknownJobs = jobRecords.filter((record) => record?.error).length;
+  const failedJobs = jobRecords.filter(
+    (record) => record?.job && ["failed", "interrupted"].includes(record.job.status),
+  ).length;
+  const cancelledJobs = jobRecords.filter((record) => record?.job?.status === "cancelled").length;
+  let statusLabel = activityStatusLabel(status, toolCount);
+  if (status === "complete" && jobIds.length) {
+    if (pendingJobs) {
+      status = "running";
+      statusLabel = `回答已结束 · ${pendingJobs} 个文件生成中`;
+    } else if (unknownJobs) {
+      status = "incomplete";
+      statusLabel = "文件状态待确认";
+    } else if (failedJobs) {
+      status = "error";
+      statusLabel = `文件生成结束 · ${failedJobs} 个失败`;
+    } else if (cancelledJobs === jobIds.length) {
+      status = "cancelled";
+      statusLabel = "文件生成已取消";
+    }
+  }
   const hasAnswerText = parts.some(
     (part) =>
       (part.kind === "answer" || part.kind === "pending" || part.presentContent != null) &&
@@ -896,7 +939,25 @@ const ActivityAssistantPartsContent: FC<{
   )
     return <>{parts.map((part) => part.content)}</>;
 
-  const timing = presentation.timing;
+  const latestJobEnd = Math.max(
+    0,
+    ...jobRecords.map((record) =>
+      record?.job?.finished_at ? Date.parse(record.job.finished_at) || 0 : 0,
+    ),
+  );
+  const timing =
+    presentation.timing && jobIds.length && mainStatus === "complete"
+      ? {
+          startedAt: presentation.timing.startedAt,
+          ...(pendingJobs ||
+          unknownJobs ||
+          !Math.max(presentation.timing.completedAt ?? 0, latestJobEnd)
+            ? {}
+            : {
+                completedAt: Math.max(presentation.timing.completedAt ?? 0, latestJobEnd),
+              }),
+        }
+      : presentation.timing;
   const duration =
     timing?.completedAt === undefined
       ? undefined
@@ -906,7 +967,7 @@ const ActivityAssistantPartsContent: FC<{
     <div ref={activityRef}>
       <RunActivity
         status={status}
-        statusLabel={activityStatusLabel(status, toolCount)}
+        statusLabel={statusLabel}
         durationLabel={duration}
         timing={timing}
         entries={entries}

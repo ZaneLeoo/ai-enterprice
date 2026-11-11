@@ -199,6 +199,21 @@ class ArtifactService:
             )
             if existing:
                 return {"job_id": existing["id"], "status": "queued"}
+            # The model may submit again with a new tool-call ID or slightly changed
+            # title while an asynchronous job is still running. A delivery key, not
+            # the generated prose, identifies the intended file within this Run.
+            existing = await fetch_one(
+                conn,
+                "SELECT id FROM artifact_jobs WHERE run_id=%s AND tool_id=%s AND file_key=%s",
+                (run_id, tool_id, payload.file_key),
+            )
+            if existing:
+                return {
+                    "job_id": existing["id"],
+                    "status": "queued",
+                    "reused": True,
+                    "message": "这份文件已受理，沿用原任务。不要重复提交；文件卡片会更新真实状态。",
+                }
             await conn.execute("SELECT pg_advisory_xact_lock(694230120)")
             await budgets(conn, identity, snap.get("agent_id"))
             counts = await fetch_one(
@@ -228,8 +243,8 @@ class ArtifactService:
             job_id = str(uuid4())
             manifest = json.loads((RESOURCE_ROOT / "upstream.json").read_text(encoding="utf-8-sig"))
             await conn.execute(
-                "INSERT INTO artifact_jobs(id,tenant_id,user_id,session_id,run_id,tool_call_id,tool_id,tool_version,format,title,instructions,source_artifact_id,skill_commit,sandbox_image,expires_at,generation_options) "
-                "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now()+(%s * interval '1 day'),%s)",
+                "INSERT INTO artifact_jobs(id,tenant_id,user_id,session_id,run_id,tool_call_id,tool_id,tool_version,format,title,instructions,source_artifact_id,skill_commit,sandbox_image,expires_at,generation_options,file_key) "
+                "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now()+(%s * interval '1 day'),%s,%s)",
                 (
                     job_id,
                     identity.tenant_id,
@@ -253,6 +268,7 @@ class ArtifactService:
                             "max_model_calls": 3,
                         }
                     ),
+                    payload.file_key,
                 ),
             )
             await append_audit(

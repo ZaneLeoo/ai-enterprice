@@ -143,6 +143,9 @@ export type ArtifactJob = {
   attempt: number;
   error_code: string | null;
   artifact: GeneratedArtifact | null;
+  created_at?: string;
+  updated_at?: string;
+  finished_at?: string | null;
 };
 export const isActive = (run: Run | null) =>
   !!run && ["queued", "running", "waiting_confirmation", "cancelling"].includes(run.status);

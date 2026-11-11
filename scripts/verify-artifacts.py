@@ -107,7 +107,7 @@ async def finished(client, run_id):
 
 
 async def verify(live, output, formats):
-    state = {"format": "docx", "source": None, "cancel": False, "stream_cancel": False}
+    state = {"format": "docx", "source": None, "cancel": False, "stream_cancel": False, "multiple": False}
     streamed = asyncio.Event()
 
     async def parent_model(wire):
@@ -118,7 +118,14 @@ async def verify(live, output, formats):
         else:
             name = next(name for name, extension in FORMATS.items() if extension == state["format"])
             args = {"title": "示例生产周报", "instructions": REQUESTS[state["format"]] + (" CANCEL_CONTRACT" if state["cancel"] else ""), "source_artifact_id": state["source"]}
-            delta = {"tool_calls": [{"index": 0, "id": "office-contract-call", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}
+            calls = [{"index": 0, "id": "office-contract-call", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]
+            # A different call ID and slightly changed generated prose must not
+            # create another file. Explicitly different delivery keys still may.
+            repeated_args = {**args, "title": args["title"] + "（补充）", "instructions": args["instructions"] + " 保留中文标题。"}
+            calls.append({"index": 1, "id": "office-duplicate-call", "type": "function", "function": {"name": name, "arguments": json.dumps(repeated_args)}})
+            if state["multiple"]:
+                calls.append({"index": 2, "id": "office-appendix-call", "type": "function", "function": {"name": name, "arguments": json.dumps({**args, "title": "独立附件", "file_key": "appendix"})}})
+            delta = {"tool_calls": calls}
             reason = "tool_calls"
         frames = ["data: " + json.dumps({"id": "after" if after else "before", "object": "chat.completion.chunk", "created": 0, "model": "contract", "choices": [{"index": 0, "delta": part, "finish_reason": finish}]}) + "\n\n" for part, finish in [(delta, None), ({}, reason)]]
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, text="".join(frames) + "data: [DONE]\n\n")
@@ -180,7 +187,14 @@ async def verify(live, output, formats):
                     assert done["status"] == "succeeded", done.get("error_code")
                     events = await request(owner, "GET", f"/sessions/{session['id']}/transcript-events")
                     receipts = [event["data"]["artifact_job"] for event in events if event["run_id"] == run["id"] and "artifact_job" in event["data"]]
-                    assert len(receipts) == 1, "Expected one real Tool Calling job receipt"
+                    assert len(receipts) >= 1, "Expected real Tool Calling job receipt"
+                    if not live:
+                        expected = 2 if state["multiple"] else 1
+                        assert len(receipts) == (3 if state["multiple"] else 2)
+                        assert len({item["job_id"] for item in receipts}) == expected, "Different call IDs must reuse the delivery"
+                        async with app.state.chat_store.pool.connection() as conn:
+                            count = await (await conn.execute("SELECT count(*) AS n FROM artifact_jobs WHERE run_id=%s", (run["id"],))).fetchone()
+                            assert count["n"] == expected
                     return session, run, receipts[0]["job_id"]
 
                 async def wait_job(job_id, statuses=None):
@@ -235,6 +249,13 @@ async def verify(live, output, formats):
                     artifacts.append(artifact)
 
                 if not live:
+                    state["multiple"] = True
+                    _, multiple_run, _ = await start("docx")
+                    async with app.state.chat_store.pool.connection() as conn:
+                        rows = await (await conn.execute("SELECT id FROM artifact_jobs WHERE run_id=%s", (multiple_run["id"],))).fetchall()
+                    for row in rows:
+                        assert (await wait_job(row["id"]))["status"] == "succeeded"
+                    state["multiple"] = False
                     state["source"] = artifacts[0]["id"]
                     _, _, edited_id = await start("docx", sessions[0])
                     edited = await wait_job(edited_id)

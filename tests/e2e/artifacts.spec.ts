@@ -1,15 +1,66 @@
 import { expect, test } from "@playwright/test";
 import type { ArtifactJob } from "../../apps/chat/src/api";
 
-for (const mode of ["complete", "cancel", "revoked"] as const) {
-  test(`官方文件卡片：后台任务 ${mode} 与历史恢复`, async ({ page }, testInfo) => {
+const cases = [
+  {
+    mode: "complete",
+    format: "docx",
+    tool: "create_document",
+    mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    icon: "lucide-file-text",
+  },
+  {
+    mode: "complete",
+    format: "xlsx",
+    tool: "create_spreadsheet",
+    mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    icon: "lucide-file-spreadsheet",
+  },
+  {
+    mode: "complete",
+    format: "pptx",
+    tool: "create_presentation",
+    mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    icon: "lucide-presentation",
+  },
+  {
+    mode: "cancel",
+    format: "docx",
+    tool: "create_document",
+    mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    icon: "lucide-file-text",
+  },
+  {
+    mode: "revoked",
+    format: "docx",
+    tool: "create_document",
+    mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    icon: "lucide-file-text",
+  },
+  {
+    mode: "failed",
+    format: "docx",
+    tool: "create_document",
+    mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    icon: "lucide-file-text",
+  },
+  {
+    mode: "cancel-recovery",
+    format: "docx",
+    tool: "create_document",
+    mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    icon: "lucide-file-text",
+  },
+] as const;
+for (const { mode, format, tool, mime, icon } of cases) {
+  test(`官方文件卡片：${format} 后台任务 ${mode} 与历史恢复`, async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop", "桌面业务范围");
     const jobId = "85465416-26c4-42c2-8ea7-7cf3f6d2e367";
     const artifactId = "b1395494-fc78-4d41-b797-4dd89c2a3593";
     const run = {
       id: "office-run",
       session_id: "office-session",
-      input: "生成一份 Word",
+      input: `生成一份 ${format.toUpperCase()} 文件`,
       output: "文件任务已受理，请在卡片查看进度。",
       status: "succeeded",
       error_code: null,
@@ -21,11 +72,13 @@ for (const mode of ["complete", "cancel", "revoked"] as const) {
     let job: ArtifactJob = {
       id: jobId,
       title: "示例生产周报",
-      format: "docx",
-      status: "executing",
+      format,
+      status: "generating",
       attempt: 1,
       error_code: null,
       artifact: null,
+      created_at: new Date(Date.now() - 12000).toISOString(),
+      finished_at: null,
     };
     const events = [
       {
@@ -34,7 +87,7 @@ for (const mode of ["complete", "cancel", "revoked"] as const) {
         kind: "tool.started",
         data: {
           tool_call_id: "office-call",
-          name: "create_document",
+          name: tool,
           display_name: "生成 Word 文档",
           category: "tool",
           args: { title: job.title, instructions: "示例报告" },
@@ -46,7 +99,7 @@ for (const mode of ["complete", "cancel", "revoked"] as const) {
         kind: "tool.completed",
         data: {
           tool_call_id: "office-call",
-          name: "create_document",
+          name: tool,
           display_name: "生成 Word 文档",
           category: "tool",
           artifact_job: { job_id: jobId, status: "queued" },
@@ -60,14 +113,34 @@ for (const mode of ["complete", "cancel", "revoked"] as const) {
         kind: "message.completed",
         data: { part_id: "answer", text: run.output },
       },
+      {
+        run_id: run.id,
+        seq: 4,
+        kind: "tool.completed",
+        data: {
+          tool_call_id: "different-call-same-file",
+          name: tool,
+          category: "tool",
+          artifact_job: { job_id: jobId, status: "queued" },
+          summary: JSON.stringify({ job_id: jobId, status: "queued" }),
+        },
+      },
     ];
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("**/api/v1/**", async (route) => {
       const path = new URL(route.request().url()).pathname;
       if (path.endsWith(`/jobs/${jobId}/cancel`)) {
-        job = { ...job, status: "cancelled" };
-        await route.fulfill({ json: job });
+        if (mode === "cancel-recovery") {
+          job = { ...job, status: "cancelling" };
+          await route.fulfill({
+            status: 503,
+            json: { error: { code: "artifact_cancel_unavailable" } },
+          });
+        } else {
+          job = { ...job, status: "cancelled" };
+          await route.fulfill({ json: job });
+        }
       } else if (path.endsWith(`/jobs/${jobId}`)) {
         await route.fulfill(
           revoked
@@ -76,8 +149,8 @@ for (const mode of ["complete", "cancel", "revoked"] as const) {
         );
       } else if (path.endsWith(`/${artifactId}/download`)) {
         await route.fulfill({
-          contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-          headers: { "Content-Disposition": 'attachment; filename="report.docx"' },
+          contentType: mime,
+          headers: { "Content-Disposition": `attachment; filename="report.${format}"` },
           body: "PK-ui-test-only",
         });
       } else if (path.endsWith("/auth/session")) {
@@ -107,26 +180,73 @@ for (const mode of ["complete", "cancel", "revoked"] as const) {
         await route.fulfill({ contentType: "text/event-stream", body: ": keepalive\n\n" });
       else await route.fulfill({ json: [] });
     });
-    await page.goto("http://127.0.0.1:5174/?session=office-session");
+    await page.goto(
+      `${process.env.EAP_CHAT_TEST_URL ?? "http://127.0.0.1:5174"}/?session=office-session`,
+    );
     const card = page.locator('[data-slot="office-artifact"]');
     await expect(card).toHaveCount(1);
-    await expect(card.locator('[data-slot="artifact-card"]')).toContainText("正在生成文件与预览");
+    await expect(card.locator('[data-slot="artifact-card"]')).toContainText("正在生成内容");
+    await expect(card).toContainText("已用时");
+    await expect(card.locator(`.${icon}`)).toHaveCount(1);
+    await expect(card.locator('[data-slot="file-icon"]').first()).toHaveText(format.toUpperCase());
+    await expect(page.locator('[data-slot="run-activity"]')).toHaveAttribute(
+      "data-status",
+      "running",
+    );
+    await expect(page.locator('[data-slot="run-activity"]')).toContainText(
+      "回答已结束 · 1 个文件生成中",
+    );
+    await expect(card.getByRole("progressbar")).toHaveAttribute("aria-valuetext", "生成内容");
+    await page.screenshot({
+      path: testInfo.outputPath("office-generating.png"),
+      animations: "disabled",
+      fullPage: true,
+    });
     await expect(card.getByRole("link")).toHaveCount(0);
     await expect(page.getByRole("textbox", { name: "发送给工作助手" })).toBeInViewport({
       ratio: 1,
     });
-    if (mode === "cancel") {
+    if (mode === "cancel" || mode === "cancel-recovery") {
       await card.getByRole("button", { name: "取消生成", exact: true }).click();
+      if (mode === "cancel-recovery") {
+        await expect(card).toContainText("尚未确认任务停止");
+        job = { ...job, status: "cancelled", finished_at: new Date().toISOString() };
+      }
       await expect(card).toContainText("已取消");
+      await expect(card).not.toContainText("尚未确认任务停止");
+      await expect(card.getByRole("link")).toHaveCount(0);
+      await expect(page.locator('[data-slot="run-activity"]')).toHaveAttribute(
+        "data-status",
+        "cancelled",
+      );
+    } else if (mode === "failed") {
+      job = {
+        ...job,
+        status: "failed",
+        error_code: "artifact_timeout",
+        finished_at: new Date().toISOString(),
+      };
+      await expect(card).toContainText("生成失败", { timeout: 6000 });
+      await expect(page.locator('[data-slot="run-activity"]')).toHaveAttribute(
+        "data-status",
+        "error",
+      );
       await expect(card.getByRole("link")).toHaveCount(0);
     } else {
+      job = { ...job, status: "executing" };
+      await expect(card).toContainText("正在制作文件与预览", { timeout: 6000 });
+      await expect(card.getByRole("progressbar")).toHaveAttribute("aria-valuetext", "制作文件");
+      job = { ...job, status: "validating" };
+      await expect(card).toContainText("正在检查并保存文件", { timeout: 6000 });
+      await expect(card.getByRole("progressbar")).toHaveAttribute("aria-valuetext", "检查保存");
       job = {
         ...job,
         status: "succeeded",
+        finished_at: new Date().toISOString(),
         artifact: {
           id: artifactId,
-          filename: "示例生产周报.docx",
-          mime_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          filename: `示例生产周报.${format}`,
+          mime_type: mime,
           bytes: 40000,
           version: 1,
           download_url: `/api/v1/artifacts/${artifactId}/download`,
@@ -134,16 +254,23 @@ for (const mode of ["complete", "cancel", "revoked"] as const) {
           thumbnail_url: `/api/v1/artifacts/${artifactId}/thumbnail`,
         },
       };
-      await expect(card.getByRole("link", { name: "下载 示例生产周报.docx" })).toBeVisible({
+      await expect(card.getByRole("link", { name: `下载 示例生产周报.${format}` })).toBeVisible({
         timeout: 6000,
       });
+      await expect(card.getByRole("progressbar")).toHaveCount(0);
+      await expect(card.getByRole("link", { name: "预览 PDF" })).toContainText("预览 PDF");
+      await expect(card.locator(".lucide-file-type-2")).toHaveCount(1);
+      await expect(page.locator('[data-slot="run-activity"]')).toHaveAttribute(
+        "data-status",
+        "complete",
+      );
       await expect(card.getByRole("link", { name: "预览 PDF" })).toHaveAttribute(
         "href",
         job.artifact!.preview_url,
       );
       await page.reload();
       await expect(card).toHaveCount(1);
-      await expect(card).toContainText("DOCX · v1");
+      await expect(card).toContainText(`${format.toUpperCase()} · v1`);
       if (mode === "revoked") {
         revoked = true;
         await page.reload();
@@ -151,8 +278,8 @@ for (const mode of ["complete", "cancel", "revoked"] as const) {
         await expect(card.getByRole("link")).toHaveCount(0);
       } else {
         const download = page.waitForEvent("download");
-        await card.getByRole("link", { name: "下载 示例生产周报.docx" }).click();
-        expect((await download).suggestedFilename()).toMatch(/\.docx$/);
+        await card.getByRole("link", { name: `下载 示例生产周报.${format}` }).click();
+        expect((await download).suggestedFilename()).toMatch(new RegExp(`\\.${format}$`));
       }
     }
     await expect(page.getByRole("textbox", { name: "发送给工作助手" })).toBeInViewport({
