@@ -38,3 +38,5 @@ DeepSeek 默认启用 thinking；可在 API 服务配置 `EAP_MODEL_THINKING=fal
 消息底部与正文中的已知网页引用打开「网页来源」页签，列表直接链接原站并展示站点名称、图标和供应商提供的日期；工具过程中的 Web search 使用真实 args.query、生命周期及结果数，失败/取消沿用 ToolFallback 状态，不误报为无结果。不假造逐条搜索流、网页摘要或已读全文。图标只使用服务端提供且校验通过的地址，禁用第三方 favicon 查询并设置 no-referrer；图标缺失/加载失败使用官方字母回退。引用列表可与知识片段同时存在，刷新历史复用相同适配路径。
 
 左侧沿用官方 ThreadListSidebar/ThreadList，补齐 `updated_at → lastMessageAt`，使已有今天/昨天/更早分组生效；只有归档会话时同样保留官方搜索框。
+
+2026-11-11 图表草稿整理（IMP-042）：`generative-chart.tsx` 是已有的本地 Chart renderer 扩展，沿用官方 `defaultGenerativeUILibrary.Chart.properties` 与 `[data-aui]` 结构，增加坐标刻度、网格、图表色板和动画重播；其余 present 组件与 Schema/授权入口保持官方词表链路。该扩展与少量样式适配明确记录，不将当前 Chat 称为未经修改的官方 Clone 模板。

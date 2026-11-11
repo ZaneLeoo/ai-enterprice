@@ -460,23 +460,24 @@
 }
 [data-aui="chart"] polyline,
 [data-aui="chart"] polygon {
-  stroke-width: 1.5;
+  stroke-width: 1.75;
+}
+[data-aui="chart-gridline"] {
+  stroke: color-mix(in oklab, var(--foreground) 8%, transparent);
+  stroke-width: 1;
 }
 [data-aui="chart-zero"] {
   stroke: var(--muted-foreground);
   stroke-opacity: 0.5;
 }
-[data-aui="chart"][data-aui-color] [data-aui="chart-series"]:only-child {
-  color: inherit;
-}
 [data-aui="chart"][data-aui-color="emphasis"] {
-  color: var(--foreground);
+  color: var(--chart-1);
 }
 [data-aui="chart"][data-aui-color="secondary"] {
-  color: color-mix(in oklab, currentColor 62%, transparent);
+  color: var(--chart-2);
 }
 [data-aui="chart"][data-aui-color="alpha-70"] {
-  color: color-mix(in oklab, var(--foreground) 70%, transparent);
+  color: var(--chart-2);
 }
 [data-aui="chart"][data-aui-color="white"] {
   color: white;
@@ -503,7 +504,36 @@
 [data-aui="chart-frame"] > [data-aui="chart-ticks"],
 [data-aui="chart-frame"] > [data-aui="chart-xlabels"] {
   font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
+}
+[data-aui="chart-replay"] {
+  position: absolute;
+  top: -1.75rem;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+  background-color: var(--background);
+  color: var(--muted-foreground);
+  opacity: 0;
+  cursor: pointer;
+  transition:
+    opacity 0.15s ease,
+    color 0.15s ease,
+    background-color 0.15s ease;
+}
+[data-aui="chart-frame"]:hover [data-aui="chart-replay"],
+[data-aui="chart-replay"]:focus-visible {
+  opacity: 1;
+}
+[data-aui="chart-replay"]:hover {
+  color: var(--foreground);
+  background-color: var(--muted);
 }
 [data-aui="chart-frame"] > svg[data-aui="chart"] {
   grid-column: 2;
@@ -565,24 +595,6 @@
 }
 [data-aui="chart-legend-item"][data-aui-series="4"] {
   --aui-series-color: var(--chart-5);
-}
-[data-aui="chart-series"][data-aui-color="emphasis"] {
-  color: var(--foreground);
-}
-[data-aui="chart-legend-item"][data-aui-color="emphasis"] {
-  --aui-series-color: var(--foreground);
-}
-[data-aui="chart-series"][data-aui-color="secondary"] {
-  color: color-mix(in oklab, var(--foreground) 62%, transparent);
-}
-[data-aui="chart-legend-item"][data-aui-color="secondary"] {
-  --aui-series-color: color-mix(in oklab, var(--foreground) 62%, transparent);
-}
-[data-aui="chart-series"][data-aui-color="alpha-70"] {
-  color: color-mix(in oklab, var(--foreground) 70%, transparent);
-}
-[data-aui="chart-legend-item"][data-aui-color="alpha-70"] {
-  --aui-series-color: color-mix(in oklab, var(--foreground) 70%, transparent);
 }
 [data-aui="chart-series"][data-aui-color="white"] {
   color: white;
@@ -904,6 +916,39 @@
 [data-aui="badge"][data-aui-variant="danger"] {
   background-color: color-mix(in oklab, var(--destructive) 15%, transparent);
   color: color-mix(in oklab, var(--destructive) 55%, currentColor);
+}
+[data-aui-theme="elements"] [data-aui="card"] {
+  border: 1px solid color-mix(in oklab, var(--border) 75%, transparent);
+  border-radius: 16px;
+  background-color: var(--card);
+  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.03);
+}
+[data-aui-theme="elements"] [data-aui="divider"] {
+  border-top-color: color-mix(in oklab, var(--foreground) 7%, transparent);
+}
+[data-aui-theme="elements"] [data-aui="table-col"] {
+  font-family:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New",
+    monospace;
+  font-size: 0.6875rem;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  color: color-mix(in oklab, var(--foreground) 48%, transparent);
+  border-bottom-color: color-mix(in oklab, var(--foreground) 8%, transparent);
+}
+[data-aui-theme="elements"] [data-aui="table"] tbody tr:not(:last-child) td {
+  border-bottom-color: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+[data-aui-theme="elements"] [data-aui="fact-label"] {
+  font-family:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New",
+    monospace;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  color: color-mix(in oklab, var(--foreground) 48%, transparent);
+}
+[data-aui-theme="elements"] [data-aui="chart-legend-swatch"] {
+  border-radius: 9999px;
 }
 
 @theme inline {

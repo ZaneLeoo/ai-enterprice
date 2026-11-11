@@ -157,7 +157,7 @@ const defaultComponents = memoizeMarkdownComponents({
   ul: ({ className, ...props }) => (
     <ul
       className={cn(
-        "aui-md-ul marker:text-muted-foreground my-3 ms-5 list-disc [&>li]:mt-1",
+        "aui-md-ul marker:text-muted-foreground my-3 ms-5 list-disc [&>li]:mt-1 [&:has(>li>[data-slot=source])]:ms-0 [&:has(>li>[data-slot=source])]:flex [&:has(>li>[data-slot=source])]:list-none [&:has(>li>[data-slot=source])]:flex-wrap [&:has(>li>[data-slot=source])]:gap-1.5 [&:has(>li>[data-slot=source])>li]:mt-0",
         className,
       )}
       {...props}

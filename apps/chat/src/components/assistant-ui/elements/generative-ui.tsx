@@ -2,9 +2,11 @@
 
 import type { GenerativeUILibrary } from "@assistant-ui/generative-ui/react";
 import { defaultGenerativeUILibrary } from "@assistant-ui/generative-ui/react";
+import { GenerativeChart } from "./generative-chart";
 import { GenerativeMarkdown } from "./generative-markdown";
 
 const markdownBase = defaultGenerativeUILibrary.Markdown!;
+const chartBase = defaultGenerativeUILibrary.Chart!;
 
 /**
  * Read-only subset of `@assistant-ui/generative-ui` vocabulary approved for
@@ -17,7 +19,11 @@ export const styledGenerativeUILibrary: GenerativeUILibrary = {
   Row: defaultGenerativeUILibrary.Row!,
   Col: defaultGenerativeUILibrary.Col!,
   Fact: defaultGenerativeUILibrary.Fact!,
-  Chart: defaultGenerativeUILibrary.Chart!,
+  Chart: {
+    properties: chartBase.properties,
+    description: chartBase.description,
+    render: GenerativeChart,
+  },
   Table: defaultGenerativeUILibrary.Table!,
   Timeline: defaultGenerativeUILibrary.Timeline!,
   Steps: defaultGenerativeUILibrary.Steps!,

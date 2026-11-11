@@ -46,7 +46,7 @@ const PresentToolRenderer: ToolCallMessagePartComponent<PresentArgs, unknown> = 
 
   return (
     <GenerativeUIRenderBoundary fallback={<ToolFallback {...part} />} resetKey={part.result}>
-      <div data-slot="present-generative-ui" className="my-2 min-w-0">
+      <div data-slot="present-generative-ui" data-aui-theme="elements" className="my-2 min-w-0">
         {renderGenerativeUI(parsed.node, styledGenerativeUILibrary, { status: "done" })}
       </div>
     </GenerativeUIRenderBoundary>
