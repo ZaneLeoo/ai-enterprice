@@ -135,6 +135,16 @@ export type IdentityDepartment = {
   member_count: number;
 };
 export type IdentityOrganization = { id: string; name: string; enabled: boolean };
+export type IdentityDirectory = {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  member_count: number;
+  department_count: number;
+  role_count: number;
+};
 export type IdentityRole = {
   id: string;
   name: string;
@@ -155,6 +165,8 @@ export type Catalog = {
   roles: IdentityRole[];
   departments: IdentityDepartment[];
   organization: IdentityOrganization | null;
+  tenants: IdentityDirectory[];
+  organizations: IdentityDirectory[];
 };
 export type KnowledgeSearchMethod = "semantic" | "full_text" | "hybrid" | "inverted_index";
 export type KnowledgeRerankingMode = "weighted_score" | "reranking_model";

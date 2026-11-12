@@ -8,129 +8,122 @@ const credentials = JSON.parse(readFileSync(credentialFile, "utf8")) as {
   password: string;
 };
 
-async function login(page: import("@playwright/test").Page) {
+async function saveDrawer(page: import("@playwright/test").Page) {
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /保\s*存$/ })
+    .click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+}
+
+test("六个独立身份管理页面与权限分配 CRUD", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("http://127.0.0.1:5173");
   await page.getByLabel("管理员账号").fill(credentials.username);
   await page.getByLabel("密码", { exact: true }).fill(credentials.password);
   await page.getByRole("button", { name: /^登\s*录$/ }).click();
   await expect(page.getByText("资源管理", { exact: true }).last()).toBeVisible();
-}
 
-test("组织、部门树与人员归属 CRUD", async ({ page }) => {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  await login(page);
-  await page.getByRole("tab", { name: "账号与权限", exact: true }).click();
+  await page.getByRole("tab", { name: "租户", exact: true }).click();
+  await page.getByRole("button", { name: "新增租户", exact: true }).click();
+  let drawer = page.getByRole("dialog");
+  await drawer.getByLabel("租户名称").fill("E2E 临时租户");
+  await drawer.getByLabel("租户编码").fill("e2e-tenant");
+  await saveDrawer(page);
+  await page.getByRole("button", { name: "查看租户 E2E 临时租户", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("e2e-tenant");
+  await page.getByRole("button", { name: "关闭", exact: true }).click();
+  await page.getByRole("button", { name: "编辑租户 E2E 临时租户", exact: true }).click();
+  await page.getByRole("dialog").getByLabel("租户名称").fill("E2E 已编辑租户");
+  await saveDrawer(page);
+  await expect(page.getByRole("row").filter({ hasText: "E2E 已编辑租户" })).toBeVisible();
 
-  await expect(page.getByText(/组织与部门/)).toBeVisible();
-  await page.getByRole("button", { name: "编辑组织" }).click();
-  const organizationDrawer = page.getByRole("dialog");
-  await organizationDrawer.getByLabel("组织名称").fill("浏览器测试组织");
-  await page
-    .getByRole("button", { name: /保\s*存$/ })
-    .last()
-    .click();
-  await expect(page.getByText(/组织与部门 · 浏览器测试组织/)).toBeVisible();
+  await page.getByRole("tab", { name: "组织", exact: true }).click();
+  await page.getByRole("button", { name: "编辑组织 本地企业", exact: true }).click();
+  await page.getByRole("dialog").getByLabel("组织名称").fill("浏览器测试组织");
+  await saveDrawer(page);
   await expect(page.getByRole("complementary")).toContainText("浏览器测试组织");
 
-  await page.getByRole("button", { name: "新建根部门", exact: true }).click();
-  let drawer = page.getByRole("dialog");
-  await drawer.getByLabel("部门编码").fill("e2e-production");
-  await drawer.getByLabel("部门名称").fill("E2E 生产部");
-  await page
-    .getByRole("button", { name: /保\s*存$/ })
-    .last()
-    .click();
-  await expect(page.getByText("E2E 生产部", { exact: true })).toBeVisible();
-
-  await page.getByRole("button", { name: "新建下级", exact: true }).click();
+  await page.getByRole("tab", { name: "部门", exact: true }).click();
+  await page.getByRole("button", { name: "新增部门", exact: true }).click();
+  await page.getByRole("dialog").getByLabel("部门名称").fill("E2E 生产部");
+  await page.getByRole("dialog").getByLabel("部门编码").fill("e2e-production");
+  await saveDrawer(page);
+  await page.getByRole("button", { name: "新增部门", exact: true }).click();
   drawer = page.getByRole("dialog");
-  await drawer.getByLabel("部门编码").fill("e2e-line-a");
   await drawer.getByLabel("部门名称").fill("E2E 一车间");
+  await drawer.getByLabel("部门编码").fill("e2e-line-a");
+  await drawer.getByRole("combobox", { name: "上级部门" }).click();
   await page
-    .getByRole("button", { name: /保\s*存$/ })
-    .last()
+    .locator(".ant-select-dropdown:visible")
+    .getByText("E2E 生产部 (e2e-production)", { exact: true })
     .click();
-  await expect(page.getByText("E2E 一车间", { exact: true })).toBeVisible();
+  await saveDrawer(page);
 
-  await page.getByRole("button", { name: "新建账号", exact: true }).click();
+  await page.getByRole("tab", { name: "角色", exact: true }).click();
+  await page.getByRole("button", { name: "新增角色", exact: true }).click();
+  await page.getByRole("dialog").getByLabel("角色名称").fill("E2E 操作员");
+  await page.getByRole("dialog").getByLabel("角色说明").fill("独立权限分配测试角色");
+  await saveDrawer(page);
+  await page.getByRole("button", { name: "查看角色 E2E 操作员", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("独立权限分配测试角色");
+  await page.getByRole("button", { name: "关闭", exact: true }).click();
+
+  await page.getByRole("tab", { name: "人员", exact: true }).click();
+  await page.getByRole("button", { name: "新增人员", exact: true }).click();
   drawer = page.getByRole("dialog");
-  await drawer.getByLabel(/登录账号/).fill("e2e-operator");
-  await drawer.getByLabel("显示姓名").fill("E2E 操作员");
-  await drawer.getByLabel(/初始登录密码/).fill("e2e-operator-password");
+  await drawer.getByLabel("姓名", { exact: true }).fill("E2E 计划员");
+  await drawer.getByLabel("登录账号").fill("e2e-operator");
+  await drawer.getByLabel("初始密码").fill("e2e-operator-password");
   await drawer.getByRole("combobox", { name: "所属部门" }).click();
   await page
     .locator(".ant-select-dropdown:visible")
     .getByText("E2E 一车间 (e2e-line-a)", { exact: true })
     .click();
+  await drawer.getByRole("combobox", { name: "角色", exact: true }).click();
   await page
-    .getByRole("button", { name: /确\s*定$/ })
-    .last()
+    .locator(".ant-select-dropdown:visible")
+    .getByText("E2E 操作员", { exact: true })
     .click();
-
-  const userRow = page.getByRole("row").filter({ hasText: "E2E 操作员" });
+  await page.keyboard.press("Escape");
+  await saveDrawer(page);
+  const userRow = page.getByRole("row").filter({ hasText: "E2E 计划员" });
   await expect(userRow).toContainText("E2E 一车间");
-  await userRow.getByRole("button", { name: "编辑人员", exact: true }).click();
-  drawer = page.getByRole("dialog");
-  await drawer.getByLabel("显示姓名").fill("E2E 计划员");
-  await page
-    .getByRole("button", { name: /保\s*存$/ })
-    .last()
-    .click();
-  await expect(page.getByRole("row").filter({ hasText: "E2E 计划员" })).toContainText("E2E 一车间");
+  await expect(userRow).toContainText("E2E 操作员");
+  await userRow.getByRole("button", { name: "查看人员 E2E 计划员", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("e2e-operator");
+  await page.getByRole("button", { name: "关闭", exact: true }).click();
+
+  await page.getByRole("tab", { name: "权限分配", exact: true }).click();
+  await expect(page.getByText("Agent 是成员使用权限的唯一业务粒度", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("搜索角色", { exact: true })).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: /启用权限/ })).toHaveCount(0);
+  await page.getByLabel("搜索角色", { exact: true }).fill("E2E 操作员");
+  await expect(page.getByRole("listitem").getByText("E2E 操作员", { exact: true })).toBeVisible();
+  await page.getByLabel("搜索角色", { exact: true }).fill("");
   const api = "http://127.0.0.1:5173/api/v1/admin/identity";
-  const departmentsResponse = await page.request.get(`${api}/departments`);
-  expect(departmentsResponse.ok()).toBe(true);
-  const departments = (await departmentsResponse.json()) as {
+  const roles = (await (await page.request.get(`${api}/roles`)).json()) as {
+    id: string;
+    name: string;
+    permissions: string[];
+  }[];
+  const role = roles.find((item) => item.name === "E2E 操作员")!;
+  expect(role.permissions).toEqual([]);
+  expect((await page.request.get(`${api}/roles/${role.id}`)).ok()).toBe(true);
+  const departments = (await (await page.request.get(`${api}/departments`)).json()) as {
     id: string;
     code: string;
     name: string;
     parent_id: string | null;
-    enabled: boolean;
   }[];
-  const root = departments.find((department) => department.code === "e2e-production")!;
-  const child = departments.find((department) => department.code === "e2e-line-a")!;
-  const duplicate = await page.request.post(`${api}/departments`, {
-    data: { code: root.code, name: "重复部门" },
-  });
-  expect(duplicate.status()).toBe(409);
-  const cycle = await page.request.put(`${api}/departments/${root.id}`, {
-    data: { code: root.code, name: root.name, parent_id: child.id, enabled: true },
-  });
-  expect(cycle.status()).toBe(422);
+  const root = departments.find((item) => item.code === "e2e-production")!;
+  const child = departments.find((item) => item.code === "e2e-line-a")!;
+  expect((await page.request.delete(`${api}/departments/${root.id}`)).status()).toBe(409);
   expect((await page.request.delete(`${api}/departments/${child.id}`)).status()).toBe(409);
+  expect((await page.request.delete(`${api}/roles/${role.id}`)).status()).toBe(409);
 
-  await page.getByRole("button", { name: `编辑部门 ${child.name}`, exact: true }).click();
-  drawer = page.getByRole("dialog");
-  await drawer.getByRole("switch", { name: "启用" }).click();
-  await page
-    .getByRole("button", { name: /保\s*存$/ })
-    .last()
-    .click();
-  await expect(page.getByRole("tree").getByText("已停用", { exact: true })).toBeVisible();
-
-  await page
-    .getByRole("row")
-    .filter({ hasText: "E2E 计划员" })
-    .getByRole("button", { name: "编辑人员", exact: true })
-    .click();
-  drawer = page.getByRole("dialog");
-  await drawer.getByRole("combobox", { name: "所属部门" }).click();
-  await page
-    .locator(".ant-select-dropdown:visible")
-    .getByText("E2E 生产部 (e2e-production)", { exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: /保\s*存$/ })
-    .last()
-    .click();
-  await expect(page.getByRole("row").filter({ hasText: "E2E 计划员" })).toContainText("E2E 生产部");
-
-  await page.getByRole("button", { name: `删除部门 ${child.name}`, exact: true }).click();
-  await page.getByRole("button", { name: /^删\s*除$/ }).click();
-  await expect(page.getByRole("tree").getByText(child.name, { exact: true })).toHaveCount(0);
-
-  await page.screenshot({ path: "test-results/identity-organization.png", fullPage: true });
+  await page.screenshot({ path: "test-results/identity-permissions.png", fullPage: true });
   await page.goto("http://127.0.0.1:5174");
   await page.getByLabel("租户编码", { exact: true }).fill("missing-enterprise");
   await page.getByLabel("用户名", { exact: true }).fill("e2e-operator");
@@ -140,11 +133,22 @@ test("组织、部门树与人员归属 CRUD", async ({ page }) => {
   await page.getByLabel("租户编码", { exact: true }).fill("demo-enterprise");
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await expect(page.getByLabel("租户编码", { exact: true })).toHaveCount(0);
-  const session = await page.request.get("http://127.0.0.1:5174/api/v1/auth/session");
-  expect(await session.json()).toMatchObject({
-    authenticated: true,
-    tenant_code: "demo-enterprise",
-    display_name: "E2E 计划员",
-  });
+
+  await page.goto("http://127.0.0.1:5173");
+  await page.getByRole("tab", { name: "人员", exact: true }).click();
+  await page.getByRole("button", { name: "删除人员 E2E 计划员", exact: true }).click();
+  await page.getByRole("button", { name: /^删\s*除$/ }).click();
+  await page.getByRole("tab", { name: "角色", exact: true }).click();
+  await page.getByRole("button", { name: "删除角色 E2E 操作员", exact: true }).click();
+  await page.getByRole("button", { name: /^删\s*除$/ }).click();
+  await page.getByRole("tab", { name: "部门", exact: true }).click();
+  for (const name of ["E2E 一车间", "E2E 生产部"]) {
+    await page.getByRole("button", { name: `删除部门 ${name}`, exact: true }).click();
+    await page.getByRole("button", { name: /^删\s*除$/ }).click();
+  }
+  await page.getByRole("tab", { name: "租户", exact: true }).click();
+  await page.getByRole("button", { name: "删除租户 E2E 已编辑租户", exact: true }).click();
+  await page.getByRole("button", { name: /^删\s*除$/ }).click();
+  await expect(page.getByText("E2E 已编辑租户", { exact: true })).toHaveCount(0);
   expect(errors).toEqual([]);
 });

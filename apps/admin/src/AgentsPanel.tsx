@@ -237,44 +237,14 @@ export function AgentsPanel({ data, busy, action }: PanelProps) {
       `agent-grant-all-${agent.id}`,
       async () => {
         for (const role of activeRoles) {
-          const nextPerms = new Set([
-            ...role.permissions,
-            "chat.use",
-            "agent.use",
-            "tool.use",
-            "skill.use",
-            "knowledge_base.use",
-            "ui_component.use",
-          ]);
+          const nextPerms = new Set([...role.permissions, "chat.use", "agent.use"]);
           const existingKeys = new Set(
             role.resources.map((g) => `${g.resource_type}:${g.resource_id}`),
           );
           const nextResources = [...role.resources];
-          const requiredGrants = [
-            { resource_type: "agent" as const, resource_id: agent.id },
-            ...agent.draft.tools.map((t) => ({
-              resource_type: "tool" as const,
-              resource_id: t.id,
-            })),
-            ...agent.draft.skills.map((s) => ({
-              resource_type: "skill" as const,
-              resource_id: s.id,
-            })),
-            ...agent.draft.knowledge_bases.map((k) => ({
-              resource_type: "knowledge_base" as const,
-              resource_id: k,
-            })),
-            ...agent.draft.ui_components.map((u) => ({
-              resource_type: "ui_component" as const,
-              resource_id: u.id,
-            })),
-          ];
-          for (const g of requiredGrants) {
-            const key = `${g.resource_type}:${g.resource_id}`;
-            if (!existingKeys.has(key)) {
-              existingKeys.add(key);
-              nextResources.push(g);
-            }
+          const grant = { resource_type: "agent" as const, resource_id: agent.id };
+          if (!existingKeys.has(`agent:${agent.id}`)) {
+            nextResources.push(grant);
           }
           await adminApi(`/identity/roles/${role.id}`, {
             method: "PUT",
@@ -288,7 +258,7 @@ export function AgentsPanel({ data, busy, action }: PanelProps) {
           });
         }
       },
-      `已将「${agent.draft.name}」及其挂载的工具/组件授权给所有启用角色`,
+      `已将「${agent.draft.name}」授权给所有启用角色`,
     );
   }
 
@@ -762,7 +732,7 @@ export function AgentsPanel({ data, busy, action }: PanelProps) {
                     <SectionLabel
                       icon={<BookOpen size={14} color="#475467" />}
                       title="AGENT 知识库"
-                      tooltip="关联知识库后自动挂载知识检索工具，无需重复选择。使用者仍需工具和知识库权限；受限文档还需要用户或角色授权。"
+                      tooltip="关联知识库后自动挂载知识检索工具，无需重复选择。成员通过 Agent 授权获得该能力，受限文档仍按文档可见范围校验。"
                     />
                     <Form.Item name="knowledge_bases" label="知识库" style={{ marginBottom: 0 }}>
                       <DifyResourceSelector
@@ -943,7 +913,7 @@ export function AgentsPanel({ data, busy, action }: PanelProps) {
             <div style={{ padding: 24 }}>
               <Flex align="center" gap={8} style={{ marginBottom: 16 }}>
                 <Typography.Text strong>访问控制</Typography.Text>
-                <Tooltip title="只有被授权了该 Agent 及其底层工具/组件的角色，其名下的企业员工才能在 Chat 端下拉列表中选择并使用该 Agent。">
+                <Tooltip title="只有获得该 Agent 授权的角色，其名下的企业员工才能在 Chat 端选择并使用该 Agent。工具、Skill、知识库和组件随 Agent 的已发布配置生效。">
                   <span className="eap-help-icon">
                     <HelpCircle size={14} />
                   </span>
@@ -957,7 +927,7 @@ export function AgentsPanel({ data, busy, action }: PanelProps) {
                   disabled={!!busy}
                   onClick={() => void grantAgentToAllRoles(activeStudioAgent)}
                 >
-                  一键将本 Agent 及挂载资源同步授权给所有角色
+                  一键将本 Agent 授权给所有启用角色
                 </Button>
               )}
             </div>

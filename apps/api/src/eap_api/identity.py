@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from psycopg.errors import UniqueViolation
+from psycopg.errors import IntegrityError, UniqueViolation
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 
 from eap_api.admin_auth import PBKDF_ROUNDS
@@ -18,6 +18,26 @@ from eap_api.store import Identity
 Username = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9._-]{0,79}$")]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 ResourceType = Literal["agent", "skill", "tool", "knowledge_base", "ui_component"]
+TenantCode = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9._-]{0,79}$")]
+
+
+class DirectoryInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: TenantCode
+    name: Label
+    description: str = Field(default="", max_length=500)
+    enabled: bool = True
+
+
+class DirectoryView(BaseModel):
+    id: str
+    code: str
+    name: str
+    description: str = ""
+    enabled: bool
+    member_count: int = 0
+    department_count: int = 0
+    role_count: int = 0
 
 
 class UserInput(BaseModel):
@@ -407,3 +427,97 @@ async def set_user_access(
             "DELETE FROM identity_sessions WHERE tenant_id=%s AND user_id=%s",
             (identity.tenant_id, identity.user_id),
         )
+
+
+async def delete_user(conn: Conn, identity: Identity) -> None:
+    async with conn.transaction():
+        history = await fetch_one(
+            conn,
+            "SELECT 1 FROM chat_sessions WHERE tenant_id=%s AND user_id=%s LIMIT 1",
+            (identity.tenant_id, identity.user_id),
+        )
+        if history:
+            raise ControlError(
+                409, "user_has_history", "人员已有会话或业务记录，请停用账号以保留历史。"
+            )
+        row = await fetch_one(
+            conn,
+            "DELETE FROM identity_users WHERE tenant_id=%s AND id=%s RETURNING id",
+            (identity.tenant_id, identity.user_id),
+        )
+        if row is None:
+            raise ControlError(404, "user_not_found", "人员不存在。")
+
+
+async def delete_role(conn: Conn, tenant_id: str, role_id: str) -> None:
+    async with conn.transaction():
+        assigned = await fetch_one(
+            conn,
+            "SELECT 1 FROM identity_user_roles WHERE tenant_id=%s AND role_id=%s LIMIT 1",
+            (tenant_id, role_id),
+        )
+        if assigned:
+            raise ControlError(409, "role_in_use", "角色仍分配给人员，请先解除人员角色。")
+        row = await fetch_one(
+            conn,
+            "DELETE FROM identity_roles WHERE tenant_id=%s AND id=%s RETURNING id",
+            (tenant_id, role_id),
+        )
+        if row is None:
+            raise ControlError(404, "role_not_found", "角色不存在。")
+
+
+async def save_directory(
+    conn: Conn, directory_id: str, payload: DirectoryInput, *, create: bool = False
+) -> None:
+    try:
+        if create:
+            await conn.execute(
+                "INSERT INTO identity_tenants(id,code,name,description,enabled) VALUES(%s,%s,%s,%s,%s)",
+                (directory_id, payload.code, payload.name, payload.description, payload.enabled),
+            )
+        else:
+            row = await fetch_one(
+                conn,
+                "UPDATE identity_tenants SET code=%s,name=%s,description=%s,enabled=%s,updated_at=now() "
+                "WHERE id=%s RETURNING id",
+                (payload.code, payload.name, payload.description, payload.enabled, directory_id),
+            )
+            if row is None:
+                raise ControlError(404, "directory_not_found", "目录不存在。")
+    except UniqueViolation:
+        raise ControlError(409, "directory_code_exists", "此编码已存在。") from None
+
+
+async def delete_directory(conn: Conn, directory_id: str, *, organization: bool = False) -> None:
+    try:
+        async with conn.transaction():
+            row = await fetch_one(
+                conn, "SELECT id FROM identity_tenants WHERE id=%s FOR UPDATE", (directory_id,)
+            )
+            if row is None:
+                raise ControlError(404, "directory_not_found", "目录不存在。")
+            members = await fetch_one(
+                conn,
+                "SELECT 1 FROM identity_users WHERE tenant_id=%s LIMIT 1",
+                (directory_id,),
+            )
+            departments = await fetch_one(
+                conn,
+                "SELECT 1 FROM identity_departments WHERE tenant_id=%s LIMIT 1",
+                (directory_id,),
+            )
+            roles = await fetch_one(
+                conn,
+                "SELECT 1 FROM identity_roles WHERE tenant_id=%s LIMIT 1",
+                (directory_id,),
+            )
+            if organization and (members or departments or roles):
+                raise ControlError(
+                    409, "organization_in_use", "组织仍有人员、部门或角色，请先迁移数据或停用组织。"
+                )
+            await conn.execute("DELETE FROM identity_tenants WHERE id=%s", (directory_id,))
+    except IntegrityError:
+        raise ControlError(
+            409, "directory_in_use", "目录仍有关联业务数据，请先停用或迁移数据。"
+        ) from None

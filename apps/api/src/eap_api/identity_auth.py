@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 from eap_api.admin_auth import password_matches, token_digest
 from eap_api.config import get_settings
 from eap_api.control_errors import ControlError
-from eap_api.data_access import fetch_one
+from eap_api.data_access import Conn, fetch_one
 from eap_api.identity import Principal, resolve_principal
 from eap_api.store import ChatStore, Identity, StoreError
 
@@ -42,6 +42,11 @@ def get_identity_store(request: Request) -> ChatStore:
     if store is None:
         raise StoreError("chat_not_ready", 503)
     return store
+
+
+async def tenant_code(conn: Conn, tenant_id: str) -> str:
+    row = await fetch_one(conn, "SELECT code FROM identity_tenants WHERE id=%s", (tenant_id,))
+    return row["code"] if row is not None else tenant_id
 
 
 async def get_principal(request: Request) -> Principal:
@@ -89,8 +94,9 @@ async def create_user_session(
         row = await fetch_one(
             conn,
             "SELECT u.* FROM identity_users u JOIN identity_tenants t ON t.id=u.tenant_id "
-            "WHERE u.tenant_id=%s AND u.username=%s AND u.enabled AND t.enabled",
+            "WHERE (t.code=%s OR t.id=%s) AND u.username=%s AND u.enabled AND t.enabled",
             (
+                tenant_code if tenant_code is not None else get_settings().identity_tenant_id,
                 tenant_code if tenant_code is not None else get_settings().identity_tenant_id,
                 username,
             ),
@@ -136,10 +142,13 @@ async def session(request: Request) -> UserSession:
         if error.status == 401:
             return UserSession(authenticated=False)
         raise
+    store = get_identity_store(request)
+    async with store.pool.connection() as conn:
+        code = await tenant_code(conn, principal.identity.tenant_id)
     return UserSession(
         authenticated=True,
         tenant_id=principal.identity.tenant_id,
-        tenant_code=principal.identity.tenant_id,
+        tenant_code=code,
         user_id=principal.identity.user_id,
         username=principal.username,
         display_name=principal.display_name,
@@ -165,10 +174,12 @@ async def login(payload: UserLogin, request: Request, response: Response) -> Use
         secure=get_settings().admin_cookie_secure,
         path="/",
     )
+    async with store.pool.connection() as conn:
+        code = await tenant_code(conn, principal.identity.tenant_id)
     return UserSession(
         authenticated=True,
         tenant_id=principal.identity.tenant_id,
-        tenant_code=principal.identity.tenant_id,
+        tenant_code=code,
         user_id=principal.identity.user_id,
         username=principal.username,
         display_name=principal.display_name,

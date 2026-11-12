@@ -12,6 +12,8 @@ from eap_api.control_errors import ControlError
 from eap_api.identity import (
     DepartmentInput,
     DepartmentView,
+    DirectoryInput,
+    DirectoryView,
     Label,
     ResourceGrant,
     RoleInput,
@@ -19,8 +21,12 @@ from eap_api.identity import (
     UserView,
     create_user,
     delete_department,
+    delete_directory,
+    delete_role,
+    delete_user,
     replace_user_roles,
     save_department,
+    save_directory,
     save_role,
     save_user_profile,
     set_user_access,
@@ -60,13 +66,27 @@ class UserProfileInput(BaseModel):
 
 class OrganizationView(BaseModel):
     id: str
+    code: str = ""
     name: str
+    description: str = ""
     enabled: bool
+    member_count: int = 0
+    department_count: int = 0
+    role_count: int = 0
 
 
 class OrganizationInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: Label
+
+
+DIRECTORY_SELECT = (
+    "SELECT t.id,t.code,t.name,t.description,t.enabled,"
+    "(SELECT count(*)::int FROM identity_users u WHERE u.tenant_id=t.id) AS member_count,"
+    "(SELECT count(*)::int FROM identity_departments d WHERE d.tenant_id=t.id) AS department_count,"
+    "(SELECT count(*)::int FROM identity_roles r WHERE r.tenant_id=t.id) AS role_count "
+    "FROM identity_tenants t "
+)
 
 
 def tenant_id() -> str:
@@ -122,6 +142,31 @@ async def add_user(payload: UserInput, db: ControlDB) -> UserView:
         return await create_user(conn, tenant_id(), payload)
 
 
+@router.get("/users/{user_id}", response_model=UserView)
+async def get_user(user_id: str, db: ControlDB) -> UserView:
+    async with db.pool.connection() as conn:
+        row = await fetch_one(
+            conn,
+            "SELECT u.id,u.tenant_id,u.username,u.display_name,u.enabled,u.department_id,"
+            "d.code AS department_code,d.name AS department_name,"
+            "COALESCE(array_agg(ur.role_id ORDER BY ur.role_id) FILTER (WHERE ur.role_id IS NOT NULL), '{}') AS role_ids "
+            "FROM identity_users u "
+            "LEFT JOIN identity_departments d ON d.tenant_id=u.tenant_id AND d.id=u.department_id "
+            "LEFT JOIN identity_user_roles ur ON ur.tenant_id=u.tenant_id AND ur.user_id=u.id "
+            "WHERE u.tenant_id=%s AND u.id=%s GROUP BY u.tenant_id,u.id,d.code,d.name",
+            (tenant_id(), user_id),
+        )
+    if row is None:
+        raise ControlError(404, "user_not_found", "人员不存在。")
+    return UserView.model_validate(row)
+
+
+@router.delete("/users/{user_id}", status_code=204)
+async def remove_user(user_id: str, db: ControlDB) -> None:
+    async with db.pool.connection() as conn:
+        await delete_user(conn, Identity(tenant_id(), user_id))
+
+
 @router.patch("/users/{user_id}")
 async def update_user_profile(user_id: str, payload: UserProfileInput, db: ControlDB) -> None:
     async with db.pool.connection() as conn:
@@ -153,9 +198,7 @@ async def update_user_roles(user_id: str, payload: RoleAssignment, db: ControlDB
 @router.get("/organization", response_model=OrganizationView)
 async def get_organization(db: ControlDB) -> OrganizationView:
     async with db.pool.connection() as conn:
-        row = await fetch_one(
-            conn, "SELECT id,name,enabled FROM identity_tenants WHERE id=%s", (tenant_id(),)
-        )
+        row = await fetch_one(conn, DIRECTORY_SELECT + "WHERE t.id=%s", (tenant_id(),))
     if row is None:
         raise ControlError(404, "organization_not_found", "组织不存在。")
     return OrganizationView.model_validate(row)
@@ -167,12 +210,89 @@ async def update_organization(payload: OrganizationInput, db: ControlDB) -> Orga
     async with db.pool.connection() as conn:
         row = await fetch_one(
             conn,
-            "UPDATE identity_tenants SET name=%s WHERE id=%s RETURNING id,name,enabled",
+            "UPDATE identity_tenants SET name=%s WHERE id=%s RETURNING id,code,name,description,enabled",
             (name, tenant_id()),
         )
     if row is None:
         raise ControlError(404, "organization_not_found", "组织不存在。")
     return OrganizationView.model_validate(row)
+
+
+async def list_directory(conn: Conn, directory_id: str | None = None) -> list[DirectoryView]:
+    rows = await fetch_all(
+        conn,
+        DIRECTORY_SELECT + "WHERE (%s::text IS NULL OR t.id=%s) ORDER BY t.name,t.id",
+        (directory_id, directory_id),
+    )
+    if directory_id is not None and not rows:
+        raise ControlError(404, "directory_not_found", "目录不存在。")
+    return [DirectoryView.model_validate(row) for row in rows]
+
+
+@router.get("/tenants", response_model=list[DirectoryView])
+async def list_tenants(db: ControlDB) -> list[DirectoryView]:
+    async with db.pool.connection() as conn:
+        return await list_directory(conn)
+
+
+@router.post("/tenants", response_model=DirectoryView, status_code=201)
+async def add_tenant(payload: DirectoryInput, db: ControlDB) -> DirectoryView:
+    async with db.pool.connection() as conn:
+        await save_directory(conn, payload.code, payload, create=True)
+        return (await list_directory(conn, payload.code))[0]
+
+
+@router.get("/tenants/{tenant_code}", response_model=DirectoryView)
+async def get_tenant(tenant_code: str, db: ControlDB) -> DirectoryView:
+    async with db.pool.connection() as conn:
+        return (await list_directory(conn, tenant_code))[0]
+
+
+@router.put("/tenants/{tenant_code}", response_model=DirectoryView)
+async def update_tenant(tenant_code: str, payload: DirectoryInput, db: ControlDB) -> DirectoryView:
+    async with db.pool.connection() as conn:
+        await save_directory(conn, tenant_code, payload)
+        return (await list_directory(conn, tenant_code))[0]
+
+
+@router.delete("/tenants/{tenant_code}", status_code=204)
+async def remove_tenant(tenant_code: str, db: ControlDB) -> None:
+    async with db.pool.connection() as conn:
+        await delete_directory(conn, tenant_code)
+
+
+@router.get("/organizations", response_model=list[DirectoryView])
+async def list_organizations(db: ControlDB) -> list[DirectoryView]:
+    async with db.pool.connection() as conn:
+        return await list_directory(conn)
+
+
+@router.post("/organizations", response_model=DirectoryView, status_code=201)
+async def add_organization(payload: DirectoryInput, db: ControlDB) -> DirectoryView:
+    async with db.pool.connection() as conn:
+        await save_directory(conn, payload.code, payload, create=True)
+        return (await list_directory(conn, payload.code))[0]
+
+
+@router.get("/organizations/{organization_id}", response_model=DirectoryView)
+async def get_organization_by_id(organization_id: str, db: ControlDB) -> DirectoryView:
+    async with db.pool.connection() as conn:
+        return (await list_directory(conn, organization_id))[0]
+
+
+@router.put("/organizations/{organization_id}", response_model=DirectoryView)
+async def update_organization_by_id(
+    organization_id: str, payload: DirectoryInput, db: ControlDB
+) -> DirectoryView:
+    async with db.pool.connection() as conn:
+        await save_directory(conn, organization_id, payload)
+        return (await list_directory(conn, organization_id))[0]
+
+
+@router.delete("/organizations/{organization_id}", status_code=204)
+async def remove_organization(organization_id: str, db: ControlDB) -> None:
+    async with db.pool.connection() as conn:
+        await delete_directory(conn, organization_id, organization=True)
 
 
 @router.get("/departments", response_model=list[DepartmentView])
@@ -199,6 +319,21 @@ async def add_department(payload: DepartmentInput, db: ControlDB) -> DepartmentV
             (tenant_id(), department_id),
         )
     assert row is not None
+    return DepartmentView.model_validate(row)
+
+
+@router.get("/departments/{department_id}", response_model=DepartmentView)
+async def get_department(department_id: str, db: ControlDB) -> DepartmentView:
+    async with db.pool.connection() as conn:
+        row = await fetch_one(
+            conn,
+            "SELECT d.*,count(u.id)::int AS member_count FROM identity_departments d "
+            "LEFT JOIN identity_users u ON u.tenant_id=d.tenant_id AND u.department_id=d.id "
+            "WHERE d.tenant_id=%s AND d.id=%s GROUP BY d.tenant_id,d.id",
+            (tenant_id(), department_id),
+        )
+    if row is None:
+        raise ControlError(404, "department_not_found", "部门不存在。")
     return DepartmentView.model_validate(row)
 
 
@@ -236,12 +371,24 @@ async def list_roles(db: ControlDB) -> list[RoleView]:
         return [await role_view(conn, row["id"]) for row in rows]
 
 
+@router.get("/roles/{role_id}", response_model=RoleView)
+async def get_role(role_id: str, db: ControlDB) -> RoleView:
+    async with db.pool.connection() as conn:
+        return await role_view(conn, role_id)
+
+
 @router.post("/roles", status_code=201)
 async def add_role(payload: RoleInput, db: ControlDB) -> RoleView:
     role_id = str(uuid4())
     async with db.pool.connection() as conn:
         await save_role(conn, tenant_id(), role_id, payload, create=True)
         return await role_view(conn, role_id)
+
+
+@router.delete("/roles/{role_id}", status_code=204)
+async def remove_role(role_id: str, db: ControlDB) -> None:
+    async with db.pool.connection() as conn:
+        await delete_role(conn, tenant_id(), role_id)
 
 
 @router.put("/roles/{role_id}")

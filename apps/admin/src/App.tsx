@@ -19,11 +19,13 @@ import {
   Blocks,
   BookOpen,
   Bot,
+  Building2,
   Coins,
   Cpu,
   ExternalLink,
   FileText,
   Gauge,
+  KeyRound,
   HelpCircle,
   Home,
   LogOut,
@@ -32,6 +34,7 @@ import {
   ShieldCheck,
   Sparkles,
   Users,
+  UserRound,
   Wrench,
 } from "lucide-react";
 import { Route, Routes } from "react-router-dom";
@@ -47,11 +50,16 @@ import { UiComponentsPanel } from "./UiComponentsPanel";
 import { AuditPanel } from "./AuditPanel";
 import { QuotasPanel } from "./QuotasPanel";
 import { UsagePanel } from "./UsagePanel";
-import { IdentityPanel } from "./IdentityPanel";
+import { DepartmentsPanel } from "./DepartmentsPanel";
+import { DirectoryPanel } from "./DirectoryPanel";
+import { PermissionsPanel } from "./PermissionsPanel";
+import { RolesPanel } from "./RolesPanel";
+import { UsersPanel } from "./UsersPanel";
 import type {
   Agent,
   Catalog,
   IdentityDepartment,
+  IdentityDirectory,
   IdentityOrganization,
   IdentityRole,
   IdentityUser,
@@ -75,13 +83,28 @@ type TabKey =
   | "mcp"
   | "knowledge"
   | "ui-components"
-  | "identity"
+  | "tenants"
+  | "organizations"
+  | "departments"
+  | "users"
+  | "roles"
+  | "permissions"
   | "audit"
   | "quotas"
   | "usage";
 
 const INTEGRATION_KEYS: TabKey[] = ["models", "tools", "mcp", "skills", "ui-components"];
-const GOVERNANCE_KEYS: TabKey[] = ["identity", "usage", "quotas", "audit"];
+const GOVERNANCE_KEYS: TabKey[] = [
+  "tenants",
+  "organizations",
+  "departments",
+  "users",
+  "roles",
+  "permissions",
+  "usage",
+  "quotas",
+  "audit",
+];
 
 const TAB_META: Record<TabKey, { title: string; tooltip: string }> = {
   home: { title: "工作台概览", tooltip: "查看平台核心资源状态、最近编排的 Agent 与快捷能力入口。" },
@@ -113,9 +136,14 @@ const TAB_META: Record<TabKey, { title: string; tooltip: string }> = {
     title: "Generative UI",
     tooltip: "管理可在对话中动态渲染的官方图表、指标卡与业务工单组件。",
   },
-  identity: {
-    title: "账号与权限",
-    tooltip: "管理企业员工本地账号、RBAC 角色功能权限点与资源白名单授权。",
+  tenants: { title: "租户管理", tooltip: "管理登录与数据隔离的租户范围、状态和基础信息。" },
+  organizations: { title: "组织管理", tooltip: "管理企业组织资料、部门与人员规模。" },
+  departments: { title: "部门管理", tooltip: "维护组织内多级部门、上级关系和人员归属。" },
+  users: { title: "人员管理", tooltip: "管理人员账号、部门、角色、启停状态与密码。" },
+  roles: { title: "角色管理", tooltip: "维护角色基础信息与启停状态。" },
+  permissions: {
+    title: "权限分配",
+    tooltip: "按角色分配可使用的 Agent，Agent 挂载能力跟随已发布配置生效。",
   },
   usage: {
     title: "用量与积分",
@@ -182,7 +210,7 @@ function HomeOverview({ data, onNavigate }: { data: Catalog; onNavigate: (tab: T
             <Button type="primary" icon={<Bot size={14} />} onClick={() => onNavigate("agents")}>
               编排 Agent
             </Button>
-            <Button icon={<Users size={14} />} onClick={() => onNavigate("identity")}>
+            <Button icon={<Users size={14} />} onClick={() => onNavigate("users")}>
               账号与授权
             </Button>
             <Button
@@ -268,7 +296,7 @@ function HomeOverview({ data, onNavigate }: { data: Catalog; onNavigate: (tab: T
           <div
             className="eap-dify-card"
             style={{ cursor: "pointer", padding: "14px 16px" }}
-            onClick={() => onNavigate("identity")}
+            onClick={() => onNavigate("users")}
           >
             <Flex justify="space-between" align="center">
               <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
@@ -370,6 +398,8 @@ function Resources({
     roles: [],
     departments: [],
     organization: null,
+    tenants: [],
+    organizations: [],
   });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
@@ -394,6 +424,8 @@ function Resources({
         roles,
         departments,
         organization,
+        tenants,
+        organizations,
       ] = await Promise.all([
         adminApi<Model[]>("/models"),
         adminApi<Agent[]>("/agents"),
@@ -406,6 +438,8 @@ function Resources({
         adminApi<IdentityRole[]>("/identity/roles"),
         adminApi<IdentityDepartment[]>("/identity/departments"),
         adminApi<IdentityOrganization>("/identity/organization"),
+        adminApi<IdentityDirectory[]>("/identity/tenants"),
+        adminApi<IdentityDirectory[]>("/identity/organizations"),
       ]);
       const nextCatalog = {
         models,
@@ -419,6 +453,8 @@ function Resources({
         roles,
         departments,
         organization,
+        tenants,
+        organizations,
       };
       setData(nextCatalog);
       onCatalogLoaded?.(nextCatalog);
@@ -502,7 +538,14 @@ function Resources({
           />
         )}
         {activeTab === "ui-components" && <UiComponentsPanel {...props} />}
-        {activeTab === "identity" && <IdentityPanel {...props} />}
+        {activeTab === "tenants" && <DirectoryPanel {...props} resource="tenants" title="租户" />}
+        {activeTab === "organizations" && (
+          <DirectoryPanel {...props} resource="organizations" title="组织" />
+        )}
+        {activeTab === "departments" && <DepartmentsPanel {...props} />}
+        {activeTab === "users" && <UsersPanel {...props} />}
+        {activeTab === "roles" && <RolesPanel {...props} />}
+        {activeTab === "permissions" && <PermissionsPanel key="permissions" {...props} />}
         {activeTab === "usage" && (
           <UsagePanel onExpired={onExpired} users={data.users} agents={data.agents} />
         )}
@@ -740,7 +783,7 @@ function Console() {
                 <button
                   type="button"
                   className={`eap-nav-item ${isGovernanceActive ? "is-active" : ""}`}
-                  onClick={() => setActiveTab("identity")}
+                  onClick={() => setActiveTab("users")}
                 >
                   <span className="eap-nav-item-label">
                     <ShieldCheck size={15} />
@@ -751,16 +794,40 @@ function Console() {
                   <button
                     type="button"
                     role="tab"
-                    aria-selected={activeTab === "identity"}
-                    className={`eap-nav-item ${activeTab === "identity" ? "is-active" : ""}`}
+                    aria-selected={activeTab === "tenants"}
+                    className={`eap-nav-item ${activeTab === "tenants" ? "is-active" : ""}`}
                     style={{ paddingBlock: 5, fontSize: 12.5 }}
-                    onClick={() => setActiveTab("identity")}
+                    onClick={() => setActiveTab("tenants")}
                   >
                     <span className="eap-nav-item-label">
-                      <Users size={13} />
-                      <span>账号与权限</span>
+                      <ShieldCheck size={13} />
+                      <span>租户</span>
                     </span>
                   </button>
+                  {(
+                    [
+                      ["organizations", "组织", Building2],
+                      ["departments", "部门", Blocks],
+                      ["users", "人员", UserRound],
+                      ["roles", "角色", Users],
+                      ["permissions", "权限分配", KeyRound],
+                    ] as const
+                  ).map(([key, label, Icon]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === key}
+                      className={`eap-nav-item ${activeTab === key ? "is-active" : ""}`}
+                      style={{ paddingBlock: 5, fontSize: 12.5 }}
+                      onClick={() => setActiveTab(key)}
+                    >
+                      <span className="eap-nav-item-label">
+                        <Icon size={13} />
+                        <span>{label}</span>
+                      </span>
+                    </button>
+                  ))}
                   <button
                     type="button"
                     role="tab"

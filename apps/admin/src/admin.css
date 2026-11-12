@@ -176,6 +176,217 @@ body {
   line-height: 18px;
 }
 
+.eap-permission-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.eap-permission-stat-grid .ant-card {
+  min-width: 0;
+}
+
+.eap-permission-stat-grid .ant-statistic-title {
+  margin-bottom: 4px;
+  color: var(--dify-text-muted);
+}
+
+.eap-permission-stat-grid .ant-statistic-content {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--dify-text-primary);
+  font-size: 24px;
+  font-weight: 600;
+}
+
+.eap-permission-stat-grid .ant-statistic-content-prefix {
+  display: inline-flex;
+  align-items: center;
+  color: var(--dify-primary);
+}
+
+.eap-permission-stat-grid .ant-statistic-content-suffix {
+  color: var(--dify-text-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.eap-permission-layout {
+  display: grid;
+  grid-template-columns: minmax(230px, 0.32fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.eap-permission-roles,
+.eap-permission-editor {
+  min-width: 0;
+}
+
+.eap-permission-roles .ant-card-head,
+.eap-permission-editor .ant-card-head {
+  min-height: 66px;
+}
+
+.eap-permission-role-search {
+  padding: 14px 12px 8px;
+}
+
+.eap-permission-role-item {
+  display: block;
+  margin: 0 8px 4px;
+  padding: 12px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.eap-permission-role-item:hover {
+  background: #f5f7fa;
+}
+
+.eap-permission-role-item.is-selected {
+  background: #eff4ff;
+  border-color: #adc7ff;
+}
+
+.eap-permission-role-item .ant-list-item-meta-title {
+  margin-bottom: 0;
+}
+
+.eap-permission-role-item .ant-progress {
+  margin: 0;
+}
+
+.eap-permission-toolbar,
+.eap-permission-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--dify-border-subtle);
+  flex-wrap: wrap;
+}
+
+.eap-permission-toolbar .ant-input {
+  width: 190px;
+}
+
+.eap-permission-agent-list {
+  padding: 0 20px;
+}
+
+.eap-permission-agent-row {
+  display: grid;
+  grid-template-columns: 18px 34px minmax(0, 1fr) minmax(145px, 0.27fr);
+  gap: 10px;
+  align-items: start;
+  padding: 15px 0;
+  border-bottom: 1px solid var(--dify-border-subtle);
+}
+
+.eap-permission-agent-row:last-child {
+  border-bottom: 0;
+}
+
+.eap-permission-agent-icon {
+  background: #eff4ff;
+  border: 1px solid #dbe7ff;
+  color: #155eef;
+}
+
+.eap-permission-agent-main,
+.eap-permission-agent-audience {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.eap-permission-agent-main .ant-typography-secondary,
+.eap-permission-agent-audience .ant-typography-secondary {
+  font-size: 12px;
+}
+
+.eap-permission-agent-main .ant-tag {
+  margin-inline-end: 0;
+  color: var(--dify-text-muted);
+  background: #f8f9fc;
+}
+
+.eap-permission-agent-audience {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.eap-permission-footer {
+  border-top: 1px solid var(--dify-border-subtle);
+  border-bottom: 0;
+  background: #f9fafb;
+}
+
+@media (max-width: 1120px) {
+  .eap-permission-layout {
+    grid-template-columns: minmax(215px, 0.35fr) minmax(0, 1fr);
+  }
+
+  .eap-permission-agent-row {
+    grid-template-columns: 18px 34px minmax(0, 1fr);
+  }
+
+  .eap-permission-agent-audience {
+    grid-column: 3;
+    align-items: flex-start;
+    text-align: left;
+  }
+}
+
+@media (max-width: 840px) {
+  .eap-permission-stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .eap-permission-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .eap-permission-roles .ant-list {
+    max-height: 260px;
+    overflow: auto;
+  }
+}
+
+@media (max-width: 560px) {
+  .eap-permission-stat-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .eap-permission-stat-grid .ant-card-body {
+    padding: 12px;
+  }
+
+  .eap-permission-stat-grid .ant-statistic-content {
+    font-size: 20px;
+  }
+
+  .eap-permission-toolbar,
+  .eap-permission-footer,
+  .eap-permission-agent-list {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  .eap-permission-toolbar .ant-input {
+    width: 100%;
+  }
+}
+
 .eap-status-dot {
   width: 6px;
   height: 6px;
