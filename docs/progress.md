@@ -4,6 +4,8 @@
 
 ## 当前状态
 
+- API 与 Run Worker 已完成首轮拆分（2026-11-12，IMP-055，接续 `0cd1b02`）：API 负责创建 Run、认证授权、控制操作、状态查询和 SSE；新增独立 `worker` Compose 服务，从 PostgreSQL 原子领取 `queued` Run，复用 AgentRuntime 执行模型/工具并写回事件。新增 Worker 标识、租约、续租、队列恢复和回答/确认后的重新入队；Worker 重启只中断遗留执行中的 Run，保留排队和等待用户处理的 Run。知识索引与办公文件编排暂留 API 进程，未引入额外消息队列。后端 375 项测试、Ruff、Pyright、Compose 配置检查通过；API 镜像重建后八个基础服务健康，迁移 `0026_run_worker_dispatch` 和 Worker 事件实查通过，真实工单查询/刷新/追问桌面回归通过。当前 API + Worker 仍是本地单 Worker 模式，自动重试、多 Worker 与生产故障恢复后置。
+
 - 工单 Generative UI 展示已对齐（2026-11-12，IMP-054，接续 `82c4e6c`）：完整工单结果从工具详情移到执行过程折叠区外，继续复用官方 `makeAssistantToolUI` / `SpecSheet`；过程内仅保留查询摘要、状态、耗时和技术详情，卡片不重复。9项过程/输入框桌面回归、1项真实模型工单查询/刷新/追问，以及8081实际构建的2项工单/图表回归通过，截图已人工核对。完整 `pnpm check` 提交门禁与 Chat 镜像构建通过，本地八服务健康、三端HTTP200及PG/Redis检查通过。未改后端协议或模型决策，组件快照和数据校验继续生效；提交通过 `git log -1 --oneline -- apps/chat/src/components/assistant-ui/elements/work-order-card.aui.tsx` 查询。
 
 - 架构与代码规范审查已记录（2026-11-12，IMP-053）：检查现有前后端模块、运行链路、模型目录、权限/审计、文档入口和共享包。当前主要问题是生产模式生命周期尚未闭环、RunManager 仍是单进程执行、企业身份仍是本地实现、模型能力依赖前端名称推断、前后端缺少共享契约、Admin 存在千行级组件，以及缺少持久化 Worker、Readiness、CI 和完整观测模块。审查未修改代码，未将建议标记为交付。详见 [架构与代码规范审查](architecture-review-2026-11-12.md)。

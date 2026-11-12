@@ -37,7 +37,7 @@
 
 `RunManager` 将运行任务保存在内存字典，并使用 PostgreSQL advisory lock 保证单个进程接管数据库。服务重启时可以把活动 Run 标为 interrupted，但多个 API 实例无法共同消费任务，也没有独立的持久化队列。
 
-短期可以保留单进程本地模式。企业部署前需要拆出持久化任务状态、Run Worker、索引 Worker 和 Artifact Worker，并定义任务领取、租约、重试、取消和重启恢复合同。证据见 [run_manager.py](../apps/api/src/eap_api/run_manager.py)。
+本轮已按本地优先决定完成第一步拆分。API 只负责创建 Run、控制操作、查询和 SSE，`worker` Compose 服务从 PostgreSQL 的 `queued` Run 中原子领取任务，复用现有 AgentRuntime 执行并写入事件。新增 `worker_id`、`lease_until`、领取、续租和恢复语义，等待确认或提问的 Run 在回答后重新入队。知识索引和 Artifact 编排暂时仍留在 API 进程，自动重试、多 Worker 和生产故障恢复后置。证据见 [run_worker.py](../apps/api/src/eap_api/run_worker.py) 和 [0026_run_worker_dispatch.py](../apps/api/migrations/versions/0026_run_worker_dispatch.py)。
 
 ### P0 企业身份和租户边界仍是本地实现
 
@@ -126,7 +126,7 @@ router -> application service -> repository / unit of work -> domain contract
 
 ## 建议顺序
 
-1. 修复生产生命周期开关，增加 readiness，并明确单进程模式和未来 Worker 模式。
+1. 修复生产生命周期开关，增加 readiness，并继续明确 API、Run Worker、索引 Worker 和 Artifact Worker 的边界。
 2. 建立模型能力目录、连接身份和共享 API/Event Contracts。
 3. 拆分 Run 应用服务和 Worker 边界，再处理索引与 Artifact 任务。
 4. 拆分 Admin 大型组件，统一前端 hooks、表单 schema 和资源状态。

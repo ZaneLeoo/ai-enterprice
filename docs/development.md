@@ -174,7 +174,7 @@ Phase 4.4 起使用独立 worktree 分支 feat/phase-4-knowledge，避免覆盖 
 ## Phase 1 完整聊天与验收
 
 Compose 默认启用 `EAP_CHAT_ENABLED=true`，将数据库、MCP 及模型配置注入 API。
-聊天运行管理器只支持单 worker，PostgreSQL advisory lock 阻止第二个实例接管；不要加多个 uvicorn workers。
+聊天执行由独立的 Run Worker 消费，PostgreSQL advisory lock 阻止第二个 Worker 接管同一数据库。API 进程只负责 HTTP、Run 创建、SSE 和控制操作，当前本地默认启动一个 Worker。不要为 API 增加多个 uvicorn workers，Worker 并发数通过 `EAP_RUN_WORKER_CONCURRENCY` 配置。
 本机 uvicorn 默认不自动启用数据库聊天，可通过环境变量启用并提供可访问的数据库及 MCP 地址。
 优先使用 Compose API 配合 Vite 开发：Chat 的 `/api` 已代理到 8000，Nginx 同源代理到容器 API。
 

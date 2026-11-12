@@ -465,6 +465,16 @@ Chat镜像构建并更新本地8081，八服务健康、三端HTTP200与PG/Redis
 
 本次只读审查没有修改业务代码、数据库、部署或权限，没有新增测试，也没有把候选模块标记为已交付。后续实现需要负责人确认架构优先级后分别形成独立任务。
 
+## IMP-055 API 与 Run Worker 首轮拆分
+
+发现阶段为架构审查后的本地可靠性讨论（2026-11-12），负责人确认先做 API 与 Run Worker 拆分。原实现由 API 内的 `RunManager.tasks` 保存并执行 Agent 异步任务，数据库保存状态和事件，但 API 重启会结束当前执行。
+
+新增 PostgreSQL 调度字段和 `0026_run_worker_dispatch` 迁移。API 创建 Run 后只保留 `queued`，独立 `worker` Compose 服务通过行锁和 `SKIP LOCKED` 原子领取任务，写入 `worker_id`、`lease_until`，周期续租并复用原 AgentRuntime、权限复核、模型适配、工具和事件持久化。回答提问或确认写操作后，API 把等待中的 Run 重新放入队列，Worker 继续消费；Worker 启动时处理中断上次遗留的运行态，保留排队和等待用户处理的状态。
+
+本地服务拆为 API 与 Run Worker 两个容器，共享代码仓库、数据库和核心运行模块，Worker 使用独立入口 `worker_bootstrap.py`，不启动 FastAPI 路由。知识索引和办公文件编排仍由 API 管理，后续再按任务类型拆分。当前不引入 RabbitMQ/Kafka，不实现自动重试或多 Worker 生产容错。
+
+验证包括后端 pytest 375 项、Ruff、Pyright、Compose 配置、迁移版本和调度字段检查；API 镜像重建后八个基础服务健康，真实工单查询、SSE、刷新和追问桌面回归通过，事件中确认由 Worker 领取。完整 `pnpm check` 通过，提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/run_worker.py` 查询。
+
 ## IMP-054 工单结果卡片移出执行过程折叠区
 
 发现与补充阶段为 Phase 5 后续 Chat 试用（2026-11-12），接续 `82c4e6c`。负责人发现工单结果隐藏在工具过程内，而 `present` 图表可在正文直接查看。原因是早期工单 renderer 在官方 `SpecSheet` 外包了 `ToolFallback`，且执行过程分流仅把图表、文件和任务清单结果单独展示；这是 EAP 的组合差异，不是 assistant-ui 的强制布局。

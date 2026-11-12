@@ -58,7 +58,7 @@ services:
       - /tmp:size=32m,mode=1777
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
-    environment:
+    environment: &api-environment
       EAP_ENVIRONMENT: ${EAP_ENVIRONMENT:-dev}
       EAP_MCP_URL: http://mcp-mock:8010/mcp
       EAP_KNOWLEDGE_MCP_ENABLED: "true"
@@ -100,6 +100,9 @@ services:
       EAP_AGENT_MAX_GRAPH_STEPS: ${EAP_AGENT_MAX_GRAPH_STEPS:-64}
       EAP_AGENT_TIMEOUT_SECONDS: ${EAP_AGENT_TIMEOUT_SECONDS:-60}
       EAP_AGENT_MAX_OUTPUT_TOKENS: ${EAP_AGENT_MAX_OUTPUT_TOKENS:-2048}
+      EAP_RUN_WORKER_CONCURRENCY: ${EAP_RUN_WORKER_CONCURRENCY:-1}
+      EAP_RUN_WORKER_POLL_SECONDS: ${EAP_RUN_WORKER_POLL_SECONDS:-0.25}
+      EAP_RUN_WORKER_LEASE_SECONDS: ${EAP_RUN_WORKER_LEASE_SECONDS:-60}
     depends_on:
       postgres:
         condition: service_healthy
@@ -115,6 +118,37 @@ services:
         - /app/.venv/bin/python
         - -c
         - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  worker:
+    <<: *service
+    image: eap/api:${EAP_IMAGE_TAG:-dev}
+    command: [/app/.venv/bin/python, -m, eap_api.worker_bootstrap]
+    read_only: true
+    cap_drop: [ALL]
+    volumes:
+      - knowledge-data:/var/lib/eap/knowledge
+      - artifact-data:/var/lib/eap/artifacts
+    networks: [default, artifact-control]
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    environment: *api-environment
+    depends_on:
+      api:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mcp-mock:
+        condition: service_healthy
+      mcp-knowledge:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD-SHELL, "kill -0 1"]
       interval: 10s
       timeout: 3s
       retries: 5

@@ -80,6 +80,11 @@ async def tool_finished(conn: AsyncConnection[dict[str, Any]], run_id: str, call
     return await row.fetchone() is not None
 
 
+def public_run(row: dict[str, Any]) -> dict[str, Any]:
+    """Hide internal dispatch ownership from the public Run contract."""
+    return {key: value for key, value in row.items() if key not in {"worker_id", "lease_until"}}
+
+
 async def cancel_questions(
     conn: AsyncConnection[dict[str, Any]], run_id: str, resolution: str
 ) -> None:
@@ -263,7 +268,7 @@ class RunStore:
             row = await cur.fetchone()
             if row is None:
                 raise StoreError("run_not_found", 404)
-            return row
+            return public_run(row)
 
     async def list_runs(self, session_id: str, identity: Identity) -> list[dict[str, Any]]:
         await self.store.session(session_id, identity)
@@ -271,7 +276,7 @@ class RunStore:
             cur = await conn.execute(
                 "SELECT * FROM chat_runs WHERE session_id=%s ORDER BY created_at", (session_id,)
             )
-            return await cur.fetchall()
+            return [public_run(row) for row in await cur.fetchall()]
 
     async def start(self, run_id: str, *, resume: bool = False) -> bool:
         async with self.store.pool.connection() as conn, conn.transaction():
@@ -292,6 +297,74 @@ class RunStore:
                 conn, run_id, "run.resumed" if resume else "run.started", {"status": "running"}
             )
             return True
+
+    async def queue_resume(self, run_id: str) -> bool:
+        """Put an answered or approved Run back into the durable dispatch queue."""
+        async with self.store.pool.connection() as conn, conn.transaction():
+            cur = await conn.execute(
+                "UPDATE chat_runs SET status='queued',worker_id=NULL,lease_until=NULL "
+                "WHERE id=%s AND status IN ('waiting_confirmation','waiting_input') RETURNING id",
+                (run_id,),
+            )
+            if not await cur.fetchone():
+                return False
+            await record(conn, run_id, "run.queued", {"status": "queued", "resume": True})
+            return True
+
+    async def claim_next(self, worker_id: str, *, lease_seconds: int = 60) -> dict[str, Any] | None:
+        """Atomically claim one queued Run and record its execution start."""
+        async with self.store.pool.connection() as conn, conn.transaction():
+            cur = await conn.execute(
+                """
+                WITH candidate AS (
+                    SELECT r.id,
+                           EXISTS(
+                               SELECT 1 FROM chat_run_events e
+                               WHERE e.run_id=r.id
+                                 AND e.kind IN ('run.waiting_confirmation','run.waiting_input')
+                           ) AS is_resume
+                    FROM chat_runs r
+                    WHERE r.status='queued'
+                    ORDER BY r.created_at,r.id
+                    FOR UPDATE SKIP LOCKED
+                    LIMIT 1
+                )
+                UPDATE chat_runs r
+                SET status='running',worker_id=%s,
+                    lease_until=now()+(%s * interval '1 second')
+                FROM candidate
+                WHERE r.id=candidate.id
+                RETURNING r.*,candidate.is_resume
+                """,
+                (worker_id, lease_seconds),
+            )
+            row = await cur.fetchone()
+            if row is None:
+                return None
+            claimed = dict(row)
+            is_resume = bool(claimed.pop("is_resume", False))
+            await record(
+                conn,
+                claimed["id"],
+                "run.resumed" if is_resume else "run.started",
+                {"status": "running", "worker_id": worker_id},
+            )
+            return claimed
+
+    async def renew_lease(self, run_id: str, worker_id: str, *, lease_seconds: int = 60) -> bool:
+        async with self.store.pool.connection() as conn:
+            cur = await conn.execute(
+                "UPDATE chat_runs SET lease_until=now()+(%s * interval '1 second') "
+                "WHERE id=%s AND status='running' AND worker_id=%s RETURNING id",
+                (lease_seconds, run_id, worker_id),
+            )
+            return await cur.fetchone() is not None
+
+    async def status(self, run_id: str) -> str | None:
+        async with self.store.pool.connection() as conn:
+            cur = await conn.execute("SELECT status FROM chat_runs WHERE id=%s", (run_id,))
+            row = await cur.fetchone()
+            return row["status"] if row else None
 
     async def emit(self, run_id: str, kind: str, data: dict[str, Any]) -> None:
         if kind.startswith("tool."):
@@ -401,7 +474,8 @@ class RunStore:
                 else row["output"]
             )
             await conn.execute(
-                "UPDATE chat_runs SET status=%s,error_code=%s,output=%s,finished_at=now() WHERE id=%s",
+                "UPDATE chat_runs SET status=%s,error_code=%s,output=%s,finished_at=now(),"
+                "worker_id=NULL,lease_until=NULL WHERE id=%s",
                 (status, error_code, output, run_id),
             )
             if output:
@@ -466,6 +540,16 @@ class RunStore:
             rows = await cur.fetchall()
         for row in rows:
             await self.finish(row["id"], "interrupted", "service_restarted")
+
+    async def recover_worker(self) -> None:
+        """Finish work interrupted by a Worker restart and leave queued work available."""
+        async with self.store.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT id FROM chat_runs WHERE status IN ('running','cancelling')"
+            )
+            rows = await cur.fetchall()
+        for row in rows:
+            await self.finish(row["id"], "interrupted", "worker_restarted")
 
     async def todos(
         self, session_id: str, identity: Identity, *, exclude_run_id: str | None = None

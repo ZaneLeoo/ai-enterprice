@@ -32,7 +32,7 @@ Idempotency-Key: 94d9ca5b-0d56-455a-a034-92ae7ed497d8
 另一个键试图在活动 Run 期间发起请求为 409 `session_busy`。幂等键与业务写工具幂等是不同机制；写工具还需独立的用户确认和业务幂等。
 客户端发送失败后显式重试请求复用原键；SSE 连接和重新连接从不创建运行。
 
-状态：queued → running → succeeded / failed；取消经过 cancelling → cancelled；服务重启不能安全续跑时为 interrupted。
+状态：queued → running → succeeded / failed；取消经过 cancelling → cancelled；服务重启不能安全续跑时为 interrupted。API 创建 Run 后保留 `queued`，独立 Run Worker 原子领取后写入 `running`。Worker 标识和租约只用于内部调度，不属于前端业务状态。
 单会话活动状态包括 queued/running/waiting_confirmation/waiting_input/cancelling，由事务锁和部分唯一索引双重约束。
 终态只有一次，完成与取消竞争以数据库锁先后决定；已完成结果不会被晚到的取消覆盖。
 
@@ -70,8 +70,8 @@ data: {"run_id":"...","seq":7,"kind":"tool.completed","data":{"name":"calculator
 
 `write_todos` 的成功 `tool.completed.data.result.todos` 保存完整受校验列表（最多 30 项），不受通用调试摘要截断影响。状态为 `pending/in_progress/completed`，最多一项进行中；新 Run 从当前用户同一会话最新持久化 Checkpoint 读取清单。effect 分别为 `user_input` 与 `session_state`，仍受资源授权、开关和配额控制，业务写操作 confirmation 合同继续独立。详细输入、幂等、过期及重启语义见 [交互工具](interaction-tools.md)。
 
-取消停止后续调度，保留部分文本和已写入的工具结果；不保证远端模型即时停止计费，不撤销已发生的外部效果。
-服务启动标记残留活动 Run 中断，不自动重新执行。正式分布式队列、跨进程取消、组织审批均不在 Phase 1。
+取消停止后续调度，保留部分文本和已写入的工具结果；API 将取消意图写入数据库，Run Worker 通过状态检查和任务取消停止当前执行。不保证远端模型即时停止计费，不撤销已发生的外部效果。
+Run Worker 启动时只将上一次 Worker 遗留的 `running/cancelling` Run 标记为 `interrupted`，保留新的 `queued` Run 等待消费；等待确认或提问的 Run 保持等待状态，回答后重新进入队列。当前队列使用 PostgreSQL 表、行锁、原子领取和租约，不引入额外消息中间件。多 Worker、自动重试和生产故障恢复策略仍需后续设计。
 
 错误包括 503 model_not_configured/chat_not_ready，404 session_not_found/run_not_found，409 session_busy/idempotency_conflict/retry_not_allowed，以及积分不足时的 429 `quota_exceeded`。
 运行内部失败以 error_code 保存：agent_timeout、agent_step_limit、model_unavailable、runtime_error、empty_response、service_restarted。

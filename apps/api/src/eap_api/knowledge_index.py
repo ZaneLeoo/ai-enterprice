@@ -152,7 +152,7 @@ class IndexWorker:
         self.task: asyncio.Task[None] | None = None
 
     async def open(self) -> None:
-        # RunManager owns the deployment advisory lock before this is called.
+        # The local API owns this single index loop. Run Worker execution is locked separately.
         async with self.store.pool.connection() as conn, conn.transaction():
             await conn.execute(
                 "UPDATE knowledge_index_jobs SET status='failed',error_code='index_interrupted',"

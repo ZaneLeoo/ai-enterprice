@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     )
     database_url: SecretStr = SecretStr("postgresql+psycopg://eap@127.0.0.1:5432/eap")
     redis_url: SecretStr = SecretStr("redis://redis:6379/0")
+    run_worker_concurrency: int = Field(default=1, ge=1, le=8)
+    run_worker_poll_seconds: float = Field(default=0.25, ge=0.05, le=5)
+    run_worker_lease_seconds: int = Field(default=60, ge=15, le=300)
 
 
 @lru_cache
