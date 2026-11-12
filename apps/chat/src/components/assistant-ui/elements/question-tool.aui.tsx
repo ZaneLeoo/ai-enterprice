@@ -1,10 +1,25 @@
 "use client";
 
-import { createContext, useContext, useRef, useState, type PropsWithChildren } from "react";
-import { makeAssistantToolUI, type ToolCallMessagePartComponent } from "@assistant-ui/react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type PropsWithChildren,
+} from "react";
+import {
+  makeAssistantToolUI,
+  type ThreadMessageLike,
+  type ToolCallMessagePartComponent,
+} from "@assistant-ui/react";
+import { Loader2Icon } from "lucide-react";
 import { z } from "zod";
 import type { QuestionAnswerResponse, QuestionRequest } from "../../../api";
+import { Button } from "../../ui/button";
+import { useIsomorphicLayoutEffect } from "../utils/useIsomorphicLayoutEffect";
 import { ElicitationForm } from "./question-elicitation";
+import { QuestionFlow } from "./question-flow";
 import { ToolFallback } from "./tool-fallback.aui";
 
 const questionSchema = z.object({
@@ -43,98 +58,192 @@ const questionSchema = z.object({
 type QuestionRuntime = {
   activeRunId: string | null;
   enabled: boolean;
+  waiting: boolean;
+  messages: readonly ThreadMessageLike[];
+  onStop: () => Promise<void>;
+  onReload: () => Promise<void>;
   onAnswer: (
     id: string,
     answers: Record<string, string>,
     cancelled?: boolean,
   ) => Promise<QuestionAnswerResponse>;
 };
-const QuestionContext = createContext<QuestionRuntime | null>(null);
+type Receipt = QuestionAnswerResponse & { answers: Record<string, string> };
+type QuestionController = QuestionRuntime & {
+  pending: QuestionRequest | null;
+  recovering: boolean;
+  busyId: string | null;
+  error: { id: string; message: string } | null;
+  receipts: Record<string, Receipt>;
+  submit: (question: QuestionRequest, answers: Record<string, string>, cancelled?: boolean) => void;
+};
+const QuestionContext = createContext<QuestionController | null>(null);
 
 export function QuestionToolProvider({ children, ...runtime }: PropsWithChildren<QuestionRuntime>) {
-  return <QuestionContext.Provider value={runtime}>{children}</QuestionContext.Provider>;
-}
+  const [receipts, setReceipts] = useState<Record<string, Receipt>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<QuestionController["error"]>(null);
+  const submissions = useRef(new Set<string>());
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
-function QuestionCard({
-  question,
-  runtime,
-}: {
-  question: QuestionRequest;
-  runtime: QuestionRuntime | null;
-}) {
-  const [draft, setDraft] = useState<Record<string, { value: string; custom: boolean }>>({});
-  const [receipt, setReceipt] = useState<
-    (QuestionAnswerResponse & { answers: Record<string, string> }) | null
-  >(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const submissionPending = useRef(false);
-  const serverSettled = question.status === "answered" || question.status === "cancelled";
-  const status = serverSettled ? question.status : (receipt?.status ?? question.status);
-  const enabled =
-    runtime?.enabled && runtime.activeRunId === question.run_id && status === "pending";
-  const answers = serverSettled ? question.answers : receipt?.answers;
+  const candidates = runtime.messages.flatMap((message) =>
+    typeof message.content === "string"
+      ? []
+      : message.content.flatMap((part) => {
+          if (part.type !== "tool-call" || part.toolName !== "ask_user_question" || part.isError)
+            return [];
+          const artifact = part.artifact as { question?: unknown } | undefined;
+          const parsed = questionSchema.safeParse(artifact?.question);
+          return parsed.success &&
+            parsed.data.run_id === runtime.activeRunId &&
+            parsed.data.tool_call_id === part.toolCallId &&
+            parsed.data.status === "pending"
+            ? [parsed.data]
+            : [];
+        }),
+  );
+  const pending = candidates.find((question) => !receipts[question.question_id]) ?? null;
+  // A successful HTTP receipt can arrive before the matching replay. Do not reopen that form.
+  const recovering =
+    runtime.waiting && !pending && !candidates.some((question) => receipts[question.question_id]);
 
-  async function submit(cancelled = false) {
-    if (!enabled || !runtime || submissionPending.current) return;
-    const values = cancelled
-      ? {}
-      : Object.fromEntries(
-          question.questions.map((item) => [item.id, draft[item.id]?.value?.trim() ?? ""]),
-        );
-    if (!cancelled && Object.values(values).some((value) => !value || value.length > 2000)) {
-      setError("请为每个问题选择一个选项或填写自定义回答。");
+  async function submit(
+    question: QuestionRequest,
+    values: Record<string, string>,
+    cancelled = false,
+  ) {
+    const id = question.question_id;
+    if (
+      !runtime.enabled ||
+      runtime.activeRunId !== question.run_id ||
+      pending?.question_id !== id ||
+      submissions.current.has(id)
+    )
       return;
-    }
-    submissionPending.current = true;
-    setBusy(true);
-    setError("");
+    submissions.current.add(id);
+    setBusyId(id);
+    setError(null);
     try {
-      const response = await runtime.onAnswer(question.question_id, values, cancelled);
-      setReceipt({ ...response, answers: values });
+      const response = await runtime.onAnswer(id, values, cancelled);
+      if (mounted.current)
+        setReceipts((previous) => ({ ...previous, [id]: { ...response, answers: values } }));
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "回答提交失败，请重试。");
+      if (mounted.current)
+        setError({
+          id,
+          message: failure instanceof Error ? failure.message : "回答提交失败，请重试。",
+        });
     } finally {
-      submissionPending.current = false;
-      setBusy(false);
+      submissions.current.delete(id);
+      if (mounted.current) setBusyId((current) => (current === id ? null : current));
     }
   }
 
   return (
-    <ElicitationForm
-      data-question-id={question.question_id}
-      state={
-        status === "answered"
-          ? "accepted"
-          : status === "cancelled"
-            ? "declined"
-            : enabled
-              ? "request"
-              : "inactive"
-      }
-      fields={question.questions.map((item) => {
-        const recorded = answers && Object.hasOwn(answers, item.id) ? answers[item.id] : undefined;
-        const value = recorded ?? draft[item.id]?.value ?? "";
-        return {
-          name: item.id,
-          label: item.header,
-          description: item.question,
-          value,
-          options: item.options,
-          customSelected: answers
-            ? !item.options.some((option) => option.label === value)
-            : (draft[item.id]?.custom ?? false),
-        };
-      })}
-      busy={busy}
-      error={error}
-      onFieldChange={(id, value, custom) => {
-        setDraft((previous) => ({ ...previous, [id]: { value, custom } }));
-        setError("");
+    <QuestionContext.Provider
+      value={{
+        ...runtime,
+        pending,
+        recovering,
+        receipts,
+        busyId,
+        error,
+        submit: (question, values, cancelled) => void submit(question, values, cancelled),
       }}
-      onAccept={() => void submit()}
-      onDecline={() => void submit(true)}
-    />
+    >
+      {children}
+    </QuestionContext.Provider>
+  );
+}
+
+// EAP's full-composer slot, inside the official measured ViewportFooter.
+export function QuestionComposer({ children }: PropsWithChildren) {
+  const runtime = useContext(QuestionContext);
+  const container = useRef<HTMLDivElement>(null);
+  const wasGated = useRef(false);
+  const ownedFocus = useRef(false);
+  const pending = runtime?.pending;
+  const gated = Boolean(pending || runtime?.recovering);
+  useIsomorphicLayoutEffect(() => {
+    if (
+      wasGated.current &&
+      !gated &&
+      ownedFocus.current &&
+      container.current?.ownerDocument.activeElement === container.current?.ownerDocument.body
+    )
+      container.current
+        ?.querySelector<HTMLTextAreaElement>('[aria-label="发送给工作助手"]')
+        ?.focus({ preventScroll: true });
+    wasGated.current = gated;
+  }, [gated]);
+
+  return (
+    <div
+      ref={container}
+      data-slot="question-composer"
+      className="flex flex-col gap-4"
+      onFocusCapture={() => {
+        ownedFocus.current = true;
+      }}
+      onBlurCapture={(event) => {
+        if (
+          event.target.isConnected &&
+          event.relatedTarget &&
+          !event.currentTarget.contains(event.relatedTarget)
+        )
+          ownedFocus.current = false;
+      }}
+    >
+      {pending && runtime ? (
+        <QuestionFlow
+          key={pending.question_id}
+          data-question-id={pending.question_id}
+          steps={pending.questions.map((question) => ({
+            ...question,
+            options: question.options.map((option, index) => ({
+              ...option,
+              id: `option-${index}`,
+            })),
+          }))}
+          busy={runtime.busyId === pending.question_id}
+          disabled={!runtime.enabled}
+          error={runtime.error?.id === pending.question_id ? runtime.error.message : ""}
+          onComplete={(answers) => runtime.submit(pending, answers)}
+          onCancel={() => runtime.submit(pending, {}, true)}
+          onStop={() => void runtime.onStop()}
+        />
+      ) : runtime?.recovering ? (
+        <div className="bg-background flex items-center gap-3 rounded-2xl border p-4">
+          <Loader2Icon
+            aria-hidden="true"
+            className="text-muted-foreground size-4 shrink-0 animate-spin motion-reduce:animate-none"
+          />
+          <span role="status" className="text-sm">
+            正在恢复提问…
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="ms-auto"
+            onClick={() => void runtime.onReload()}
+          >
+            重试
+          </Button>
+          <Button type="button" variant="ghost" size="sm" onClick={() => void runtime.onStop()}>
+            停止生成
+          </Button>
+        </div>
+      ) : (
+        children
+      )}
+    </div>
   );
 }
 
@@ -150,11 +259,29 @@ const QuestionToolRenderer: ToolCallMessagePartComponent<Record<string, unknown>
   }
   if (parsed.data.tool_call_id !== part.toolCallId)
     return <ToolFallback {...part} status={{ type: "incomplete", reason: "error" }} />;
+  const question = parsed.data;
+  const receipt = runtime?.receipts[question.question_id];
+  const serverSettled = question.status === "answered" || question.status === "cancelled";
+  const status = serverSettled ? question.status : (receipt?.status ?? question.status);
+  const answers = serverSettled ? question.answers : (receipt?.answers ?? question.answers);
   return (
-    <QuestionCard
-      key={parsed.data.question_id}
-      question={parsed.data}
-      runtime={part.isError ? null : runtime}
+    <ElicitationForm
+      data-question-id={question.question_id}
+      state={
+        status === "answered"
+          ? "accepted"
+          : status === "cancelled"
+            ? "declined"
+            : status === "pending" && !part.isError
+              ? "request"
+              : "inactive"
+      }
+      fields={question.questions.map((item) => ({
+        name: item.id,
+        label: item.header,
+        description: item.question,
+        value: answers?.[item.id] ?? "",
+      }))}
     />
   );
 };

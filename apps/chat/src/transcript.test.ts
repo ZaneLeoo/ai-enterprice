@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import { isActive, type QuestionRequest, type Run, type RunEvent, type UserQuestion } from "./api";
 import { ElicitationForm } from "./components/assistant-ui/elements/question-elicitation";
+import { QuestionFlow } from "./components/assistant-ui/elements/question-flow";
 import { mergeEvents, toThreadMessages } from "./transcript";
 import { webPreviews } from "./webSources";
 
@@ -181,29 +182,29 @@ describe("结构化提问实时映射和历史回放", () => {
       }),
     );
     expect(html).toContain("已回答");
-    expect(html).toContain("文档");
-    expect(html).not.toContain("<button");
+    expect(html).toContain("查看已提交的回答");
+    expect(html).not.toContain('role="radio"');
+    expect(html).not.toContain("提交回答");
     expect(html).not.toContain("<input");
   });
 
   it("等待时呈现有说明的单选项、自定义入口和禁用的空提交", () => {
     const html = renderToStaticMarkup(
-      createElement(ElicitationForm, {
-        state: "request",
-        fields: questions.map((item) => ({
-          name: item.id,
-          label: item.header,
-          description: item.question,
-          value: "",
-          options: item.options,
-          customSelected: false,
+      createElement(QuestionFlow, {
+        steps: questions.map((item) => ({
+          ...item,
+          options: item.options.map((option, index) => ({ ...option, id: `option-${index}` })),
         })),
-        onFieldChange: () => {},
+        onComplete: () => {},
+        onCancel: () => {},
+        onStop: () => {},
       }),
     );
     expect(html).toContain("适合详细阅读");
     expect(html).toContain("自定义回答");
-    expect(html).toMatch(/disabled=""[^>]*>提交回答/);
+    expect(html).toContain('role="radiogroup"');
+    expect(html).toContain('aria-label="停止生成"');
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>[\s\S]*?提交回答<\/button>/);
   });
 });
 

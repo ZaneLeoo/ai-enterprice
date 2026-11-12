@@ -25,6 +25,7 @@ import {
 import { PresentToolUI } from "./components/assistant-ui/elements/present-tool.aui";
 import { OfficeToolUIs } from "./components/assistant-ui/elements/office-tool.aui";
 import {
+  QuestionComposer,
   QuestionToolProvider,
   QuestionToolUI,
 } from "./components/assistant-ui/elements/question-tool.aui";
@@ -415,6 +416,8 @@ function Workspace({
                       >
                         <QuestionToolProvider
                           activeRunId={chat.run?.id ?? null}
+                          messages={messages}
+                          waiting={waitingInput}
                           enabled={
                             !authRequired &&
                             !chat.loading &&
@@ -422,8 +425,16 @@ function Workspace({
                             chat.run?.status !== "cancelling"
                           }
                           onAnswer={chat.respondToQuestion}
+                          onStop={chat.cancel}
+                          onReload={chat.reload}
                         >
-                          <Thread autoFocus={false} components={{ ComposerExtra: AgentSelector }} />
+                          <Thread
+                            autoFocus={false}
+                            components={{
+                              ComposerExtra: AgentSelector,
+                              ComposerPanel: QuestionComposer,
+                            }}
+                          />
                         </QuestionToolProvider>
                       </MessageFallback>
                     </div>

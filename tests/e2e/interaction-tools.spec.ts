@@ -5,7 +5,7 @@ import type { Run, RunEvent, UserQuestion } from "../../apps/chat/src/api";
 
 const chatUrl = process.env.EAP_CHAT_TEST_URL ?? "http://127.0.0.1:5174";
 const questionId = "11111111-1111-4111-8111-111111111111";
-const questions: UserQuestion[] = [
+const defaultQuestions: UserQuestion[] = [
   {
     id: "format",
     header: "报告格式",
@@ -24,9 +24,18 @@ const questions: UserQuestion[] = [
       { label: "管理层", description: "突出决策信息" },
     ],
   },
+  {
+    id: "length",
+    header: "报告篇幅",
+    question: "报告需要多长？",
+    options: [
+      { label: "简洁版", description: "两三页概述" },
+      { label: "标准版", description: "五页左右" },
+    ],
+  },
 ];
 
-async function interactionHarness(page: Page, waiting = true) {
+async function interactionHarness(page: Page, waiting = true, questions = defaultQuestions) {
   const run: Run = {
     id: "interaction-run",
     session_id: "interaction-session",
@@ -46,7 +55,12 @@ async function interactionHarness(page: Page, waiting = true) {
     cancelled?: boolean;
     key: string | undefined;
   }[] = [];
-  const controls = { failures: 0, release: null as (() => void) | null, hold: false };
+  const controls = {
+    failures: 0,
+    release: null as (() => void) | null,
+    hold: false,
+    receiptOnly: false,
+  };
   const server = createServer((_request, response) => {
     clients.add(response);
     response.on("close", () => clients.delete(response));
@@ -141,6 +155,12 @@ async function interactionHarness(page: Page, waiting = true) {
         await new Promise<void>((resolve) => {
           controls.release = resolve;
         });
+      if (controls.receiptOnly) {
+        await route.fulfill({
+          json: { question_id: questionId, run_id: run.id, status: "answered" },
+        });
+        return;
+      }
       emit(body.cancelled ? "question.cancelled" : "question.completed", {
         question_id: questionId,
         run_id: run.id,
@@ -254,14 +274,23 @@ test.describe("结构化提问与任务清单", () => {
     await page.emulateMedia({ reducedMotion: "reduce" });
   });
 
-  test("多题单选与自定义回答真实提交、禁重复点击并恢复只读回执", async ({ page }, testInfo) => {
+  test("底部单卡逐题确认、返回保留草稿、统一提交并恢复输入区", async ({ page }, testInfo) => {
     const harness = await interactionHarness(page);
     harness.controls.hold = true;
     try {
       await page.goto(`${chatUrl}/?session=${harness.run.session_id}`);
-      const card = page.locator('[data-slot="elicitation-form"]');
+      const card = page.locator('[data-slot="question-flow"]');
+      const receipt = page.locator('[data-slot="elicitation-form"]');
       await expect(card).toBeVisible();
       await expect(card).toHaveCount(1);
+      expect(
+        await card.evaluate((element) => !!element.closest(".aui-thread-viewport-footer")),
+      ).toBe(true);
+      await expect(page.getByLabel("发送给工作助手", { exact: true })).toHaveCount(0);
+      await expect(
+        page.locator('[data-slot="aui_message-group"] [data-slot="question-flow"]'),
+      ).toHaveCount(0);
+      await expect(receipt.getByRole("button")).toHaveCount(0);
       await expect(page.locator('[data-slot="tool-fallback-approval"]')).toHaveCount(0);
       await expect(page.locator('[data-slot="todo-list"]')).toBeVisible();
       await expect(page.locator('[data-slot="todo-list"] li[data-status="active"]')).toContainText(
@@ -271,17 +300,28 @@ test.describe("结构化提问与任务清单", () => {
         path: testInfo.outputPath("question-waiting.png"),
         animations: "disabled",
       });
+      const next = card.getByRole("button", { name: "下一题", exact: true });
+      await expect(next).toBeDisabled();
+      await card.getByRole("radio", { name: "文档 适合详细阅读", exact: true }).click();
+      await expect(card.getByRole("status")).toHaveText("问题 1 / 3");
+      await expect(next).toBeEnabled();
+      expect(harness.submissions).toHaveLength(0);
+      await next.click();
+      await card.getByRole("radio", { name: "自定义回答", exact: true }).click();
+      await card.getByLabel("阅读对象的自定义回答").fill("   ");
+      await expect(next).toBeDisabled();
+      await card.getByLabel("阅读对象的自定义回答").fill("  外部合作方  ");
+      await card.getByRole("button", { name: "上一题", exact: true }).click();
+      await expect(
+        card.getByRole("radio", { name: "文档 适合详细阅读", exact: true }),
+      ).toBeChecked();
+      await card.getByRole("button", { name: "查看下一题", exact: true }).click();
+      await expect(card.getByLabel("阅读对象的自定义回答")).toHaveValue("  外部合作方  ");
+      await next.click();
       const submit = card.getByRole("button", { name: "提交回答", exact: true });
       await expect(submit).toBeDisabled();
-      await card.getByRole("button", { name: "文档 适合详细阅读", exact: true }).click();
-      await expect(submit).toBeDisabled();
-      await card
-        .getByRole("group", { name: "报告主要面向谁？" })
-        .getByRole("button", { name: "自定义回答" })
-        .click();
-      await card.getByLabel("阅读对象的自定义回答").fill("   ");
-      await expect(submit).toBeDisabled();
-      await card.getByLabel("阅读对象的自定义回答").fill("  外部合作方  ");
+      await card.getByRole("radio", { name: "标准版 五页左右", exact: true }).click();
+      expect(harness.submissions).toHaveLength(0);
       await submit.evaluate((button: HTMLButtonElement) => {
         button.click();
         button.click();
@@ -290,13 +330,16 @@ test.describe("结构化提问与任务清单", () => {
       await expect(card.getByRole("button", { name: "正在提交…" })).toBeDisabled();
       await expect(card.getByRole("button", { name: "取消提问" })).toBeDisabled();
       expect(harness.submissions[0]).toEqual({
-        answers: { format: "文档", audience: "外部合作方" },
+        answers: { format: "文档", audience: "外部合作方", length: "标准版" },
         key: expect.stringMatching(/^[\da-f-]{36}$/),
       });
       harness.controls.release!();
-      await expect(card).toHaveAttribute("data-state", "accepted");
-      await expect(card).toContainText("外部合作方");
-      await expect(card.getByRole("button")).toHaveCount(0);
+      await expect(card).toHaveCount(0);
+      await expect(receipt).toHaveAttribute("data-state", "accepted");
+      await expect(page.getByLabel("发送给工作助手", { exact: true })).toBeVisible();
+      await receipt.getByRole("button", { name: "查看已提交的回答", exact: true }).click();
+      await expect(receipt).toContainText("外部合作方");
+      await expect(receipt.getByRole("radio")).toHaveCount(0);
       await expect(page.locator('[data-slot="todo-list"]')).toHaveCount(1);
       await expect(page.locator('[data-slot="todo-list"] li[data-status="done"]')).toHaveCount(2);
       await expect(page.getByText("已收到报告要求。", { exact: true })).toBeVisible();
@@ -305,13 +348,14 @@ test.describe("结构化提问与任务清单", () => {
         animations: "disabled",
       });
       await page.getByRole("button", { name: /已完成.*次工具调用/ }).click();
-      await expect(card).toHaveCount(1);
+      await expect(receipt).toHaveCount(1);
       await expect(page.locator('[data-slot="tool-fallback-approval"]')).toHaveCount(0);
       await page.reload();
-      await expect(card).toHaveAttribute("data-state", "accepted");
-      await expect(card).toContainText("文档");
-      await expect(card).toContainText("外部合作方");
-      await expect(card.getByRole("button")).toHaveCount(0);
+      await expect(receipt).toHaveAttribute("data-state", "accepted");
+      await receipt.getByRole("button", { name: "查看已提交的回答", exact: true }).click();
+      await expect(receipt).toContainText("文档");
+      await expect(receipt).toContainText("外部合作方");
+      await expect(card).toHaveCount(0);
       expect(harness.submissions).toHaveLength(1);
     } finally {
       await harness.close();
@@ -323,16 +367,21 @@ test.describe("结构化提问与任务清单", () => {
     harness.controls.failures = 1;
     try {
       await page.goto(`${chatUrl}/?session=${harness.run.session_id}`);
-      const card = page.locator('[data-slot="elicitation-form"]');
-      await card.getByRole("button", { name: "文档 适合详细阅读", exact: true }).click();
-      await card.getByRole("button", { name: "管理层 突出决策信息", exact: true }).click();
+      const card = page.locator('[data-slot="question-flow"]');
+      await card.getByRole("radio", { name: "文档 适合详细阅读", exact: true }).click();
+      await card.getByRole("button", { name: "下一题", exact: true }).click();
+      await card.getByRole("radio", { name: "管理层 突出决策信息", exact: true }).click();
+      await card.getByRole("button", { name: "下一题", exact: true }).click();
+      await card.getByRole("radio", { name: "标准版 五页左右", exact: true }).click();
       await card.getByRole("button", { name: "提交回答", exact: true }).click();
       await expect(card.getByRole("alert")).toHaveText("回答暂未提交，请重试。");
-      await expect(
-        card.getByRole("button", { name: "文档 适合详细阅读", exact: true }),
-      ).toHaveAttribute("aria-pressed", "true");
+      await expect(card.getByRole("radio", { name: "标准版 五页左右", exact: true })).toBeChecked();
       await card.getByRole("button", { name: "重试提交", exact: true }).click();
-      await expect(card).toHaveAttribute("data-state", "accepted");
+      await expect(card).toHaveCount(0);
+      await expect(page.locator('[data-slot="elicitation-form"]')).toHaveAttribute(
+        "data-state",
+        "accepted",
+      );
       expect(harness.submissions).toHaveLength(2);
       expect(harness.submissions[1]).toEqual(harness.submissions[0]);
       expect(harness.submissions[1]!.key).toMatch(/^[\da-f-]{36}$/);
@@ -345,15 +394,17 @@ test.describe("结构化提问与任务清单", () => {
     const harness = await interactionHarness(page);
     try {
       await page.goto(`${chatUrl}/?session=${harness.run.session_id}`);
-      const card = page.locator('[data-slot="elicitation-form"]');
+      const card = page.locator('[data-slot="question-flow"]');
       await card.getByRole("button", { name: "取消提问", exact: true }).click();
-      await expect(card).toHaveAttribute("data-state", "declined");
+      await expect(card).toHaveCount(0);
+      const receipt = page.locator('[data-slot="elicitation-form"]');
+      await expect(receipt).toHaveAttribute("data-state", "declined");
       expect(harness.submissions).toEqual([
         { answers: {}, cancelled: true, key: expect.any(String) },
       ]);
       await page.reload();
-      await expect(card).toContainText("提问已取消");
-      await expect(card.getByRole("button")).toHaveCount(0);
+      await expect(receipt).toContainText("提问已取消");
+      await expect(receipt.getByRole("button")).toHaveCount(0);
     } finally {
       await harness.close();
     }
@@ -364,17 +415,23 @@ test.describe("结构化提问与任务清单", () => {
     try {
       await page.goto(`${chatUrl}/?session=${harness.run.session_id}`);
       await expect.poll(harness.connected).toBe(true);
-      const card = page.locator('[data-slot="elicitation-form"]');
+      const card = page.locator('[data-slot="question-flow"]');
       await expect(card).toHaveCount(0);
+      await page.getByLabel("发送给工作助手", { exact: true }).fill("原来输入框中的草稿");
       harness.requireQuestion();
       await expect(card).toBeVisible();
       harness.replay(harness.events.find((event) => event.kind === "question.required")!);
       await expect(card).toHaveCount(1);
       await expect(page.locator('[data-slot="run-activity"]')).toContainText("等待你的处理");
       await expect(
-        card.getByRole("button", { name: "文档 适合详细阅读", exact: true }),
+        card.getByRole("radio", { name: "文档 适合详细阅读", exact: true }),
       ).toBeEnabled();
       expect(harness.submissions).toHaveLength(0);
+      await card.getByRole("button", { name: "取消提问", exact: true }).click();
+      await expect(card).toHaveCount(0);
+      await expect(page.getByLabel("发送给工作助手", { exact: true })).toHaveValue(
+        "原来输入框中的草稿",
+      );
     } finally {
       await harness.close();
     }
@@ -384,13 +441,15 @@ test.describe("结构化提问与任务清单", () => {
     const harness = await interactionHarness(page);
     try {
       await page.goto(`${chatUrl}/?session=${harness.run.session_id}`);
-      const card = page.locator('[data-slot="elicitation-form"]');
+      const card = page.locator('[data-slot="question-flow"]');
       await expect(card).toBeVisible();
       await page.getByRole("button", { name: "停止生成", exact: true }).click();
-      await expect(card).toHaveAttribute("data-state", "inactive");
-      await expect(card.getByRole("button")).toHaveCount(0);
+      await expect(card).toHaveCount(0);
+      const receipt = page.locator('[data-slot="elicitation-form"]');
+      await expect(receipt).toHaveAttribute("data-state", "inactive");
+      await expect(receipt.getByRole("button")).toHaveCount(0);
       await page.reload();
-      await expect(card).toContainText("提问已失效");
+      await expect(receipt).toContainText("提问已失效");
       expect(harness.submissions).toHaveLength(0);
     } finally {
       await harness.close();
@@ -401,7 +460,7 @@ test.describe("结构化提问与任务清单", () => {
     const harness = await interactionHarness(page);
     try {
       await page.goto(`${chatUrl}/?session=${harness.run.session_id}`);
-      const card = page.locator('[data-slot="elicitation-form"]');
+      const card = page.locator('[data-slot="question-flow"]');
       await expect(card).toBeVisible();
       await page
         .locator('[data-slot="aui_thread-list-item-trigger"]')
@@ -426,11 +485,180 @@ test.describe("结构化提问与任务清单", () => {
     try {
       await page.clock.install();
       await page.goto(`${chatUrl}/?session=${harness.run.session_id}`);
-      const card = page.locator('[data-slot="elicitation-form"]');
+      const card = page.locator('[data-slot="question-flow"]');
       await expect(card).toHaveAttribute("data-state", "request");
       await page.clock.fastForward("20:00");
       await expect(card).toHaveAttribute("data-state", "request");
       expect(harness.submissions).toHaveLength(0);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test("单题键盘选择需显式提交，回执先于SSE时恢复输入区且不重复问", async ({ page }) => {
+    const harness = await interactionHarness(page, true, defaultQuestions.slice(0, 1));
+    harness.controls.receiptOnly = true;
+    try {
+      await page.goto(`${chatUrl}/?session=${harness.run.session_id}`);
+      const card = page.locator('[data-slot="question-flow"]');
+      await expect(card.getByRole("status")).toHaveText("问题 1 / 1");
+      await expect(card.getByRole("button", { name: "上一题", exact: true })).toBeDisabled();
+      await expect(card.getByRole("button", { name: "查看下一题", exact: true })).toBeDisabled();
+      await card.getByRole("radio", { name: "文档 适合详细阅读", exact: true }).focus();
+      // Radix defers roving focus: keep the key down until focus selects the next radio.
+      await page.keyboard.down("ArrowDown");
+      await expect(
+        card.getByRole("radio", { name: "演示文稿 适合会议展示", exact: true }),
+      ).toBeChecked();
+      await page.keyboard.up("ArrowDown");
+      expect(harness.submissions).toHaveLength(0);
+      await card.getByRole("button", { name: "提交回答", exact: true }).click();
+      await expect(card).toHaveCount(0);
+      await expect(page.getByLabel("发送给工作助手", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "停止生成", exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "发送消息", exact: true })).toHaveCount(0);
+      await expect(page.locator('[data-slot="elicitation-form"]')).toHaveAttribute(
+        "data-state",
+        "accepted",
+      );
+      expect(harness.submissions).toHaveLength(1);
+      expect(harness.submissions[0]!.answers).toEqual({ format: "演示文稿" });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test("未答题不能绕过，刷新恢复提问而不代答，过期后恢复输入区", async ({ page }) => {
+    const harness = await interactionHarness(page);
+    try {
+      await page.goto(`${chatUrl}/?session=${harness.run.session_id}`);
+      const card = page.locator('[data-slot="question-flow"]');
+      await card.getByRole("button", { name: "查看下一题", exact: true }).click();
+      await card.getByRole("button", { name: "查看下一题", exact: true }).click();
+      await card.getByRole("radio", { name: "标准版 五页左右", exact: true }).click();
+      await expect(card.getByRole("button", { name: "提交回答", exact: true })).toBeDisabled();
+      await page.reload();
+      await expect(card.getByRole("status")).toHaveText("问题 1 / 3");
+      await expect(card.getByRole("radio", { checked: true })).toHaveCount(0);
+      await expect(page.getByLabel("发送给工作助手", { exact: true })).toHaveCount(0);
+      await expect.poll(harness.connected).toBe(true);
+      harness.emit("question.cancelled", {
+        question_id: questionId,
+        run_id: harness.run.id,
+        tool_call_id: "ask-1",
+        reason: "expired",
+      });
+      harness.finish("failed");
+      await expect(card).toHaveCount(0);
+      await expect(page.locator('[data-slot="elicitation-form"]')).toContainText("提问已失效");
+      await expect(page.getByLabel("发送给工作助手", { exact: true })).toBeVisible();
+      expect(harness.submissions).toHaveLength(0);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test("长问题在卡片内滚动，资料分栏与缩小窗口不遮住导航和提交", async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1540, height: 700 });
+    const long = [
+      {
+        ...defaultQuestions[0]!,
+        question: "请补充报告的要求。".repeat(60),
+        options: Array.from({ length: 5 }, (_, index) => ({
+          label: `方案 ${index + 1}`,
+          description: "这项安排包含具体的交付内容和说明。".repeat(15),
+        })),
+      },
+    ];
+    const harness = await interactionHarness(page, true, long);
+    try {
+      await page.goto(`${chatUrl}/?session=${harness.run.session_id}`);
+      const card = page.locator('[data-slot="question-flow"]');
+      await expect(card).toBeVisible();
+      await page.getByRole("button", { name: "打开资料面板", exact: true }).click();
+      await expect(card.getByRole("button", { name: "提交回答", exact: true })).toBeInViewport({
+        ratio: 1,
+      });
+      await card.getByRole("radio", { name: "自定义回答", exact: true }).scrollIntoViewIfNeeded();
+      await card.getByRole("radio", { name: "自定义回答", exact: true }).click();
+      const custom = card.getByLabel("报告格式的自定义回答");
+      await custom.fill("补充一项要求");
+      await custom.press("Enter");
+      await expect(custom).toHaveValue("补充一项要求\n");
+      expect(harness.submissions).toHaveLength(0);
+      await page.getByRole("button", { name: "关闭资料面板", exact: true }).click();
+      await page.setViewportSize({ width: 390, height: 700 });
+      await expect(card.getByRole("button", { name: "提交回答", exact: true })).toBeInViewport({
+        ratio: 1,
+      });
+      await expect(card.getByRole("button", { name: "停止生成", exact: true })).toBeInViewport({
+        ratio: 1,
+      });
+      expect(await card.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+        true,
+      );
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+      await page.screenshot({
+        path: testInfo.outputPath("question-long-narrow.png"),
+        animations: "disabled",
+      });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test("提交期间切换会话，迟到回执不覆盖新会话", async ({ page }) => {
+    const harness = await interactionHarness(page, true, defaultQuestions.slice(0, 1));
+    harness.controls.hold = true;
+    try {
+      await page.goto(`${chatUrl}/?session=${harness.run.session_id}`);
+      const card = page.locator('[data-slot="question-flow"]');
+      await card.getByRole("radio", { name: "文档 适合详细阅读", exact: true }).click();
+      await card.getByRole("button", { name: "提交回答", exact: true }).click();
+      await expect.poll(() => harness.submissions.length).toBe(1);
+      await page
+        .locator('[data-slot="aui_thread-list-item-trigger"]')
+        .filter({ hasText: "其他会话" })
+        .click();
+      await expect(page.getByText("其他会话的记录", { exact: true })).toBeVisible();
+      harness.controls.release!();
+      await expect.poll(() => harness.run.status).toBe("succeeded");
+      await expect(card).toHaveCount(0);
+      await expect(page.locator('[data-slot="elicitation-form"]')).toHaveCount(0);
+      await expect(page.getByText("其他会话的记录", { exact: true })).toBeVisible();
+      await page
+        .locator('[data-slot="aui_thread-list-item-trigger"]')
+        .filter({ hasText: "报告任务" })
+        .click();
+      await expect(page.locator('[data-slot="elicitation-form"]')).toHaveAttribute(
+        "data-state",
+        "accepted",
+      );
+      await expect(card).toHaveCount(0);
+      expect(harness.submissions).toHaveLength(1);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test("回答时登录失效会清除提问和草稿并返回登录界面", async ({ page }) => {
+    const harness = await interactionHarness(page, true, defaultQuestions.slice(0, 1));
+    try {
+      await page.route("**/api/v1/questions/*/answer", async (route) => {
+        await route.fulfill({
+          status: 401,
+          json: { error: { code: "user_auth_required", message: "请先登录工作助手。" } },
+        });
+      });
+      await page.goto(`${chatUrl}/?session=${harness.run.session_id}`);
+      const card = page.locator('[data-slot="question-flow"]');
+      await card.getByRole("radio", { name: "文档 适合详细阅读", exact: true }).click();
+      await card.getByRole("button", { name: "提交回答", exact: true }).click();
+      await expect(page.getByLabel("用户名", { exact: true })).toBeVisible();
+      await expect(card).toHaveCount(0);
+      await expect(page.locator('[data-slot="elicitation-form"]')).toHaveCount(0);
     } finally {
       await harness.close();
     }

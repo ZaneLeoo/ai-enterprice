@@ -52,3 +52,7 @@ DeepSeek 默认启用 thinking；可在 API 服务配置 `EAP_MODEL_THINKING=fal
 2026-11-11 图表草稿整理（IMP-042）：`generative-chart.tsx` 是已有的本地 Chart renderer 扩展，沿用官方 `defaultGenerativeUILibrary.Chart.properties` 与 `[data-aui]` 结构，增加坐标刻度、网格、图表色板和动画重播；其余 present 组件与 Schema/授权入口保持官方词表链路。该扩展与少量样式适配明确记录，不将当前 Chat 称为未经修改的官方 Clone 模板。
 
 2026-11-11 工具过程收敛（IMP-043）：官方元素的产品组合由 EAP 控制。Run Activity 收起时只显示真实当前动作，展开后保留完整步骤；Sources 元数据提供去重来源数和真实图标。ToolFallback 恢复默认收起，Web Search 的结果区域移除固定最小留白；参数和原始结果组合进现有 Radix Collapsible 的「技术详情」，工单 renderer 复用相同入口。操作确认的参数/按钮直接展示，失败计数、取消与缺少终态不掩盖。过程文案仍来自模型摘要或真实工具名/查询，不用固定套话替代模型行为；后端 SSE 合同保持不变。
+
+2026-11-12 底部提问模式（IMP-051）：以官方 [Question flow](https://r.assistant-ui.com/elements-question-flow.json) / [Option list](https://r.assistant-ui.com/elements-option-list.json) 的结构为基础，增加显式下一题、左右浏览、受控单选和自定义文本。两组件均保留来源注释；它们是 EAP 的本地适配，非原样安装的官方组件。单选使用已安装 Radix RadioGroup，按钮/文本框/提示复用现有官方 shadcn 和 TooltipIconButton，沿用主题 Token，无新 UI 依赖或独立 CSS。
+
+Thread 增加本地 `ComposerPanel` 插槽，在官方测量高度的 ViewportFooter 内切换提问与正常 Composer/建议。`ComposerExtra` 不承担完整输入区替换。提问状态来自规范化消息，交互和提交回执由会话级 Provider 与底部 QuestionFlow 管理；消息区的 Elicitation form 只保留简洁状态及可展开的只读历史回答。权限、问题端点与暂停/恢复协议沿用现有后端。具体状态与草稿边界见 [交互工具](interaction-tools.md#chat-底部提问模式)。

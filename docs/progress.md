@@ -4,6 +4,9 @@
 
 ## 当前状态
 
+- 底部提问单卡已交付（2026-11-12，IMP-051，接续 `ed9ee8e`）：按负责人选择的「底部单卡」将结构化提问移入官方 ViewportFooter，增加完整 ComposerPanel 插槽，逐题选择、前后浏览、自由文本及最后统一提交；消息区只保留简洁状态与可展开的只读回答。官方 Question Flow/Option List 作手动确认适配，组合 Radix 单选和现有官方 Button/Textarea，沿用黑白灰主题。
+- IMP-051验证：完整 `pnpm check` 前端45项/后端374项及静态检查通过；相关桌面21项、8081实际构建3项浏览器检查通过，含三题草稿/原Composer草稿保留、单题键盘、显式提交/幂等重试、回执先于事件、过期/停止、迟到回执会话隔离、失效登录、长卡片内部滚动和资料分栏。Chat镜像构建并更新本地8081，八服务健康、三端HTTP200及PG/Redis检查通过。UI提问事件使用受控样例，未新增真实模型提问质量结论。未改变后端合同或资源权限；刷新/离开会话清除未提交草稿，服务器恢复待答提问与已答历史。说明见 [交互工具](interaction-tools.md#chat-底部提问模式)，提交用 `git log -1 --oneline -- apps/chat/src/components/assistant-ui/elements/question-flow.tsx` 查询。
+
 - DSH 首批参考方案已实现（2026-11-12，IMP-050，接续 `6226582`）：按负责人选中的「轻量预览面板」接入文件/网页/引用清单、列表返回、宽度调整、放大还原和阅读位置恢复；官方 Canvas/Web Preview/File 与本地 EmbedPDF 集成阅读器替换原生 PDF 外观。网页仅阅读授权工具已返回的正文/摘要，知识和文件继续重新鉴权。新增受管 `ask_user_question` 真正暂停/回答/恢复及 `write_todos` 持久清单，Chat复用官方 Elicitation form/Todo list，后台正确区分用户交互、会话状态与业务写许可。
 - IMP-050验证：完整 `pnpm check` 前端45项/后端374项及静态检查通过；桌面38个不同用例覆盖通过（旧iframe断言修正与负载超时复查见改进记录），8081实际构建10项通过。隔离真实PG/Redis/HTTP/Deep Agents验证并发幂等、取消/过期/重启、恢复不重复、撤权、30项完整回放、跨Run更新/清空及迁移往返。新工具模型行为使用受控响应，既有真实模型工单/追问和停止回归通过。API/Chat本地镜像已更新，八服务健康、三端HTTP200和PG/Redis通过；既有授权未自动扩大。合同见 [资料面板](workspace-panel.md)、[交互工具](interaction-tools.md)，提交通过 `git log -1 --oneline -- apps/api/migrations/versions/0025_interaction_tools.py` 查询。后续文件读页/转换和上下文管理按推荐顺序另行推进。
 
