@@ -121,7 +121,20 @@ export type IdentityUser = {
   display_name: string;
   enabled: boolean;
   role_ids?: string[];
+  department_id?: string | null;
+  department_code?: string | null;
+  department_name?: string | null;
 };
+export type IdentityDepartment = {
+  id: string;
+  tenant_id: string;
+  code: string;
+  name: string;
+  parent_id?: string | null;
+  enabled: boolean;
+  member_count: number;
+};
+export type IdentityOrganization = { id: string; name: string; enabled: boolean };
 export type IdentityRole = {
   id: string;
   name: string;
@@ -140,6 +153,8 @@ export type Catalog = {
   uiComponents: UiComponent[];
   users: IdentityUser[];
   roles: IdentityRole[];
+  departments: IdentityDepartment[];
+  organization: IdentityOrganization | null;
 };
 export type KnowledgeSearchMethod = "semantic" | "full_text" | "hybrid" | "inverted_index";
 export type KnowledgeRerankingMode = "weighted_score" | "reranking_model";

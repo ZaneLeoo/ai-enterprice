@@ -41,7 +41,7 @@
 
 ### P0 企业身份和租户边界仍是本地实现
 
-当前身份目录是本地账号、固定部署租户和本地角色授权。还没有 OIDC/SAML、SCIM、组织/部门同步、外部身份映射和租户生命周期。MCP 兼容代码仍保留演示租户和演示用户范围，不能直接作为企业身份适配层。
+审查时的身份目录使用本地账号、固定部署租户和本地角色授权。IMP-056 补充复用现有租户作为组织，增加多级部门、人员归属与 Chat 租户编码登录，详见 [身份与权限模型](identity-and-permissions.md)。管理端仍使用部署配置确定组织范围，OIDC/SAML、SCIM、外部组织同步、身份映射和租户生命周期属于后续能力。MCP 兼容代码保留的演示身份需结合真实调用路径继续评估。
 
 需要增加身份 Provider 边界和租户上下文边界，保留当前本地身份作为开发 Provider。证据见 [identity.py](../apps/api/src/eap_api/identity.py)、[config.py](../apps/api/src/eap_api/config.py) 和 [mcp_client.py](../apps/api/src/eap_api/mcp_client.py)。
 
@@ -114,7 +114,7 @@ router -> application service -> repository / unit of work -> domain contract
 
 - 共享 API/Event Contracts 和生成式 TypeScript 客户端
 - Provider、Model Connection、Model Capability Registry
-- 持久化 Run Queue 和独立 Worker Runtime
+- 多 Worker 生产恢复与可靠重试，当前 PostgreSQL 队列和独立 Run Worker 已由 IMP-055 实现
 - OIDC/SAML/SCIM 身份适配和企业租户目录
 - 集中的 Policy Decision Service
 - Readiness、Metrics、Tracing 和 Provider 级可观测性

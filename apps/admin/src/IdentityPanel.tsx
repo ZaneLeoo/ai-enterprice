@@ -19,6 +19,7 @@ import {
 } from "antd";
 import { HelpCircle, KeyRound, Plus, RefreshCw, Shield, Users } from "lucide-react";
 import { adminApi } from "./api";
+import { DepartmentsPanel } from "./DepartmentsPanel";
 import type {
   IdentityRole,
   IdentityUser,
@@ -41,7 +42,9 @@ type UserCreateFields = {
   display_name: string;
   password: string;
   role_ids: string[];
+  department_id?: string;
 };
+type UserProfileFields = { display_name: string; department_id?: string };
 
 type PasswordResetFields = {
   password: string;
@@ -64,11 +67,13 @@ export function IdentityPanel({ data, loading, busy, action }: PanelProps) {
   const [assigningUser, setAssigningUser] = useState<IdentityUser | null>(null);
   const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([]);
   const [resettingUser, setResettingUser] = useState<IdentityUser | null>(null);
+  const [editingUser, setEditingUser] = useState<IdentityUser | null>(null);
   const [editingRole, setEditingRole] = useState<IdentityRole | "new" | null>(null);
 
   const [userForm] = Form.useForm<UserCreateFields>();
   const [passwordForm] = Form.useForm<PasswordResetFields>();
   const [roleForm] = Form.useForm<RoleFormFields>();
+  const [profileForm] = Form.useForm<UserProfileFields>();
 
   function splitGrants(grants: ResourceGrant[]) {
     const byType: Record<ResourceType, string[]> = {
@@ -214,6 +219,7 @@ export function IdentityPanel({ data, loading, busy, action }: PanelProps) {
             username: values.username.trim(),
             display_name: values.display_name.trim(),
             password: values.password,
+            department_id: values.department_id ?? null,
           }),
         });
         if (values.role_ids?.length) {
@@ -229,6 +235,23 @@ export function IdentityPanel({ data, loading, busy, action }: PanelProps) {
       setCreatingUser(false);
       userForm.resetFields();
     }
+  }
+
+  async function handleUpdateUser(values: UserProfileFields) {
+    if (!editingUser) return;
+    const ok = await action(
+      `identity-user-update-${editingUser.id}`,
+      () =>
+        adminApi(`/identity/users/${editingUser.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            display_name: values.display_name.trim(),
+            department_id: values.department_id ?? null,
+          }),
+        }),
+      "人员信息已更新",
+    );
+    if (ok) setEditingUser(null);
   }
 
   async function handleAssignRoles() {
@@ -269,6 +292,7 @@ export function IdentityPanel({ data, loading, busy, action }: PanelProps) {
 
   return (
     <Flex vertical gap="middle">
+      <DepartmentsPanel data={data} loading={loading} busy={busy} action={action} />
       <Card
         size="small"
         title={
@@ -321,6 +345,11 @@ export function IdentityPanel({ data, loading, busy, action }: PanelProps) {
               ),
             },
             {
+              title: "部门",
+              render: (_, row) =>
+                row.department_name ?? <Typography.Text type="secondary">未分配</Typography.Text>,
+            },
+            {
               title: "已绑定角色",
               render: (_, row) => {
                 const ids = row.role_ids ?? [];
@@ -366,6 +395,19 @@ export function IdentityPanel({ data, loading, busy, action }: PanelProps) {
               title: "操作",
               render: (_, row) => (
                 <Space wrap>
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      profileForm.resetFields();
+                      profileForm.setFieldsValue({
+                        display_name: row.display_name,
+                        ...(row.department_id ? { department_id: row.department_id } : {}),
+                      });
+                      setEditingUser(row);
+                    }}
+                  >
+                    编辑人员
+                  </Button>
                   <Button
                     size="small"
                     onClick={() => {
@@ -525,7 +567,8 @@ export function IdentityPanel({ data, loading, busy, action }: PanelProps) {
             <Button
               type="primary"
               loading={busy === "identity-user-create"}
-              onClick={() => userForm.submit()}
+              htmlType="submit"
+              form="identity-user-create-form"
             >
               确定
             </Button>
@@ -533,6 +576,8 @@ export function IdentityPanel({ data, loading, busy, action }: PanelProps) {
         }
       >
         <Form<UserCreateFields>
+          name="identity-user-create"
+          id="identity-user-create-form"
           key={creatingUser ? "create-user" : "closed"}
           form={userForm}
           layout="vertical"
@@ -569,6 +614,16 @@ export function IdentityPanel({ data, loading, busy, action }: PanelProps) {
             >
               <Input.Password autoComplete="new-password" placeholder="至少 12 位字符" />
             </Form.Item>
+            <Form.Item name="department_id" label="所属部门">
+              <Select
+                allowClear
+                placeholder="选择部门"
+                options={data.departments.map((department) => ({
+                  value: department.id,
+                  label: `${department.name} (${department.code})`,
+                }))}
+              />
+            </Form.Item>
             <Form.Item name="role_ids" label="初始绑定角色" style={{ marginBottom: 0 }}>
               <Select
                 mode="multiple"
@@ -580,6 +635,49 @@ export function IdentityPanel({ data, loading, busy, action }: PanelProps) {
               />
             </Form.Item>
           </div>
+        </Form>
+      </Drawer>
+
+      <Drawer
+        title={`编辑人员 · ${editingUser?.username ?? ""}`}
+        open={!!editingUser}
+        onClose={() => setEditingUser(null)}
+        destroyOnHidden
+        footer={
+          <Flex justify="flex-end" gap={8}>
+            <Button onClick={() => setEditingUser(null)}>取消</Button>
+            <Button
+              type="primary"
+              loading={busy?.startsWith("identity-user-update-")}
+              onClick={() => profileForm.submit()}
+            >
+              保存
+            </Button>
+          </Flex>
+        }
+      >
+        <Form
+          name="identity-user-profile"
+          form={profileForm}
+          layout="vertical"
+          onFinish={(values) => void handleUpdateUser(values)}
+        >
+          <Form.Item
+            name="display_name"
+            label="显示姓名"
+            rules={[{ required: true, whitespace: true }]}
+          >
+            <Input maxLength={100} />
+          </Form.Item>
+          <Form.Item name="department_id" label="所属部门">
+            <Select
+              allowClear
+              options={data.departments.map((department) => ({
+                value: department.id,
+                label: `${department.name} (${department.code})`,
+              }))}
+            />
+          </Form.Item>
         </Form>
       </Drawer>
 

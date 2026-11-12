@@ -69,6 +69,7 @@ export type Agent = {
 export type UserSession = {
   authenticated: boolean;
   tenant_id?: string | null;
+  tenant_code?: string | null;
   user_id?: string | null;
   username?: string | null;
   display_name?: string | null;

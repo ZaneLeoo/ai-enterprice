@@ -113,6 +113,7 @@ function AgentSelector() {
 }
 
 function ChatLoginCard({ onLoggedIn }: { onLoggedIn: (session: UserSession) => void }) {
+  const [tenantCode, setTenantCode] = useState("demo-enterprise");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -126,7 +127,11 @@ function ChatLoginCard({ onLoggedIn }: { onLoggedIn: (session: UserSession) => v
     try {
       const session = await api<UserSession>("/auth/login", {
         method: "POST",
-        body: JSON.stringify({ username: username.trim(), password }),
+        body: JSON.stringify({
+          tenant_code: tenantCode.trim(),
+          username: username.trim(),
+          password,
+        }),
       });
       setPassword("");
       onLoggedIn(session);
@@ -159,6 +164,18 @@ function ChatLoginCard({ onLoggedIn }: { onLoggedIn: (session: UserSession) => v
         )}
         <div className="flex flex-col gap-2.5">
           <label className="flex flex-col gap-1 text-xs font-medium">
+            <span>租户编码</span>
+            <Input
+              name="tenant_code"
+              autoComplete="organization"
+              value={tenantCode}
+              onChange={(event) => setTenantCode(event.target.value)}
+              placeholder="如 demo-enterprise"
+              aria-label="租户编码"
+              required
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-medium">
             <span>用户名</span>
             <Input
               name="username"
@@ -186,7 +203,7 @@ function ChatLoginCard({ onLoggedIn }: { onLoggedIn: (session: UserSession) => v
         </div>
         <Button
           type="submit"
-          disabled={submitting || !username.trim() || !password}
+          disabled={submitting || !tenantCode.trim() || !username.trim() || !password}
           className="mt-1 w-full rounded-full"
         >
           {submitting ? "正在登录…" : "登录"}

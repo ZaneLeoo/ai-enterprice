@@ -7,24 +7,193 @@ from uuid import uuid4
 import psycopg
 from alembic import command
 from alembic.config import Config
+from eap_api.admin_auth import password_matches
+from eap_api.config import get_settings
+from eap_api.control_errors import ControlError
+from eap_api.identity import (
+    DepartmentInput,
+    RoleInput,
+    UserInput,
+    create_user,
+    delete_department,
+    replace_user_roles,
+    resolve_principal,
+    save_department,
+    save_role,
+    save_user_profile,
+    set_user_access,
+)
+from eap_api.identity_admin import list_departments, list_users
+from eap_api.identity_auth import create_user_session, revoke_user_session
+from eap_api.store import ChatStore, Identity
 from psycopg import sql
 from psycopg.errors import ForeignKeyViolation
 from pydantic import SecretStr
 from sqlalchemy.engine import make_url
 
-from eap_api.admin_auth import password_matches
-from eap_api.config import get_settings
-from eap_api.control_errors import ControlError
-from eap_api.identity import (
-    RoleInput,
-    UserInput,
-    create_user,
-    replace_user_roles,
-    resolve_principal,
-    save_role,
-    set_user_access,
-)
-from eap_api.store import ChatStore, Identity
+
+async def verify_departments(store, identity, other_identity):
+    tenant = identity.tenant_id
+    async with store.pool.connection() as conn:
+        root = DepartmentInput(code="production", name="生产部")
+        await save_department(conn, tenant, "root", root, create=True)
+        child = DepartmentInput(code="line", name="车间", parent_id="root")
+        await save_department(conn, tenant, "child", child, create=True)
+        # Hierarchy serialization must permit concurrent foreign-key references
+        # to the same tenant while another transaction creates a member.
+        async with conn.transaction():
+            await save_department(conn, tenant, "root", root)
+            async with (
+                store.pool.connection() as member_conn,
+                member_conn.transaction(),
+            ):
+                await member_conn.execute("SET LOCAL lock_timeout = '2s'")
+                temporary = await create_user(
+                    member_conn,
+                    tenant,
+                    UserInput(
+                        username="concurrent-member",
+                        display_name="并发人员",
+                        password="identity-test-only-password",
+                        department_id="child",
+                    ),
+                )
+                await member_conn.execute(
+                    "DELETE FROM identity_users WHERE tenant_id=%s AND id=%s",
+                    (tenant, temporary.id),
+                )
+        await save_department(conn, other_identity.tenant_id, "root", root, create=True)
+        await save_department(
+            conn, other_identity.tenant_id, "other-only", child, create=True
+        )
+        for department_id, payload, code in [
+            (
+                "root",
+                root.model_copy(update={"parent_id": "child"}),
+                "department_cycle",
+            ),
+            ("root", root.model_copy(update={"parent_id": "root"}), "department_cycle"),
+            (
+                "root",
+                root.model_copy(update={"parent_id": "other-only"}),
+                "parent_department_not_found",
+            ),
+            (
+                "root",
+                root.model_copy(update={"code": "line"}),
+                "department_code_exists",
+            ),
+        ]:
+            try:
+                await save_department(conn, tenant, department_id, payload)
+            except ControlError as error:
+                assert error.code == code
+            else:
+                raise AssertionError(f"invalid department update accepted: {code}")
+        try:
+            await save_user_profile(
+                conn, identity, display_name="越界", department_id="other-only"
+            )
+        except ControlError as error:
+            assert error.code == "department_not_found"
+        else:
+            raise AssertionError("cross-tenant user department accepted")
+        try:
+            async with conn.transaction():
+                await conn.execute(
+                    "UPDATE identity_users SET department_id='other-only' "
+                    "WHERE tenant_id=%s AND id=%s",
+                    (tenant, identity.user_id),
+                )
+        except ForeignKeyViolation:
+            pass
+        else:
+            raise AssertionError("database accepted cross-tenant department membership")
+        roles = (await resolve_principal(conn, identity)).role_ids
+        await save_user_profile(
+            conn, identity, display_name="计划员", department_id="child"
+        )
+        assert (await resolve_principal(conn, identity)).role_ids == roles
+        for department_id in ["root", "child"]:
+            try:
+                await delete_department(conn, tenant, department_id)
+            except ControlError as error:
+                assert error.code == "department_in_use"
+            else:
+                raise AssertionError("occupied department deleted")
+        await save_department(
+            conn, tenant, "left", root.model_copy(update={"code": "left"}), create=True
+        )
+        await save_department(
+            conn,
+            tenant,
+            "right",
+            root.model_copy(update={"code": "right"}),
+            create=True,
+        )
+
+    users = await list_users(store)
+    member = next(user for user in users if user.id == identity.user_id)
+    assert member.department_id == "child" and member.department_name == "车间"
+    assert member.display_name == "计划员"
+    departments = await list_departments(store)
+    assert (
+        next(
+            department for department in departments if department.id == "child"
+        ).member_count
+        == 1
+    )
+    assert all(department.tenant_id == tenant for department in departments)
+
+    async def move(department_id, parent_id):
+        async with store.pool.connection() as conn:
+            await save_department(
+                conn,
+                tenant,
+                department_id,
+                root.model_copy(update={"code": department_id, "parent_id": parent_id}),
+            )
+
+    results = await asyncio.gather(
+        move("left", "right"), move("right", "left"), return_exceptions=True
+    )
+    assert sum(result is None for result in results) == 1
+    assert (
+        sum(
+            isinstance(result, ControlError) and result.code == "department_cycle"
+            for result in results
+        )
+        == 1
+    )
+
+    for expected_tenant in [tenant, other_identity.tenant_id]:
+        token, principal = await create_user_session(
+            store,
+            "operator",
+            "identity-test-only-password",
+            tenant_code=expected_tenant,
+        )
+        assert principal.identity.tenant_id == expected_tenant
+        await revoke_user_session(store, token)
+    try:
+        await create_user_session(
+            store, "operator", "identity-test-only-password", tenant_code="missing"
+        )
+    except ControlError as error:
+        assert error.code == "invalid_credentials"
+    else:
+        raise AssertionError("unknown tenant login accepted")
+
+    async with store.pool.connection() as conn:
+        await save_user_profile(
+            conn, identity, display_name="计划员", department_id=None
+        )
+        await delete_department(conn, tenant, "child")
+        await delete_department(conn, tenant, "root")
+        assert (await resolve_principal(conn, identity)).role_ids == roles
+    print(
+        "PASS: department hierarchy, duplicate/cycle rejection, concurrent moves, tenant FKs, member listing and tenant login"
+    )
 
 
 async def verify(database_url):
@@ -127,6 +296,7 @@ async def verify(database_url):
             )
             assert not (await resolve_principal(conn, identity)).permissions
             await save_role(conn, "demo-enterprise", "operator", role)
+            await verify_departments(store, identity, other_identity)
             await conn.execute(
                 "INSERT INTO identity_sessions(token_hash,tenant_id,user_id,credential_version,expires_at) "
                 "VALUES(%s,%s,%s,1,now()+interval '1 hour')",
@@ -206,6 +376,23 @@ def main():
                     == "demo-user"
                 )
             asyncio.run(verify(test_url))
+            command.downgrade(config, "0026_run_worker_dispatch")
+            command.upgrade(config, "head")
+            with psycopg.connect(
+                test_url.replace("postgresql+psycopg://", "postgresql://")
+            ) as check:
+                assert (
+                    check.execute(
+                        "SELECT count(*) FROM identity_departments"
+                    ).fetchone()[0]
+                    == 0
+                )
+                assert check.execute(
+                    "SELECT display_name,department_id FROM identity_users WHERE tenant_id='demo-enterprise' AND username='operator'"
+                ).fetchone() == ("计划员", None)
+            print(
+                "PASS: department migration downgrade -> upgrade preserved existing users"
+            )
             command.downgrade(config, "0009_session_lifecycle")
             command.upgrade(config, "head")
             print(

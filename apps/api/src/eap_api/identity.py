@@ -25,6 +25,7 @@ class UserInput(BaseModel):
     username: Username
     display_name: Label
     password: SecretStr = Field(min_length=12, max_length=512)
+    department_id: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 class UserView(BaseModel):
@@ -35,6 +36,27 @@ class UserView(BaseModel):
     display_name: str
     enabled: bool
     role_ids: list[str] = Field(default_factory=list)
+    department_id: str | None = None
+    department_code: str | None = None
+    department_name: str | None = None
+
+
+class DepartmentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9._-]{0,79}$")]
+    name: Label
+    parent_id: str | None = Field(default=None, min_length=1, max_length=80)
+    enabled: bool = True
+
+
+class DepartmentView(BaseModel):
+    id: str
+    tenant_id: str
+    code: str
+    name: str
+    parent_id: str | None = None
+    enabled: bool
+    member_count: int = 0
 
 
 class ResourceGrant(BaseModel):
@@ -82,16 +104,166 @@ async def create_user(conn: Conn, tenant_id: str, payload: UserInput) -> UserVie
     password_hash = await asyncio.to_thread(hash_password, payload.password.get_secret_value())
     try:
         async with conn.transaction():
+            if payload.department_id:
+                department = await fetch_one(
+                    conn,
+                    "SELECT id FROM identity_departments WHERE tenant_id=%s AND id=%s FOR KEY SHARE",
+                    (tenant_id, payload.department_id),
+                )
+                if department is None:
+                    raise ControlError(422, "department_not_found", "只能选择本组织内的部门。")
             row = await fetch_one(
                 conn,
-                "INSERT INTO identity_users(tenant_id,id,username,display_name,password_hash,enabled) "
-                "VALUES(%s,%s,%s,%s,%s,true) RETURNING *",
-                (tenant_id, str(uuid4()), payload.username, payload.display_name, password_hash),
+                "INSERT INTO identity_users(tenant_id,id,username,display_name,password_hash,"
+                "department_id,enabled) VALUES(%s,%s,%s,%s,%s,%s,true) RETURNING *",
+                (
+                    tenant_id,
+                    str(uuid4()),
+                    payload.username,
+                    payload.display_name,
+                    password_hash,
+                    payload.department_id,
+                ),
             )
     except UniqueViolation:
         raise ControlError(409, "username_exists", "此账号名称已存在。") from None
     assert row is not None
     return UserView.model_validate(row)
+
+
+async def save_user_profile(
+    conn: Conn, identity: Identity, *, display_name: str, department_id: str | None
+) -> None:
+    async with conn.transaction():
+        if department_id:
+            department = await fetch_one(
+                conn,
+                "SELECT id FROM identity_departments WHERE tenant_id=%s AND id=%s FOR KEY SHARE",
+                (identity.tenant_id, department_id),
+            )
+            if department is None:
+                raise ControlError(422, "department_not_found", "只能选择本组织内的部门。")
+        row = await fetch_one(
+            conn,
+            "UPDATE identity_users SET display_name=%s,department_id=%s,updated_at=now() "
+            "WHERE tenant_id=%s AND id=%s RETURNING id",
+            (display_name, department_id, identity.tenant_id, identity.user_id),
+        )
+        if row is None:
+            raise ControlError(404, "user_not_found", "账号不存在。")
+
+
+async def save_department(
+    conn: Conn,
+    tenant_id: str,
+    department_id: str,
+    payload: DepartmentInput,
+    *,
+    create: bool = False,
+) -> None:
+    async with conn.transaction():
+        # Serialize hierarchy edits within a tenant so concurrent moves cannot
+        # each validate an old tree and introduce a cycle together.
+        tenant = await fetch_one(
+            conn, "SELECT id FROM identity_tenants WHERE id=%s FOR NO KEY UPDATE", (tenant_id,)
+        )
+        if tenant is None:
+            raise ControlError(404, "organization_not_found", "组织不存在。")
+        duplicate = await fetch_one(
+            conn,
+            "SELECT id FROM identity_departments WHERE tenant_id=%s AND code=%s AND id<>%s",
+            (tenant_id, payload.code, department_id),
+        )
+        if duplicate is not None:
+            raise ControlError(409, "department_code_exists", "本组织内已存在此部门编码。")
+        if payload.parent_id == department_id:
+            raise ControlError(422, "department_cycle", "部门不能把自己设为上级。")
+        if payload.parent_id:
+            parent = await fetch_one(
+                conn,
+                "SELECT id FROM identity_departments WHERE tenant_id=%s AND id=%s",
+                (tenant_id, payload.parent_id),
+            )
+            if parent is None:
+                raise ControlError(422, "parent_department_not_found", "上级部门不存在。")
+            if not create:
+                cycle = await fetch_one(
+                    conn,
+                    """
+                    WITH RECURSIVE descendants AS (
+                        SELECT id FROM identity_departments WHERE tenant_id=%s AND id=%s
+                        UNION
+                        SELECT d.id FROM identity_departments d
+                        JOIN descendants x ON d.parent_id=x.id AND d.tenant_id=%s
+                    )
+                    SELECT id FROM descendants WHERE id=%s
+                    """,
+                    (tenant_id, department_id, tenant_id, payload.parent_id),
+                )
+                if cycle is not None:
+                    raise ControlError(422, "department_cycle", "不能把下级部门设为上级。")
+        if create:
+            await conn.execute(
+                "INSERT INTO identity_departments(tenant_id,id,code,name,parent_id,enabled) "
+                "VALUES(%s,%s,%s,%s,%s,%s)",
+                (
+                    tenant_id,
+                    department_id,
+                    payload.code,
+                    payload.name,
+                    payload.parent_id,
+                    payload.enabled,
+                ),
+            )
+        else:
+            row = await fetch_one(
+                conn,
+                "UPDATE identity_departments SET code=%s,name=%s,parent_id=%s,enabled=%s,"
+                "updated_at=now() WHERE tenant_id=%s AND id=%s RETURNING id",
+                (
+                    payload.code,
+                    payload.name,
+                    payload.parent_id,
+                    payload.enabled,
+                    tenant_id,
+                    department_id,
+                ),
+            )
+            if row is None:
+                raise ControlError(404, "department_not_found", "部门不存在。")
+
+
+async def delete_department(conn: Conn, tenant_id: str, department_id: str) -> None:
+    async with conn.transaction():
+        await conn.execute(
+            "SELECT id FROM identity_tenants WHERE id=%s FOR NO KEY UPDATE", (tenant_id,)
+        )
+        department = await fetch_one(
+            conn,
+            "SELECT id FROM identity_departments WHERE tenant_id=%s AND id=%s FOR UPDATE",
+            (tenant_id, department_id),
+        )
+        if department is None:
+            raise ControlError(404, "department_not_found", "部门不存在。")
+        children = await fetch_one(
+            conn,
+            "SELECT 1 FROM identity_departments WHERE tenant_id=%s AND parent_id=%s LIMIT 1",
+            (tenant_id, department_id),
+        )
+        members = await fetch_one(
+            conn,
+            "SELECT 1 FROM identity_users WHERE tenant_id=%s AND department_id=%s LIMIT 1",
+            (tenant_id, department_id),
+        )
+        if children or members:
+            raise ControlError(409, "department_in_use", "部门仍有下级部门或人员，不能删除。")
+        row = await fetch_one(
+            conn,
+            "DELETE FROM identity_departments WHERE tenant_id=%s AND id=%s RETURNING id",
+            (tenant_id, department_id),
+        )
+        if row is None:
+            raise ControlError(404, "department_not_found", "部门不存在。")
 
 
 async def replace_user_roles(conn: Conn, identity: Identity, role_ids: list[str]) -> None:

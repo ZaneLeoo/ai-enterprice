@@ -5,7 +5,7 @@ import secrets
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 
 from eap_api.admin_auth import password_matches, token_digest
 from eap_api.config import get_settings
@@ -21,6 +21,9 @@ AUTH_PATH = "/api/v1/auth"
 
 class UserLogin(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    tenant_code: Annotated[
+        str | None, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
+    ] = None
     username: str = Field(min_length=1, max_length=80)
     password: SecretStr = Field(min_length=1, max_length=512)
 
@@ -28,6 +31,7 @@ class UserLogin(BaseModel):
 class UserSession(BaseModel):
     authenticated: bool
     tenant_id: str | None = None
+    tenant_code: str | None = None
     user_id: str | None = None
     username: str | None = None
     display_name: str | None = None
@@ -79,15 +83,17 @@ def require_permission(principal: Principal, permission: str) -> None:
 
 
 async def create_user_session(
-    store: ChatStore, username: str, password: str
+    store: ChatStore, username: str, password: str, *, tenant_code: str | None = None
 ) -> tuple[str, Principal]:
-    settings = get_settings()
     async with store.pool.connection() as conn:
         row = await fetch_one(
             conn,
             "SELECT u.* FROM identity_users u JOIN identity_tenants t ON t.id=u.tenant_id "
             "WHERE u.tenant_id=%s AND u.username=%s AND u.enabled AND t.enabled",
-            (settings.identity_tenant_id, username),
+            (
+                tenant_code if tenant_code is not None else get_settings().identity_tenant_id,
+                username,
+            ),
         )
         if row is None or not row["password_hash"]:
             raise ControlError(401, "invalid_credentials", "账号或密码不正确。")
@@ -133,6 +139,7 @@ async def session(request: Request) -> UserSession:
     return UserSession(
         authenticated=True,
         tenant_id=principal.identity.tenant_id,
+        tenant_code=principal.identity.tenant_id,
         user_id=principal.identity.user_id,
         username=principal.username,
         display_name=principal.display_name,
@@ -143,7 +150,10 @@ async def session(request: Request) -> UserSession:
 async def login(payload: UserLogin, request: Request, response: Response) -> UserSession:
     store = get_identity_store(request)
     token, principal = await create_user_session(
-        store, payload.username, payload.password.get_secret_value()
+        store,
+        payload.username,
+        payload.password.get_secret_value(),
+        tenant_code=payload.tenant_code,
     )
     await revoke_user_session(store, request.cookies.get(USER_COOKIE))
     response.set_cookie(
@@ -158,6 +168,7 @@ async def login(payload: UserLogin, request: Request, response: Response) -> Use
     return UserSession(
         authenticated=True,
         tenant_id=principal.identity.tenant_id,
+        tenant_code=principal.identity.tenant_id,
         user_id=principal.identity.user_id,
         username=principal.username,
         display_name=principal.display_name,

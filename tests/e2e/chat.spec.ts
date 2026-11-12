@@ -9,7 +9,11 @@ const TEST_USER = {
 
 async function loginIfRequired(page: Page) {
   const probe = await page.request.post("http://127.0.0.1:5174/api/v1/auth/login", {
-    data: { username: TEST_USER.username, password: TEST_USER.password },
+    data: {
+      tenant_code: "demo-enterprise",
+      username: TEST_USER.username,
+      password: TEST_USER.password,
+    },
   });
   if (!probe.ok()) {
     try {

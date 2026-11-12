@@ -51,6 +51,8 @@ import { IdentityPanel } from "./IdentityPanel";
 import type {
   Agent,
   Catalog,
+  IdentityDepartment,
+  IdentityOrganization,
   IdentityRole,
   IdentityUser,
   KnowledgeBase,
@@ -366,6 +368,8 @@ function Resources({
     uiComponents: [],
     users: [],
     roles: [],
+    departments: [],
+    organization: null,
   });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
@@ -378,18 +382,31 @@ function Resources({
   async function load() {
     setLoading(true);
     try {
-      const [models, agents, skills, tools, mcp, knowledge, uiComponents, users, roles] =
-        await Promise.all([
-          adminApi<Model[]>("/models"),
-          adminApi<Agent[]>("/agents"),
-          adminApi<Skill[]>("/skills"),
-          adminApi<Tool[]>("/tools"),
-          adminApi<McpServer[]>("/mcp-servers"),
-          adminApi<KnowledgeBase[]>("/knowledge-bases"),
-          adminApi<UiComponent[]>("/ui-components"),
-          adminApi<IdentityUser[]>("/identity/users").catch(() => []),
-          adminApi<IdentityRole[]>("/identity/roles").catch(() => []),
-        ]);
+      const [
+        models,
+        agents,
+        skills,
+        tools,
+        mcp,
+        knowledge,
+        uiComponents,
+        users,
+        roles,
+        departments,
+        organization,
+      ] = await Promise.all([
+        adminApi<Model[]>("/models"),
+        adminApi<Agent[]>("/agents"),
+        adminApi<Skill[]>("/skills"),
+        adminApi<Tool[]>("/tools"),
+        adminApi<McpServer[]>("/mcp-servers"),
+        adminApi<KnowledgeBase[]>("/knowledge-bases"),
+        adminApi<UiComponent[]>("/ui-components"),
+        adminApi<IdentityUser[]>("/identity/users"),
+        adminApi<IdentityRole[]>("/identity/roles"),
+        adminApi<IdentityDepartment[]>("/identity/departments"),
+        adminApi<IdentityOrganization>("/identity/organization"),
+      ]);
       const nextCatalog = {
         models,
         agents,
@@ -400,6 +417,8 @@ function Resources({
         uiComponents,
         users,
         roles,
+        departments,
+        organization,
       };
       setData(nextCatalog);
       onCatalogLoaded?.(nextCatalog);
@@ -579,7 +598,7 @@ function Console() {
               <div className="eap-workspace-badge">
                 <Flex justify="space-between" align="center">
                   <Typography.Text strong style={{ fontSize: 12.5 }}>
-                    默认企业工作空间
+                    {catalogSnap?.organization?.name ?? "企业工作空间"}
                   </Typography.Text>
                   <span className="eap-corner-badge">STUDIO</span>
                 </Flex>
