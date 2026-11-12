@@ -1,5 +1,7 @@
 # Chat UI 组件来源
 
+2026-11-12 工单展示分层修正（IMP-054）：工单结果卡片与 `present` 图表采用相同的展示分层。`RunActivity` 折叠区内用官方 `ToolFallback` 保留查询状态、单行摘要、耗时及可展开技术详情；完成且通过当前组件快照和数据校验后，由官方 `makeAssistantToolUI` / `SpecSheet` 在折叠区外展示一次完整工单卡片。卡片不再套工具折叠容器，收起过程或刷新历史也可直接查看；未授权、失败或无效结果继续回退工具详情。工单仍是业务工具结果映射，不要求模型额外调用 `present`，不增加后端事件或模型调用。
+
 2026-11-12 统一资料面板与交互工具（IMP-050）：按负责人选中的「轻量预览面板」组合官方 `CanvasSplitDocument`、`WebPreview`、File、Sources，以及 shadcn/Radix Tabs、Dialog、Sheet 和 Button。Canvas/Web Preview 源码固定于 assistant-ui commit `ec601b37f6b664bf138334a5b2bb6e82f2732c25` 的 `packages/ui/src/components/react/assistant-ui/elements/`，保留 MIT；仅适配本地导入、中文和不提供无效刷新按钮。新增提问和清单元素分别取自官方 [Elicitation form](https://r.assistant-ui.com/elements-elicitation-form.json) 与 [Todo list](https://r.assistant-ui.com/elements-todo-list.json)，保留官方灰阶结构，适配单选/自由回答、服务端提交状态和任务状态映射。运行注册仍使用官方 `makeAssistantToolUI`，有待用户处理的提问独立显示，不藏在执行过程折叠区。
 
 PDF 使用独立开源阅读器 `@embedpdf/viewer-react@3.1.0`（Apache-2.0），不是 assistant-ui 原生文件解析器。WASM/Worker 本地打包并按需加载，许可证原文随 Chat 的 `public/licenses/embedpdf-APACHE-2.0.txt` 分发；替换下文 IMP-048 的浏览器原生 PDF 外观，不增加外部在线文件服务。`workspace-context.tsx` / `workspace-panel.tsx` 管理 EAP 资料清单、鉴权内容连接与视图生命周期，`question-tool.aui.tsx` / `todo-tool.aui.tsx` 管理平台工具数据适配。完整说明见 [资料面板](workspace-panel.md) 与 [交互工具](interaction-tools.md)。

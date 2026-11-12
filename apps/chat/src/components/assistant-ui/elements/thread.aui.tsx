@@ -14,6 +14,7 @@ import { WebSourceIcon } from "./web-search";
 import { webSourceFromPart } from "../../../webSources";
 import { hostOf } from "../utils/href";
 import { isRenderablePresentToolCall } from "./present-schema";
+import { isRenderableWorkOrderToolCall } from "./work-order-schema";
 import { officeJobId } from "./office-tool.aui";
 import { OfficeJobsProvider } from "../../../OfficeJobsProvider";
 import { terminalOfficeJobs, useOfficeJobs } from "../../../officeJobs";
@@ -829,6 +830,7 @@ const ActivityAssistantPartsView: FC<{
       const entry = activityPartId(part) ? presentation.entries[activityPartId(part)!] : undefined;
       const attention = !entry || entry.kind === "attention" || needsAttention(part);
       const isPresentTool = part.type === "tool-call" && part.toolName === "present";
+      const isWorkOrderTool = part.type === "tool-call" && part.toolName === "mes_get_work_order";
       const isTodoTool = part.type === "tool-call" && part.toolName === "write_todos";
       const jobId = officeJobId(part);
       const isOfficeTool = jobId != null;
@@ -837,6 +839,7 @@ const ActivityAssistantPartsView: FC<{
       const canRenderPresent =
         !attention &&
         (isRenderablePresentToolCall(part) ||
+          isRenderableWorkOrderToolCall(part) ||
           firstJobCard ||
           (isTodoTool && index === latestTodoIndex));
       const toolDisplayName =
@@ -870,7 +873,7 @@ const ActivityAssistantPartsView: FC<{
               components={{
                 ...activityPartComponents,
                 tools:
-                  isPresentTool || isOfficeTool || isTodoTool
+                  isPresentTool || isWorkOrderTool || isOfficeTool || isTodoTool
                     ? { Override: ToolFallbackComponent }
                     : { Fallback: ToolFallbackComponent },
               }}

@@ -78,3 +78,21 @@ export function hasWorkOrderCardComponent(artifact: unknown): boolean {
     )
   );
 }
+
+export function isRenderableWorkOrderToolCall(part: {
+  type: string;
+  toolName?: string | undefined;
+  status?: { type: string } | undefined;
+  isError?: boolean | undefined;
+  artifact?: unknown;
+  result?: unknown;
+}): boolean {
+  return (
+    part.type === "tool-call" &&
+    part.toolName === "mes_get_work_order" &&
+    part.status?.type === "complete" &&
+    !part.isError &&
+    hasWorkOrderCardComponent(part.artifact) &&
+    parseWorkOrderCardResult(part.result) !== null
+  );
+}

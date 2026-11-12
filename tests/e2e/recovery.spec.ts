@@ -243,6 +243,12 @@ test("一次运行合并工具前后的连续过程", async ({ page }, testInfo)
   const activity = page.getByRole("button", { name: /已完成.*1 次工具调用/ });
   await expect(activity).toBeVisible();
   await expect(page.getByRole("button", { name: /推理过程/ })).toHaveCount(0);
+  const card = page.locator('[data-slot="work-order-generative-ui"]');
+  await expect(card).toHaveCount(1);
+  await expect(card).toBeVisible();
+  await expect(card).toContainText("精密轴承");
+  await expect(card).toContainText("320 / 500 件（剩余 180 件）");
+  await expect(card.locator('[data-slot="tool-fallback-root"]')).toHaveCount(0);
   await activity.click();
   const execution = page.locator('[data-slot="run-activity"]');
   await expect(execution.locator('[data-activity-kind="commentary"]')).toHaveCount(2);
@@ -250,13 +256,29 @@ test("一次运行合并工具前后的连续过程", async ({ page }, testInfo)
   await expect(execution).toContainText("先查询库存，再解释结果。");
   await expect(execution).toContainText("根据查询结果计算剩余数量。");
   await execution.getByRole("button", { name: /完成：工单查询/ }).click();
-  await expect(execution.locator('[data-slot="spec-sheet"]')).toContainText("精密轴承");
+  await expect(
+    execution.locator('[data-activity-kind="tool"] [data-slot="spec-sheet"]'),
+  ).toHaveCount(0);
+  await expect(card).toHaveCount(1);
   await expect(execution.locator('[data-slot="tool-fallback-args"]')).toHaveCount(0);
   await expect(execution.locator('[data-slot="tool-fallback-result"]')).toHaveCount(0);
   const details = execution.getByRole("button", { name: "技术详情", exact: true });
   await details.click();
   await expect(execution.locator('[data-slot="tool-fallback-args"]')).toContainText("WO-1001");
   await expect(execution.locator('[data-slot="tool-fallback-result"]')).toContainText("320");
+  await activity.click();
+  await expect(card).toBeVisible();
+  await expect(execution.locator('[data-slot="tool-fallback-result"]')).toBeHidden();
+  await page.screenshot({
+    path: testInfo.outputPath("work-order-card-outside-process.png"),
+    fullPage: true,
+    animations: "disabled",
+  });
+  await page.reload();
+  await expect(card).toHaveCount(1);
+  await expect(card).toBeVisible();
+  await expect(page.getByText("库存为 320 件。", { exact: true })).toBeVisible();
+  await expect(execution.locator('[data-slot="tool-fallback-trigger"]')).toBeHidden();
 });
 
 test("推理、工具失败和重复事件安全恢复", async ({ page }, testInfo) => {

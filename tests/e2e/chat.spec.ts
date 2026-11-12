@@ -55,6 +55,10 @@ test("真实工单查询、流式完成、刷新和追问", async ({ page }, tes
   });
   await expect(page.getByRole("button", { name: "停止生成" })).toHaveCount(0, { timeout: 60000 });
   await expect(page.locator('[data-slot="aui_assistant-message-root"]')).toHaveCount(1);
+  const card = page.locator('[data-slot="work-order-generative-ui"]');
+  await expect(card).toHaveCount(1);
+  await expect(card).toBeVisible();
+  await expect(card).toContainText("精密轴承 A型");
   const activity = page.getByRole("button", { name: /已完成.*工具调用/ }).first();
   await activity.click();
   const tool = page.getByRole("button", { name: /完成.*(工单查询|查询模拟工单)/ });
@@ -63,7 +67,8 @@ test("真实工单查询、流式完成、刷新和追问", async ({ page }, tes
     "WO-20261106-001",
   );
   await tool.click();
-  await expect(page.locator('[data-slot="spec-sheet"]').first()).toContainText("精密轴承 A型");
+  await expect(page.locator('[data-activity-kind="tool"] [data-slot="spec-sheet"]')).toHaveCount(0);
+  await expect(card).toHaveCount(1);
   await page.getByRole("button", { name: "技术详情", exact: true }).click();
   await expect(page.locator('[data-slot="tool-fallback-result"]')).toContainText("64");
   // Even with thinking enabled, the provider may omit reasoning for a turn.
@@ -96,6 +101,8 @@ test("真实工单查询、流式完成、刷新和追问", async ({ page }, tes
     timeout: 15000,
   });
   await expect(page.locator('[data-slot="aui_user-message-root"]')).toHaveCount(1);
+  await expect(card).toHaveCount(1);
+  await expect(card).toBeVisible();
   await page
     .getByRole("button", { name: /已完成.*工具调用/ })
     .first()
