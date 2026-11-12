@@ -448,3 +448,11 @@ API/Chat 本地镜像已更新，八服务健康、三端HTTP200、PG/Redis检�
 完整 `pnpm check` 前端45项/后端374项及静态检查通过；相关桌面21项与8081实际构建3项浏览器检查通过，覆盖多题显式下一题、单题键盘、自定义文本/原Composer草稿保留、幂等重试、回执早于SSE、过期/停止、长内容内部滚动/分栏/窄屏、提交时换会话和登录失效。首轮键盘用例将按下/松开合并，未等待Radix延迟焦点，调整为等待目标选中后松键并复查通过；没有增加自定义键盘替代逻辑。人工核对实际构建截图。
 
 Chat镜像构建并更新本地8081，八服务健康、三端HTTP200与PG/Redis检查通过。提问UI以受控事件测试，不冒充新增真实模型提问质量验收；不改变模型提问语义、后端接口、资源授权或业务操作确认。刷新/离开会话不保留未提交草稿，后端待答状态与已答历史继续恢复。提交通过 `git log -1 --oneline -- apps/chat/src/components/assistant-ui/elements/question-flow.tsx` 查询。
+
+## IMP-052 模型适配层统一网关推理与流式用量
+
+发现与补充阶段为模型无关性真实验收（2026-11-12），接续 `ed9ee8e`。真实 DeepSeek 官方、硅基流动 DeepSeek、Qwen 和 Kimi 均完成 Deep Agents 工具闭环，但 OpenAI 兼容适配器丢弃了网关 `reasoning_content`，硅基流动的 `thinking=false` 没有进入请求，流式累计 usage 被重复相加。
+
+新增通用 `OpenAICompatibleChat` 适配层，保留兼容网关的推理字段，重放统一为 EAP 的 `reasoning_content`，并只采用无 choices 尾块的权威累计用量。思考开关按端点协议在适配层转换，DeepSeek 使用原有 `thinking`，硅基流动使用 `enable_thinking`，未知 OpenAI 兼容端点保持标准请求。Deep Agents、工具注册、权限、事件合同和前端均不感知供应商或模型名。新增离线回归覆盖推理字段、思考参数和重复 usage。
+
+本地模型单测、Ruff、Pyright 通过。重建 API 镜像后，真实 Qwen（关闭思考）工具闭环返回691，`enable_thinking=false` 生效，用量恢复到约千级输入 token；真实 Kimi（开启思考）工具闭环返回691，产生统一 `reasoning_summary`，两轮 usage 与上游尾块一致。没有新增 GPT 真实配置，因此 GPT 仍待配置后验收。未改变数据库模型配置、模型名称或 Agent 绑定，不提交凭据；当前提交 Hash 由 `git log -1 --oneline -- apps/api/src/eap_api/model_adapter.py` 查询。

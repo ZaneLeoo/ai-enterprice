@@ -7,6 +7,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from langchain_core.messages import AIMessageChunk
 from pydantic import ValidationError
 
 from eap_api.model_adapter import create_chat_model
@@ -105,6 +106,70 @@ def test_streaming_model_requests_include_usage(settings: ModelSettings) -> None
     assert model.stream_usage is True
     asyncio.run(http_async_client.aclose())
     http_client.close()
+
+
+def test_compatible_adapter_normalizes_gateway_reasoning_and_cumulative_usage() -> None:
+    http_client = httpx.Client()
+    http_async_client = httpx.AsyncClient()
+    model = create_chat_model(
+        ModelSettings.model_validate(
+            {
+                "base_url": "https://api.siliconflow.cn/v1",
+                "name": "gateway-model",
+                "api_key": TEST_KEY,
+                "thinking": False,
+            }
+        ),
+        max_output_tokens=128,
+        http_client=http_client,
+        http_async_client=http_async_client,
+    )
+    try:
+        assert model._default_params["extra_body"] == {"enable_thinking": False}
+        first = model._convert_chunk_to_generation_chunk(
+            {
+                "choices": [
+                    {
+                        "delta": {"reasoning_content": "先检查", "content": "结果"},
+                        "finish_reason": None,
+                    }
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12},
+            },
+            AIMessageChunk,
+            {},
+        )
+        assert first.message.additional_kwargs["reasoning_content"] == "先检查"
+        assert first.message.usage_metadata is None
+
+        final = model._convert_chunk_to_generation_chunk(
+            {
+                "choices": [],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+            },
+            AIMessageChunk,
+            {},
+        )
+        assert final.message.usage_metadata["input_tokens"] == 10
+        assert final.message.usage_metadata["output_tokens"] == 5
+
+        result = model._create_chat_result(
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "完成",
+                            "reasoning_content": "已核对",
+                        }
+                    }
+                ]
+            }
+        )
+        assert result.generations[0].message.additional_kwargs["reasoning_content"] == "已核对"
+    finally:
+        asyncio.run(http_async_client.aclose())
+        http_client.close()
 
 
 def test_dotenv_is_explicit_and_environment_has_priority(

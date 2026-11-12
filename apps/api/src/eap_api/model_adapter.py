@@ -8,7 +8,8 @@ from typing import Any, cast
 
 import httpx
 from langchain_core.language_models import LanguageModelInput
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_deepseek import ChatDeepSeek
 from langchain_openai import ChatOpenAI
 
@@ -35,6 +36,77 @@ class ThinkingDeepSeek(ChatDeepSeek):
         return payload
 
 
+class OpenAICompatibleChat(ChatOpenAI):
+    """Normalize common OpenAI-compatible extensions at the adapter boundary.
+
+    The runtime only sees LangChain messages.  Some compatible gateways return
+    reasoning in ``reasoning_content`` and repeat cumulative usage on every
+    streamed chunk.  ``ChatOpenAI`` intentionally ignores the first field and
+    sums the second one, so both details need to be normalized here.
+    """
+
+    def _convert_chunk_to_generation_chunk(
+        self,
+        chunk: dict[str, Any],
+        default_chunk_class: type,
+        base_generation_info: dict[str, Any] | None,
+    ) -> ChatGenerationChunk | None:
+        generation = super()._convert_chunk_to_generation_chunk(  # pyright: ignore[reportUnknownMemberType]
+            chunk, default_chunk_class, base_generation_info
+        )
+        if generation is None:
+            return None
+
+        choices = cast(list[dict[str, Any]], chunk.get("choices") or [])
+        raw_delta = choices[0].get("delta") if choices else None
+        delta = cast(dict[str, Any], raw_delta) if isinstance(raw_delta, dict) else None
+        message = generation.message
+        if isinstance(message, AIMessageChunk) and isinstance(delta, dict):
+            reasoning = delta.get("reasoning_content") or delta.get("reasoning")
+            if isinstance(reasoning, str):
+                message.additional_kwargs["reasoning_content"] = reasoning
+
+            # SiliconFlow and a few other gateways repeat cumulative usage on
+            # every chunk, including the ``tool_calls`` finish chunk.  Keep
+            # usage only on the trailing no-choice chunk, where LangChain can
+            # merge one authoritative total for this model call.
+            if chunk.get("usage") and choices:
+                message.usage_metadata = None
+        return generation
+
+    def _create_chat_result(
+        self, response: Any, generation_info: dict[str, Any] | None = None
+    ) -> ChatResult:
+        result = super()._create_chat_result(  # pyright: ignore[reportUnknownMemberType]
+            response, generation_info
+        )
+        response_dict = cast(
+            dict[str, Any], response if isinstance(response, dict) else response.model_dump()
+        )
+        choices = cast(list[dict[str, Any]], response_dict.get("choices") or [])
+        for generation, choice in zip(result.generations, choices, strict=False):
+            raw_value = choice.get("message")
+            raw_message = cast(dict[str, Any], raw_value) if isinstance(raw_value, dict) else {}
+            reasoning = raw_message.get("reasoning_content") or raw_message.get("reasoning")
+            if isinstance(reasoning, str) and isinstance(generation.message, AIMessage):
+                generation.message.additional_kwargs["reasoning_content"] = reasoning
+        return result
+
+
+def _thinking_body(settings: ModelSettings) -> dict[str, Any] | None:
+    """Translate the semantic thinking switch into endpoint parameters.
+
+    Model names never select an adapter.  Native DeepSeek and SiliconFlow use
+    their documented request fields.  Unknown OpenAI-compatible endpoints keep
+    the standard request shape until an explicit endpoint profile is added.
+    """
+    if settings.resolved_provider == "deepseek":
+        return {"thinking": {"type": "enabled" if settings.thinking else "disabled"}}
+    if settings.base_url.host == "api.siliconflow.cn":
+        return {"enable_thinking": settings.thinking}
+    return None
+
+
 def create_chat_model(
     settings: ModelSettings,
     *,
@@ -44,7 +116,7 @@ def create_chat_model(
 ) -> Any:
     """Build the provider model behind one stable AgentRuntime boundary."""
     deepseek = settings.resolved_provider == "deepseek"
-    model_class = ThinkingDeepSeek if deepseek else ChatOpenAI
+    model_class = ThinkingDeepSeek if deepseek else OpenAICompatibleChat
     return model_class(
         model=settings.name,
         api_key=settings.api_key,
@@ -57,11 +129,9 @@ def create_chat_model(
         http_client=http_client,
         http_async_client=http_async_client,
         use_responses_api=False,
-        extra_body={"thinking": {"type": "enabled" if settings.thinking else "disabled"}}
-        if deepseek
-        else None,
+        extra_body=_thinking_body(settings),
         verbose=False,
     )
 
 
-__all__ = ["ThinkingDeepSeek", "create_chat_model"]
+__all__ = ["OpenAICompatibleChat", "ThinkingDeepSeek", "create_chat_model"]

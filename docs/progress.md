@@ -4,6 +4,8 @@
 
 ## 当前状态
 
+- 模型适配层真实兼容修复已完成（2026-11-12，IMP-052）：Deep Agents runtime、工具、治理权限和前端继续使用统一模型接口。新增 OpenAI 兼容网关适配层，保留 `reasoning_content`，按端点转换思考开关，并消除流式累计 usage 重复相加。真实 Qwen 关闭思考和 Kimi 开启思考均完成工具闭环与事件验证。模型单测、Ruff、Pyright 通过，API 镜像已重建并更新。GPT 仍需配置真实模型条目后验证，未知兼容端点的思考参数保持标准协议。详见 [模型适配改进](improvements.md#imp-052-模型适配层统一网关推理与流式用量)。
+
 - 底部提问单卡已交付（2026-11-12，IMP-051，接续 `ed9ee8e`）：按负责人选择的「底部单卡」将结构化提问移入官方 ViewportFooter，增加完整 ComposerPanel 插槽，逐题选择、前后浏览、自由文本及最后统一提交；消息区只保留简洁状态与可展开的只读回答。官方 Question Flow/Option List 作手动确认适配，组合 Radix 单选和现有官方 Button/Textarea，沿用黑白灰主题。
 - IMP-051验证：完整 `pnpm check` 前端45项/后端374项及静态检查通过；相关桌面21项、8081实际构建3项浏览器检查通过，含三题草稿/原Composer草稿保留、单题键盘、显式提交/幂等重试、回执先于事件、过期/停止、迟到回执会话隔离、失效登录、长卡片内部滚动和资料分栏。Chat镜像构建并更新本地8081，八服务健康、三端HTTP200及PG/Redis检查通过。UI提问事件使用受控样例，未新增真实模型提问质量结论。未改变后端合同或资源权限；刷新/离开会话清除未提交草稿，服务器恢复待答提问与已答历史。说明见 [交互工具](interaction-tools.md#chat-底部提问模式)，提交用 `git log -1 --oneline -- apps/chat/src/components/assistant-ui/elements/question-flow.tsx` 查询。
 
