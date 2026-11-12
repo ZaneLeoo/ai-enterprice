@@ -1,0 +1,136 @@
+# EAP 架构与代码规范审查
+
+审查日期：2026-11-12（Asia/Shanghai）
+审查目的：在继续扩展企业 Agent 治理能力前，记录当前前后端代码规范、模块边界、运行架构和缺失能力，区分现有交付、架构风险和后续候选工作。
+
+本次审查基于当前 `feat/phase-3-governance` 工作区、现有架构说明、阶段验收文档、运行代码和测试目录完成。审查没有修改业务代码，也没有把建议标记为已交付功能。当前基线提交为 `82c4e6c`。
+
+## 现有文档基线
+
+现有文档已经覆盖开发入口、架构说明、控制平面接口、Run 契约、模型适配、知识库、MCP、办公文件、交互工具、工作区和多个阶段验收记录。`progress.md` 适合作为状态入口，`improvements.md` 适合记录发现与补充，阶段验收文档保存具体证据。本文件补充跨模块的结构审查，不替代这些契约文档。
+
+## 当前实现基线
+
+- Deep Agents 仍是 Agent runtime。模型、工具、Skill、知识库、权限、事件和前端通过 EAP 自有边界接入。
+- 模型适配已经从 runtime 中抽出。官方 DeepSeek 和 OpenAI-compatible 网关由适配层处理协议字段、推理内容和流式用量。
+- 控制平面已经具备模型、Agent、Skill、Tool、MCP、UI Component、知识库、身份、审计和配额的基本版本化结构。
+- Chat 使用统一 Run、SSE、事件回放、Checkpoint、工具状态和资料面板。
+- 当前质量入口包含前端 TypeScript、ESLint、Prettier、Vitest，以及后端 Ruff、Pyright、pytest。最近一次门禁通过 45 项前端测试和 375 项后端测试。
+
+## 需要优先处理的问题
+
+### P0 生产生命周期没有闭环
+
+`main.py` 用 `environment != "prod"` 同时控制 ChatStore、RunManager、索引 Worker、管理路由、会话路由和 Run 路由。生产环境因此不会启动完整聊天和治理控制平面。这适合当前本地/测试边界，不能作为生产开关设计。
+
+需要把以下开关分开设计：
+
+- 是否启用聊天运行时
+- 是否启用管理后台
+- 是否启用本地开发身份认证
+- 是否暴露 OpenAPI 文档
+- 是否启动索引和文件 Worker
+
+证据见 [main.py](../apps/api/src/eap_api/main.py) 中的 lifespan 和 router 注册逻辑。
+
+### P0 Run 执行依赖单个 API 进程
+
+`RunManager` 将运行任务保存在内存字典，并使用 PostgreSQL advisory lock 保证单个进程接管数据库。服务重启时可以把活动 Run 标为 interrupted，但多个 API 实例无法共同消费任务，也没有独立的持久化队列。
+
+短期可以保留单进程本地模式。企业部署前需要拆出持久化任务状态、Run Worker、索引 Worker 和 Artifact Worker，并定义任务领取、租约、重试、取消和重启恢复合同。证据见 [run_manager.py](../apps/api/src/eap_api/run_manager.py)。
+
+### P0 企业身份和租户边界仍是本地实现
+
+当前身份目录是本地账号、固定部署租户和本地角色授权。还没有 OIDC/SAML、SCIM、组织/部门同步、外部身份映射和租户生命周期。MCP 兼容代码仍保留演示租户和演示用户范围，不能直接作为企业身份适配层。
+
+需要增加身份 Provider 边界和租户上下文边界，保留当前本地身份作为开发 Provider。证据见 [identity.py](../apps/api/src/eap_api/identity.py)、[config.py](../apps/api/src/eap_api/config.py) 和 [mcp_client.py](../apps/api/src/eap_api/mcp_client.py)。
+
+## 需要在下一轮重构的问题
+
+### P1 模型目录缺少能力和连接身份
+
+`ModelConfig` 主要保存 Base URL、provider、模型名、思考开关和少量元数据。它没有把模型用途、协议、能力、参数模板和连接身份建成正式目录。管理端通过模型名正则和前端 fallback 推断 LLM、Embedding、Reranker、图像模型等类型。
+
+建议拆成三个概念：
+
+1. 模型连接，代表 DeepSeek、硅基流动、OpenRouter 或企业网关及其凭据。
+2. 模型条目，代表一个可选模型 ID、版本和显示信息。
+3. 能力声明，代表 chat、tools、vision、embedding、rerank、image、streaming 等能力及协议参数。
+
+价格、模型探测、Agent 绑定、知识库绑定和运行快照都应使用稳定的连接/模型版本身份。不要再用模型名称推断用途，也不要用 `(provider, model_name)` 作为跨网关的唯一价格键。证据见 [control_models.py](../apps/api/src/eap_api/control_models.py)、[providerCatalog.ts](../apps/admin/src/providerCatalog.ts) 和 [knowledgeConfig.ts](../apps/admin/src/knowledgeConfig.ts)。
+
+### P1 前后端没有共享契约包
+
+后端由 Pydantic 定义接口，前端在多个 `api.ts`、`catalog.ts` 和事件解析器中手写类型。事件使用大量字符串联合、可选字段和 `Record<string, unknown>`，容易出现后端新增字段后前端静默降级的情况。
+
+`packages/chat-ui`、`packages/ui-components` 和 `packages/embed-sdk` 目前仍是预留包，没有承担共享契约职责。下一轮应建立 `@eap/contracts` 或 OpenAPI 生成客户端，至少统一以下内容：
+
+- 管理资源和版本引用
+- Run 和 SSE 事件的判别联合
+- 模型能力和错误码
+- 资料来源、Artifact、提问和确认状态
+
+### P1 后端路由、业务编排和 SQL 边界过于接近
+
+当前按功能拆分了大量模块，目录已经比单体文件清晰，但很多模块同时负责 FastAPI 路由、Pydantic 输入、SQL、事务和业务规则。`RunManager` 还同时负责 Agent 解析、权限复核、配额、工具绑定、Runtime 创建、恢复和 Artifact 对接。
+
+不建议一次性进行大规模 DDD 改造。可以按高风险链路逐步拆成：
+
+```text
+router -> application service -> repository / unit of work -> domain contract
+```
+
+建议先处理 Run、模型目录、Agent 发布和知识索引。数据库事务和外部模型/MCP 调用应保持明确的边界，避免持有数据库连接进行外部 I/O。
+
+### P1 Admin 页面需要按功能拆分
+
+当前 `KnowledgePanel.tsx`、`KnowledgeWorkbenchParts.tsx`、`ModelsPanel.tsx` 和 `AgentsPanel.tsx` 已经成为千行级组件。它们同时包含查询、表单、版本绑定、状态机、弹窗和大量展示代码，后续修改容易产生状态互相覆盖和回归。
+
+建议保留 Ant Design 组件体系，按以下方式拆分：
+
+- API hooks 和数据缓存
+- 资源版本和授权状态
+- 表单 schema 与默认值
+- 列表/表格/卡片展示
+- 发布、禁用、确认和错误恢复动作
+
+### P1 审计仍是事件投影，不是完整审计域
+
+运行审计已经覆盖 Run、工具、确认、提问、权限和配额事件，配置写操作也会记录请求。但资源变更缺少统一的前后版本、字段差异、操作者原因和发布影响关系。模型调用、登录、身份变更和策略变更也需要明确审计语义。
+
+后续应统一审计事件结构，增加资源版本、动作结果、变更摘要和数据保留策略。对于跨进程任务和外部调用，应考虑 Outbox 或等价的可靠投递方式。证据见 [audit.py](../apps/api/src/eap_api/audit.py)。
+
+## 代码规范方面的共同问题
+
+- 配置默认值、演示租户、模型名、Embedding/Reranker 默认值、上下文上限和前端展示上限分散在多处。应区分部署配置、产品策略和 UI 展示常量。
+- 运行时边界使用了必要的异常脱敏，但多个模块仍以宽泛的 `except Exception` 作为最终边界。应保留脱敏行为，同时增加可观测错误类别、耗时和重试原因。
+- API 类型没有从后端契约生成，前端需要减少直接类型断言和任意 JSON 解析。
+- `/health` 只表示进程存活，没有数据库、Redis、迁移、队列和 Worker 状态的 readiness 接口。证据见 [routes.py](../apps/api/src/eap_api/routes.py)。
+- 当前没有远程 CI 工作流。质量检查依赖本地工具环境、提交钩子和人工阶段验收，后续需要把静态检查、迁移、构建、Docker 和最小 E2E 纳入 CI。
+
+## 当前缺失的模块
+
+以下模块目前没有形成正式实现，属于后续架构能力：
+
+- 共享 API/Event Contracts 和生成式 TypeScript 客户端
+- Provider、Model Connection、Model Capability Registry
+- 持久化 Run Queue 和独立 Worker Runtime
+- OIDC/SAML/SCIM 身份适配和企业租户目录
+- 集中的 Policy Decision Service
+- Readiness、Metrics、Tracing 和 Provider 级可观测性
+- Outbox、可靠审计投递和跨 Worker 事件消费
+- 多供应商真实兼容性矩阵和模型回归评测入口
+- 预留的 `chat-ui`、`ui-components`、`embed-sdk` 共享包实现
+
+这些能力没有被当前代码假装成已交付功能。办公文件执行 Provider、模型适配层、知识索引 Provider 和现有治理资源版本机制已经存在，可以继续作为后续抽象的基础。
+
+## 建议顺序
+
+1. 修复生产生命周期开关，增加 readiness，并明确单进程模式和未来 Worker 模式。
+2. 建立模型能力目录、连接身份和共享 API/Event Contracts。
+3. 拆分 Run 应用服务和 Worker 边界，再处理索引与 Artifact 任务。
+4. 拆分 Admin 大型组件，统一前端 hooks、表单 schema 和资源状态。
+5. 接入企业身份、租户上下文、集中策略和完整审计。
+6. 补充 CI、指标、追踪和多供应商兼容性回归矩阵。
+
+本审查的下一步是架构决策和排期，不自动进入实现阶段。任何实现应继续遵循当前版本化资源、服务端权限复核、密钥不出服务端和模型无关 runtime 的边界。

@@ -456,3 +456,11 @@ Chat镜像构建并更新本地8081，八服务健康、三端HTTP200与PG/Redis
 新增通用 `OpenAICompatibleChat` 适配层，保留兼容网关的推理字段，重放统一为 EAP 的 `reasoning_content`，并只采用无 choices 尾块的权威累计用量。思考开关按端点协议在适配层转换，DeepSeek 使用原有 `thinking`，硅基流动使用 `enable_thinking`，未知 OpenAI 兼容端点保持标准请求。Deep Agents、工具注册、权限、事件合同和前端均不感知供应商或模型名。新增离线回归覆盖推理字段、思考参数和重复 usage。
 
 本地模型单测、Ruff、Pyright 通过。重建 API 镜像后，真实 Qwen（关闭思考）工具闭环返回691，`enable_thinking=false` 生效，用量恢复到约千级输入 token；真实 Kimi（开启思考）工具闭环返回691，产生统一 `reasoning_summary`，两轮 usage 与上游尾块一致。没有新增 GPT 真实配置，因此 GPT 仍待配置后验收。未改变数据库模型配置、模型名称或 Agent 绑定，不提交凭据；当前提交 Hash 由 `git log -1 --oneline -- apps/api/src/eap_api/model_adapter.py` 查询。
+
+## IMP-053 架构与代码规范审查
+
+发现阶段为整体工程复查（2026-11-12），目的在继续扩展企业 Agent 治理能力前，确认现有文档、前后端模块、模型无关边界和运行架构是否适合进入稳定化阶段。
+
+新建 [架构与代码规范审查](architecture-review-2026-11-12.md)，记录当前交付基线、生产生命周期缺口、单进程 RunManager、企业身份边界、模型能力目录、共享契约、后端分层、Admin 大型组件、审计、Readiness、CI 和缺失模块。建议顺序为生产生命周期与 Readiness、模型能力目录与共享契约、Worker 边界、前端拆分、企业身份与策略、可观测性和兼容性矩阵。
+
+本次只读审查没有修改业务代码、数据库、部署或权限，没有新增测试，也没有把候选模块标记为已交付。后续实现需要负责人确认架构优先级后分别形成独立任务。
