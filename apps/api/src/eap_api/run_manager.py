@@ -8,7 +8,11 @@ from typing import Any, Literal
 
 from psycopg import AsyncConnection
 
-from eap_api.agent_catalog import resolve_agent_for_principal, resolve_agent_version_for_principal
+from eap_api.agent_catalog import (
+    agent_binds,
+    resolve_agent_for_principal,
+    resolve_agent_version_for_principal,
+)
 from eap_api.agent_runtime import AgentPaused, AgentRunError, AgentRuntime, AgentSettings
 from eap_api.artifact_contract import FORMATS
 from eap_api.artifact_service import ArtifactService
@@ -236,7 +240,20 @@ class RunManager:
                 ) -> None:
                     async with self.store.pool.connection() as conn:
                         current = await resolve_principal(conn, identity)
-                        if not current.allows("tool", tool_id):
+                        if snapshot.get("agent_id"):
+                            selected = await resolve_agent_version_for_principal(
+                                conn,
+                                snapshot["agent_id"],
+                                snapshot["agent_version"],
+                                current,
+                            )
+                            if not agent_binds(selected, "tool", tool_id):
+                                raise ControlError(
+                                    403,
+                                    "resource_forbidden",
+                                    f"当前 Agent 未绑定工具 {tool_id}。",
+                                )
+                        elif not current.allows("tool", tool_id):
                             raise ControlError(
                                 403,
                                 "resource_forbidden",

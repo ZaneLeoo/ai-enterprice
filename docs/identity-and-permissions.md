@@ -1,6 +1,6 @@
 # Phase 3 身份与权限模型
 
-更新日期为 2026-11-12。对应原 PRD 3.1–3.2 及 IMP-056 的组织、部门和租户登录补充，说明数据模型、认证入口和资源授权。
+更新日期为 2026-11-13。对应原 PRD 3.1–3.2 及 IMP-056、IMP-059 的组织、部门、租户登录和 Agent 派生授权补充，说明数据模型、认证入口和运行时授权。
 
 ## 3.1 交付边界
 
@@ -22,11 +22,11 @@ Phase 3.2 已接通服务端本地账号登录、会话解析、资源目录过�
 | 资源授权 | `(tenant_id, role_id, resource_type, resource_id)` | 精确资源 ID；无隐式通配或管理员业务资源豁免    |
 | 登录会话 | `token_hash`、所有者、凭据版本、到期时间           | 3.2 使用 HttpOnly 本地登录；不存原始登录令牌   |
 
-初始权限点包括 `chat.use`、`agent.use`、`skill.use`、`tool.use`、`knowledge_base.use`、`ui_component.use`、`console.manage`、`usage.read` 和 `audit.read`。知识库授权已在 Phase 4 接通，组件授权随 Phase 5 实现。
+历史权限点包括 `chat.use`、`agent.use`、`skill.use`、`tool.use`、`knowledge_base.use`、`ui_component.use`、`console.manage`、`usage.read` 和 `audit.read`。当前业务成员授权以 `agent.use` 与 Agent 精确授权为入口，旧的 Tool、Skill、知识库和组件权限字段保留用于迁移兼容。
 
-`Principal` 由服务端使用经过认证的 `Identity` 解析，包含当前启用角色、权限点和精确资源授权。多角色授权取并集；具体资源使用必须同时具备对应的 `.use` 权限点和该资源的授权。例如，拥有 `tool.use` 仍不能调用未授权的工具，拥有 `console.manage` 也不会自动获得全部企业业务资源。
+`Principal` 由服务端使用经过认证的 `Identity` 解析，包含当前启用角色、权限点和精确资源授权。多角色授权取并集。显式 Agent 运行先检查成员是否拥有该 Agent，再从本次 Run 固定的 Agent 发布版本派生 Tool、Skill、知识库和 UI 组件，依赖资源的启停、版本、租户和文档 ACL 继续在执行边界复核。无 Agent 的历史部署默认路径仍使用旧的直接资源授权，直到迁移为显式 Agent。
 
-账号创建接受用户名、显示名称、初始密码和可选部门 ID。服务端从受保护管理上下文确定租户并生成用户 ID，角色分配使用独立接口。人员的部门关系由 `(tenant_id, department_id)` 复合外键约束。角色授权不能扩大 Agent 发布版本的资源范围，目录和运行入口计算“已发布绑定 ∩ 当前用户授权 ∩ 启用资源”，实际 MCP 调用前继续复核租户与业务行级策略。
+账号创建接受用户名、显示名称、初始密码和可选部门 ID。服务端从受保护管理上下文确定租户并生成用户 ID，角色分配使用独立接口。人员的部门关系由 `(tenant_id, department_id)` 复合外键约束。运行入口计算“已授权 Agent 的固定发布绑定 ∩ 启用资源”，实际 MCP 调用前继续复核租户与业务行级策略。
 
 资源授权使用多态的精确 ID 关系，3.1 的数据库负责类型和租户角色约束；资源是否真实存在、当前发布/启用状态及可使用性由 3.2 的服务端资源校验负责，不能仅凭这张授权表决定执行。
 
@@ -40,9 +40,9 @@ Phase 3.2 已接通服务端本地账号登录、会话解析、资源目录过�
 
 用户入口为 `/api/v1/auth/session`、`/api/v1/auth/login` 和 `/api/v1/auth/logout`。登录成功后只在 Cookie 中保存随机令牌，数据库保存 SHA-256 摘要、账号凭据版本和到期时间；每次聊天请求重新读取账号、租户、启用角色、权限点和精确资源授权。禁用账号或提升凭据版本会使既有会话立即失效。
 
-管理员入口为 `/api/v1/admin/identity/users`、`/roles` 及用户角色分配接口，继续受后台管理员 Cookie 保护。新建用户默认没有角色和资源；管理员必须显式分配 `chat.use`、`agent.use`、`skill.use`、`tool.use` 等权限及对应资源 ID。
+管理员入口为 `/api/v1/admin/identity/users`、`/roles` 及用户角色分配接口，继续受后台管理员 Cookie 保护。新建用户默认没有角色和资源；管理员为角色分配 `chat.use`、`agent.use` 和 Agent 资源 ID。工具、Skill、知识库和组件在 Agent 编排中配置。
 
-`GET /api/v1/agents` 只返回当前账号可完整使用的已发布 Agent。创建 Session、创建 Run、读取既有绑定 Agent 的 Session，以及运行启动和工具调度边界都会检查 Agent、Skill、Tool 的启用状态、发布版本和当前账号授权。没有授权的 Agent 不会出现在目录中，直接提交也会被拒绝；知识库权限点已经登记，但知识库实体和检索能力仍留在 Phase 4。
+`GET /api/v1/agents` 只返回当前账号已授权且完整绑定仍可用的已发布 Agent。创建 Session、创建 Run、读取既有绑定 Agent 的 Session，以及运行启动和工具调度边界都会检查 Agent、Skill、Tool、知识库和组件的启用状态与固定版本。依赖资源的成员授权来自 Agent，文档来源继续按租户、用户和角色文档 ACL 实时过滤。
 
 Phase 3.2 的服务端真实合同验证位于 `scripts/verify-permissions.py`，覆盖登录、角色权限推导、目录访问、Session 所有权和凭据撤销。
 
@@ -82,7 +82,7 @@ Chat 登录页增加租户编码，当前本地默认值为 `demo-enterprise`。
 
 ## Phase 4 知识权限
 
-知识库必须同时具备 `knowledge_base.use` 和该知识库精确资源授权。发布 Agent 绑定知识库后，用户也需完整获该 Agent、工具与全部绑定知识库授权。文档访问范围为知识库授权内共享或受限；受限文档还要求用户授权或当前角色授权。默认上传为受限。
+知识库绑定由已授权 Agent 的固定发布版本决定。知识检索运行凭证只允许活动 Run 使用该版本绑定的知识库，检索结果仍按租户、用户和角色文档 ACL 过滤；受限文档还要求用户授权或当前角色授权。默认上传为受限。来源 URL 重新检查当前仍可通过已发布 Agent 到达的知识库和文档版本。
 
 后台知识库角色授权可维护 KB 精确授权，文档授权独立维护用户/角色。管理员检索使用管理视角，业务用户通过受保护的运行凭证调用知识 MCP。查询及来源 URL 每次复核当前授权和当前有效文档版本，撤权、换版、删除后来源不可访问。`scripts/verify-knowledge-permissions.py` 验证实际 PostgreSQL 和 MCP 的隔离闭环。
 

@@ -61,9 +61,8 @@ async def run_scope(store: ChatStore, settings: Settings, ticket: str) -> Knowle
         )
         refs = selected["tool_refs"]
         ref = next((ref for ref in refs if ref.id == KNOWLEDGE_TOOL_ID), None)
-        if ref is None or not principal.allows("tool", KNOWLEDGE_TOOL_ID):
+        if ref is None:
             raise ControlError(403, "knowledge_context_denied", "Agent 未获知识检索工具授权。")
         await active_tool(conn, VersionRef.model_validate(ref))
         bases: list[str] = selected["config"].get("knowledge_bases", [])
-        allowed = tuple(base for base in bases if principal.allows("knowledge_base", base))
-        return KnowledgeScope(identity.tenant_id, allowed, identity, tuple(principal.role_ids))
+        return KnowledgeScope(identity.tenant_id, tuple(bases), identity, tuple(principal.role_ids))

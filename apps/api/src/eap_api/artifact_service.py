@@ -27,7 +27,7 @@ from langsmith import tracing_context  # pyright: ignore[reportUnknownVariableTy
 from psycopg.types.json import Jsonb
 from pypdf.errors import PdfReadError
 
-from eap_api.agent_catalog import resolve_agent_version_for_principal
+from eap_api.agent_catalog import authorize_snapshot_resource
 from eap_api.artifact_contract import FORMATS, MIME_TYPES, OfficeInput
 from eap_api.artifact_provider import DockerProvider, ExecutionProvider
 from eap_api.artifact_storage import MAX_STORAGE_BYTES, ArtifactStorage, validate_outputs
@@ -138,16 +138,29 @@ class ArtifactService:
             )
             if row is None or row["status"] in TERMINAL_JOBS or row["status"] == "cancelling":
                 raise ControlError(409, "artifact_cancelled", "生成任务已停止或过期。")
-            if not principal.allows("tool", job["tool_id"]):
-                raise ControlError(403, "resource_forbidden", "文件工具权限已撤销。")
+            await authorize_snapshot_resource(
+                conn, row["snapshot"], principal, "tool", job["tool_id"]
+            )
             await active_tool(conn, VersionRef(id=job["tool_id"], version=job["tool_version"]))
-            snap = row["snapshot"]
-            if snap.get("agent_id"):
-                await resolve_agent_version_for_principal(
-                    conn, snap["agent_id"], snap["agent_version"], principal
-                )
         await ensure_session_access(self.store, principal, job["session_id"])
         return principal
+
+    async def authorize_job(self, job_id: str, principal: Principal) -> dict[str, Any]:
+        async with self.store.pool.connection() as conn:
+            row = await fetch_one(
+                conn,
+                "SELECT j.*,r.snapshot FROM artifact_jobs j JOIN chat_runs r ON r.id=j.run_id "
+                "WHERE j.id=%s AND j.tenant_id=%s AND j.user_id=%s AND j.expires_at>now()",
+                (job_id, principal.identity.tenant_id, principal.identity.user_id),
+            )
+            if row is None:
+                raise ControlError(404, "artifact_not_found", "任务不存在或当前账号无权访问。")
+            await authorize_snapshot_resource(
+                conn, row["snapshot"], principal, "tool", row["tool_id"]
+            )
+            await active_tool(conn, VersionRef(id=row["tool_id"], version=row["tool_version"]))
+        await ensure_session_access(self.store, principal, row["session_id"])
+        return row
 
     async def artifact(
         self, artifact_id: str, principal: Principal, *, session_id: str | None = None
@@ -155,16 +168,16 @@ class ArtifactService:
         async with self.store.pool.connection() as conn:
             row = await fetch_one(
                 conn,
-                "SELECT a.*,j.tool_id FROM artifacts a JOIN artifact_jobs j ON j.id=a.job_id "
+                "SELECT a.*,j.tool_id,r.snapshot FROM artifacts a JOIN artifact_jobs j ON j.id=a.job_id "
+                "JOIN chat_runs r ON r.id=j.run_id "
                 "WHERE a.id=%s AND a.tenant_id=%s AND a.user_id=%s AND a.expires_at>now()",
                 (artifact_id, principal.identity.tenant_id, principal.identity.user_id),
             )
-        if (
-            row is None
-            or (session_id is not None and row["session_id"] != session_id)
-            or not principal.allows("tool", row["tool_id"])
-        ):
-            raise ControlError(404, "artifact_not_found", "文件不存在或当前账号无权访问。")
+            if row is None or (session_id is not None and row["session_id"] != session_id):
+                raise ControlError(404, "artifact_not_found", "文件不存在或当前账号无权访问。")
+            await authorize_snapshot_resource(
+                conn, row["snapshot"], principal, "tool", row["tool_id"]
+            )
         await ensure_session_access(self.store, principal, row["session_id"])
         return row
 
@@ -189,8 +202,9 @@ class ArtifactService:
                 ),
                 None,
             )
-            if ref is None or not principal.allows("tool", tool_id):
+            if ref is None:
                 raise ControlError(403, "resource_forbidden", "文件工具未获授权。")
+            await authorize_snapshot_resource(conn, snap, principal, "tool", tool_id)
             await active_tool(conn, ref)
             existing = await fetch_one(
                 conn,
@@ -294,16 +308,22 @@ class ArtifactService:
             principal = await resolve_principal(conn, identity)
             rows = await fetch_all(
                 conn,
-                "SELECT a.id,a.filename,a.format,a.version,j.tool_id FROM artifacts a "
-                "JOIN artifact_jobs j ON j.id=a.job_id WHERE a.session_id=%s AND a.tenant_id=%s AND a.user_id=%s "
+                "SELECT a.id,a.filename,a.format,a.version,j.tool_id,r.snapshot FROM artifacts a "
+                "JOIN artifact_jobs j ON j.id=a.job_id JOIN chat_runs r ON r.id=j.run_id "
+                "WHERE a.session_id=%s AND a.tenant_id=%s AND a.user_id=%s "
                 "AND a.expires_at>now() ORDER BY a.created_at DESC LIMIT 20",
                 (session_id, identity.tenant_id, identity.user_id),
             )
-        visible = [
-            {key: row[key] for key in ("id", "filename", "format", "version")}
-            for row in rows
-            if principal.allows("tool", row["tool_id"])
-        ]
+        visible: list[dict[str, Any]] = []
+        async with self.store.pool.connection() as conn:
+            for row in rows:
+                try:
+                    await authorize_snapshot_resource(
+                        conn, row["snapshot"], principal, "tool", row["tool_id"]
+                    )
+                except ControlError:
+                    continue
+                visible.append({key: row[key] for key in ("id", "filename", "format", "version")})
         return (
             "\n本会话当前可访问的已生成文件（仅元数据，修改时传 source_artifact_id）：\n"
             + json.dumps(visible, ensure_ascii=False)

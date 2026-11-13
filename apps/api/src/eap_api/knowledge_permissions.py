@@ -183,12 +183,15 @@ async def list_public_bases(
     db: Annotated[ChatStore, Depends(get_store)], principal: PrincipalDep
 ) -> list[dict[str, object]]:
     async with db.pool.connection() as conn:
+        from eap_api.agent_catalog import current_agent_resources
+
         rows = await fetch_all(
             conn,
             "SELECT id,name,description FROM knowledge_bases WHERE tenant_id=%s AND enabled ORDER BY name,id",
             (principal.identity.tenant_id,),
         )
-    return [row for row in rows if principal.allows("knowledge_base", row["id"])]
+        reachable = await current_agent_resources(conn, principal, "knowledge_base")
+    return [row for row in rows if row["id"] in reachable]
 
 
 @public_router.get("/{knowledge_base_id}/sources/{job_id}/{ordinal}")
@@ -202,8 +205,11 @@ async def get_source(
 ) -> dict[str, object]:
     settings = get_settings()
     async with db.pool.connection() as conn:
+        from eap_api.agent_catalog import current_agent_resources
+
         current = await resolve_principal(conn, principal.identity)
-        if not current.allows("knowledge_base", knowledge_base_id):
+        reachable = await current_agent_resources(conn, current, "knowledge_base")
+        if knowledge_base_id not in reachable:
             raise ControlError(404, "knowledge_source_not_found", "来源不可访问或已失效。")
         scope = KnowledgeScope(
             current.identity.tenant_id,

@@ -224,16 +224,12 @@ def main():
                             ADMIN + "/identity/roles",
                             json={
                                 "name": name,
-                                "permissions": ["chat.use", "agent.use", "tool.use"],
+                                "permissions": ["chat.use", "agent.use"],
                                 "resources": [
                                     {
                                         "resource_type": "agent",
                                         "resource_id": agent["id"],
-                                    },
-                                    {
-                                        "resource_type": "tool",
-                                        "resource_id": KNOWLEDGE_TOOL_ID,
-                                    },
+                                    }
                                 ],
                             },
                         ),
@@ -325,7 +321,7 @@ def main():
                     conn.execute("UPDATE knowledge_chunks SET embedding=%s::vector", (literal,))
                     # Same KB/document/job IDs in another tenant must remain isolated.
                     conn.execute(
-                        "INSERT INTO identity_tenants(id,name) VALUES('foreign-enterprise','隔离企业')"
+                        "INSERT INTO identity_tenants(id,code,name) VALUES('foreign-enterprise','foreign-enterprise','隔离企业')"
                     )
                     conn.execute(
                         "INSERT INTO knowledge_bases(tenant_id,id,name) VALUES('foreign-enterprise',%s,'其他企业资料')",
@@ -355,7 +351,7 @@ def main():
                 store = client.app.state.chat_store
                 identity1 = Identity("demo-enterprise", user_rows[0]["id"])
 
-                # Auto-binding is still explicit in the permission intersection.
+                # The published Agent now supplies its own knowledge tool binding.
                 with psycopg.connect(db_url) as conn:
                     conn.execute(
                         "DELETE FROM identity_resource_grants WHERE tenant_id=%s AND role_id=%s "
@@ -368,18 +364,7 @@ def main():
                         principal = await resolve_principal(conn, identity1)
                         await resolve_agent_version_for_principal(conn, agent["id"], 1, principal)
 
-                try:
-                    client.portal.call(resolve_without_tool_grant)
-                except ControlError as error:
-                    assert error.status == 403
-                else:
-                    raise AssertionError("implicit dependency bypassed tool authorization")
-                with psycopg.connect(db_url) as conn:
-                    conn.execute(
-                        "INSERT INTO identity_resource_grants(tenant_id,role_id,resource_type,resource_id) "
-                        "VALUES(%s,%s,'tool',%s)",
-                        (identity1.tenant_id, role_rows[0]["id"], KNOWLEDGE_TOOL_ID),
-                    )
+                client.portal.call(resolve_without_tool_grant)
 
                 async def fixed(_settings, texts):
                     return [vector for _ in texts]
@@ -560,7 +545,9 @@ def main():
                         "sources": cards,
                     },
                 )
-                replay = check(client.get(f"/api/v1/sessions/{run['session_id']}/transcript-events"))
+                replay = check(
+                    client.get(f"/api/v1/sessions/{run['session_id']}/transcript-events")
+                )
                 citation_event = next(item for item in replay if item["kind"] == "tool.completed")
                 assert citation_event["data"]["sources"] == cards
                 assert check(client.get(cards[0]["url"]))["document_id"] == shared["id"]
@@ -585,7 +572,12 @@ def main():
                     assert error.code == "mcp_tool_failed"
                 else:
                     raise AssertionError("finished runtime ticket accepted")
-                check(client.put(f"{BASE}/{kb}/roles", json={"role_ids": [role_rows[1]["id"]]}))
+                with psycopg.connect(db_url) as conn:
+                    conn.execute(
+                        "DELETE FROM identity_resource_grants WHERE tenant_id=%s AND role_id=%s "
+                        "AND resource_type='agent' AND resource_id=%s",
+                        (identity1.tenant_id, role_rows[0]["id"], agent["id"]),
+                    )
                 assert check(client.get("/api/v1/agents")) == []
                 assert check(client.get("/api/v1/knowledge-bases")) == []
                 assert client.get(result.sources[0].url).status_code == 404

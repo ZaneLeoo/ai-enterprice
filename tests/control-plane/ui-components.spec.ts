@@ -84,11 +84,8 @@ test("Generative UI Registry：官方组件配置与默认 Agent 真实折线图
   const roleRes = await page.request.post("http://127.0.0.1:5173/api/v1/admin/identity/roles", {
     data: {
       name: "图表展示角色",
-      permissions: ["chat.use", "tool.use", "ui_component.use"],
-      resources: [
-        { resource_type: "tool", resource_id: "builtin:present" },
-        { resource_type: "ui_component", resource_id: "assistant-ui:generative-ui" },
-      ],
+      permissions: ["chat.use", "agent.use"],
+      resources: [{ resource_type: "agent", resource_id: agentView.id }],
     },
   });
   expect(roleRes.ok()).toBeTruthy();

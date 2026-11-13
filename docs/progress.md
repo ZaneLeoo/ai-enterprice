@@ -6,6 +6,7 @@
 
 - 组织与部门管理补充已完成（2026-11-12，IMP-056，接续 `d970fc5`）。复用租户作为组织，新增多级部门、人员归属、组织名称编辑和 Chat 租户编码登录。隔离 PostgreSQL 验证目录、人数、重复编码、跨租户关联、并发部门循环、创建人员与部门编辑并存、指定租户登录和带数据迁移回退。Admin/Chat 完整浏览器流程通过，覆盖创建、编辑、调部门、启停、空部门删除和租户登录；前端45项、后端378项及完整静态门禁通过。API/Worker/Admin/Chat本地镜像已更新，基础八服务及办公Runner共九服务健康，8080/8081实际构建登录入口与原登录授权合同通过，数据库为 `0027_identity_departments`。管理端当前组织由部署配置确定，租户开通和外部身份同步属于后续能力。接口与权限语义见 [身份与权限模型](identity-and-permissions.md)，提交通过 `git log -1 --oneline -- apps/api/migrations/versions/0027_identity_departments.py` 查询。
 - 六个身份管理页面拆分已完成（2026-11-12，IMP-057）。Admin 独立提供租户、组织、部门、人员、角色和权限分配入口，各页面包含搜索、列表、详情、新增、编辑和删除。新增 `0028_identity_admin_directories` 迁移、目录接口、人员和角色删除接口。权限分配独立维护功能权限和资源范围，人员与角色删除会检查历史和关联数据。完整 `pnpm check` 通过，前端45项、后端378项及全部静态检查通过。Docker Desktop 在收尾浏览器复验时无法连接，新增六页面 Playwright 用例未在最后代码状态重新执行。
+- Runtime Agent 派生授权收敛已完成（2026-11-13，IMP-059）。显式 Agent Run 只需要角色拥有 Agent，Tool、Skill、知识库和 UI 组件从固定 Agent 发布版本派生。Agent 目录、Session/Run、MCP 工具边界、知识检索、来源、文件产物和公共资源目录已移除重复的成员级下游资源授权检查，资源启停、版本、租户、文档 ACL、写确认和配额继续实时校验。无 Agent 的历史默认路径保留旧授权兼容。新增 Agent 依赖授权回归，完整门禁通过，后端测试为379项。
 
 - API 与 Run Worker 已完成首轮拆分（2026-11-12，IMP-055，接续 `0cd1b02`）：API 负责创建 Run、认证授权、控制操作、状态查询和 SSE；新增独立 `worker` Compose 服务，从 PostgreSQL 原子领取 `queued` Run，复用 AgentRuntime 执行模型/工具并写回事件。新增 Worker 标识、租约、续租、队列恢复和回答/确认后的重新入队；Worker 重启只中断遗留执行中的 Run，保留排队和等待用户处理的 Run。知识索引与办公文件编排暂留 API 进程，未引入额外消息队列。后端 375 项测试、Ruff、Pyright、Compose 配置检查通过；API 镜像重建后八个基础服务健康，迁移 `0026_run_worker_dispatch` 和 Worker 事件实查通过，真实工单查询/刷新/追问桌面回归通过。当前 API + Worker 仍是本地单 Worker 模式，自动重试、多 Worker 与生产故障恢复后置。
 

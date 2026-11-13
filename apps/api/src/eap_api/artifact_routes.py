@@ -17,7 +17,6 @@ from eap_api.control_db import fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.identity import Principal
 from eap_api.identity_auth import PrincipalDep, get_principal
-from eap_api.session_routes import ensure_session_access
 
 router = APIRouter(prefix="/api/v1/artifacts", tags=["artifacts"])
 
@@ -54,15 +53,8 @@ def artifact_view(row: dict[str, Any]) -> dict[str, Any]:
 
 
 async def job_view(svc: ArtifactService, job_id: str, principal: Principal) -> dict[str, Any]:
+    row = await svc.authorize_job(job_id, principal)
     async with svc.store.pool.connection() as conn:
-        row = await fetch_one(
-            conn,
-            "SELECT * FROM artifact_jobs WHERE id=%s AND tenant_id=%s AND user_id=%s AND expires_at>now()",
-            (job_id, principal.identity.tenant_id, principal.identity.user_id),
-        )
-        if row is None or not principal.allows("tool", row["tool_id"]):
-            raise ControlError(404, "artifact_not_found", "任务不存在或当前账号无权访问。")
-        await ensure_session_access(svc.store, principal, row["session_id"])
         artifact = await fetch_one(
             conn, "SELECT * FROM artifacts WHERE job_id=%s AND expires_at>now()", (job_id,)
         )

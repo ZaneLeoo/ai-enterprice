@@ -8,7 +8,7 @@ from eap_api.control_models import model_version
 from eap_api.control_skills import SkillVersion, skill_version
 from eap_api.control_tools import VersionRef, active_tool
 from eap_api.control_ui_components import active_component
-from eap_api.identity import Principal
+from eap_api.identity import Principal, ResourceType
 from eap_api.knowledge_permissions import validate_knowledge_bindings
 
 
@@ -26,26 +26,84 @@ async def authorize_agent_bindings(
 ) -> None:
     if not principal.allows("agent", selected["id"]):
         raise forbidden("agent", selected["id"])
-    for ref in selected["tool_refs"]:
-        if not principal.allows("tool", ref.id):
-            raise forbidden("tool", ref.id)
-    for base in selected["config"].get("knowledge_bases", []):
-        if selected["config"].get(
-            "knowledge_tenant_id"
-        ) != principal.identity.tenant_id or not principal.allows("knowledge_base", base):
-            raise forbidden("knowledge_base", base)
-    for ref in [
-        VersionRef.model_validate(item) for item in selected["config"].get("ui_components", [])
-    ]:
-        await active_component(conn, ref.id, ref.version)
-        if not principal.allows("ui_component", ref.id):
-            raise forbidden("ui_component", ref.id)
-    for skill in selected["skills"]:
-        if not principal.allows("skill", skill.skill_id):
-            raise forbidden("skill", skill.skill_id)
-        for ref in skill.tools:
-            if not principal.allows("tool", ref.id):
-                raise forbidden("tool", ref.id)
+
+
+def agent_binds(selected: dict[str, Any], resource_type: ResourceType, resource_id: str) -> bool:
+    """Return whether a fixed Agent version contains a resource binding.
+
+    Member authorization is checked at the Agent boundary. This helper only
+    verifies that a downstream resource belongs to the already-authorized
+    pinned Agent snapshot.
+    """
+    config = selected["config"]
+    if resource_type == "tool":
+        return any(ref.id == resource_id for ref in selected["tool_refs"])
+    if resource_type == "skill":
+        return any(skill.skill_id == resource_id for skill in selected["skills"])
+    if resource_type == "knowledge_base":
+        return resource_id in config.get("knowledge_bases", [])
+    if resource_type == "ui_component":
+        return any(item["id"] == resource_id for item in config.get("ui_components", []))
+    return resource_type == "agent" and selected["id"] == resource_id
+
+
+async def authorize_snapshot_resource(
+    conn: Conn,
+    snapshot: dict[str, Any],
+    principal: Principal,
+    resource_type: ResourceType,
+    resource_id: str,
+) -> dict[str, Any] | None:
+    """Authorize a resource through the run's Agent snapshot.
+
+    Agent runs derive downstream access from the pinned published version. The
+    legacy no-Agent path keeps its direct resource grant checks for the
+    deployment default until callers migrate to an explicit Agent.
+    """
+    agent_id = snapshot.get("agent_id")
+    if agent_id:
+        selected = await resolve_agent_version_for_principal(
+            conn, agent_id, snapshot["agent_version"], principal
+        )
+        if not agent_binds(selected, resource_type, resource_id):
+            raise forbidden(resource_type, resource_id)
+        return selected
+    if not principal.allows(resource_type, resource_id):
+        raise forbidden(resource_type, resource_id)
+    return None
+
+
+async def current_agent_resources(
+    conn: Conn, principal: Principal, resource_type: ResourceType
+) -> set[str]:
+    """Return resources reachable through currently published Agents."""
+    rows = await (
+        await conn.execute(
+            "SELECT a.id,v.version FROM control_agents a JOIN control_agent_versions v "
+            "ON v.agent_id=a.id AND v.version=a.published_version "
+            "WHERE a.enabled AND a.published_version IS NOT NULL"
+        )
+    ).fetchall()
+    resources: set[str] = set()
+    for row in rows:
+        if not principal.allows("agent", row["id"]):
+            continue
+        try:
+            selected = await resolve_agent_version_for_principal(
+                conn, row["id"], row["version"], principal
+            )
+        except ControlError:
+            continue
+        config = selected["config"]
+        if resource_type == "knowledge_base":
+            resources.update(config.get("knowledge_bases", []))
+        elif resource_type == "tool":
+            resources.update(ref.id for ref in selected["tool_refs"])
+        elif resource_type == "skill":
+            resources.update(skill.skill_id for skill in selected["skills"])
+        elif resource_type == "ui_component":
+            resources.update(item["id"] for item in config.get("ui_components", []))
+    return resources
 
 
 async def public_agents(conn: Conn, principal: Principal) -> list[dict[str, Any]]:

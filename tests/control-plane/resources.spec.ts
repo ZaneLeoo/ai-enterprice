@@ -167,18 +167,8 @@ test("后台配置与版本管理 → 官方选择器 → 已发布 Agent 真实
     {
       data: {
         name: "浏览器运行角色",
-        permissions: ["chat.use", "agent.use", "tool.use", "skill.use"],
-        resources: [
-          { resource_type: "agent", resource_id: selectedAgent.id },
-          ...selectedAgent.draft.tools.map((ref) => ({
-            resource_type: "tool",
-            resource_id: ref.id,
-          })),
-          ...selectedAgent.draft.skills.map((ref) => ({
-            resource_type: "skill",
-            resource_id: ref.id,
-          })),
-        ],
+        permissions: ["chat.use", "agent.use"],
+        resources: [{ resource_type: "agent", resource_id: selectedAgent.id }],
       },
     },
   );

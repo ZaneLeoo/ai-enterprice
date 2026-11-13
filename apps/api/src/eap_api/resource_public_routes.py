@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
+from eap_api.agent_catalog import current_agent_resources
 from eap_api.control_db import fetch_all
 from eap_api.control_errors import ControlError
 from eap_api.control_skills import skill_version
@@ -46,9 +47,10 @@ async def list_public_tools(
             "SELECT * FROM control_tools WHERE enabled AND current_version IS NOT NULL "
             "AND current_version=observed_version ORDER BY source,display_name,id",
         )
+        reachable = await current_agent_resources(conn, principal, "tool")
         visible: list[PublicTool] = []
         for row in rows:
-            if not principal.allows("tool", row["id"]):
+            if row["id"] not in reachable:
                 continue
             try:
                 await active_tool(conn, VersionRef(id=row["id"], version=row["current_version"]))
@@ -70,13 +72,12 @@ async def list_public_skills(
             "ON v.skill_id=s.id AND v.version=s.current_version "
             "WHERE s.enabled ORDER BY s.name,s.id",
         )
+        reachable = await current_agent_resources(conn, principal, "skill")
         visible: list[PublicSkill] = []
         for row in rows:
-            if not principal.allows("skill", row["id"]):
+            if row["id"] not in reachable:
                 continue
             skill = await skill_version(conn, row["id"], row["current_version"])
-            if not all(principal.allows("tool", ref.id) for ref in skill.tools):
-                continue
             try:
                 for ref in skill.tools:
                     await active_tool(conn, ref)
