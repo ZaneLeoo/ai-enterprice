@@ -18,9 +18,9 @@ from cryptography.fernet import Fernet
 from eap_api.agent_runtime import AgentRuntime
 from eap_api.audit import append_audit
 from eap_api.config import get_settings
-from eap_api.confirmations import ConfirmationService, decide
 from eap_api.control_errors import ControlError
 from eap_api.identity import UserInput, create_user, hash_password
+from check_worker import running_worker
 from eap_api.main import create_app
 from eap_api.mcp_catalog import McpConnection
 from eap_api.quotas import QuotaPolicy
@@ -139,20 +139,10 @@ async def configure(admin):
     confirmed = await request(
         admin, "POST", f"/admin/mcp-servers/{server['id']}/tools/{tool_id}/confirm/1"
     )
-    assert confirmed["enabled"] is False and confirmed["write_enabled"] is False
-    await request(
-        admin,
-        "PATCH",
-        f"/admin/tools/{tool_id}",
-        409,
-        json={"display_name": "未开放写入", "enabled": True, "write_enabled": False},
-    )
-    await request(
-        admin,
-        "PATCH",
-        f"/admin/tools/{tool_id}",
-        json={"display_name": "隔离备注写入", "enabled": True, "write_enabled": True},
-    )
+    assert confirmed["enabled"] is False
+    assert "write_enabled" not in confirmed
+    await request(admin, "PATCH", f"/admin/tools/{tool_id}",
+        json={"display_name": "隔离备注工具", "enabled": True})
     model = await request(
         admin,
         "POST",
@@ -168,7 +158,7 @@ async def configure(admin):
         },
     )
     draft = {
-        "name": "隔离确认 Agent",
+        "name": "隔离工具 Agent",
         "model_id": model["id"],
         "tools": [{"id": tool_id, "version": 1}],
     }
@@ -176,11 +166,8 @@ async def configure(admin):
     await request(admin, "POST", f"/admin/agents/{agent['id']}/publish", 201)
     role_payload = {
         "name": "隔离写入角色",
-        "permissions": ["chat.use", "agent.use", "tool.use"],
-        "resources": [
-            {"resource_type": "agent", "resource_id": agent["id"]},
-            {"resource_type": "tool", "resource_id": tool_id},
-        ],
+        "permissions": ["chat.use", "agent.use"],
+        "agent_ids": [agent["id"]],
     }
     role = await request(admin, "POST", "/admin/identity/roles", 201, json=role_payload)
     users = []
@@ -204,393 +191,72 @@ async def configure(admin):
 
 
 async def verify_api():
-    settings = get_settings()
-    captured_permits = []
-    original_consume = ConfirmationService.consume
-
-    async def consume_once(self, tool_id, arguments):
-        permit = await original_consume(self, tool_id, arguments)
-        captured_permits.append(permit)
-        for changed_tool, changed_args, expected in (
-            (tool_id, {**arguments, "note": "tampered"}, "write_confirmation_required"),
-            ("another-tool", arguments, "write_confirmation_required"),
-            (tool_id, arguments, "confirmation_already_resolved"),
-        ):
-            try:
-                await original_consume(self, changed_tool, changed_args)
-            except ControlError as exc:
-                assert exc.code == expected
-            else:
-                raise AssertionError(
-                    "capability reused or applied to changed parameters"
-                )
-        return permit
-
     def connect_local(row, _settings):
         return McpConnection(row["id"], LOCAL_MCP, row["connection_version"])
 
     with ExitStack() as patches:
-        patches.enter_context(
-            patch(
-                "eap_api.run_manager.AgentRuntime",
-                partial(AgentRuntime, transport=httpx.MockTransport(model_response)),
-            )
-        )
-        # Only test transport addresses are remapped; production registry, guards,
-        # schema discovery, capability consumption and MCP protocol all execute.
+        patches.enter_context(patch("eap_api.run_manager.AgentRuntime",
+            partial(AgentRuntime, transport=httpx.MockTransport(model_response))))
         patches.enter_context(patch("eap_api.control_mcp.connection", connect_local))
-        patches.enter_context(
-            patch("eap_api.runtime_bindings.connection", connect_local)
-        )
-        patches.enter_context(
-            patch.object(ConfirmationService, "consume", consume_once)
-        )
+        patches.enter_context(patch("eap_api.runtime_bindings.connection", connect_local))
         app = create_app()
-        async with app.router.lifespan_context(app):
-            store, manager = app.state.chat_store, app.state.run_manager
+        async with app.router.lifespan_context(app), running_worker(app):
+            store = app.state.chat_store
             transport = httpx.ASGITransport(app=app)
             async with (
-                httpx.AsyncClient(
-                    transport=transport, base_url="http://test.local/api/v1", timeout=30
-                ) as admin,
-                httpx.AsyncClient(
-                    transport=transport, base_url="http://test.local/api/v1", timeout=30
-                ) as owner,
-                httpx.AsyncClient(
-                    transport=transport, base_url="http://test.local/api/v1", timeout=30
-                ) as intruder,
+                httpx.AsyncClient(transport=transport, base_url="http://test.local/api/v1") as admin,
+                httpx.AsyncClient(transport=transport, base_url="http://test.local/api/v1") as owner,
+                httpx.AsyncClient(transport=transport, base_url="http://test.local/api/v1") as intruder,
             ):
-                await request(owner, "GET", "/usage/me", 401)
-                await request(
-                    admin,
-                    "POST",
-                    "/admin/login",
-                    json={"username": "admin", "password": PASSWORD},
-                )
-                agent, _tool_id, users, role, role_payload = await configure(admin)
-                for client, username in (
-                    (owner, "api-owner"),
-                    (intruder, "api-intruder"),
-                ):
-                    await request(
-                        client,
-                        "POST",
-                        "/auth/login",
-                        json={"username": username, "password": PASSWORD},
-                    )
-                identity = Identity(settings.identity_tenant_id, users[0]["id"])
-
-                async def pending(label):
-                    session = await request(
-                        owner, "POST", "/sessions", 201, json={"agent_id": agent["id"]}
-                    )
-                    key = uuid4().hex
-                    run = await request(
-                        owner,
-                        "POST",
-                        f"/sessions/{session['id']}/runs",
-                        202,
-                        headers={"Idempotency-Key": key},
-                        json={"message": label},
-                    )
-                    run = await poll_run(
-                        owner, run["id"], {"waiting_confirmation", "failed"}
-                    )
-                    assert run["status"] == "waiting_confirmation", run.get(
-                        "error_code"
-                    )
-                    # Wait for the actual interrupt checkpoint and execution-time accounting.
-                    task = manager.tasks.get(run["id"])
-                    if task:
-                        await asyncio.shield(task)
-                    events = await request(
-                        owner, "GET", f"/sessions/{session['id']}/transcript-events"
-                    )
-                    card = next(
-                        item["data"]
-                        for item in events
-                        if item["kind"] == "confirmation.required"
-                    )
-                    assert (
-                        card["display_name"] == "隔离备注写入"
-                        and card["args"]["note"] == label
-                    )
-                    return session, run, card, key
-
-                session, run, card, key = await pending("api-approved")
+                await request(admin, "POST", "/admin/login", json={"username": "admin", "password": PASSWORD})
+                agent, tool_id, users, role, role_payload = await configure(admin)
+                for client, username in ((owner, "api-owner"), (intruder, "api-intruder")):
+                    await request(client, "POST", "/auth/login", json={"username": username, "password": PASSWORD})
+                # The role has no tool permission or tool grant. Its Agent is sufficient.
+                assert role["agent_ids"] == [agent["id"]]
+                assert "resources" not in role
+                await request(admin, "POST", "/admin/identity/roles", 422,
+                    json={"name": "obsolete", "resources": []})
+                await request(admin, "POST", "/admin/identity/roles", 422,
+                    json={"name": "obsolete", "permissions": ["tool.use"]})
+                await request(owner, "POST", "/sessions", 422, json={})
+                session = await request(owner, "POST", "/sessions", 201, json={"agent_id": agent["id"]})
+                key = uuid4().hex
+                run = await request(owner, "POST", f"/sessions/{session['id']}/runs", 202,
+                    headers={"Idempotency-Key": key}, json={"message": "direct-tool-note"})
+                terminal = await poll_run(owner, run["id"], {"succeeded", "failed"})
+                assert terminal["status"] == "succeeded", terminal.get("error_code")
+                events = await request(owner, "GET", f"/sessions/{session['id']}/transcript-events")
+                assert sum(e["kind"] == "tool.completed" for e in events) == 1
+                assert not any(e["kind"].startswith("confirmation.") for e in events)
+                replay = await request(owner, "POST", f"/sessions/{session['id']}/runs", 202,
+                    headers={"Idempotency-Key": key}, json={"message": "direct-tool-note"})
+                assert replay["id"] == run["id"]
                 async with store.pool.connection() as conn:
-                    assert (
-                        await (
-                            await conn.execute(
-                                "SELECT count(*) AS n FROM mock_mes_write_receipts"
-                            )
-                        ).fetchone()
-                    )["n"] == 0
-                for method, path in (
-                    ("GET", f"/sessions/{session['id']}"),
-                    ("GET", f"/runs/{run['id']}"),
-                    ("GET", f"/runs/{run['id']}/events"),
-                    ("GET", f"/sessions/{session['id']}/transcript-events"),
-                    ("POST", f"/runs/{run['id']}/cancel"),
-                ):
-                    await request(intruder, method, path, 404)
-                await request(
-                    intruder,
-                    "POST",
-                    f"/confirmations/{card['confirmation_id']}/decision",
-                    404,
-                    headers={"Idempotency-Key": uuid4().hex},
-                    json={"approved": True},
-                )
-                for method, path, body in (
-                    ("DELETE", f"/sessions/{session['id']}", None),
-                    ("POST", f"/sessions/{session['id']}/archive", None),
-                    (
-                        "POST",
-                        f"/sessions/{session['id']}/runs",
-                        {"message": "another run"},
-                    ),
-                ):
-                    await request(
-                        owner,
-                        method,
-                        path,
-                        409,
-                        headers={"Idempotency-Key": uuid4().hex},
-                        json=body,
-                    )
-                replayed = await request(
-                    owner,
-                    "POST",
-                    f"/sessions/{session['id']}/runs",
-                    202,
-                    headers={"Idempotency-Key": key},
-                    json={"message": "api-approved"},
-                )
-                assert replayed["id"] == run["id"]
-                decision_path = f"/confirmations/{card['confirmation_id']}/decision"
-                decision_key = uuid4().hex
-                await request(
-                    owner,
-                    "POST",
-                    decision_path,
-                    403,
-                    headers={
-                        "Idempotency-Key": decision_key,
-                        "Origin": "https://evil.invalid",
-                    },
-                    json={"approved": True},
-                )
-                await request(
-                    owner,
-                    "POST",
-                    decision_path,
-                    422,
-                    headers={"Idempotency-Key": decision_key},
-                    json={"approved": True, "args": {"note": "tampered"}},
-                )
-                await request(
-                    owner, "POST", decision_path, 422, json={"approved": True}
-                )
-                # Concurrent REST decisions must schedule only one native graph resume.
-                decisions = await asyncio.gather(
-                    *[
-                        request(
-                            owner,
-                            "POST",
-                            decision_path,
-                            headers={"Idempotency-Key": decision_key},
-                            json={"approved": True},
-                        )
-                        for _ in range(2)
-                    ]
-                )
-                assert decisions[0] == decisions[1]
-                finished = await poll_run(owner, run["id"], {"succeeded", "failed"})
-                assert finished["status"] == "succeeded", finished.get("error_code")
-                await request(
-                    owner,
-                    "POST",
-                    decision_path,
-                    409,
-                    headers={"Idempotency-Key": decision_key},
-                    json={"approved": False},
-                )
-                events = await request(
-                    owner, "GET", f"/sessions/{session['id']}/transcript-events"
-                )
-                assert sum(item["kind"] == "tool.started" for item in events) == 1
-                assert sum(item["kind"] == "tool.completed" for item in events) == 1
-                async with store.pool.connection() as conn:
-                    assert (
-                        await (
-                            await conn.execute(
-                                "SELECT count(*) AS n FROM mock_mes_write_receipts"
-                            )
-                        ).fetchone()
-                    )["n"] == 1
-                    assert (
-                        await (
-                            await conn.execute(
-                                "SELECT count(*) AS n FROM usage_records WHERE run_id=%s",
-                                (run["id"],),
-                            )
-                        ).fetchone()
-                    )["n"] == 2
-                text = await owner.get(
-                    f"/runs/{run['id']}/events", headers={"Last-Event-ID": "2"}
-                )
-                replay = [
-                    json.loads(line[6:])
-                    for line in text.text.splitlines()
-                    if line.startswith("data: ")
-                ]
-                assert replay and all(item["seq"] > 2 for item in replay)
-                assert all(item["run_id"] == run["id"] for item in replay)
-                assert len({item["seq"] for item in replay}) == len(replay)
-                assert captured_permits and captured_permits[0].token not in json.dumps(
-                    events
-                )
-                assert captured_permits[0].token not in text.text
-                await request(owner, "DELETE", f"/sessions/{session['id']}", 204)
-                audit = await request(
-                    admin, "GET", "/admin/audit", params={"run_id": run["id"]}
-                )
-                assert audit["total"] > 0 and all(
-                    item["trace_id"] == finished["trace_id"] for item in audit["items"]
-                )
-                empty_page = await request(
-                    admin,
-                    "GET",
-                    "/admin/audit",
-                    params={"run_id": run["id"], "offset": 1000},
-                )
-                assert (
-                    empty_page["items"] == [] and empty_page["total"] == audit["total"]
-                )
-                print(
-                    "PASS: real REST login/scopes, pending activity guards, native RunManager resume, concurrent decision, single-use capability, SSE replay, retention"
-                )
-
-                for outcome in (
-                    "rejected",
-                    "cancelled",
-                    "approved-cancelled",
-                    "expired",
-                    "approved-expired",
-                    "revoked",
-                    "restarted",
-                ):
-                    session, current, card, _ = await pending("api-" + outcome)
-                    if outcome == "rejected":
-                        await request(
-                            owner,
-                            "POST",
-                            f"/confirmations/{card['confirmation_id']}/decision",
-                            headers={"Idempotency-Key": uuid4().hex},
-                            json={"approved": False},
-                        )
-                    elif outcome in {"cancelled", "approved-cancelled"}:
-                        if outcome == "approved-cancelled":
-                            await decide(
-                                store,
-                                identity,
-                                card["confirmation_id"],
-                                True,
-                                None,
-                                uuid4().hex,
-                            )
-                        await request(owner, "POST", f"/runs/{current['id']}/cancel")
-                    elif outcome in {"expired", "approved-expired"}:
-                        if outcome == "approved-expired":
-                            await decide(
-                                store,
-                                identity,
-                                card["confirmation_id"],
-                                True,
-                                None,
-                                uuid4().hex,
-                            )
-                        async with store.pool.connection() as conn:
-                            await conn.execute(
-                                "UPDATE tool_confirmations SET expires_at=now()-interval '1 second' WHERE id=%s",
-                                (card["confirmation_id"],),
-                            )
-                    elif outcome == "revoked":
-                        # Revoke the user's tool grant after interruption, before approval.
-                        await request(
-                            admin,
-                            "PUT",
-                            f"/admin/identity/roles/{role['id']}",
-                            json={
-                                **role_payload,
-                                "resources": [role_payload["resources"][0]],
-                            },
-                        )
-                        await request(
-                            owner,
-                            "POST",
-                            f"/confirmations/{card['confirmation_id']}/decision",
-                            404,
-                            headers={"Idempotency-Key": uuid4().hex},
-                            json={"approved": True},
-                        )
-                        # Even a decision saved before revocation cannot bypass the runtime guard.
-                        await manager.respond(
-                            identity, card["confirmation_id"], True, None, uuid4().hex
-                        )
-                        task = manager.tasks.get(current["id"])
-                        if task:
-                            await asyncio.shield(task)
-                        await request(
-                            admin,
-                            "PUT",
-                            f"/admin/identity/roles/{role['id']}",
-                            json=role_payload,
-                        )
-                    else:
-                        await manager.runs.recover()
-                    terminal = await poll_run(
-                        owner,
-                        current["id"],
-                        {"succeeded", "failed", "cancelled", "interrupted"},
-                    )
-                    assert outcome == "rejected" or terminal["status"] != "succeeded"
-                    assert (
-                        terminal.get("error_code") == "confirmation_expired"
-                        if outcome in {"expired", "approved-expired"}
-                        else True
-                    )
-                    async with store.pool.connection() as conn:
-                        receipts = await (
-                            await conn.execute(
-                                "SELECT count(*) AS n FROM mock_mes_write_receipts"
-                            )
-                        ).fetchone()
-                        assert receipts["n"] == 1
-                    if outcome == "revoked":
-                        assert terminal["error_code"] == "resource_forbidden"
-                    replay = await request(
-                        owner, "GET", f"/sessions/{session['id']}/transcript-events"
-                    )
-                    terminals = [
-                        item
-                        for item in replay
-                        if item["kind"]
-                        in {"tool.completed", "tool.failed", "tool.cancelled"}
-                    ]
-                    assert len(terminals) == 1
-                print(
-                    "PASS: REST rejection/cancel/expiry, runtime revocation, process recovery with zero additional writes"
-                )
-
+                    note = await (await conn.execute("SELECT note FROM mock_mes_notes")).fetchone()
+                    assert note["note"] == "direct-tool-note"
+                    count = await (await conn.execute("SELECT count(*) AS n FROM mock_mes_write_receipts")).fetchone()
+                    assert count["n"] == 1
+                await request(intruder, "GET", f"/runs/{run['id']}", 404)
+                await request(owner, "POST", "/confirmations/removed/decision", 404, json={"approved": True})
+                await request(admin, "PUT", f"/admin/identity/roles/{role['id']}", json={**role_payload, "agent_ids": []})
+                assert await request(owner, "GET", "/agents") == []
+                assert await request(owner, "GET", "/tools") == []
+                await request(owner, "POST", "/sessions", 403, json={"agent_id": agent["id"]})
+                await request(admin, "PUT", f"/admin/identity/roles/{role['id']}", json=role_payload)
+                await request(admin, "PATCH", f"/admin/tools/{tool_id}",
+                    json={"display_name": "隔离备注工具", "enabled": False})
+                await request(owner, "POST", "/sessions", 409, json={"agent_id": agent["id"]})
+                await request(admin, "PATCH", f"/admin/tools/{tool_id}",
+                    json={"display_name": "隔离备注工具", "enabled": True})
+                print("PASS: role -> Agent -> direct MCP tool, single execution/replay, owner isolation, revoked Agent and disabled tool")
                 await tenant_and_quota_checks(store, admin, owner, users[0], agent)
 
 
 async def tenant_and_quota_checks(store, admin, owner, user, agent):
     async with store.pool.connection() as conn:
         await conn.execute(
-            "INSERT INTO identity_tenants(id,name) VALUES('other-enterprise','Other')"
+            "INSERT INTO identity_tenants(id,code,name) VALUES('other-enterprise','other-enterprise','Other')"
         )
         other = await create_user(
             conn,

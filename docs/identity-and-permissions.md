@@ -1,104 +1,72 @@
-# Phase 3 身份与权限模型
+# 身份与 Agent 授权模型
 
-更新日期为 2026-11-13。对应原 PRD 3.1–3.2 及 IMP-056、IMP-059 的组织、部门、租户登录和 Agent 派生授权补充，说明数据模型、认证入口和运行时授权。
+更新日期为 2026-11-13。本轮按负责人要求，将成员业务授权统一到 Agent，并移除工具调用审批与文档 ACL。对应 IMP-060。
 
-## 3.1 交付边界
+## 授权关系
 
-迁移 `0010_identity_model` 建立本地账号、角色、权限点、角色授权和登录会话的数据模型。`identity.py` 提供账号创建、密码哈希、角色关系原子替换、角色授权原子更新、身份解析和禁用/重置时撤销登录会话的服务层。
+```text
+租户 → 组织 → 多级部门 → 人员
+                          └─ 角色 → Agent
+                                     ├─ 工具
+                                     ├─ Skill
+                                     ├─ 知识库
+                                     └─ UI 组件
+```
 
-Phase 3.2 已接通服务端本地账号登录、会话解析、资源目录过滤和运行前资源授权。Admin 使用独立的引导管理员登录，Chat 已接入企业账号登录页面。当前交付环境为本地/测试。
+人员可拥有多个角色，Agent 使用范围取启用角色的并集。部门归属独立于角色分配。管理员在 Agent 编排中选择模型、提示词、工具、Skill、知识库和 UI 组件，再通过角色向人员开放 Agent。
 
-## 作用域与关系
+`identity_role_agents(tenant_id, role_id, agent_id)` 保存角色与 Agent 的关系，复合角色外键限制租户范围，Agent 外键保证引用存在。`Principal.agent_ids` 保存当前有效 Agent 集合。成员使用 Agent 需要 `chat.use`、`agent.use` 和精确 Agent ID。其他系统管理权限点按现有接口管理。
 
-| 对象     | 标识与关系                                         | 约束                                           |
-| -------- | -------------------------------------------------- | ---------------------------------------------- |
-| 企业     | `tenant_id`                                        | 单企业部署保留企业边界；企业禁用后身份解析拒绝 |
-| 部门     | `(tenant_id, id)`，可选 `parent_id`                | 企业内编码唯一，多级树，同租户复合父部门外键   |
-| 用户     | `(tenant_id, user_id)`                             | 用户名在企业内唯一；服务端生成用户 ID          |
-| 角色     | `(tenant_id, role_id)`                             | 企业内角色名称唯一，可禁用                     |
-| 用户角色 | `(tenant_id, user_id, role_id)`                    | 两个复合外键阻止跨企业角色关联                 |
-| 权限点   | `code`                                             | 代码登记的固定目录，不接受任意新增权限字符串   |
-| 角色权限 | `(tenant_id, role_id, permission)`                 | 复合角色外键与权限点外键                       |
-| 资源授权 | `(tenant_id, role_id, resource_type, resource_id)` | 精确资源 ID；无隐式通配或管理员业务资源豁免    |
-| 登录会话 | `token_hash`、所有者、凭据版本、到期时间           | 3.2 使用 HttpOnly 本地登录；不存原始登录令牌   |
-
-历史权限点包括 `chat.use`、`agent.use`、`skill.use`、`tool.use`、`knowledge_base.use`、`ui_component.use`、`console.manage`、`usage.read` 和 `audit.read`。当前业务成员授权以 `agent.use` 与 Agent 精确授权为入口，旧的 Tool、Skill、知识库和组件权限字段保留用于迁移兼容。
-
-`Principal` 由服务端使用经过认证的 `Identity` 解析，包含当前启用角色、权限点和精确资源授权。多角色授权取并集。显式 Agent 运行先检查成员是否拥有该 Agent，再从本次 Run 固定的 Agent 发布版本派生 Tool、Skill、知识库和 UI 组件，依赖资源的启停、版本、租户和文档 ACL 继续在执行边界复核。无 Agent 的历史部署默认路径仍使用旧的直接资源授权，直到迁移为显式 Agent。
-
-账号创建接受用户名、显示名称、初始密码和可选部门 ID。服务端从受保护管理上下文确定租户并生成用户 ID，角色分配使用独立接口。人员的部门关系由 `(tenant_id, department_id)` 复合外键约束。运行入口计算“已授权 Agent 的固定发布绑定 ∩ 启用资源”，实际 MCP 调用前继续复核租户与业务行级策略。
-
-资源授权使用多态的精确 ID 关系，3.1 的数据库负责类型和租户角色约束；资源是否真实存在、当前发布/启用状态及可使用性由 3.2 的服务端资源校验负责，不能仅凭这张授权表决定执行。
-
-## 账号与迁移
-
-密码采用与既有管理员一致的 PBKDF2-SHA256（600000 轮、独立随机盐），长度限制 12–512 字符。用户视图不返回哈希，新增账号默认没有角色或资源授权。禁用或重置密码提升凭据版本，并删除该用户所有登录会话；角色权限每次身份解析重新查询。
-
-历史会话的 `tenant_id`、`user_id` 保持原值。迁移只为这些所有者建立禁用且无密码的占位账号，不自动把旧数据转给新账号，不赋予角色。历史账号在管理员明确设置密码并启用前不能通过新身份模型认证。聊天与 Run 表保持现有归属检查。
-
-## 3.2 认证与资源授权
-
-用户入口为 `/api/v1/auth/session`、`/api/v1/auth/login` 和 `/api/v1/auth/logout`。登录成功后只在 Cookie 中保存随机令牌，数据库保存 SHA-256 摘要、账号凭据版本和到期时间；每次聊天请求重新读取账号、租户、启用角色、权限点和精确资源授权。禁用账号或提升凭据版本会使既有会话立即失效。
-
-管理员入口为 `/api/v1/admin/identity/users`、`/roles` 及用户角色分配接口，继续受后台管理员 Cookie 保护。新建用户默认没有角色和资源；管理员为角色分配 `chat.use`、`agent.use` 和 Agent 资源 ID。工具、Skill、知识库和组件在 Agent 编排中配置。
-
-`GET /api/v1/agents` 只返回当前账号已授权且完整绑定仍可用的已发布 Agent。创建 Session、创建 Run、读取既有绑定 Agent 的 Session，以及运行启动和工具调度边界都会检查 Agent、Skill、Tool、知识库和组件的启用状态与固定版本。依赖资源的成员授权来自 Agent，文档来源继续按租户、用户和角色文档 ACL 实时过滤。
-
-Phase 3.2 的服务端真实合同验证位于 `scripts/verify-permissions.py`，覆盖登录、角色权限推导、目录访问、Session 所有权和凭据撤销。
-
-## 组织、部门与人员管理
-
-2026-11-12 补充复用 `identity_tenants` 作为第一版的组织和租户边界。迁移 `0027_identity_departments` 增加多级部门表，以及现有人员账号的可空 `department_id`。现有账号升级后显示为未分配部门，已有密码、角色和会话归属继续按原记录解析。
-
-一个人员可归属一个当前部门，部门可以有多级下属。角色直接分配给人员，调整部门独立于角色分配。部门状态用于组织目录管理，成员登录和资源使用按租户、账号、角色及资源授权计算。
-
-Admin 的“账号与权限”区域使用 Ant Design 的 Tree、Table、Form、Drawer 和 Select 管理组织名称、部门树、人员姓名和部门归属。部门编码在组织内唯一。部门移动在事务中锁定租户，验证父部门属于当前组织并拒绝自己或后代作为父部门，覆盖并发互相移动的情况。有下级或人员的部门返回 409，管理员先迁移人员或下级后可以删除空部门。
-
-| 管理接口                                  | 方法         | 用途                                          |
-| ----------------------------------------- | ------------ | --------------------------------------------- |
-| `/api/v1/admin/identity/organization`     | GET / PATCH  | 查询与修改部署组织名称                        |
-| `/api/v1/admin/identity/departments`      | GET / POST   | 查询部门及直接人数，创建根部门或子部门        |
-| `/api/v1/admin/identity/departments/{id}` | PUT / DELETE | 编辑、启停、调整父部门、删除空部门            |
-| `/api/v1/admin/identity/users`            | GET / POST   | 列出人员和部门信息，创建账号并指定部门        |
-| `/api/v1/admin/identity/users/{id}`       | PATCH        | 修改姓名和部门，`department_id=null` 解除归属 |
-
-账号启停、重置密码和角色分配复用现有 `/access` 与 `/roles` 接口。管理端的组织范围由部署配置 `EAP_IDENTITY_TENANT_ID` 确定。多租户的开通、管理端租户切换和外部组织同步属于后续能力。
-
-## 租户编码登录
-
-Chat 登录页增加租户编码，当前本地默认值为 `demo-enterprise`。第一版使用 `identity_tenants.id` 作为租户编码，账号认证在指定租户内查找同名用户。请求形式如下。
+角色 API 使用以下结构。`agent_ids` 的保存为事务内整体替换，失败时回滚原关系。
 
 ```json
 {
-  "tenant_code": "demo-enterprise",
-  "username": "operator",
-  "password": "填写该人员的密码"
+  "name": "生产部成员",
+  "description": "使用工单助手",
+  "enabled": true,
+  "permissions": ["chat.use", "agent.use"],
+  "agent_ids": ["agent-id"]
 }
 ```
 
-现有脚本省略 `tenant_code` 时，服务端沿用 `EAP_IDENTITY_TENANT_ID`。这保留既有登录调用，同时允许新页面显式选择租户。错误租户、停用租户及错误凭据均通过登录失败响应处理。
+迁移 `0030_agent_only_authorization` 将原有有效 Agent 授权迁入新表，删除多类资源授权表、Tool/Skill/知识库/UI 组件业务权限点、文档用户/角色授权表及文档 `access_level`。旧 `resources` 请求被校验拒绝。Admin 权限页按角色维护 Agent 列表。
 
-登录成功后，Cookie 关联服务端持久化的租户和人员身份，后续业务接口从该会话解析租户。`/auth/session` 和登录响应返回 `tenant_id` 与 `tenant_code`，两者在本版取同一租户标识。相同用户名可以分别存在于两个租户，数据使用共享数据库中的逻辑隔离。
+## 工具与运行边界
 
-## Phase 4 知识权限
+工具配置包括名称、说明、来源、启停状态、输入输出 Schema 和版本。迁移 `0031_remove_tool_gates` 删除 `write_enabled`、工具版本中的 `read_only/effect` 和 `tool_confirmations` 表。运行时直接执行已绑定工具并记录工具事件。Chat 使用执行中、成功、失败和取消状态显示过程。
 
-知识库绑定由已授权 Agent 的固定发布版本决定。知识检索运行凭证只允许活动 Run 使用该版本绑定的知识库，检索结果仍按租户、用户和角色文档 ACL 过滤；受限文档还要求用户授权或当前角色授权。默认上传为受限。来源 URL 重新检查当前仍可通过已发布 Agent 到达的知识库和文档版本。
+工具版本清理后重新计算指纹，保持现有内置工具版本和 Agent 引用稳定。内置 Mock MES 的旧确认令牌参数同步清除。MCP 工具的 Schema 发现、版本确认、连接凭据、租户身份注入、参数校验和业务幂等属于连接与执行契约。
 
-后台知识库角色授权可维护 KB 精确授权，文档授权独立维护用户/角色。管理员检索使用管理视角，业务用户通过受保护的运行凭证调用知识 MCP。查询及来源 URL 每次复核当前授权和当前有效文档版本，撤权、换版、删除后来源不可访问。`scripts/verify-knowledge-permissions.py` 验证实际 PostgreSQL 和 MCP 的隔离闭环。
+新建 Session 必须指定已授权 Agent。每次新 Run 固定当时的发布版本，模型、工具、Skill、知识库和组件均来自该版本。运行开始、模型调度、工具调用以及外部 I/O 后重新检查当前账号、角色和 Agent 授权，同时验证资源启停和版本。模型只能调用本次 Agent 配置加载的工具。
 
-## 验证
+无 Agent 的历史 Session 可由原所有者读取和管理。新增 Run 返回 `agent_required`，Chat 引导选择 Agent 后新建对话。迁移将旧的待工具确认 Run 和无 Agent 的活动 Run 结束为 `interrupted`，释放其聊天预留额度，取消待答提问，保存终态事件与审计。历史已结束消息和追加式审计继续可追溯。
 
-`tests/test_identity.py` 验证密码随机盐、匹配、用户视图不含凭据、账号输入拒绝伪造身份/权限、密码限制及资源能力交集。
+`ask_user_question` 是 Agent 主动收集补充信息的工具，通过 `waiting_input`、持久化 Checkpoint 和回答接口继续执行。提问超时独立处理，Worker 领取回答后的任务时携带恢复标记。
 
-`scripts/verify-identity.py` 创建和清理带唯一前缀的隔离数据库，验证两个企业使用同名账号/同 ID 角色仍隔离、复合外键拒绝跨企业关联、失败更新原子回退、禁用与撤销、历史归属保留和迁移升级/回退/再升级。组织补充验证部门树、重复编码、越界父部门和人员归属、并发循环拒绝、人员列表和人数、指定租户登录及带数据迁移回退。API 镜像更新后复现。
+## 知识库与文件
+
+Agent 绑定的知识库，其当前有效、已索引文档可被使用该 Agent 的成员检索。检索范围同时受租户、Agent 固定绑定、知识库启停、文档状态、当前版本和有效索引限制。Embedding、精排和返回前都会重载范围。来源 URL 每次检查当前仍能通过授权 Agent 访问该知识库，并返回 `Cache-Control: no-store`。
+
+后台知识库角色授权和文档用户/角色授权接口已删除。管理员在知识库中维护资料和索引，在 Agent 中选择资料范围，在权限分配页给角色分配 Agent。既有受限文档在升级后遵循这套整库访问语义，管理员应据此核对 Agent 的知识库绑定。
+
+办公文件任务和下载仍验证当前登录、租户、用户所有权、Agent 授权及原 Run 中的绑定。工具或历史文件卡片用于定位业务记录。
+
+## 认证与组织管理
+
+平台本地账号密码采用 PBKDF2-SHA256、独立盐和现有密码长度规则。Chat 通过 `/api/v1/auth/login` 登录，Cookie 保存随机会话令牌，数据库保存摘要、账号凭据版本和有效期。账号停用或重置密码会撤销登录会话。客户端身份由服务端会话解析。
+
+登录支持 `tenant_code`，省略时采用部署租户。租户内用户名唯一，不同租户可有同名人员。当前部署使用共享 PostgreSQL 表中的逻辑隔离，组织和部门通过租户复合外键限制所属范围。
+
+组织、部门、人员、角色和权限分配复用 Admin 身份管理区域。部门可有多级父子关系，有下级或成员时禁止删除。人员调整部门独立于角色，角色仍有成员时禁止删除。Admin 管理接口继续通过独立管理员登录保护。
+
+## 迁移与验证
+
+迁移按 `0029 → 0030 → 0031` 执行。Downgrade 可恢复旧表结构和仍存在的 Agent 分配，删除的工具分类、审批决定、非 Agent 授权及文档 ACL 无法从新结构重建。
+
+`pnpm check` 覆盖前后端静态检查及单元回归。隔离数据库合同覆盖角色分配、实际 MCP 工具直接执行、Agent 撤权、知识检索与来源、所有者与租户隔离、提问恢复、配额和迁移往返。
 
 ```powershell
-Get-Content -Raw scripts/verify-identity.py | docker compose exec -T api /app/.venv/bin/python -
-```
-
-组织管理和 Chat 租户登录的浏览器回归使用隔离数据库，可以通过以下入口复现。
-
-```powershell
-. ./scripts/activate-tools.ps1
-./scripts/verify-control-browser.ps1 -Spec identity-organization.spec.ts
+docker compose run --rm --no-deps -v "${PWD}/scripts:/checks:ro" api /app/.venv/bin/python /checks/verify-governance-api.py
+docker compose run --rm --no-deps -v "${PWD}/scripts:/checks:ro" api /app/.venv/bin/python /checks/verify-knowledge-permissions.py
+docker compose run --rm --no-deps -v "${PWD}/scripts:/checks:ro" api /app/.venv/bin/python /checks/verify-migrations.py
 ```

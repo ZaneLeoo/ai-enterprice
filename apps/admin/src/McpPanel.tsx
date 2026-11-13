@@ -10,6 +10,7 @@ import {
   Input,
   InputNumber,
   Modal,
+  Pagination,
   Popconfirm,
   Row,
   Segmented,
@@ -119,6 +120,8 @@ export function McpPanel({ data, busy, action }: PanelProps) {
   const [expandedToolId, setExpandedToolId] = useState<string | null>(null);
   const [showRawSchemaToolId, setShowRawSchemaToolId] = useState<string | null>(null);
   const [searchText, setSearchText] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [modalTab, setModalTab] = useState<"auth" | "headers" | "config">("auth");
   const [dynamicReg, setDynamicReg] = useState(false);
   const [customHeaders, setCustomHeaders] = useState<HeaderRow[]>([{ key: "", value: "" }]);
@@ -139,6 +142,9 @@ export function McpPanel({ data, busy, action }: PanelProps) {
         item.url.toLowerCase().includes(q),
     );
   }, [data.mcp, searchText]);
+  const pageCount = Math.max(1, Math.ceil(filteredServers.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const pagedServers = filteredServers.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   function toolsForServer(serverId: string): Tool[] {
     return data.tools.filter(
@@ -208,10 +214,7 @@ export function McpPanel({ data, busy, action }: PanelProps) {
     });
   }
 
-  async function updateToolQuick(
-    tool: Tool,
-    patch: { enabled?: boolean; write_enabled?: boolean },
-  ) {
+  async function updateToolQuick(tool: Tool, patch: { enabled?: boolean }) {
     await action(
       `mcp-tool-${tool.id}`,
       () =>
@@ -221,7 +224,6 @@ export function McpPanel({ data, busy, action }: PanelProps) {
             display_name: tool.display_name,
             notes: tool.notes,
             enabled: patch.enabled ?? tool.enabled,
-            write_enabled: patch.write_enabled ?? tool.write_enabled ?? false,
           }),
         }),
       "工具治理状态已更新",
@@ -241,13 +243,16 @@ export function McpPanel({ data, busy, action }: PanelProps) {
               placeholder="搜索 MCP 服务或标识符..."
               style={{ width: 260 }}
               value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
+              onChange={(e) => {
+                setSearchText(e.target.value);
+                setPage(1);
+              }}
             />
             <Space size={5} align="center">
               <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
                 共 {data.mcp.length} 个服务
               </Typography.Text>
-              <Tooltip title="连接并管理 Streamable HTTP MCP 服务器；点击任意卡片可在右侧展开查看工具列表、结构化输入参数与读写治理状态。">
+              <Tooltip title="连接并管理 Streamable HTTP MCP 服务器；点击任意卡片可在右侧展开查看工具列表、结构化输入参数与启停状态。">
                 <span className="eap-help-icon">
                   <HelpCircle size={14} />
                 </span>
@@ -265,7 +270,7 @@ export function McpPanel({ data, busy, action }: PanelProps) {
         </Flex>
 
         <Row gutter={[14, 14]}>
-          {filteredServers.map((row) => {
+          {pagedServers.map((row) => {
             const rowTools = toolsForServer(row.id);
             const pendingCount = rowTools.filter(
               (t) => t.current_version !== t.observed_version,
@@ -423,6 +428,24 @@ export function McpPanel({ data, busy, action }: PanelProps) {
             );
           })}
         </Row>
+        <Flex justify="flex-end">
+          <Pagination
+            current={currentPage}
+            pageSize={pageSize}
+            total={filteredServers.length}
+            showSizeChanger
+            pageSizeOptions={[10, 20, 50]}
+            showTotal={(total) => `共 ${total} 条`}
+            onChange={(nextPage, nextPageSize) => {
+              if (nextPageSize !== pageSize) {
+                setPage(1);
+                setPageSize(nextPageSize);
+              } else {
+                setPage(nextPage);
+              }
+            }}
+          />
+        </Flex>
       </Flex>
 
       {/* Dify-Style Right-Side MCP Server Detail Panel + Enhanced Tool Inspector */}
@@ -486,7 +509,7 @@ export function McpPanel({ data, busy, action }: PanelProps) {
                 className={`eap-status-dot ${selectedServer.enabled ? "is-green" : "is-gray"}`}
               />
               <span>
-                {selectedServer.enabled ? "已授权" : "已停用"}
+                {selectedServer.enabled ? "已启用" : "已停用"}
                 {selectedServer.has_token ? " · Bearer 密钥已加密配置" : " · 服务端内置鉴权"}
               </span>
               <span className="eap-meta-pill" style={{ marginLeft: 4 }}>
@@ -500,7 +523,7 @@ export function McpPanel({ data, busy, action }: PanelProps) {
                   包含 {serverTools.length} 个工具
                 </Typography.Text>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  （点击工具卡片查看参数表、读写治理与关联引用）
+                  （点击工具卡片查看参数表、启停状态与关联引用）
                 </Typography.Text>
               </Space>
               <Space size={6}>
@@ -566,27 +589,6 @@ export function McpPanel({ data, busy, action }: PanelProps) {
                                   {tool.display_name}
                                 </Typography.Text>
                               )}
-                              {tool.read_only !== false ? (
-                                <span className="eap-dify-badge">READ ONLY · 只读</span>
-                              ) : (
-                                <span
-                                  className={`eap-corner-badge ${tool.write_enabled ? "is-warning" : ""}`}
-                                >
-                                  <span
-                                    className={`eap-status-dot ${tool.write_enabled ? "is-amber" : "is-gray"}`}
-                                  />
-                                  {tool.write_enabled
-                                    ? "WRITE · 已开放写入"
-                                    : "WRITE · 默认只读拦截"}
-                                </span>
-                              )}
-                              {hasUnconfirmed ? (
-                                <span className="eap-corner-badge is-warning">
-                                  待确认 v{tool.observed_version ?? "移除"}
-                                </span>
-                              ) : (
-                                <span className="eap-meta-pill">v{tool.current_version}</span>
-                              )}
                             </Space>
                             <Typography.Paragraph
                               type="secondary"
@@ -632,40 +634,6 @@ export function McpPanel({ data, busy, action }: PanelProps) {
                                     onChange={(enabled) => void updateToolQuick(tool, { enabled })}
                                   />
                                 </Space>
-                                {tool.read_only === false && (
-                                  <Button
-                                    size="small"
-                                    disabled={!!busy}
-                                    onClick={() =>
-                                      void updateToolQuick(tool, {
-                                        write_enabled: !(tool.write_enabled ?? false),
-                                      })
-                                    }
-                                  >
-                                    {tool.write_enabled ? "关闭写入许可" : "开放写入许可"}
-                                  </Button>
-                                )}
-                                {hasUnconfirmed && tool.observed_version && (
-                                  <Button
-                                    size="small"
-                                    type="primary"
-                                    disabled={!!busy}
-                                    onClick={() =>
-                                      void action(
-                                        `mcp-confirm-inline-${tool.id}`,
-                                        async () => {
-                                          await adminApi(
-                                            `/mcp-servers/${selectedServer.id}/tools/${encodeURIComponent(tool.id)}/confirm/${tool.observed_version}`,
-                                            { method: "POST" },
-                                          );
-                                        },
-                                        `已确认 ${tool.display_name} v${tool.observed_version}`,
-                                      )
-                                    }
-                                  >
-                                    确认新版本 v{tool.observed_version}
-                                  </Button>
-                                )}
                               </Space>
                               <Button
                                 size="small"

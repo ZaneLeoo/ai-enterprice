@@ -138,12 +138,7 @@ export type RunEvent = {
     questions?: UserQuestion[];
     answers?: Record<string, string>;
     reason?: string;
-    confirmation_id?: string;
-    prompt?: string;
     expires_at?: string;
-    approved?: boolean;
-    note?: string | null;
-    resolution?: "expired" | "cancelled";
     quota_scope?: string;
     quota_metric?: string;
     retry_after_seconds?: number;
@@ -182,8 +177,7 @@ export type ArtifactJob = {
   finished_at?: string | null;
 };
 export const isActive = (run: Run | null) =>
-  !!run &&
-  ["queued", "running", "waiting_confirmation", "waiting_input", "cancelling"].includes(run.status);
+  !!run && ["queued", "running", "waiting_input", "cancelling"].includes(run.status);
 
 export type ApiErrorDetails = {
   message?: string | undefined;
@@ -279,8 +273,10 @@ export function formatQuotaError(scope?: string, metric?: string): string {
 }
 
 export const controlErrors: Record<string, string> = {
+  agent_required: "请先选择一个可用的 Agent 并新建对话。",
+  tool_gate_removed: "此次运行已因工具配置更新而中断，请重新发送消息。",
   agent_unavailable: "此会话的 Agent 已不可用，请联系管理员或另开会话。",
-  permission_denied: "当前账号没有执行此操作的权限，请联系管理员分配角色或资源授权。",
+  permission_denied: "当前账号没有执行此操作的权限，请联系管理员分配 Agent 使用角色。",
   resource_forbidden: "当前账号没有使用该资源的权限，请联系管理员授权。",
   user_auth_required: "请先登录工作助手。",
   invalid_credentials: "账号或密码不正确。",
@@ -289,19 +285,7 @@ export const controlErrors: Record<string, string> = {
   skill_disabled: "Agent 绑定的 Skill 已禁用，请联系管理员。",
   tool_version_unavailable: "工具接口或版本已变化，请联系管理员重新绑定并发布。",
   mcp_server_disabled: "MCP 服务已禁用，请联系管理员。",
-  tool_not_read_only: "工具不再满足只读要求，已停止执行，请联系管理员。",
-  tool_write_disabled: "该写操作工具未获管理员开放写入许可，请联系管理员。",
-  tool_write_contract_required: "写操作工具缺少幂等执行契约或未开启写入许可，请联系管理员。",
   skill_tools_not_allowed: "Skill 的工具依赖与 Agent 绑定不一致，请联系管理员。",
-  write_confirmation_required: "写操作缺少匹配的用户确认，已停止执行。",
-  write_result_requires_review:
-    "前次运行已发起写操作，为避免重复提交，请先核实业务结果后再发送新消息。",
-  confirmation_not_found: "未找到对应的确认请求，或当前账号无权访问。",
-  confirmation_expired: "确认请求已超时失效，未执行写入操作，请重新发起。",
-  confirmation_already_resolved: "此次确认请求已处理或运行已结束，请勿重复提交。",
-  confirmation_rejected: "已拒绝此次写入操作，未执行写入。",
-  confirmation_cancelled: "当前运行已停止，待确认操作已取消。",
-  confirmation_parameters_changed: "操作参数或工具版本已变化，已停止执行，请重新发起。",
   question_not_found: "未找到此提问，或当前账号没有访问权限。",
   question_already_resolved: "此提问已处理或运行已结束，请刷新查看结果。",
   question_cancelled: "此次提问已取消。",

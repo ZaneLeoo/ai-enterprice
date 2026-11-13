@@ -31,6 +31,7 @@ from eap_api.artifact_service import ArtifactService
 from eap_api.config import get_settings
 from eap_api.control_errors import ControlError
 from eap_api.identity import hash_password
+from check_worker import running_worker
 from eap_api.main import create_app
 from eap_api.model_config import load_model_settings
 from langchain_core.messages import AIMessageChunk
@@ -153,7 +154,7 @@ async def verify(live, output, formats):
             patches.enter_context(patch("eap_api.run_manager.AgentRuntime", partial(AgentRuntime, transport=httpx.MockTransport(parent_model))))
             patches.enter_context(patch("eap_api.artifact_service.create_chat_model", lambda *_args, **_kwargs: CodeModel()))
         app = create_app()
-        async with app.router.lifespan_context(app):
+        async with app.router.lifespan_context(app), running_worker(app):
             transport = httpx.ASGITransport(app=app)
             async with (httpx.AsyncClient(transport=transport, base_url="http://test.local/api/v1") as admin,
                         httpx.AsyncClient(transport=transport, base_url="http://test.local/api/v1") as owner,
@@ -161,13 +162,17 @@ async def verify(live, output, formats):
                 await request(admin, "POST", "/admin/login", json={"username": "office-admin", "password": PASSWORD})
                 inventory = await request(admin, "GET", "/admin/tools")
                 tools = [item for item in inventory if item["name"] in FORMATS]
-                assert len(tools) == 3 and all(item["effect"] == "artifact_create" and not item["read_only"] for item in tools)
+                assert len(tools) == 3
                 refs = [{"id": item["id"], "version": item["current_version"]} for item in tools]
                 model_settings = load_model_settings()
                 model = await request(admin, "POST", "/admin/models", 201, json={"display_name": "Office验收模型", "api_key": model_settings.api_key.get_secret_value(), "config": {"base_url": str(model_settings.base_url), "model_name": model_settings.name, "provider": model_settings.provider, "thinking": model_settings.thinking}})
                 agent = await request(admin, "POST", "/admin/agents", 201, json={"draft": {"name": "Office隔离验收", "model_id": model["id"], "prompt": "按要求生成文件，准确使用可用文件工具。", "tools": refs, "limits": {"max_output_tokens": 4096, "timeout_seconds": 120}}})
                 await request(admin, "POST", f"/admin/agents/{agent['id']}/publish", 201)
-                role_payload = {"name": "Office验收角色", "permissions": ["chat.use", "agent.use", "tool.use"], "resources": [{"resource_type": "tool", "resource_id": ref["id"]} for ref in refs] + [{"resource_type": "agent", "resource_id": agent["id"]}]}
+                role_payload = {
+                    "name": "Office验收角色",
+                    "permissions": ["chat.use", "agent.use"],
+                    "agent_ids": [agent["id"]],
+                }
                 role = await request(admin, "POST", "/admin/identity/roles", 201, json=role_payload)
                 for username, client in (("office-owner", owner), ("office-other", other)):
                     user = await request(admin, "POST", "/admin/identity/users", 201, json={"username": username, "display_name": username, "password": PASSWORD})
@@ -320,9 +325,9 @@ async def verify(live, output, formats):
                     finally:
                         await restarted.close()
                     # Revoked grants cannot turn a historical card into a durable file credential.
-                    role_payload["resources"] = [{"resource_type": "agent", "resource_id": agent["id"]}]
+                    role_payload["agent_ids"] = []
                     await request(admin, "PUT", f"/admin/identity/roles/{role['id']}", json=role_payload)
-                    await request(owner, "GET", artifacts[0]["download_url"].removeprefix("/api/v1"), 404)
+                    await request(owner, "GET", artifacts[0]["download_url"].removeprefix("/api/v1"), 403)
                     print("PASS: runtime sandbox isolation, idempotency, immutable revision, cancellation, durable cleanup retry, streamed cancellation usage, restart recovery, busy-session protection, owner isolation and permission recheck", flush=True)
                 await request(owner, "POST", "/auth/logout", 204)
                 await request(owner, "GET", artifacts[0]["download_url"].removeprefix("/api/v1"), 401)

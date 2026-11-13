@@ -6,6 +6,7 @@ import os
 import secrets
 import signal
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
 from zipfile import ZipFile
@@ -17,6 +18,8 @@ from alembic.config import Config
 from cryptography.fernet import Fernet
 from psycopg import sql
 from sqlalchemy.engine import make_url
+
+from check_worker import running_worker
 
 from eap_api.admin_auth import PBKDF_ROUNDS
 from eap_api.config import get_settings
@@ -77,8 +80,17 @@ def main():
             # Uvicorn re-raises captured signals after graceful app shutdown.
             # A Python handler lets the outer finally drop the disposable DB.
             signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+            app = create_app()
+            api_lifespan = app.router.lifespan_context
+
+            @asynccontextmanager
+            async def lifespan(application):
+                async with api_lifespan(application), running_worker(application):
+                    yield
+
+            app.router.lifespan_context = lifespan
             uvicorn.run(
-                create_app(),
+                app,
                 host="0.0.0.0",
                 port=8000,
                 access_log=False,

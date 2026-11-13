@@ -23,6 +23,7 @@ from eap_api.config import get_settings
 from eap_api.control_tools import seed_builtin_tools
 from eap_api.identity import hash_password
 from eap_api.identity_auth import USER_COOKIE, token_digest
+from check_worker import running_worker
 from eap_api.main import create_app
 from eap_api.store import Identity
 from psycopg import sql
@@ -136,7 +137,7 @@ async def verify():
         partial(AgentRuntime, transport=httpx.MockTransport(model_response)),
     ):
         app = create_app()
-        async with app.router.lifespan_context(app):
+        async with app.router.lifespan_context(app), running_worker(app):
             store, manager = app.state.chat_store, app.state.run_manager
             manager.expiry_task.cancel()  # Expire deterministically below.
             await asyncio.gather(manager.expiry_task, return_exceptions=True)
@@ -166,23 +167,21 @@ async def verify():
                     for t in await request(admin, "GET", "/admin/tools")
                     if t["name"] in NAMES
                 ]
-                assert len(tools) == 2 and {t["effect"] for t in tools} == {
-                    "user_input",
-                    "session_state",
-                }
-                assert all(not t["read_only"] and not t["write_enabled"] for t in tools)
+                assert len(tools) == 2
                 for item in tools:
                     versions = await request(
                         admin, "GET", f"/admin/tools/{item['id']}/versions"
                     )
                     assert len(versions) == 1 and versions[0]["spec"]["output_schema"]
-                role_payload = {
-                    "name": "交互测试",
-                    "permissions": ["chat.use", "agent.use", "tool.use"],
-                    "resources": [
-                        {"resource_type": "tool", "resource_id": t["id"]} for t in tools
-                    ],
-                }
+                model = await request(admin, "POST", "/admin/models", 201, json={
+                    "display_name": "交互测试模型", "api_key": "offline-test-model",
+                    "config": {"base_url": "https://api.openai.com/v1", "model_name": "contract"}})
+                default_agent = await request(admin, "POST", "/admin/agents", 201, json={"draft": {
+                    "name": "交互测试助手", "model_id": model["id"],
+                    "tools": [{"id": tool["id"], "version": 1} for tool in tools]}})
+                await request(admin, "POST", f"/admin/agents/{default_agent['id']}/publish", 201)
+                role_payload = {"name": "交互测试", "permissions": ["chat.use", "agent.use"],
+                    "agent_ids": [default_agent["id"]]}
                 role = await request(
                     admin, "POST", "/admin/identity/roles", 201, json=role_payload
                 )
@@ -220,7 +219,7 @@ async def verify():
                 # A server-backed authenticated session in another tenant with the SAME user ID.
                 async with store.pool.connection() as conn:
                     await conn.execute(
-                        "INSERT INTO identity_tenants(id,name) VALUES('foreign-interaction','Foreign')"
+                        "INSERT INTO identity_tenants(id,code,name) VALUES('foreign-interaction','foreign-interaction','Foreign')"
                     )
                     await conn.execute(
                         "INSERT INTO identity_users(tenant_id,id,username,display_name,password_hash,enabled) VALUES('foreign-interaction',%s,'foreign','Foreign',%s,true)",
@@ -235,7 +234,7 @@ async def verify():
                 async def start(session=None, agent_id=None):
                     if session is None:
                         session = await request(
-                            owner, "POST", "/sessions", 201, json={"agent_id": agent_id}
+                            owner, "POST", "/sessions", 201, json={"agent_id": agent_id or default_agent["id"]}
                         )
                     run = await request(
                         owner,
@@ -314,7 +313,7 @@ async def verify():
                         "INSERT INTO governance_policies(tenant_id,scope,scope_id,config) VALUES(%s,'user',%s,'{\"concurrent_runs\":1}'::jsonb)",
                         (identity.tenant_id, identity.user_id),
                     )
-                another = await request(owner, "POST", "/sessions", 201, json={})
+                another = await request(owner, "POST", "/sessions", 201, json={"agent_id": default_agent["id"]})
                 await request(
                     owner,
                     "POST",
@@ -457,21 +456,7 @@ async def verify():
                     "PASS: question cancellation resumes with cancelled receipt, Run Stop/expiry/restart and answer/cancel race"
                 )
 
-                no_grants = {**role_payload, "resources": []}
-                await request(
-                    admin, "PUT", f"/admin/identity/roles/{role['id']}", json=no_grants
-                )
-                await seed_builtin_tools(store)
-                mode.update(tool=None, expected=set())
-                session, run = await start()
-                await wait_status(owner, run["id"], {"succeeded"})
-                assert await request(owner, "GET", "/tools") == []
-                await request(
-                    admin,
-                    "PUT",
-                    f"/admin/identity/roles/{role['id']}",
-                    json=role_payload,
-                )
+                no_grants = {**role_payload, "agent_ids": []}
                 mode.update(tool="ask_user_question", expected=NAMES)
                 for action in ("revoke", "disable"):
                     session, run, qid = await pending()
@@ -489,26 +474,18 @@ async def verify():
                             "/admin/tools/builtin:ask_user_question",
                             json={"display_name": "向用户提问", "enabled": False},
                         )
-                    await answer(qid, {"format": "自由文本"})
-                    done = await wait_status(owner, run["id"], {"failed"})
-                    assert done["error_code"] == (
-                        "resource_forbidden" if action == "revoke" else "tool_disabled"
-                    )
-                    assert not any(
-                        e["kind"] == "tool.completed" for e in await transcript(session)
-                    )
-                    await request(
-                        admin,
-                        "PUT",
-                        f"/admin/identity/roles/{role['id']}",
-                        json=role_payload,
-                    )
-                    await request(
-                        admin,
-                        "PATCH",
-                        "/admin/tools/builtin:ask_user_question",
-                        json={"display_name": "向用户提问", "enabled": True},
-                    )
+                    if action == "revoke":
+                        await request(owner, "POST", f"/questions/{qid}/answer", 404,
+                            headers={"Idempotency-Key": uuid4().hex}, json={"answers": {"format": "自由文本"}})
+                        await request(admin, "PUT", f"/admin/identity/roles/{role['id']}", json=role_payload)
+                        await request(owner, "POST", f"/runs/{run['id']}/cancel")
+                        continue
+                    await request(owner, "POST", f"/questions/{qid}/answer", 404,
+                        headers={"Idempotency-Key": uuid4().hex}, json={"answers": {"format": "自由文本"}})
+                    await request(admin, "PATCH", "/admin/tools/builtin:ask_user_question",
+                        json={"display_name": "向用户提问", "enabled": True})
+                    await request(owner, "POST", f"/runs/{run['id']}/cancel")
+                    continue
 
                 todos = [
                     {
@@ -539,20 +516,6 @@ async def verify():
                 await wait_status(owner, run["id"], {"succeeded"})
                 assert await manager.runs.todos(session["id"], identity) == []
 
-                model = await request(
-                    admin,
-                    "POST",
-                    "/admin/models",
-                    201,
-                    json={
-                        "display_name": "交互测试模型",
-                        "api_key": "offline-test-model",
-                        "config": {
-                            "base_url": "https://api.openai.com/v1",
-                            "model_name": "contract",
-                        },
-                    },
-                )
                 agent = await request(
                     admin,
                     "POST",
@@ -560,7 +523,7 @@ async def verify():
                     201,
                     json={
                         "draft": {
-                            "name": "交互测试助手",
+                            "name": "单提问测试助手",
                             "model_id": model["id"],
                             "prompt": "准确回答。",
                             "tools": [
@@ -578,10 +541,7 @@ async def verify():
                     f"/admin/identity/roles/{role['id']}",
                     json={
                         **role_payload,
-                        "resources": [
-                            *role_payload["resources"],
-                            {"resource_type": "agent", "resource_id": agent["id"]},
-                        ],
+                        "agent_ids": [*role_payload["agent_ids"], agent["id"]],
                     },
                 )
                 mode.update(
@@ -647,8 +607,8 @@ def main():
                 autocommit=True,
             ) as test_conn:
                 test_conn.execute(
-                    "INSERT INTO identity_tenants(id,name) VALUES(%s,'Interaction tests')",
-                    (tenant,),
+                    "INSERT INTO identity_tenants(id,code,name) VALUES(%s,%s,'Interaction tests')",
+                    (tenant,tenant),
                 )
             asyncio.run(verify())
             command.downgrade(Config("alembic.ini"), "0024_artifact_delivery_key")

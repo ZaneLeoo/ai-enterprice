@@ -83,7 +83,7 @@ def main():
                 endpoint = f"{base}/{kb}/documents"
                 response = client.post(
                     endpoint,
-                    data={"title": "报工规则", "access_level": "tenant"},
+                    data={"title": "报工规则"},
                     files={
                         "file": (
                             "rule.md",
@@ -127,7 +127,6 @@ def main():
                 assert updated.status_code == 201, updated.json()
                 assert (
                     updated.json()["current_version"] == 2
-                    and updated.json()["access_level"] == "tenant"
                 )
                 assert (
                     updated.json()["active_index_job_id"] is None

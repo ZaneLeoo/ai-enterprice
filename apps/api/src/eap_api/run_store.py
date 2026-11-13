@@ -41,36 +41,6 @@ async def record(
     await audit_run_event(conn, run_id, row["seq"], kind, data)
 
 
-async def cancel_pending(
-    conn: AsyncConnection[dict[str, Any]], run_id: str, resolution: str
-) -> None:
-    cur = await conn.execute(
-        "UPDATE tool_confirmations SET status=%s,decided_at=now() WHERE run_id=%s "
-        "AND (status='pending' OR (status='approved' AND consumed_at IS NULL)) RETURNING *",
-        (resolution, run_id),
-    )
-    for item in await cur.fetchall():
-        info = {
-            "confirmation_id": item["id"],
-            "tool_call_id": item["tool_call_id"],
-            "resolution": resolution,
-        }
-        await record(conn, run_id, f"confirmation.{resolution}", info)
-        if not await tool_finished(conn, run_id, item["tool_call_id"]):
-            await record(
-                conn,
-                run_id,
-                "tool.cancelled",
-                {
-                    "tool_call_id": item["tool_call_id"],
-                    "name": item["name"],
-                    "display_name": item["display_name"],
-                    "category": "tool",
-                    "duration_ms": 0,
-                },
-            )
-
-
 async def tool_finished(conn: AsyncConnection[dict[str, Any]], run_id: str, call_id: str) -> bool:
     row = await conn.execute(
         "SELECT 1 FROM chat_run_events WHERE run_id=%s AND data->>'tool_call_id'=%s "
@@ -191,7 +161,7 @@ class RunStore:
                     raise StoreError("idempotency_conflict")
                 return existing, False
             cur = await conn.execute(
-                "SELECT id FROM chat_runs WHERE session_id=%s AND status IN ('queued','running','waiting_confirmation','waiting_input','cancelling')",
+                "SELECT id FROM chat_runs WHERE session_id=%s AND status IN ('queued','running','waiting_input','cancelling')",
                 (session_id,),
             )
             if await cur.fetchone():
@@ -208,12 +178,6 @@ class RunStore:
                     or previous["input"] != message
                 ):
                     raise StoreError("retry_not_allowed")
-                cur = await conn.execute(
-                    "SELECT 1 FROM tool_confirmations WHERE run_id=%s AND consumed_at IS NOT NULL LIMIT 1",
-                    (retry_of,),
-                )
-                if await cur.fetchone():
-                    raise StoreError("write_result_requires_review")
                 user_message_id = previous["user_message_id"]
             # Resolve only a NEW Run, under the session lock. Replays must keep
             # working even after an administrator changes or disables resources.
@@ -282,12 +246,10 @@ class RunStore:
         async with self.store.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
                 "UPDATE chat_runs SET status='running' WHERE id=%s AND status=ANY(%s) "
-                "AND NOT EXISTS(SELECT 1 FROM tool_confirmations WHERE run_id=%s AND status='pending') "
                 "AND NOT EXISTS(SELECT 1 FROM user_questions WHERE run_id=%s AND status='pending') RETURNING id",
                 (
                     run_id,
-                    ["waiting_confirmation", "waiting_input"] if resume else ["queued"],
-                    run_id,
+                    ["waiting_input"] if resume else ["queued"],
                     run_id,
                 ),
             )
@@ -299,11 +261,11 @@ class RunStore:
             return True
 
     async def queue_resume(self, run_id: str) -> bool:
-        """Put an answered or approved Run back into the durable dispatch queue."""
+        """Put a Run with an answered question back into the durable dispatch queue."""
         async with self.store.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
                 "UPDATE chat_runs SET status='queued',worker_id=NULL,lease_until=NULL "
-                "WHERE id=%s AND status IN ('waiting_confirmation','waiting_input') RETURNING id",
+                "WHERE id=%s AND status='waiting_input' RETURNING id",
                 (run_id,),
             )
             if not await cur.fetchone():
@@ -321,7 +283,7 @@ class RunStore:
                            EXISTS(
                                SELECT 1 FROM chat_run_events e
                                WHERE e.run_id=r.id
-                                 AND e.kind IN ('run.waiting_confirmation','run.waiting_input')
+                               AND e.kind='run.waiting_input'
                            ) AS is_resume
                     FROM chat_runs r
                     WHERE r.status='queued'
@@ -342,7 +304,7 @@ class RunStore:
             if row is None:
                 return None
             claimed = dict(row)
-            is_resume = bool(claimed.pop("is_resume", False))
+            is_resume = bool(claimed["is_resume"])
             await record(
                 conn,
                 claimed["id"],
@@ -398,15 +360,6 @@ class RunStore:
                 )
             elif kind == "model.usage":
                 await record_model_usage(conn, run_id, data)
-            if kind in {"tool.completed", "tool.failed", "tool.cancelled"}:
-                await conn.execute(
-                    "UPDATE tool_confirmations SET execution_state=%s WHERE run_id=%s AND tool_call_id=%s AND consumed_at IS NOT NULL",
-                    (
-                        "succeeded" if kind == "tool.completed" else "unknown",
-                        run_id,
-                        data.get("tool_call_id"),
-                    ),
-                )
             await record(conn, run_id, kind, data)
 
     async def finish(
@@ -416,7 +369,6 @@ class RunStore:
         error_code: str | None = None,
         final_output: str | None = None,
         *,
-        expire_pending: bool = False,
         expire_question: bool = False,
     ) -> None:
         async with self.store.pool.connection() as conn, conn.transaction():
@@ -424,16 +376,6 @@ class RunStore:
             row = await cur.fetchone()
             if not row or row["status"] in TERMINAL:
                 return
-            if expire_pending:
-                # Recheck under the same Run lock as decisions. A stale worker
-                # candidate must not terminate a newly approved/resumed operation.
-                pending = await conn.execute(
-                    "SELECT 1 FROM tool_confirmations WHERE run_id=%s AND expires_at<=now() "
-                    "AND (status='pending' OR (status='approved' AND consumed_at IS NULL)) LIMIT 1",
-                    (run_id,),
-                )
-                if not await pending.fetchone():
-                    return
             if expire_question:
                 pending = await conn.execute(
                     "SELECT 1 FROM user_questions WHERE run_id=%s AND expires_at<=now() "
@@ -444,12 +386,7 @@ class RunStore:
                     return
             if row["status"] == "cancelling":
                 status = "cancelled"
-            await cancel_pending(conn, run_id, "expired" if expire_pending else "cancelled")
             await cancel_questions(conn, run_id, "expired" if expire_question else "cancelled")
-            await conn.execute(
-                "UPDATE tool_confirmations SET execution_state='unknown' WHERE run_id=%s AND execution_state='started'",
-                (run_id,),
-            )
             starts = await conn.execute(
                 "SELECT DISTINCT ON(data->>'tool_call_id') data FROM chat_run_events "
                 "WHERE run_id=%s AND kind='tool.started'",
@@ -502,11 +439,10 @@ class RunStore:
         await self.get(run_id, identity)
         async with self.store.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
-                "UPDATE chat_runs SET status='cancelling' WHERE id=%s AND status IN ('queued','running','waiting_confirmation','waiting_input') RETURNING id",
+                "UPDATE chat_runs SET status='cancelling' WHERE id=%s AND status IN ('queued','running','waiting_input') RETURNING id",
                 (run_id,),
             )
             if await cur.fetchone():
-                await cancel_pending(conn, run_id, "cancelled")
                 await cancel_questions(conn, run_id, "cancelled")
                 await record(conn, run_id, "run.cancelling", {"status": "cancelling"})
 
@@ -524,7 +460,6 @@ class RunStore:
             cur = await conn.execute(
                 """SELECT e.* FROM chat_run_events e JOIN chat_runs r ON r.id=e.run_id
                 WHERE r.session_id=%s AND (e.kind LIKE 'tool.%%'
-                OR e.kind LIKE 'confirmation.%%'
                 OR e.kind LIKE 'question.%%'
                 OR e.kind IN ('message.delta','message.segment.completed','message.completed'))
                 ORDER BY r.created_at,e.seq""",
@@ -535,7 +470,7 @@ class RunStore:
     async def recover(self) -> None:
         async with self.store.pool.connection() as conn:
             cur = await conn.execute(
-                "SELECT id FROM chat_runs WHERE status IN ('queued','running','waiting_confirmation','waiting_input','cancelling')"
+                "SELECT id FROM chat_runs WHERE status IN ('queued','running','waiting_input','cancelling')"
             )
             rows = await cur.fetchall()
         for row in rows:

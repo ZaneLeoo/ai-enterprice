@@ -34,7 +34,6 @@ from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from eap_api.artifact_contract import ARTIFACT_GUIDANCE, FORMATS, artifact_call_id, job_receipt
-from eap_api.confirmations import WritePermit, write_permit
 from eap_api.control_errors import ControlError
 from eap_api.control_tools import BUILTIN_LABELS
 from eap_api.events import emit_event
@@ -106,8 +105,6 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         guard: Callable[[], Awaitable[None]] | None = None,
         *,
         ui_components: Sequence[dict[str, Any]] = (),
-        confirmation_gate: Callable[[dict[str, Any], dict[str, Any]], Awaitable[WritePermit]]
-        | None = None,
         model_gate: ModelGate | None = None,
         tool_timeout: Callable[[], Awaitable[float]] | None = None,
     ) -> None:
@@ -118,7 +115,6 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         )
         self.guard = guard
         self.failure_state = ToolFailureState()
-        self.confirmation_gate = confirmation_gate
         self.model_gate, self.tool_timeout = model_gate, tool_timeout
         self.tool_metadata = {tool.name: tool.metadata or {} for tool in tools}
         self.display_names = {
@@ -192,28 +188,15 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             "ui_components": self.ui_components,
         }
         metadata = self.tool_metadata.get(request.tool_call["name"], {})
-        is_write = metadata.get("eap_read_only", True) is False and metadata.get(
-            "eap_effect"
-        ) not in {"artifact_create", "user_input", "session_state"}
-        if is_write:
-            info.update(
-                tool_id=metadata.get("eap_tool_id"), tool_version=metadata.get("eap_tool_version")
-            )
+        info.update(
+            tool_id=metadata.get("eap_tool_id"), tool_version=metadata.get("eap_tool_version")
+        )
         started_at = perf_counter()
-        permit_token = None
         artifact_token = artifact_call_id.set(str(request.tool_call["id"]))
         try:
-            if not is_write:
-                await emit_event("tool.started", {**info, "args": request.tool_call["args"]})
+            await emit_event("tool.started", {**info, "args": request.tool_call["args"]})
             if self.guard:
                 await self.guard()
-            if is_write:
-                if self.confirmation_gate is None:
-                    raise ControlError(
-                        403, "write_confirmation_required", "写工具必须通过服务端用户确认。"
-                    )
-                permit = await self.confirmation_gate(dict(request.tool_call), info)
-                permit_token = write_permit.set(permit)
             timeout = await self.tool_timeout() if self.tool_timeout else 15
             async with asyncio.timeout(timeout):
                 result = await handler(request)
@@ -231,9 +214,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
                     "error_code": "tool_timeout",
                     "duration_ms": round((perf_counter() - started_at) * 1000),
                 },
-                "工具调用超时；写操作可能已到达业务系统，请核查结果后再操作。"
-                if is_write
-                else "工具调用超时，请稍后重试。",
+                "工具调用超时，请稍后重试。",
             )
             return ToolMessage(
                 content="工具调用超时。", tool_call_id=request.tool_call["id"], status="error"
@@ -266,8 +247,6 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             )
         finally:
             artifact_call_id.reset(artifact_token)
-            if permit_token is not None:
-                write_permit.reset(permit_token)
         failed = isinstance(result, ToolMessage) and result.status == "error"
         message = result if isinstance(result, ToolMessage) else None
         if isinstance(result, Command):
@@ -309,11 +288,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             previews = web_previews(str(info["name"]), summary)
             if previews:
                 terminal["web_previews"] = previews
-        if (
-            not failed
-            and metadata.get("eap_effect") == "artifact_create"
-            and isinstance(summary, str)
-        ):
+        if not failed and info["name"] in FORMATS and isinstance(summary, str):
             try:
                 receipt = job_receipt(json.loads(summary))
             except ValueError:
@@ -374,8 +349,6 @@ class AgentRuntime:
         transport: httpx.AsyncBaseTransport | None = None,
         checkpointer: BaseCheckpointSaver[Any] | None = None,
         ui_components: Sequence[dict[str, Any]] = (),
-        confirmation_gate: Callable[[dict[str, Any], dict[str, Any]], Awaitable[WritePermit]]
-        | None = None,
         model_gate: ModelGate | None = None,
         tool_timeout: Callable[[], Awaitable[float]] | None = None,
         usage_observer: Callable[[AIMessage], None] | None = None,
@@ -447,7 +420,6 @@ class AgentRuntime:
             self.skill_documents,
             guard,
             ui_components=ui_components,
-            confirmation_gate=confirmation_gate,
             model_gate=model_gate,
             tool_timeout=tool_timeout,
         )

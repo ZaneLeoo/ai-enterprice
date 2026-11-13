@@ -116,7 +116,7 @@ def test_schema_is_stable_object_and_contains_no_credentials_or_endpoint_argumen
     bound = create_web_tools(configured=WebSettings(api_key=SecretStr(TEST_KEY)))
     for item in bound:
         spec = builtin_spec(item)
-        assert spec == builtin_spec(registry[item.name]) and spec.read_only
+        assert spec == builtin_spec(registry[item.name])
         schema = convert_to_openai_tool(item)["function"]["parameters"]
         assert schema["type"] == "object" and spec.input_schema["additionalProperties"] is False
         assert not {"oneOf", "anyOf", "$ref"} & schema.keys()

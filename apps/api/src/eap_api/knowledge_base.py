@@ -44,16 +44,7 @@ KnowledgeName = Annotated[
 ]
 KnowledgeDescription = Annotated[str, StringConstraints(max_length=1000)]
 DocumentStatus = Literal["uploaded", "processing", "ready", "failed", "deleted"]
-DocumentAccessLevel = Literal["tenant", "restricted"]
 SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
-# Admin-only diagnostics. Correlated counts use the tenant/document grant keys
-# in the same query; no per-document HTTP requests or access-policy changes.
-DOCUMENT_GRANT_COUNTS = (
-    "(SELECT count(*) FROM knowledge_document_user_grants g "
-    "WHERE g.tenant_id=d.tenant_id AND g.document_id=d.id) AS user_grant_count,"
-    "(SELECT count(*) FROM knowledge_document_role_grants g "
-    "WHERE g.tenant_id=d.tenant_id AND g.document_id=d.id) AS role_grant_count "
-)
 
 
 class KnowledgeBaseInput(BaseModel):
@@ -93,7 +84,6 @@ class DocumentMetadata(BaseModel):
     size_bytes: int = Field(gt=0)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     status: DocumentStatus = "uploaded"
-    access_level: DocumentAccessLevel = "restricted"
     current_version: int = Field(default=1, gt=0)
 
 
@@ -117,8 +107,6 @@ class KnowledgeDocumentView(DocumentMetadata):
     index_chunk_count: int | None = None
     index_error: str | None = None
     cleanup_pending: bool = False
-    user_grant_count: int | None = Field(default=None, ge=0)
-    role_grant_count: int | None = Field(default=None, ge=0)
 
 
 def document_storage_key(
@@ -561,9 +549,8 @@ async def list_documents(knowledge_base_id: str, db: ControlDB) -> list[Knowledg
             conn,
             "SELECT d.*,v.extracted_storage_key,v.extracted_char_count,v.page_count,"
             "j.id AS index_job_id,j.status AS index_status,j.completed_chunks AS index_completed_chunks,"
-            "j.chunk_count AS index_chunk_count,j.error_message AS index_error,"
-            + DOCUMENT_GRANT_COUNTS
-            + "FROM knowledge_documents d JOIN knowledge_document_versions v "
+            "j.chunk_count AS index_chunk_count,j.error_message AS index_error "
+            "FROM knowledge_documents d JOIN knowledge_document_versions v "
             "ON v.tenant_id=d.tenant_id AND v.document_id=d.id AND v.version=d.current_version "
             "LEFT JOIN LATERAL (SELECT * FROM knowledge_index_jobs j WHERE j.tenant_id=d.tenant_id "
             "AND j.document_id=d.id ORDER BY j.created_at DESC,j.id DESC LIMIT 1) j ON true "
@@ -580,9 +567,8 @@ async def get_document(
     async with db.pool.connection() as conn:
         row = await fetch_one(
             conn,
-            "SELECT d.*,v.extracted_storage_key,v.extracted_char_count,v.page_count,"
-            + DOCUMENT_GRANT_COUNTS
-            + "FROM knowledge_documents d JOIN knowledge_document_versions v "
+            "SELECT d.*,v.extracted_storage_key,v.extracted_char_count,v.page_count "
+            "FROM knowledge_documents d JOIN knowledge_document_versions v "
             "ON v.tenant_id=d.tenant_id AND v.document_id=d.id AND v.version=d.current_version "
             "WHERE d.tenant_id=%s AND d.knowledge_base_id=%s AND d.id=%s",
             (tenant_id(), knowledge_base_id, document_id),
@@ -598,9 +584,8 @@ async def upload_document(
     db: ControlDB,
     file: UploadFile,
     title: Annotated[KnowledgeName, Form()],
-    access_level: Annotated[DocumentAccessLevel, Form()] = "restricted",
 ) -> KnowledgeDocumentView:
-    return await ingest_document(knowledge_base_id, db, file, title, access_level)
+    return await ingest_document(knowledge_base_id, db, file, title)
 
 
 @router.post("/{knowledge_base_id}/documents/{document_id}/versions", status_code=201)
@@ -612,9 +597,7 @@ async def replace_document(
     title: Annotated[KnowledgeName, Form()],
     expected_version: Annotated[int, Form(gt=0)],
 ) -> KnowledgeDocumentView:
-    return await ingest_document(
-        knowledge_base_id, db, file, title, "restricted", document_id, expected_version
-    )
+    return await ingest_document(knowledge_base_id, db, file, title, document_id, expected_version)
 
 
 async def invalidate_indexes(conn: Conn, document_id: str) -> None:
@@ -693,7 +676,6 @@ async def ingest_document(
     db: ChatStore,
     file: UploadFile,
     title: str,
-    access_level: DocumentAccessLevel,
     replacing_id: str | None = None,
     expected_version: int | None = None,
 ) -> KnowledgeDocumentView:
@@ -747,8 +729,8 @@ async def ingest_document(
             else:
                 await conn.execute(
                     "INSERT INTO knowledge_documents(tenant_id,id,knowledge_base_id,title,original_filename,"
-                    "media_type,size_bytes,storage_key,sha256,status,access_level,current_version) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,'processing',%s,1)",
+                    "media_type,size_bytes,storage_key,sha256,status,current_version) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,'processing',1)",
                     (
                         tenant_id(),
                         document_id,
@@ -759,7 +741,6 @@ async def ingest_document(
                         len(data),
                         source_key,
                         digest,
-                        access_level,
                     ),
                 )
             await conn.execute(
@@ -825,7 +806,6 @@ async def ingest_document(
 
 __all__ = [
     "SUPPORTED_DOCUMENT_TYPES",
-    "DocumentAccessLevel",
     "DocumentMetadata",
     "DocumentStatus",
     "KnowledgeBaseInput",

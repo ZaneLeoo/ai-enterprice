@@ -35,7 +35,7 @@ def knowledge_sources(tool_name: str, summary: object) -> list[dict[str, object]
 
 
 def source_cards(raw_sources: object) -> list[dict[str, object]]:
-    """Bounded local citation pointers; full text is fetched with current ACLs."""
+    """Bounded local citation pointers; full text rechecks current Agent access."""
     if not isinstance(raw_sources, list):
         return []
     sources: list[dict[str, object]] = []

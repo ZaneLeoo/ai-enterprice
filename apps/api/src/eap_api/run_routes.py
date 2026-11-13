@@ -44,12 +44,6 @@ class RunInput(BaseModel):
         return value
 
 
-class ConfirmationDecision(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    approved: bool
-    note: str | None = Field(default=None, max_length=500)
-
-
 @router.post("/questions/{question_id}/answer")
 async def question_answer(
     question_id: UUID,
@@ -76,36 +70,6 @@ async def question_answer(
     trace_id_context.set(run["trace_id"])
     await ensure_session_access(manager.store, principal, run["session_id"])
     return await manager.answer(principal.identity, str(question_id), payload, idempotency_key)
-
-
-@router.post("/confirmations/{confirmation_id}/decision")
-async def confirmation_decision(
-    confirmation_id: str,
-    payload: ConfirmationDecision,
-    request: Request,
-    manager: ManagerDep,
-    principal: PrincipalDep,
-    idempotency_key: Annotated[
-        str, Header(min_length=8, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
-    ],
-) -> dict[str, Any]:
-    check_origin(request)
-    from eap_api.control_db import fetch_one
-
-    async with manager.store.pool.connection() as conn:
-        row = await fetch_one(
-            conn,
-            "SELECT run_id FROM tool_confirmations WHERE id=%s AND tenant_id=%s AND user_id=%s",
-            (confirmation_id, principal.identity.tenant_id, principal.identity.user_id),
-        )
-    if row is None:
-        raise StoreError("confirmation_not_found", 404)
-    run = await manager.runs.get(row["run_id"], principal.identity)
-    trace_id_context.set(run["trace_id"])
-    await ensure_session_access(manager.store, principal, run["session_id"])
-    return await manager.respond(
-        principal.identity, confirmation_id, payload.approved, payload.note, idempotency_key
-    )
 
 
 @router.post("/sessions/{session_id}/runs", status_code=202)

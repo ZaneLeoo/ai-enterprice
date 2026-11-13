@@ -87,7 +87,7 @@ function AgentSelector() {
   return (
     <ModelSelectorRoot
       models={[
-        { id: "default", name: "默认 Agent", description: "部署配置" },
+        { id: "select-agent", name: "选择 Agent", description: "请选择已授权的 Agent" },
         ...agents.map((agent) => ({
           id: agent.id,
           name: agent.name,
@@ -103,8 +103,8 @@ function AgentSelector() {
             ]
           : []),
       ]}
-      value={value ?? "default"}
-      onValueChange={(value) => onChange(value === "default" ? null : value)}
+      value={value ?? "select-agent"}
+      onValueChange={(value) => onChange(value === "select-agent" ? null : value)}
     >
       <ModelSelectorTrigger aria-label="选择 Agent" size="sm" variant="ghost" disabled={disabled} />
       <ModelSelectorContent searchable />
@@ -154,7 +154,7 @@ function ChatLoginCard({ onLoggedIn }: { onLoggedIn: (session: UserSession) => v
           </span>
           <div className="flex flex-col gap-0.5">
             <h2 className="text-base font-semibold tracking-tight">登录工作助手</h2>
-            <p className="text-muted-foreground text-xs">使用企业账号访问已授权的 Agent 与工具</p>
+            <p className="text-muted-foreground text-xs">使用企业账号访问已授权的 Agent</p>
           </div>
         </div>
         {loginError && (
@@ -260,7 +260,6 @@ function Workspace({
   );
   const running = isActive(chat.run);
   const showRunOutcome = chat.run != null && !running && chat.run.status !== "succeeded";
-  const waitingConfirmation = chat.run?.status === "waiting_confirmation";
   const waitingInput = chat.run?.status === "waiting_input";
   const messages = useMemo(
     () => toThreadMessages(chat.messages, chat.runs, chat.run, chat.events),
@@ -271,7 +270,7 @@ function Workspace({
     : selectedAgent;
   const activeAgentName = activeAgentId
     ? (agents.find((a) => a.id === activeAgentId)?.name ?? "已绑定 Agent")
-    : "默认 Agent";
+    : "选择 Agent";
   const threadList: ExternalStoreThreadListAdapter = {
     threadId: sessionId ?? undefined,
     threads: sessions
@@ -350,7 +349,7 @@ function Workspace({
     convertMessage: (message) => message,
     isRunning: running,
     isLoading: chat.loading,
-    isSendDisabled: chat.loading || chat.sending,
+    isSendDisabled: chat.loading || chat.sending || !activeAgentId,
     onNew: async (message) => {
       const text = message.content
         .filter((part) => part.type === "text")
@@ -359,9 +358,6 @@ function Workspace({
       if (text.trim()) await chat.send(text);
     },
     onCancel: chat.cancel,
-    onRespondToToolApproval: async ({ approvalId, approved, text, reason }) => {
-      await chat.respondToConfirmation(approvalId, Boolean(approved), text ?? reason);
-    },
   });
   return (
     <AgentSelection.Provider
@@ -397,13 +393,11 @@ function Workspace({
                         running ? "working" : chat.run?.status === "failed" ? "failed" : "done"
                       }
                       label={
-                        waitingConfirmation
-                          ? `${activeAgentName} · 等待确认`
-                          : waitingInput
-                            ? `${activeAgentName} · 等待回答`
-                            : running
-                              ? `${activeAgentName} · 执行中`
-                              : activeAgentName
+                        waitingInput
+                          ? `${activeAgentName} · 等待回答`
+                          : running
+                            ? `${activeAgentName} · 执行中`
+                            : activeAgentName
                       }
                     />
                     {!authRequired && <ReferenceSidebarHeaderToggle />}
@@ -534,7 +528,12 @@ export function App() {
         if (!handleAuthFailure(failure)) setError(errorText(failure));
       });
     void api<Agent[]>("/agents")
-      .then(setAgents)
+      .then((items) => {
+        setAgents(items);
+        setSelectedAgent((current) =>
+          items.some((agent) => agent.id === current) ? current : (items[0]?.id ?? null),
+        );
+      })
       .catch((failure: unknown) => {
         if (!handleAuthFailure(failure)) setError(errorText(failure));
       });

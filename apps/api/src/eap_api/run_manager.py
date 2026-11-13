@@ -17,29 +17,22 @@ from eap_api.agent_runtime import AgentPaused, AgentRunError, AgentRuntime, Agen
 from eap_api.artifact_contract import FORMATS
 from eap_api.artifact_service import ArtifactService
 from eap_api.config import Settings
-from eap_api.confirmations import ConfirmationService, decide
 from eap_api.control_db import fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_models import ModelConfig
-from eap_api.control_tools import VersionRef, active_tool
-from eap_api.control_ui_components import active_component
+from eap_api.control_tools import VersionRef
 from eap_api.events import event_sink
 from eap_api.identity import Principal, resolve_principal
 from eap_api.interaction_contract import QuestionAnswer
 from eap_api.knowledge_context import runtime_ticket
 from eap_api.knowledge_contract import KNOWLEDGE_GUIDANCE, KNOWLEDGE_TOOL_ID
 from eap_api.mcp_policy import check_mcp_scope
-from eap_api.model_config import ModelSettings, load_model_settings
+from eap_api.model_config import ModelSettings
 from eap_api.questions import QuestionService, answer_question
 from eap_api.quotas import QuotaRuntime, RateLimiter, admit_run
 from eap_api.request_context import request_id_context, trace_id_context
 from eap_api.run_store import RunStore
-from eap_api.runtime_bindings import (
-    bound_tools,
-    default_refs,
-    default_ui_components,
-    tool_refs_for_ui,
-)
+from eap_api.runtime_bindings import bound_tools, tool_refs_for_ui
 from eap_api.secret_vault import unseal
 from eap_api.store import ChatStore, Identity, StoreError
 from eap_api.usage import reserve_start_on_conn
@@ -77,7 +70,7 @@ class RunManager:
         else:
             # The API serves multiple HTTP instances in the future. It does not own the
             # execution lock and never marks a Worker-owned Run as interrupted.
-            self.expiry_task = asyncio.create_task(self.expire_confirmations())
+            self.expiry_task = asyncio.create_task(self.expire_questions())
 
     async def submit(
         self,
@@ -93,23 +86,15 @@ class RunManager:
             conn: AsyncConnection[dict[str, Any]], session: dict[str, Any]
         ) -> dict[str, Any]:
             selected = await resolve_agent_for_principal(conn, session.get("agent_id"), principal)
-            if selected is None:
-                model = load_model_settings()
-                limits = AgentSettings()
-                refs = await default_refs(conn, self.settings, principal)
-                ui_components = await default_ui_components(conn, principal)
-            else:
-                model_row = selected["model"]
-                model = ModelConfig.model_validate(model_row["config"]).runtime_settings(
-                    unseal(self.settings, model_row["encrypted_key"]), self.settings
-                )
-                limits = AgentSettings.model_validate(selected["config"].get("limits", {}))
-                refs = selected["tool_refs"]
-                ui_components = selected["config"].get("ui_components", [])
-            refs = tool_refs_for_ui(refs, ui_components)
-            policies = await admit_run(
-                conn, principal.identity, selected["id"] if selected else None
+            model_row = selected["model"]
+            model = ModelConfig.model_validate(model_row["config"]).runtime_settings(
+                unseal(self.settings, model_row["encrypted_key"]), self.settings
             )
+            limits = AgentSettings.model_validate(selected["config"].get("limits", {}))
+            refs = selected["tool_refs"]
+            ui_components = selected["config"].get("ui_components", [])
+            refs = tool_refs_for_ui(refs, ui_components)
+            policies = await admit_run(conn, principal.identity, selected["id"])
             await self.rate_limiter.check(principal.identity.tenant_id, policies)
             await reserve_start_on_conn(conn, principal.identity, reservation_key)
             price = await fetch_one(
@@ -124,13 +109,13 @@ class RunManager:
                 "provider": model.resolved_provider,
                 "thinking": model.thinking if model.resolved_provider == "deepseek" else None,
                 "limits": limits.model_dump(),
-                "prompt": selected["config"]["prompt"] if selected else None,
-                "agent_id": selected["id"] if selected else None,
-                "agent_version": selected["version"] if selected else None,
-                "model_id": selected["model_id"] if selected else None,
-                "model_version": selected["model_version"] if selected else None,
+                "prompt": selected["config"]["prompt"],
+                "agent_id": selected["id"],
+                "agent_version": selected["version"],
+                "model_id": selected["model_id"],
+                "model_version": selected["model_version"],
                 "tool_refs": [ref.model_dump() for ref in refs],
-                "skill_refs": selected["config"].get("skills", []) if selected else [],
+                "skill_refs": selected["config"].get("skills", []),
                 "ui_components": ui_components,
                 "request_id": request_id_context.get(),
                 "identity": {
@@ -147,21 +132,20 @@ class RunManager:
 
     async def model_for_run(self, run: dict[str, Any]) -> tuple[ModelSettings, AgentSettings]:
         snapshot = run["snapshot"]
-        if snapshot.get("model_id"):
-            async with self.store.pool.connection() as conn:
-                row = await fetch_one(
-                    conn,
-                    "SELECT config,encrypted_key FROM control_model_versions "
-                    "WHERE model_id=%s AND version=%s",
-                    (snapshot["model_id"], snapshot["model_version"]),
-                )
-            if row is None:
-                raise ControlError(409, "model_version_unavailable", "原运行模型版本不可用。")
-            model = ModelConfig.model_validate(row["config"]).runtime_settings(
-                unseal(self.settings, row["encrypted_key"]), self.settings
+        if not snapshot.get("agent_id") or not snapshot.get("model_id"):
+            raise ControlError(409, "agent_required", "请选择已授权的 Agent 创建新对话。")
+        async with self.store.pool.connection() as conn:
+            row = await fetch_one(
+                conn,
+                "SELECT config,encrypted_key FROM control_model_versions "
+                "WHERE model_id=%s AND version=%s",
+                (snapshot["model_id"], snapshot["model_version"]),
             )
-        else:
-            model = load_model_settings()
+        if row is None:
+            raise ControlError(409, "model_version_unavailable", "原运行模型版本不可用。")
+        model = ModelConfig.model_validate(row["config"]).runtime_settings(
+            unseal(self.settings, row["encrypted_key"]), self.settings
+        )
         return model, AgentSettings.model_validate(snapshot["limits"])
 
     async def execute(
@@ -193,7 +177,6 @@ class RunManager:
                 identity = Identity(
                     snapshot["identity"]["tenant_id"], snapshot["identity"]["user_id"]
                 )
-                confirmations = ConfirmationService(self.store, run["id"], identity)
                 questions = QuestionService(self.store, run["id"], identity)
                 quota = QuotaRuntime(
                     self.store,
@@ -207,30 +190,12 @@ class RunManager:
                 async def guard() -> None:
                     async with self.store.pool.connection() as conn:
                         current = await resolve_principal(conn, identity)
-                        if snapshot.get("agent_id"):
-                            await resolve_agent_version_for_principal(
-                                conn,
-                                snapshot["agent_id"],
-                                snapshot["agent_version"],
-                                current,
-                            )
-                        else:
-                            for ref in refs:
-                                if not current.allows("tool", ref.id):
-                                    raise ControlError(
-                                        403,
-                                        "resource_forbidden",
-                                        f"当前账号没有使用工具 {ref.id} 的权限。",
-                                    )
-                                await active_tool(conn, ref)
-                            for component in snapshot.get("ui_components", []):
-                                if not current.allows("ui_component", component["id"]):
-                                    raise ControlError(
-                                        403,
-                                        "resource_forbidden",
-                                        "当前账号没有使用该界面组件的权限。",
-                                    )
-                                await active_component(conn, component["id"], component["version"])
+                        await resolve_agent_version_for_principal(
+                            conn,
+                            snapshot["agent_id"],
+                            snapshot["agent_version"],
+                            current,
+                        )
                     # Also runs after remote discovery, immediately before MCP
                     # dispatch, so a concurrent debit/revocation takes effect.
                     await quota.tool_timeout()
@@ -240,24 +205,17 @@ class RunManager:
                 ) -> None:
                     async with self.store.pool.connection() as conn:
                         current = await resolve_principal(conn, identity)
-                        if snapshot.get("agent_id"):
-                            selected = await resolve_agent_version_for_principal(
-                                conn,
-                                snapshot["agent_id"],
-                                snapshot["agent_version"],
-                                current,
-                            )
-                            if not agent_binds(selected, "tool", tool_id):
-                                raise ControlError(
-                                    403,
-                                    "resource_forbidden",
-                                    f"当前 Agent 未绑定工具 {tool_id}。",
-                                )
-                        elif not current.allows("tool", tool_id):
+                        selected = await resolve_agent_version_for_principal(
+                            conn,
+                            snapshot["agent_id"],
+                            snapshot["agent_version"],
+                            current,
+                        )
+                        if not agent_binds(selected, "tool", tool_id):
                             raise ControlError(
                                 403,
                                 "resource_forbidden",
-                                f"当前账号没有使用工具 {tool_id} 的权限。",
+                                f"当前 Agent 未绑定工具 {tool_id}。",
                             )
                         check_mcp_scope(identity, tool_id, tool_name, arguments)
 
@@ -285,7 +243,6 @@ class RunManager:
                     runtime_ticket(self.settings, run["id"])
                     if any(ref.id == KNOWLEDGE_TOOL_ID for ref in refs)
                     else None,
-                    confirmations,
                     ui_components=snapshot.get("ui_components", []),
                     model_settings=model,
                     artifact_submit=lambda name, payload, call_id: self.artifacts.submit(
@@ -315,7 +272,6 @@ class RunManager:
                     guard=guard,
                     checkpointer=self.store.checkpointer,
                     ui_components=snapshot.get("ui_components", []),
-                    confirmation_gate=confirmations.gate,
                     model_gate=quota.model_call,
                     usage_observer=quota.observe,
                     tool_timeout=quota.tool_timeout,
@@ -364,13 +320,6 @@ class RunManager:
             if runtime:
                 await runtime.aclose()
 
-    async def respond(
-        self, identity: Identity, confirmation_id: str, approved: bool, note: str | None, key: str
-    ) -> dict[str, Any]:
-        result = await decide(self.store, identity, confirmation_id, approved, note, key)
-        await self.resume_decision(identity, result["run_id"])
-        return result
-
     async def answer(
         self, identity: Identity, question_id: str, payload: QuestionAnswer, key: str
     ) -> dict[str, Any]:
@@ -383,26 +332,18 @@ class RunManager:
         if task:
             await asyncio.shield(task)  # The interrupt checkpoint must commit before resuming.
         run = await self.runs.get(run_id, identity)
-        if run["status"] in {"waiting_confirmation", "waiting_input"}:
+        if run["status"] == "waiting_input":
             await self.runs.queue_resume(run_id)
 
-    async def expire_confirmations(self) -> None:
+    async def expire_questions(self) -> None:
         while True:
             try:
                 await self.expire_once()
-            except Exception:  # noqa: BLE001 -- background recovery retries without logging credentials.
-                logging.getLogger("eap.api").warning('{"event":"confirmation.expiry_retry"}')
+            except Exception:  # noqa: BLE001 -- retry without logging credentials.
+                logging.getLogger("eap.api").warning('{"event":"question.expiry_retry"}')
             await asyncio.sleep(1)
 
     async def expire_once(self) -> None:
-        async with self.store.pool.connection() as conn:
-            cur = await conn.execute(
-                "SELECT DISTINCT run_id FROM tool_confirmations WHERE expires_at<=now() "
-                "AND (status='pending' OR (status='approved' AND consumed_at IS NULL))"
-            )
-            run_ids = [row["run_id"] for row in await cur.fetchall()]
-        for run_id in run_ids:
-            await self.runs.finish(run_id, "failed", "confirmation_expired", expire_pending=True)
         async with self.store.pool.connection() as conn:
             cur = await conn.execute(
                 "SELECT DISTINCT q.run_id FROM user_questions q JOIN chat_runs r ON r.id=q.run_id "

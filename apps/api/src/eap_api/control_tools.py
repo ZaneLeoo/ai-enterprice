@@ -34,18 +34,7 @@ class ToolSpec(BaseModel):
     description: str
     input_schema: dict[str, Any]
     output_schema: dict[str, Any] | None = None
-    read_only: bool
     contract: str
-
-    @property
-    def effect(self) -> str:
-        if self.contract == "artifact:1":
-            return "artifact_create"
-        if self.contract == "code:user_input:1":
-            return "user_input"
-        if self.contract == "code:session_state:1":
-            return "session_state"
-        return "read" if self.read_only else "external_write"
 
     @property
     def fingerprint(self) -> str:
@@ -60,7 +49,6 @@ class ToolUpdate(BaseModel):
     display_name: Label
     notes: str = Field(default="", max_length=500)
     enabled: bool
-    write_enabled: bool = False
 
 
 class ToolView(ToolUpdate):
@@ -71,8 +59,6 @@ class ToolView(ToolUpdate):
     server_id: str | None
     current_version: int | None
     observed_version: int | None
-    read_only: bool = True
-    effect: str = "read"
     description: str = ""
     input_schema: dict[str, Any] = Field(default_factory=dict)
     updated_at: datetime
@@ -90,11 +76,6 @@ async def tool_row(conn: Conn, tool_id: str) -> ToolView:
     row = await fetch_one(
         conn,
         """SELECT t.*,
-            COALESCE((v.spec->>'read_only')::boolean, true) AS read_only,
-            CASE WHEN t.source='builtin' AND v.spec->>'contract'='artifact:1' THEN 'artifact_create'
-              WHEN t.source='builtin' AND v.spec->>'contract'='code:user_input:1' THEN 'user_input'
-              WHEN t.source='builtin' AND v.spec->>'contract'='code:session_state:1' THEN 'session_state'
-              WHEN (v.spec->>'read_only')::boolean=false THEN 'external_write' ELSE 'read' END AS effect,
             COALESCE(v.spec->>'description', '') AS description,
             COALESCE(v.spec->'input_schema', '{}'::jsonb) AS input_schema
         FROM control_tools t
@@ -144,10 +125,6 @@ async def active_tool(conn: Conn, ref: VersionRef) -> tuple[ToolView, ToolVersio
             raise ControlError(
                 409, "tool_version_unavailable", "MCP 连接配置已变更，请重新发现并绑定。"
             )
-    if version.spec.effect == "external_write" and not tool.write_enabled:
-        raise ControlError(
-            409, "tool_write_disabled", f"工具 {tool.display_name} 未获管理员明确开放写入。"
-        )
     return tool, version
 
 
@@ -199,8 +176,6 @@ def builtin_spec(tool: BaseTool) -> ToolSpec:
     return ToolSpec(
         description=tool.description,
         input_schema=input_schema,
-        read_only=(tool.metadata or {}).get("eap_effect")
-        not in {"artifact_create", "user_input", "session_state"},
         output_schema=(
             (TodoListInput if tool.name == "write_todos" else QuestionResult).model_json_schema()
             if tool.name in INTERACTION_NAMES
@@ -244,11 +219,6 @@ async def list_tools(db: ControlDB) -> list[ToolView]:
         rows = await fetch_all(
             conn,
             """SELECT t.*,
-                COALESCE((v.spec->>'read_only')::boolean, true) AS read_only,
-                CASE WHEN t.source='builtin' AND v.spec->>'contract'='artifact:1' THEN 'artifact_create'
-                  WHEN t.source='builtin' AND v.spec->>'contract'='code:user_input:1' THEN 'user_input'
-                  WHEN t.source='builtin' AND v.spec->>'contract'='code:session_state:1' THEN 'session_state'
-                  WHEN (v.spec->>'read_only')::boolean=false THEN 'external_write' ELSE 'read' END AS effect,
                 COALESCE(v.spec->>'description', '') AS description,
                 COALESCE(v.spec->'input_schema', '{}'::jsonb) AS input_schema
             FROM control_tools t
@@ -270,22 +240,13 @@ async def update_tool(tool_id: str, payload: ToolUpdate, db: ControlDB) -> ToolV
     async with db.pool.connection() as conn, conn.transaction():
         await conn.execute("SELECT id FROM control_tools WHERE id=%s FOR UPDATE", (tool_id,))
         tool = await tool_row(conn, tool_id)
-        if payload.enabled:
-            if tool.current_version is None or tool.current_version != tool.observed_version:
-                raise ControlError(409, "tool_pending_confirmation", "请先确认当前发现的工具版本。")
-            spec = (await tool_version(conn, tool_id, tool.current_version)).spec
-            if spec.effect == "external_write" and (
-                not payload.write_enabled
-                or "idempotency_key" not in spec.input_schema.get("properties", {})
-            ):
-                raise ControlError(
-                    409,
-                    "tool_write_contract_required",
-                    "写工具须明确开放并支持服务端幂等键；外部审批须由业务接口执行。",
-                )
+        if payload.enabled and (
+            tool.current_version is None or tool.current_version != tool.observed_version
+        ):
+            raise ControlError(409, "tool_pending_confirmation", "请先确认当前发现的工具版本。")
         await conn.execute(
-            "UPDATE control_tools SET display_name=%s,notes=%s,enabled=%s,write_enabled=%s,updated_at=now() WHERE id=%s",
-            (payload.display_name, payload.notes, payload.enabled, payload.write_enabled, tool_id),
+            "UPDATE control_tools SET display_name=%s,notes=%s,enabled=%s,updated_at=now() WHERE id=%s",
+            (payload.display_name, payload.notes, payload.enabled, tool_id),
         )
         return await tool_row(conn, tool_id)
 

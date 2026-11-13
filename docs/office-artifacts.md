@@ -12,18 +12,18 @@
 | `builtin:create_spreadsheet`  | 生成 Excel 表格        | XLSX + PDF 预览 |
 | `builtin:create_presentation` | 生成 PowerPoint 幻灯片 | PPTX + PDF 预览 |
 
-它们的 `effect="artifact_create"`，属于会话资源创建，`read_only=false`；不借用业务系统写操作的用户确认，也不因此允许 MES/MCP 写操作。后台直接复用现有工具启停、角色授权和 Agent 版本绑定。既有角色和已发布 Agent 不会被自动扩大权限。
+2026-11-13 更新。文件工具由 Agent 发布版本绑定，角色向人员分配 Agent。工具分类、写入许可和用户调用确认已移除。管理员在 Agent 中选择格式工具并发布，成员使用该 Agent 创建文件。
 
-使用时在角色中授权相应工具，自定义 Agent 绑定工具并发布；用户还需 `chat.use`、Agent 使用权限及相应资源授权。默认 Agent 通过现有授权目录选择可用内置工具。示例：
+使用示例
 
 - 「生成一份中文 Word 周报，计划500件、完成320件，标注示例数据。」
 - 「生成 Excel：一月10、二月20、三月30，合计使用真实 SUM 公式。」
 - 「生成两页16:9生产周报PPT，包含原生可编辑柱状图，标注示例数据。」
 - 「修改刚才的 Word，增加风险章节。」——传入同一会话已授权文件的 `source_artifact_id`，创建 v2，旧版文件保持不变。
 
-同一轮同一种格式的一份文件默认 `file_key="main"`；即使模型换工具调用ID或稍改标题再次提交，也复用原任务，不重复启动文件生成任务。主聊天模型本身的额外Token仍如实计量。已受理的内容不被后续重复提交覆盖，失败/取消后的重新生成使用新一轮用户请求。用户明确要求多份同格式文件时，模型为独立文件指定不同 `file_key`，例如 `summary` / `appendix`；不同格式、不同Run彼此独立。这个标识不用于授权，所有调用仍复核当前身份和工具权限。
+同一轮同一种格式的一份文件默认 `file_key="main"`；即使模型换工具调用ID或稍改标题再次提交，也复用原任务，不重复启动文件生成任务。主聊天模型本身的额外Token仍如实计量。已受理的内容不被后续重复提交覆盖，失败/取消后的重新生成使用新一轮用户请求。用户明确要求多份同格式文件时，模型为独立文件指定不同 `file_key`，例如 `summary` / `appendix`；不同格式、不同Run彼此独立。这个标识不用于授权，所有调用仍复核当前身份、Agent 授权和绑定。
 
-新增可选输入字段会按现有机制生成文件工具新版本；自定义Agent需要将已绑定的文件工具更新到当前版本后重新发布，权限范围不增加。默认Agent自动读取已授权的当前工具目录。旧发布版本、已有聊天和任务均保留，数据库迁移不会擅自合并或取消历史重复任务。
+新增可选输入字段会按现有机制生成文件工具新版本；自定义Agent需要将已绑定的文件工具更新到当前版本后重新发布，权限范围不增加。Agent 使用其固定发布版本的工具目录。旧发布版本、已有聊天和任务均保留，数据库迁移不会擅自合并或取消历史重复任务。
 
 Anthropic 的三个 `SKILL.md` 是工具的内部格式参考，固定在代码和镜像中；**不登记到 `control_skills`，不出现在后台 Skill 管理或 Agent 的 Skill 绑定中**。上游 commit 为 `2c5958ecac7cee2b583967a2c4981d0f4a75c579`，原文、Apache-2.0许可证和哈希清单位于 `apps/api/src/eap_api/resources/office_skills`。没有安装上游可执行脚本；本平台环境约束优先于参考文档里的安装、网络和脚本说明。
 
@@ -104,7 +104,7 @@ flowchart LR
 | `GET /api/v1/artifacts/{id}/preview`      | 静态PDF预览                                                        |
 | `GET /api/v1/artifacts/{id}/thumbnail`    | 首页PNG                                                            |
 
-每个接口重验当前登录、tenant/user所有者、Chat/Agent访问和文件工具授权；他人文件返回404，退出后401。文件响应有 `no-store`、`nosniff`、CSP sandbox，不返回代码、凭据、宿主路径或沙箱路径。历史卡片与消息本身不能作为永久下载凭证。
+每个接口重验当前登录、tenant/user所有者、Chat/Agent访问及原 Run 中的文件工具绑定；他人文件返回404，退出后401。文件响应有 `no-store`、`nosniff`、CSP sandbox，不返回代码、凭据、宿主路径或沙箱路径。历史卡片与消息本身不能作为永久下载凭证。
 
 Chat通过官方 `makeAssistantToolUI` 注册三种工具，组合官方 Artifact card/File/Job Progress；适配中文、真实任务阶段、授权API和取消。File按MIME选择Lucide的文档、表格、演示和PDF图形并标明DOCX/XLSX/PPTX类型，不冒充Microsoft品牌图标。取消/下载/PDF操作收在同一张卡片，避免完成后重复文件名和重复卡片。
 

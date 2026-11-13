@@ -114,7 +114,7 @@ export function AuditPanel({ onExpired }: { onExpired: () => void }) {
           <Input placeholder="如 mes_add_work_order_note" allowClear />
         </Form.Item>
         <Form.Item name="action" label="动作">
-          <Input placeholder="如 confirmation.completed" allowClear />
+          <Input placeholder="如 tool.completed" allowClear />
         </Form.Item>
         <Form.Item name="status" label="状态">
           <Input placeholder="如 completed / denied" allowClear />

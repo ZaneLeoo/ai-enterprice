@@ -494,219 +494,58 @@ test("代码块和不受信任 HTML 安全展示", async ({ page }, testInfo) =>
   await expect(page.locator('a[href^="javascript:"]')).toHaveCount(0);
 });
 
-test("写操作确认卡片交互、只读回执刷新恢复与配额积分展示", async ({ page }, testInfo) => {
+test("工具结果与积分展示支持刷新恢复", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "桌面业务范围");
   const run = {
-    id: "confirm-run-1",
-    session_id: "confirm-session-1",
-    input: "为工单 WO-20261106-001 写入质检备注",
-    output: "",
-    status: "waiting_confirmation",
-    error_code: null as string | null,
-    trace_id: "trace-hitl-001",
-    seq: 3,
-    created_at: "2026-11-08T10:00:00Z",
-    finished_at: null as string | null,
+    id: "tool-run",
+    session_id: "tool-session",
+    input: "更新工单备注",
+    output: "工单备注已写入完成。",
+    status: "succeeded",
+    error_code: null,
+    seq: 2,
+    created_at: "2026-11-13T10:00:00Z",
+    finished_at: "2026-11-13T10:00:02Z",
   };
-  const events: { run_id: string; seq: number; kind: string; data: object }[] = [
+  const events = [
     {
       run_id: run.id,
       seq: 1,
-      kind: "tool.started",
+      kind: "tool.completed",
       data: {
-        tool_call_id: "write-call-1",
+        tool_call_id: "tool-call",
         category: "tool",
-        name: "mes_add_work_order_note",
-        display_name: "添加工单备注",
-        args: { order_id: "WO-20261106-001", note: "质检通过" },
+        name: "mes_update_work_order_note",
+        display_name: "更新工单备注",
+        args: { note: "质检通过" },
+        summary: "已更新",
+        duration_ms: 42,
       },
     },
     {
       run_id: run.id,
       seq: 2,
-      kind: "confirmation.required",
-      data: {
-        confirmation_id: "conf-hitl-1",
-        tool_call_id: "write-call-1",
-        category: "tool",
-        name: "mes_add_work_order_note",
-        display_name: "添加工单备注",
-        prompt: "确认调用「添加工单备注」执行写入操作？",
-        args: { order_id: "WO-20261106-001", note: "质检通过" },
-        expires_at: "2026-11-08T10:10:00Z",
-      },
-    },
-    {
-      run_id: run.id,
-      seq: 3,
-      kind: "run.waiting_confirmation",
-      data: { status: "waiting_confirmation" },
+      kind: "message.completed",
+      data: { part_id: "answer", text: run.output },
     },
   ];
-  let decisionCaptured: {
-    approved: boolean;
-    note: string | null;
-    idempotencyKey: string | null;
-  } | null = null;
-  let client: ServerResponse | undefined;
-  const server = createServer((_request, response) => {
-    client = response;
-    response.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Access-Control-Allow-Origin": "http://127.0.0.1:5174",
-      "Access-Control-Allow-Credentials": "true",
-    });
-    response.write(": connected\n\n");
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const port = (server.address() as AddressInfo).port;
-
   await page.route("**/api/v1/**", async (route) => {
     const url = route.request().url();
-    if (url.endsWith("/auth/session")) {
-      await route.fulfill({
-        json: {
-          authenticated: true,
-          tenant_id: "default",
-          user_id: "user-1",
-          username: "operator",
-          display_name: "产线操作员",
-        },
-      });
-    } else if (url.endsWith("/usage/me")) {
-      await route.fulfill({
-        json: {
-          balance: "88.5000",
-          reserved: "0.0000",
-          available_balance: "88.5000",
-          monthly_limit: "100.0000",
-          consumed: "11.5000",
-          period_start: "2026-11-01",
-          status: "ok",
-          display_balance: "88.50",
-        },
-      });
-    } else if (url.endsWith("/confirmations/conf-hitl-1/decision")) {
-      const body = route.request().postDataJSON() as { approved: boolean; note: string | null };
-      decisionCaptured = {
-        ...body,
-        idempotencyKey: route.request().headers()["idempotency-key"] ?? null,
-      };
-      events.push(
-        {
-          run_id: run.id,
-          seq: 4,
-          kind: "confirmation.completed",
-          data: {
-            confirmation_id: "conf-hitl-1",
-            tool_call_id: "write-call-1",
-            approved: body.approved,
-            note: body.note,
-          },
-        },
-        {
-          run_id: run.id,
-          seq: 5,
-          kind: "run.resumed",
-          data: { status: "running" },
-        },
-        {
-          run_id: run.id,
-          seq: 6,
-          kind: "tool.completed",
-          data: {
-            tool_call_id: "write-call-1",
-            category: "tool",
-            name: "mes_add_work_order_note",
-            display_name: "添加工单备注",
-            summary: "已为 WO-20261106-001 记录备注：质检通过",
-            duration_ms: 42,
-          },
-        },
-        {
-          run_id: run.id,
-          seq: 7,
-          kind: "message.completed",
-          data: { part_id: "answer", text: "工单备注已写入完成。" },
-        },
-        {
-          run_id: run.id,
-          seq: 8,
-          kind: "run.finished",
-          data: { status: "succeeded" },
-        },
-      );
-      run.status = "succeeded";
-      run.output = "工单备注已写入完成。";
-      run.seq = 8;
-      run.finished_at = "2026-11-08T10:00:05Z";
-      await route.fulfill({
-        json: { confirmation_id: "conf-hitl-1", run_id: run.id, status: "approved" },
-      });
-    } else if (url.endsWith("/events")) {
-      await route.fulfill({
-        status: 307,
-        headers: { Location: `http://127.0.0.1:${port}/events` },
-      });
-    } else if (url.endsWith("/transcript-events")) {
-      await route.fulfill({ json: events });
-    } else if (url.endsWith("/runs")) {
-      await route.fulfill({ json: [run] });
-    } else if (url.endsWith(`/${run.session_id}`)) {
-      await route.fulfill({
-        json: {
-          id: run.session_id,
-          title: "写操作确认测试",
-          messages: [{ id: "user-1", role: "user", content: run.input, run_id: run.id }],
-        },
-      });
-    } else {
-      await route.fulfill({ json: [] });
-    }
+    let json: unknown = [];
+    if (url.endsWith("/auth/session")) json = { authenticated: true, display_name: "操作员" };
+    else if (url.endsWith("/usage/me")) json = { display_balance: "88.50", status: "ok" };
+    else if (url.endsWith("/transcript-events")) json = events;
+    else if (url.endsWith("/runs")) json = [run];
+    else if (url.endsWith("/tool-session"))
+      json = { id: run.session_id, agent_id: "agent", messages: [] };
+    await route.fulfill({ json });
   });
-
-  try {
-    await page.goto(`http://127.0.0.1:5174/?session=${run.session_id}`);
-    await expect(page.locator('[data-slot="user-usage-summary"]')).toContainText("88.50");
-    await expect(page.locator('[data-slot="user-usage-summary"]')).toContainText("额度正常");
-
-    const activity = page.locator('[data-slot="run-activity"]');
-    await expect(activity).toContainText("等待你的处理");
-    const approvalBox = page.locator('[data-slot="tool-fallback-approval"]');
-    await expect(approvalBox).toBeVisible();
-    await expect(approvalBox).toContainText("确认调用「添加工单备注」执行写入操作？");
-    await approvalBox.getByLabel("确认备注").fill("班组长已复核");
-    await approvalBox.getByRole("button", { name: "确认执行", exact: true }).click();
-
-    await expect
-      .poll(() => decisionCaptured)
-      .toEqual({
-        approved: true,
-        note: "班组长已复核",
-        idempotencyKey: expect.stringMatching(/^[0-9a-f-]{36}$/),
-      });
-
-    await expect(page.getByText("工单备注已写入完成。", { exact: true })).toBeVisible();
-    const receipt = page.locator('[data-slot="tool-fallback-approval-receipt"]');
-    await expect(receipt).toBeVisible();
-    await expect(receipt).toContainText("已确认执行");
-    await expect(receipt).toContainText("班组长已复核");
-
-    await page.reload();
-    await expect(page.getByText("工单备注已写入完成。", { exact: true })).toBeVisible();
-    await expect(page.locator('[data-slot="tool-fallback-approval"]')).toHaveCount(0);
-    await page.locator('[data-slot="tool-fallback-trigger"]').click();
-    await expect(page.locator('[data-slot="tool-fallback-approval-receipt"]')).toContainText(
-      "已确认执行",
-    );
-    await expect(page.locator('[data-slot="tool-fallback-approval-receipt"]')).toContainText(
-      "班组长已复核",
-    );
-  } finally {
-    if (client) client.end();
-    server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
+  await page.goto(`http://127.0.0.1:5174/?session=${run.session_id}`);
+  await expect(page.locator('[data-slot="user-usage-summary"]')).toContainText("88.50");
+  await expect(page.getByText(run.output, { exact: true })).toBeVisible();
+  await expect(page.locator('[data-slot="tool-fallback-approval"]')).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText(run.output, { exact: true })).toBeVisible();
 });
 
 test("present 工具展示官方 Generative UI 图表并在 RunActivity 保留轻量活动节点与刷新恢复", async ({

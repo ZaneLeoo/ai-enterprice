@@ -86,7 +86,6 @@ def main():
                 assert settings.rerank_model == model == "Qwen/Qwen3-Reranker-4B"
                 assert settings.rerank_api_key.get_secret_value() == "catalog-rerank-contract"
                 assert all(len(text) <= 60 for text in documents)
-                assert all("RESTRICTED-SECRET" not in text for text in documents)
                 return [(index, 0.95 - index / 1000) for index in range(len(documents))]
 
             with patch.object(IndexWorker, "loop", parked), TestClient(create_app()) as client:
@@ -105,11 +104,11 @@ def main():
                 def create(body):
                     return ok(client.post(BASE, json=body), 201)
 
-                def upload(base, text, title="索引合同", access="tenant"):
+                def upload(base, text, title="索引合同"):
                     return ok(
                         client.post(
                             f"{BASE}/{base}/documents",
-                            data={"title": title, "access_level": access},
+                            data={"title": title},
                             files={"file": ("manual.md", text.encode(), "text/markdown")},
                         ),
                         201,
@@ -471,7 +470,7 @@ def main():
                 # Identical parent/child keys in another tenant must never join into this tenant.
                 with psycopg.connect(dsn) as conn:
                     conn.execute(
-                        "INSERT INTO identity_tenants(id,name) VALUES('foreign-enterprise','隔离企业')"
+                        "INSERT INTO identity_tenants(id,code,name) VALUES('foreign-enterprise','foreign-enterprise','隔离企业')"
                     )
                     conn.execute(
                         "INSERT INTO knowledge_bases(tenant_id,id,name,chunking_config,retrieval_config) "
@@ -481,8 +480,8 @@ def main():
                         (kb,),
                     )
                     conn.execute(
-                        "INSERT INTO knowledge_documents(tenant_id,id,knowledge_base_id,title,original_filename,media_type,size_bytes,storage_key,sha256,status,access_level) "
-                        "SELECT 'foreign-enterprise',id,knowledge_base_id,'FOREIGN-PARENT-SECRET',original_filename,media_type,size_bytes,storage_key,sha256,status,'tenant' "
+                        "INSERT INTO knowledge_documents(tenant_id,id,knowledge_base_id,title,original_filename,media_type,size_bytes,storage_key,sha256,status) "
+                        "SELECT 'foreign-enterprise',id,knowledge_base_id,'FOREIGN-PARENT-SECRET',original_filename,media_type,size_bytes,storage_key,sha256,status "
                         "FROM knowledge_documents WHERE tenant_id='demo-enterprise' AND id=%s",
                         (pdoc["id"],),
                     )
@@ -614,41 +613,6 @@ def main():
                     "PASS: replacement/deletion during child embedding cancels publication and cascades partial child cleanup"
                 )
 
-                restricted = upload(
-                    kb, "RESTRICTED-SECRET 工单 WO-2026-088 应拒绝。", access="restricted"
-                )
-                with patch("eap_api.knowledge_index.embed", embed):
-                    run()
-
-                async def scope():
-                    return KnowledgeScope(
-                        "demo-enterprise", (kb,), Identity("demo-enterprise", "reader")
-                    )
-
-                async def revoke(settings, query_text, documents, model_name):
-                    with psycopg.connect(dsn) as conn:
-                        conn.execute(
-                            "UPDATE knowledge_documents SET access_level='restricted' WHERE id=%s",
-                            (pdoc["id"],),
-                        )
-                    return await rerank(settings, query_text, documents, model_name)
-
-                with (
-                    patch("eap_api.knowledge_retrieval.embed", embed),
-                    patch("eap_api.knowledge_retrieval.rerank", revoke),
-                ):
-                    assert client.portal.call(
-                        search, store, get_settings(), SearchInput(query="WO-2026-088"), scope
-                    ).no_answer
-                with psycopg.connect(dsn) as conn:
-                    conn.execute(
-                        "UPDATE knowledge_documents SET access_level='tenant' WHERE id=%s",
-                        (pdoc["id"],),
-                    )
-                print(
-                    "PASS: model disabled mid-embedding cleans partial children; retry pins revision; Rerank ACL revocation removes entire parent"
-                )
-
                 mcp_parent = kb
                 if "--live" in sys.argv:
                     # Use catalog credentials exclusively: environment embeddings/rerank remain empty.
@@ -741,14 +705,8 @@ def main():
                         "/api/v1/admin/identity/roles",
                         json={
                             "name": "索引模式读者",
-                            "permissions": ["chat.use", "agent.use", "tool.use"],
-                            "resources": [
-                                *(
-                                    {"resource_type": "agent", "resource_id": a["id"]}
-                                    for a in agents
-                                ),
-                                {"resource_type": "tool", "resource_id": KNOWLEDGE_TOOL_ID},
-                            ],
+                            "permissions": ["chat.use", "agent.use"],
+                            "agent_ids": [agent["id"] for agent in agents],
                         },
                     ),
                     201,
@@ -760,8 +718,6 @@ def main():
                     ),
                     204,
                 )
-                for base_id in (econ, mcp_parent):
-                    ok(client.put(f"{BASE}/{base_id}/roles", json={"role_ids": [role["id"]]}))
                 child = subprocess.Popen(
                     [sys.executable, "-m", "eap_api.mcp_knowledge"],
                     stdout=subprocess.DEVNULL,
@@ -841,7 +797,6 @@ def main():
                         ).fetchone()[0]
                         > 0
                     )
-                assert restricted["id"] != pdoc["id"]
                 assert client.portal.call(worker.cleanup_deleted)
 
                 # A crash can leave null vectors in a running general HQ job, too.

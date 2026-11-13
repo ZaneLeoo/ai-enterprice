@@ -43,7 +43,7 @@ async def verify_mcp():
     target = McpConnection("knowledge", KNOWLEDGE_MCP_URL, 1)
     async with mcp_session(target) as client:
         tools = await remote_tools(client, target)
-        assert set(tools) == {"knowledge_search"} and tools["knowledge_search"].read_only
+        assert set(tools) == {"knowledge_search"}
         assert set(tools["knowledge_search"].input_schema["properties"]) == {
             "query",
             "context_token",

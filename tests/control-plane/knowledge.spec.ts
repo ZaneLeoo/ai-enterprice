@@ -16,7 +16,7 @@ async function option(page: Page, label: string, text: string) {
   await page.keyboard.press("Escape");
 }
 
-test("知识库管理：上传索引、权限、检索来源和 Agent 绑定", async ({ page }, testInfo) => {
+test("知识库管理：上传索引、检索来源和 Agent 绑定", async ({ page }, testInfo) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -34,20 +34,6 @@ test("知识库管理：上传索引、权限、检索来源和 Agent 绑定", a
   const base = ((await bases.json()) as { id: string; name: string }[]).find(
     (row) => row.name === "浏览器 MES 规范",
   )!;
-  const roleResponse = await page.request.post(
-    "http://127.0.0.1:5173/api/v1/admin/identity/roles",
-    { data: { name: "浏览器资料读者", permissions: ["chat.use"] } },
-  );
-  expect(roleResponse.ok()).toBeTruthy();
-  const role = (await roleResponse.json()) as { id: string };
-  await page.getByRole("button", { name: "知识库角色授权", exact: true }).click();
-  await option(page, "知识库授权角色", "浏览器资料读者");
-  await page.getByRole("dialog").getByRole("button", { name: confirmName }).click();
-  const grants = await page.request.get(
-    `http://127.0.0.1:5173/api/v1/admin/knowledge-bases/${base.id}/roles`,
-  );
-  expect(((await grants.json()) as { role_ids: string[] }).role_ids).toEqual([role.id]);
-
   await page.getByRole("button", { name: "上传文档", exact: true }).click();
   modal = page.getByRole("dialog");
   await modal.getByLabel("文档标题", { exact: true }).fill("MES 报工复核规范");
@@ -59,15 +45,6 @@ test("知识库管理：上传索引、权限、检索来源和 Agent 绑定", a
   await modal.getByRole("button", { name: confirmName }).click();
   const row = page.getByRole("row").filter({ hasText: "MES 报工复核规范" });
   await expect(row).toContainText("已索引", { timeout: 60000 });
-  await row.getByRole("button", { name: "文档授权", exact: true }).click();
-  modal = page.getByRole("dialog");
-  await modal.getByLabel("授权角色", { exact: true }).click();
-  await page
-    .locator(".ant-select-dropdown:visible")
-    .getByText("浏览器资料读者", { exact: true })
-    .click();
-  await page.keyboard.press("Escape");
-  await modal.getByRole("button", { name: confirmName }).click();
   await page.getByLabel("问题", { exact: true }).fill("报工数量差异超过五件，谁负责复核？");
   await page.getByRole("button", { name: /^检\s*索$/ }).click();
   const results = page

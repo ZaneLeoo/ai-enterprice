@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import secrets
 from dataclasses import dataclass
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import uuid4
 
 from psycopg.errors import IntegrityError, UniqueViolation
@@ -17,8 +17,8 @@ from eap_api.store import Identity
 
 Username = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9._-]{0,79}$")]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-ResourceType = Literal["agent", "skill", "tool", "knowledge_base", "ui_component"]
 TenantCode = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9._-]{0,79}$")]
+AgentId = Annotated[str, StringConstraints(min_length=1, max_length=80, pattern=r"^[^*]+$")]
 
 
 class DirectoryInput(BaseModel):
@@ -38,6 +38,9 @@ class DirectoryView(BaseModel):
     member_count: int = 0
     department_count: int = 0
     role_count: int = 0
+    organization_count: int = 0
+    created_at: str | None = None
+    updated_at: str | None = None
 
 
 class UserInput(BaseModel):
@@ -67,6 +70,7 @@ class DepartmentInput(BaseModel):
     name: Label
     parent_id: str | None = Field(default=None, min_length=1, max_length=80)
     enabled: bool = True
+    organization_id: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 class DepartmentView(BaseModel):
@@ -77,12 +81,10 @@ class DepartmentView(BaseModel):
     parent_id: str | None = None
     enabled: bool
     member_count: int = 0
-
-
-class ResourceGrant(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-    resource_type: ResourceType
-    resource_id: str = Field(min_length=1, max_length=220, pattern=r"^[^*]+$")
+    organization_id: str | None = None
+    organization_name: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
 
 
 class RoleInput(BaseModel):
@@ -91,7 +93,7 @@ class RoleInput(BaseModel):
     description: str = Field(default="", max_length=500)
     enabled: bool = True
     permissions: list[str] = Field(default_factory=list, max_length=50)
-    resources: list[ResourceGrant] = Field(default_factory=list[ResourceGrant], max_length=500)
+    agent_ids: list[AgentId] = Field(default_factory=list, max_length=500)
 
 
 @dataclass(frozen=True)
@@ -101,15 +103,13 @@ class Principal:
     display_name: str
     role_ids: frozenset[str]
     permissions: frozenset[str]
-    resources: frozenset[tuple[ResourceType, str]]
+    agent_ids: frozenset[str]
 
-    def allows(self, resource_type: ResourceType, resource_id: str) -> bool:
-        # Capability and resource grants must both exist, with no implicit
-        # wildcard or administrative bypass for enterprise business resources.
-        return (
-            f"{resource_type}.use" in self.permissions
-            and (resource_type, resource_id) in self.resources
-        )
+    def allows_agent(self, agent_id: str) -> bool:
+        # Agent is the only member-facing resource boundary. Tools, Skills,
+        # knowledge bases and UI components are inherited from the selected
+        # Agent version and never appear in a role grant.
+        return "agent.use" in self.permissions and agent_id in self.agent_ids
 
 
 def hash_password(password: str) -> str:
@@ -189,10 +189,18 @@ async def save_department(
         )
         if tenant is None:
             raise ControlError(404, "organization_not_found", "组织不存在。")
+        organization_id = payload.organization_id or tenant_id
+        organization = await fetch_one(
+            conn,
+            "SELECT id FROM identity_organizations WHERE tenant_id=%s AND id=%s",
+            (tenant_id, organization_id),
+        )
+        if organization is None:
+            raise ControlError(422, "organization_not_found", "请选择本租户内的组织。")
         duplicate = await fetch_one(
             conn,
-            "SELECT id FROM identity_departments WHERE tenant_id=%s AND code=%s AND id<>%s",
-            (tenant_id, payload.code, department_id),
+            "SELECT id FROM identity_departments WHERE tenant_id=%s AND organization_id=%s AND code=%s AND id<>%s",
+            (tenant_id, organization_id, payload.code, department_id),
         )
         if duplicate is not None:
             raise ControlError(409, "department_code_exists", "本组织内已存在此部门编码。")
@@ -201,8 +209,8 @@ async def save_department(
         if payload.parent_id:
             parent = await fetch_one(
                 conn,
-                "SELECT id FROM identity_departments WHERE tenant_id=%s AND id=%s",
-                (tenant_id, payload.parent_id),
+                "SELECT id FROM identity_departments WHERE tenant_id=%s AND organization_id=%s AND id=%s",
+                (tenant_id, organization_id, payload.parent_id),
             )
             if parent is None:
                 raise ControlError(422, "parent_department_not_found", "上级部门不存在。")
@@ -224,11 +232,12 @@ async def save_department(
                     raise ControlError(422, "department_cycle", "不能把下级部门设为上级。")
         if create:
             await conn.execute(
-                "INSERT INTO identity_departments(tenant_id,id,code,name,parent_id,enabled) "
-                "VALUES(%s,%s,%s,%s,%s,%s)",
+                "INSERT INTO identity_departments(tenant_id,id,organization_id,code,name,parent_id,enabled) "
+                "VALUES(%s,%s,%s,%s,%s,%s,%s)",
                 (
                     tenant_id,
                     department_id,
+                    organization_id,
                     payload.code,
                     payload.name,
                     payload.parent_id,
@@ -238,9 +247,10 @@ async def save_department(
         else:
             row = await fetch_one(
                 conn,
-                "UPDATE identity_departments SET code=%s,name=%s,parent_id=%s,enabled=%s,"
+                "UPDATE identity_departments SET organization_id=%s,code=%s,name=%s,parent_id=%s,enabled=%s,"
                 "updated_at=now() WHERE tenant_id=%s AND id=%s RETURNING id",
                 (
+                    organization_id,
                     payload.code,
                     payload.name,
                     payload.parent_id,
@@ -340,7 +350,7 @@ async def save_role(
             (tenant_id, role_id),
         )
         await conn.execute(
-            "DELETE FROM identity_resource_grants WHERE tenant_id=%s AND role_id=%s",
+            "DELETE FROM identity_role_agents WHERE tenant_id=%s AND role_id=%s",
             (tenant_id, role_id),
         )
         for permission in sorted(set(payload.permissions)):
@@ -349,11 +359,18 @@ async def save_role(
                 "VALUES(%s,%s,%s)",
                 (tenant_id, role_id, permission),
             )
-        for grant in set(payload.resources):
+        agent_ids = sorted(set(payload.agent_ids))
+        agents = await fetch_all(
+            conn,
+            "SELECT id FROM control_agents WHERE id=ANY(%s)",
+            (agent_ids,),
+        )
+        if {row["id"] for row in agents} != set(agent_ids):
+            raise ControlError(422, "agent_grant_invalid", "只能分配已存在的 Agent。")
+        for agent_id in agent_ids:
             await conn.execute(
-                "INSERT INTO identity_resource_grants(tenant_id,role_id,resource_type,resource_id) "
-                "VALUES(%s,%s,%s,%s)",
-                (tenant_id, role_id, grant.resource_type, grant.resource_id),
+                "INSERT INTO identity_role_agents(tenant_id,role_id,agent_id) VALUES(%s,%s,%s)",
+                (tenant_id, role_id, agent_id),
             )
 
 
@@ -382,8 +399,7 @@ async def resolve_principal(conn: Conn, identity: Identity) -> Principal:
     )
     grants = await fetch_all(
         conn,
-        "SELECT DISTINCT resource_type,resource_id FROM identity_resource_grants "
-        "WHERE tenant_id=%s AND role_id=ANY(%s)",
+        "SELECT DISTINCT agent_id FROM identity_role_agents WHERE tenant_id=%s AND role_id=ANY(%s)",
         (identity.tenant_id, role_ids),
     )
     return Principal(
@@ -392,7 +408,7 @@ async def resolve_principal(conn: Conn, identity: Identity) -> Principal:
         display_name=user["display_name"],
         role_ids=frozenset(role_ids),
         permissions=frozenset(row["permission"] for row in permissions),
-        resources=frozenset((row["resource_type"], row["resource_id"]) for row in grants),
+        agent_ids=frozenset(row["agent_id"] for row in grants),
     )
 
 

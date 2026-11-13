@@ -58,7 +58,7 @@ def test_thread_list_session_actions() -> None:
         display_name="操作员",
         role_ids=frozenset(),
         permissions=frozenset({"chat.use"}),
-        resources=frozenset(),
+        agent_ids=frozenset(),
     )
     app.dependency_overrides[get_store] = lambda: store
     app.dependency_overrides[get_principal] = lambda: principal

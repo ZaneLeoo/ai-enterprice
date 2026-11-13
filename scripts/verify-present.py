@@ -27,8 +27,10 @@ from eap_api.control_tools import seed_builtin_tools
 from eap_api.control_ui_components import seed_ui_components
 from eap_api.generative_ui import COMPONENT_ID, TOOL_ID
 from eap_api.identity import hash_password
+from check_worker import running_worker
 from eap_api.main import create_app
 from eap_api.model_config import load_model_settings
+from eap_api.store import Identity
 
 PASSWORD = "isolated-present-test-password"
 
@@ -122,7 +124,7 @@ async def verify(live_model):
     runtime_factory = partial(AgentRuntime, transport=httpx.MockTransport(model_response))
     with patch("eap_api.run_manager.AgentRuntime", runtime_factory):
         app = create_app()
-        async with app.router.lifespan_context(app):
+        async with app.router.lifespan_context(app), running_worker(app):
             transport = httpx.ASGITransport(app=app)
             async with (
                 httpx.AsyncClient(
@@ -145,7 +147,6 @@ async def verify(live_model):
                 assert tool["current_version"] == component["current_version"] == 1
                 versions = await request(admin, "GET", f"/admin/tools/{TOOL_ID}/versions")
                 assert versions[0]["spec"]["input_schema"]["type"] == "object"
-                assert versions[0]["spec"]["read_only"]
                 model = await request(
                     admin,
                     "POST",
@@ -171,16 +172,8 @@ async def verify(live_model):
                 agent = await request(admin, "POST", "/admin/agents", 201, json={"draft": draft})
                 endpoint = f"/admin/agents/{agent['id']}"
                 await request(admin, "POST", f"{endpoint}/publish", 201)
-                grants = [
-                    {"resource_type": "tool", "resource_id": TOOL_ID},
-                    {"resource_type": "ui_component", "resource_id": COMPONENT_ID},
-                    {"resource_type": "agent", "resource_id": agent["id"]},
-                ]
-                role_payload = {
-                    "name": "隔离展示角色",
-                    "permissions": ["chat.use", "tool.use", "ui_component.use", "agent.use"],
-                    "resources": grants,
-                }
+                role_payload = {"name": "隔离展示角色", "permissions": ["chat.use", "agent.use"],
+                    "agent_ids": [agent["id"]]}
                 role = await request(admin, "POST", "/admin/identity/roles", 201, json=role_payload)
                 user = await request(
                     admin,
@@ -218,7 +211,7 @@ async def verify(live_model):
                 async def start(agent_id=None, expected=True):
                     state.update(expected=expected)
                     session = await request(
-                        owner, "POST", "/sessions", 201, json={"agent_id": agent_id}
+                        owner, "POST", "/sessions", 201, json={"agent_id": agent_id or agent["id"]}
                     )
                     run = await request(
                         owner,
@@ -258,105 +251,16 @@ async def verify(live_model):
                     return run
 
                 await check_run()
-                await check_run(agent["id"])
-                print(
-                    "PASS: default/custom Agent + registry schema + actual graph + full 30-point SSE and transcript replay"
-                )
-                for resource_type in ("ui_component", "tool"):
-                    await request(
-                        admin,
-                        "PUT",
-                        f"/admin/identity/roles/{role['id']}",
-                        json={
-                            **role_payload,
-                            "resources": [
-                                ref for ref in grants if ref["resource_type"] != resource_type
-                            ],
-                        },
-                    )
-                    await check_run(expected=False)
-                await request(
-                    admin,
-                    "PUT",
-                    f"/admin/identity/roles/{role['id']}",
-                    json={
-                        **role_payload,
-                        "permissions": [
-                            permission
-                            for permission in role_payload["permissions"]
-                            if permission != "ui_component.use"
-                        ],
-                    },
-                )
-                await check_run(expected=False)
-                await request(
-                    admin, "PUT", f"/admin/identity/roles/{role['id']}", json=role_payload
-                )
-                await request(
-                    admin,
-                    "PATCH",
-                    f"/admin/ui-components/{COMPONENT_ID}",
-                    json={
-                        "display_name": "管理员改名",
-                        "description": component["description"],
-                        "enabled": False,
-                    },
-                )
-                async with app.state.chat_store.pool.connection() as seeded_conn:
-                    await seeded_conn.execute(
-                        "INSERT INTO control_ui_components(id,name,display_name,source,enabled) "
-                        "VALUES('assistant-ui:spec-sheet','spec_sheet','历史组件','assistant-ui',false)"
-                    )
-                await seed_ui_components(app.state.chat_store)
-                await seed_builtin_tools(app.state.chat_store)
-                legacy = next(
-                    item
-                    for item in await request(admin, "GET", "/admin/ui-components")
-                    if item["id"] == "assistant-ui:spec-sheet"
-                )
-                assert legacy["display_name"] == "历史组件" and not legacy["enabled"]
-                reseeded = next(
-                    item
-                    for item in await request(admin, "GET", "/admin/ui-components")
-                    if item["id"] == COMPONENT_ID
-                )
-                assert (
-                    not reseeded["enabled"]
-                    and reseeded["display_name"] == "管理员改名"
-                    and reseeded["current_version"] == 1
-                )
-                await check_run(expected=False)
-                await request(
-                    admin,
-                    "PATCH",
-                    f"/admin/ui-components/{COMPONENT_ID}",
-                    json={
-                        "display_name": component["display_name"],
-                        "description": component["description"],
-                        "enabled": True,
-                    },
-                )
-                await request(
-                    admin,
-                    "PATCH",
-                    f"/admin/tools/{TOOL_ID}",
-                    json={"display_name": tool["display_name"], "enabled": False},
-                )
-                await check_run(expected=False)
-                await request(
-                    admin,
-                    "PATCH",
-                    f"/admin/tools/{TOOL_ID}",
-                    json={"display_name": tool["display_name"], "enabled": True},
-                )
-                await request(
-                    admin, "PUT", endpoint, json={"draft": {**draft, "ui_components": []}}
-                )
+                await request(admin, "PUT", endpoint, json={"draft": {**draft, "ui_components": []}})
                 await request(admin, "POST", f"{endpoint}/publish", 201)
-                await check_run(agent["id"], expected=False)
-                print(
-                    "PASS: component/tool grants and capability intersections, both disable switches, custom binding filter, idempotent seeding preserves admin policy"
-                )
+                await check_run(expected=False)
+                await request(admin, "PUT", endpoint, json={"draft": draft})
+                await request(admin, "POST", f"{endpoint}/publish", 201)
+                await request(admin, "PUT", f"/admin/identity/roles/{role['id']}", json={**role_payload, "agent_ids": []})
+                assert await request(owner, "GET", "/agents") == []
+                await request(owner, "POST", "/sessions", 403, json={"agent_id": agent["id"]})
+                await request(admin, "PUT", f"/admin/identity/roles/{role['id']}", json=role_payload)
+                print("PASS: explicit Agent binding, unbound renderer exclusion, 30-point SSE/replay and Agent revocation")
 
                 for revoke in ("switch", "grant"):
                     state["pause"] = True
@@ -365,60 +269,37 @@ async def verify(live_model):
                     session, run = await start()
                     await asyncio.wait_for(ready.wait(), 10)
                     if revoke == "switch":
-                        await request(
-                            admin,
-                            "PATCH",
-                            f"/admin/ui-components/{COMPONENT_ID}",
-                            json={
-                                "display_name": component["display_name"],
-                                "description": component["description"],
-                                "enabled": False,
-                            },
-                        )
+                        await request(admin, "PATCH", f"/admin/ui-components/{COMPONENT_ID}",
+                            json={"display_name": "管理员改名", "description": component["description"], "enabled": False})
+                        await seed_ui_components(app.state.chat_store)
+                        await seed_builtin_tools(app.state.chat_store)
+                        seeded = next(item for item in await request(admin, "GET", "/admin/ui-components") if item["id"] == COMPONENT_ID)
+                        assert not seeded["enabled"] and seeded["display_name"] == "管理员改名"
+                        assert seeded["current_version"] == 1
                     else:
-                        await request(
-                            admin,
-                            "PUT",
-                            f"/admin/identity/roles/{role['id']}",
-                            json={
-                                **role_payload,
-                                "resources": [
-                                    ref for ref in grants if ref["resource_type"] != "ui_component"
-                                ],
-                            },
-                        )
+                        await request(admin, "PUT", f"/admin/identity/roles/{role['id']}", json={**role_payload, "agent_ids": []})
                     release.set()
-                    result = await finished(owner, run["id"])
-                    assert result["status"] == "failed" and result["error_code"] in {
-                        "ui_component_unavailable",
-                        "resource_forbidden",
-                    }
-                    transcript = await request(
-                        owner, "GET", f"/sessions/{session['id']}/transcript-events"
-                    )
+                    for _ in range(200):
+                        done = await app.state.run_manager.runs.get(run["id"], Identity("demo-enterprise", user["id"]))
+                        if done["status"] == "failed":
+                            break
+                        await asyncio.sleep(.05)
+                    assert done["status"] == "failed" and done["error_code"] in {"ui_component_unavailable", "resource_forbidden"}
+                    await request(admin, "PATCH", f"/admin/ui-components/{COMPONENT_ID}",
+                        json={"display_name": component["display_name"], "description": component["description"], "enabled": True})
+                    await request(admin, "PUT", f"/admin/identity/roles/{role['id']}", json=role_payload)
+                    transcript = await request(owner, "GET", f"/sessions/{session['id']}/transcript-events")
                     assert not any(item["kind"] == "tool.completed" for item in transcript)
-                    await request(
-                        admin,
-                        "PATCH",
-                        f"/admin/ui-components/{COMPONENT_ID}",
-                        json={
-                            "display_name": component["display_name"],
-                            "description": component["description"],
-                            "enabled": True,
-                        },
-                    )
-                    await request(
-                        admin, "PUT", f"/admin/identity/roles/{role['id']}", json=role_payload
-                    )
                 state["pause"] = False
-                print(
-                    "PASS: component disabled/revoked while model streams blocks present before execution"
-                )
+                print("PASS: component disable and Agent revocation during model I/O block dispatch; seeding preserves admin configuration")
                 if live_model:
-                    with (
-                        patch("eap_api.run_manager.AgentRuntime", AgentRuntime),
-                        patch("eap_api.run_manager.load_model_settings", return_value=live_model),
-                    ):
+                    await request(admin, "PUT", f"/admin/models/{model['id']}", json={
+                        "display_name": "真实模型验收", "api_key": live_model.api_key.get_secret_value(),
+                        "config": {"base_url": str(live_model.base_url), "model_name": live_model.name,
+                            "provider": live_model.provider, "thinking": live_model.thinking}})
+                    await request(admin, "PUT", endpoint, json={"draft": draft})
+                    await request(admin, "POST", f"{endpoint}/publish", 201)
+                    with patch("eap_api.run_manager.AgentRuntime", AgentRuntime):
                         session, run = await start()
                         run = await finished(owner, run["id"])
                         assert run["status"] == "succeeded", run.get("error_code")

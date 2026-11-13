@@ -83,7 +83,7 @@ def verify_ingestion(client: TestClient, database_url: str, root: Path) -> str:
         assert response.status_code == 201, response.json()
         document = response.json()
         first_id = first_id or document["id"]
-        assert document["status"] == "ready" and document["access_level"] == "restricted"
+        assert document["status"] == "ready"
         assert document["sha256"] == hashlib.sha256(data).hexdigest()
         assert (root / document["storage_key"]).read_bytes() == data
         extracted = (root / document["extracted_storage_key"]).read_text(encoding="utf-8")

@@ -37,7 +37,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { adminApi } from "./api";
-import { readRefs, refValue, toolEffectBadge } from "./catalog";
+import { readRefs, refValue } from "./catalog";
 import type { Agent, AgentDraft, AgentVersion, PanelProps } from "./catalog";
 import { SEARCH_METHOD_META, resolveDefaultModelId } from "./knowledgeConfig";
 import { DifyModelSelector, SystemModelSettingsModal } from "./ModelSelector";
@@ -109,8 +109,16 @@ function SectionLabel({
   );
 }
 
-export function AgentsPanel({ data, busy, action }: PanelProps) {
-  const [editing, setEditing] = useState<Agent | "new" | null>(null);
+export function AgentsPanel({
+  data,
+  busy,
+  action,
+  initialEditingId,
+}: PanelProps & { initialEditingId?: string | undefined }) {
+  const initialEditing = initialEditingId
+    ? (data.agents.find((agent) => agent.id === initialEditingId) ?? null)
+    : null;
+  const [editing, setEditing] = useState<Agent | "new" | null>(initialEditing);
   const [presetDraft, setPresetDraft] = useState<Partial<DraftFields> | null>(null);
   const [studioSubTab, setStudioSubTab] = useState<"configure" | "access">("configure");
   const [statusFilter, setStatusFilter] = useState<"all" | "published" | "draft">("all");
@@ -238,14 +246,8 @@ export function AgentsPanel({ data, busy, action }: PanelProps) {
       async () => {
         for (const role of activeRoles) {
           const nextPerms = new Set([...role.permissions, "chat.use", "agent.use"]);
-          const existingKeys = new Set(
-            role.resources.map((g) => `${g.resource_type}:${g.resource_id}`),
-          );
-          const nextResources = [...role.resources];
-          const grant = { resource_type: "agent" as const, resource_id: agent.id };
-          if (!existingKeys.has(`agent:${agent.id}`)) {
-            nextResources.push(grant);
-          }
+          const nextAgentIds = new Set(role.agent_ids);
+          nextAgentIds.add(agent.id);
           await adminApi(`/identity/roles/${role.id}`, {
             method: "PUT",
             body: JSON.stringify({
@@ -253,7 +255,7 @@ export function AgentsPanel({ data, busy, action }: PanelProps) {
               description: role.description,
               enabled: role.enabled,
               permissions: [...nextPerms],
-              resources: nextResources,
+              agent_ids: [...nextAgentIds],
             }),
           });
         }
@@ -319,7 +321,6 @@ export function AgentsPanel({ data, busy, action }: PanelProps) {
             text: isBuiltin ? "内置" : serverName,
             tone: isBuiltin ? "blue" : "purple",
           },
-          toolEffectBadge(t),
           ...(hasGenerativeUi ? [{ text: "✨ Generative UI", tone: "blue" as const }] : []),
         ],
         description:
@@ -747,7 +748,7 @@ export function AgentsPanel({ data, busy, action }: PanelProps) {
                         type="info"
                         showIcon
                         title="知识检索工具自动关联"
-                        description="发布时会固定已确认的工具版本。请在知识库中检查文档授权；仅绑定知识库不会让受限文档自动对用户可见。"
+                        description="发布时会固定工具版本和知识库绑定。获得此 Agent 使用权限的成员可通过该 Agent 检索绑定知识库中的已索引文档。"
                       />
                     )}
                   </div>
@@ -854,11 +855,7 @@ export function AgentsPanel({ data, busy, action }: PanelProps) {
                             );
                           }
                           const authorizedRoles = data.roles.filter((r) =>
-                            r.resources.some(
-                              (res) =>
-                                res.resource_type === "agent" &&
-                                res.resource_id === activeStudioAgent.id,
-                            ),
+                            r.agent_ids.includes(activeStudioAgent.id),
                           );
                           if (!authorizedRoles.length) {
                             return (
@@ -1023,11 +1020,7 @@ export function AgentsPanel({ data, busy, action }: PanelProps) {
               const modelLabel =
                 data.models.find((m) => m.id === agent.draft.model_id)?.display_name ??
                 agent.draft.model_id;
-              const authorizedRoles = data.roles.filter((r) =>
-                r.resources.some(
-                  (res) => res.resource_type === "agent" && res.resource_id === agent.id,
-                ),
-              );
+              const authorizedRoles = data.roles.filter((r) => r.agent_ids.includes(agent.id));
               const boundNames = [
                 ...agent.draft.tools.map(
                   (ref) => `${toolNameMap.get(ref.id) ?? ref.id} · v${ref.version}`,

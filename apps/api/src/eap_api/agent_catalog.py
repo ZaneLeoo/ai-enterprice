@@ -1,6 +1,6 @@
 """Runtime Agent lookup; only published versions are exposed to chat."""
 
-from typing import Any
+from typing import Any, Literal
 
 from eap_api.control_db import Conn, fetch_one
 from eap_api.control_errors import ControlError
@@ -8,7 +8,7 @@ from eap_api.control_models import model_version
 from eap_api.control_skills import SkillVersion, skill_version
 from eap_api.control_tools import VersionRef, active_tool
 from eap_api.control_ui_components import active_component
-from eap_api.identity import Principal, ResourceType
+from eap_api.identity import Principal
 from eap_api.knowledge_permissions import validate_knowledge_bindings
 
 
@@ -24,11 +24,22 @@ def forbidden(resource_type: str, resource_id: str) -> ControlError:
 async def authorize_agent_bindings(
     conn: Conn, selected: dict[str, Any], principal: Principal
 ) -> None:
-    if not principal.allows("agent", selected["id"]):
+    if not principal.allows_agent(selected["id"]):
         raise forbidden("agent", selected["id"])
+    config = selected["config"]
+    if (
+        config.get("knowledge_bases")
+        and config.get("knowledge_tenant_id") != principal.identity.tenant_id
+    ):
+        raise ControlError(403, "resource_forbidden", "Agent 绑定的知识库属于其他租户。")
 
 
-def agent_binds(selected: dict[str, Any], resource_type: ResourceType, resource_id: str) -> bool:
+BoundResourceType = Literal["tool", "skill", "knowledge_base", "ui_component"]
+
+
+def agent_binds(
+    selected: dict[str, Any], resource_type: BoundResourceType, resource_id: str
+) -> bool:
     """Return whether a fixed Agent version contains a resource binding.
 
     Member authorization is checked at the Agent boundary. This helper only
@@ -44,37 +55,33 @@ def agent_binds(selected: dict[str, Any], resource_type: ResourceType, resource_
         return resource_id in config.get("knowledge_bases", [])
     if resource_type == "ui_component":
         return any(item["id"] == resource_id for item in config.get("ui_components", []))
-    return resource_type == "agent" and selected["id"] == resource_id
+    return False
 
 
 async def authorize_snapshot_resource(
     conn: Conn,
     snapshot: dict[str, Any],
     principal: Principal,
-    resource_type: ResourceType,
+    resource_type: BoundResourceType,
     resource_id: str,
-) -> dict[str, Any] | None:
+) -> dict[str, Any]:
     """Authorize a resource through the run's Agent snapshot.
 
-    Agent runs derive downstream access from the pinned published version. The
-    legacy no-Agent path keeps its direct resource grant checks for the
-    deployment default until callers migrate to an explicit Agent.
+    Agent runs derive downstream access from the pinned published version.
     """
     agent_id = snapshot.get("agent_id")
-    if agent_id:
-        selected = await resolve_agent_version_for_principal(
-            conn, agent_id, snapshot["agent_version"], principal
-        )
-        if not agent_binds(selected, resource_type, resource_id):
-            raise forbidden(resource_type, resource_id)
-        return selected
-    if not principal.allows(resource_type, resource_id):
+    if not agent_id or snapshot.get("agent_version") is None:
+        raise ControlError(403, "resource_forbidden", "运行未绑定 Agent。")
+    selected = await resolve_agent_version_for_principal(
+        conn, agent_id, snapshot["agent_version"], principal
+    )
+    if not agent_binds(selected, resource_type, resource_id):
         raise forbidden(resource_type, resource_id)
-    return None
+    return selected
 
 
 async def current_agent_resources(
-    conn: Conn, principal: Principal, resource_type: ResourceType
+    conn: Conn, principal: Principal, resource_type: BoundResourceType
 ) -> set[str]:
     """Return resources reachable through currently published Agents."""
     rows = await (
@@ -86,7 +93,7 @@ async def current_agent_resources(
     ).fetchall()
     resources: set[str] = set()
     for row in rows:
-        if not principal.allows("agent", row["id"]):
+        if not principal.allows_agent(row["id"]):
             continue
         try:
             selected = await resolve_agent_version_for_principal(
@@ -117,12 +124,10 @@ async def public_agents(conn: Conn, principal: Principal) -> list[dict[str, Any]
     ).fetchall()
     visible: list[dict[str, Any]] = []
     for row in rows:
-        if not principal.allows("agent", row["id"]):
+        if not principal.allows_agent(row["id"]):
             continue
         try:
             selected = await resolve_agent(conn, row["id"])
-            if selected is None:
-                continue
             await authorize_agent_bindings(conn, selected, principal)
         except ControlError:
             continue
@@ -135,9 +140,7 @@ async def public_agents(conn: Conn, principal: Principal) -> list[dict[str, Any]
     return visible
 
 
-async def resolve_agent(conn: Conn, agent_id: str | None) -> dict[str, Any] | None:
-    if agent_id is None:
-        return None
+async def resolve_agent(conn: Conn, agent_id: str) -> dict[str, Any]:
     pointer = await fetch_one(
         conn, "SELECT published_version FROM control_agents WHERE id=%s FOR SHARE", (agent_id,)
     )
@@ -148,10 +151,10 @@ async def resolve_agent(conn: Conn, agent_id: str | None) -> dict[str, Any] | No
 
 async def resolve_agent_for_principal(
     conn: Conn, agent_id: str | None, principal: Principal
-) -> dict[str, Any] | None:
+) -> dict[str, Any]:
+    if agent_id is None:
+        raise ControlError(403, "agent_required", "请选择已授权的 Agent。")
     selected = await resolve_agent(conn, agent_id)
-    if selected is None:
-        return None
     await authorize_agent_bindings(conn, selected, principal)
     return selected
 

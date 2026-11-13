@@ -4,7 +4,7 @@
 
 | 方法与路径（前缀 /api/v1）    | 行为                                                       |
 | ----------------------------- | ---------------------------------------------------------- |
-| POST /sessions                | 可选 title，创建持久化会话，201                            |
+| POST /sessions                | 必填 agent_id，可选 title，创建持久化会话，201             |
 | GET /sessions                 | 列出当前用户最近 200 个会话                                |
 | GET /sessions/{id}            | 会话信息及规范消息                                         |
 | PATCH /sessions/{id}          | 重命名会话，归属检查后返回更新结果                         |
@@ -29,11 +29,11 @@ Idempotency-Key: 94d9ca5b-0d56-455a-a034-92ae7ed497d8
 ```
 
 同一会话、同一键、同一请求重复提交返回同一 Run。相同键不同参数为 409 `idempotency_conflict`。
-另一个键试图在活动 Run 期间发起请求为 409 `session_busy`。幂等键与业务写工具幂等是不同机制；写工具还需独立的用户确认和业务幂等。
+另一个键试图在活动 Run 期间发起请求为 409 `session_busy`。幂等键与业务写工具幂等是不同机制；工具使用自身业务幂等契约。
 客户端发送失败后显式重试请求复用原键；SSE 连接和重新连接从不创建运行。
 
 状态：queued → running → succeeded / failed；取消经过 cancelling → cancelled；服务重启不能安全续跑时为 interrupted。API 创建 Run 后保留 `queued`，独立 Run Worker 原子领取后写入 `running`。Worker 标识和租约只用于内部调度，不属于前端业务状态。
-单会话活动状态包括 queued/running/waiting_confirmation/waiting_input/cancelling，由事务锁和部分唯一索引双重约束。
+单会话活动状态包括 queued/running/waiting_input/cancelling，由事务锁和部分唯一索引双重约束。
 终态只有一次，完成与取消竞争以数据库锁先后决定；已完成结果不会被晚到的取消覆盖。
 
 运行失败、停止或中断后可提交 retry_of。新 Run 使用新幂等键、相同输入；复用原用户消息，保存新的运行记录和 Runtime Thread。
@@ -68,28 +68,26 @@ data: {"run_id":"...","seq":7,"kind":"tool.completed","data":{"name":"calculator
 
 `ask_user_question` 通过持久化 LangGraph interrupt 进入活动状态 `waiting_input`，新增 `question.required`、`question.completed`、`question.cancelled` 和 `run.waiting_input` 事件。问题事件包含 `question_id`、`run_id`、`tool_call_id`，required 携带完整问题，completed 携带答案。`transcript-events` 包含 `question.*`，与工具事件共同恢复表单和已处理状态。回答使用当前用户 Cookie、同源校验及 `Idempotency-Key` 调用 `POST /api/v1/questions/{uuid}/answer`，body 为 `{answers: Record<string,string>, cancelled?: boolean}`；返回 `question_id/run_id/status`。取消提问后原 Run 继续，停止整个 Run 仍走 `/runs/{id}/cancel`。
 
-`write_todos` 的成功 `tool.completed.data.result.todos` 保存完整受校验列表（最多 30 项），不受通用调试摘要截断影响。状态为 `pending/in_progress/completed`，最多一项进行中；新 Run 从当前用户同一会话最新持久化 Checkpoint 读取清单。effect 分别为 `user_input` 与 `session_state`，仍受资源授权、开关和配额控制，业务写操作 confirmation 合同继续独立。详细输入、幂等、过期及重启语义见 [交互工具](interaction-tools.md)。
+`write_todos` 的成功 `tool.completed.data.result.todos` 保存完整受校验列表（最多 30 项），不受通用调试摘要截断影响。状态为 `pending/in_progress/completed`，最多一项进行中；新 Run 从当前用户同一会话最新持久化 Checkpoint 读取清单。两者由 Agent 配置加载，执行时检查 Agent 授权、工具启停、版本和配额。详细输入、幂等、过期及重启语义见 [交互工具](interaction-tools.md)。
 
 取消停止后续调度，保留部分文本和已写入的工具结果；API 将取消意图写入数据库，Run Worker 通过状态检查和任务取消停止当前执行。不保证远端模型即时停止计费，不撤销已发生的外部效果。
-Run Worker 启动时只将上一次 Worker 遗留的 `running/cancelling` Run 标记为 `interrupted`，保留新的 `queued` Run 等待消费；等待确认或提问的 Run 保持等待状态，回答后重新进入队列。当前队列使用 PostgreSQL 表、行锁、原子领取和租约，不引入额外消息中间件。多 Worker、自动重试和生产故障恢复策略仍需后续设计。
+Run Worker 启动时只将上一次 Worker 遗留的 `running/cancelling` Run 标记为 `interrupted`，保留新的 `queued` Run 等待消费；等待提问回答的 Run 保持等待状态，回答后重新进入队列。当前队列使用 PostgreSQL 表、行锁、原子领取和租约，不引入额外消息中间件。多 Worker、自动重试和生产故障恢复策略仍需后续设计。
 
 错误包括 503 model_not_configured/chat_not_ready，404 session_not_found/run_not_found，409 session_busy/idempotency_conflict/retry_not_allowed，以及积分不足时的 429 `quota_exceeded`。
 运行内部失败以 error_code 保存：agent_timeout、agent_step_limit、model_unavailable、runtime_error、empty_response、service_restarted。
 
-Phase 2 增加公开只读目录 `GET /agents`，Phase 3.2 起只返回当前账号同时拥有 `agent.use`、Agent 精确授权、其绑定 Skill/Tool 授权且资源仍启用的已发布 Agent。`POST /sessions` 可传 `agent_id`，既有 Session 不切换 Agent；新建 Run 使用该 Agent 当时的发布版本，运行快照包含 Agent、模型、Skill 和工具版本引用。下一次 Run 重新解析生效版本。幂等请求重放直接返回原 Run，资源后续禁用或变更不影响查重结果，但新的运行边界和每次工具调用前会重新校验授权。
+Phase 2 增加公开只读目录 `GET /agents`，Phase 3.2 起只返回当前账号拥有 `agent.use` 和 Agent 精确授权，且绑定资源仍启用的已发布 Agent。`POST /sessions` 必须传 `agent_id`，既有 Session 不切换 Agent；新建 Run 使用该 Agent 当时的发布版本，运行快照包含 Agent、模型、Skill 和工具版本引用。下一次 Run 重新解析生效版本。幂等请求重放直接返回原 Run，资源后续禁用或变更不影响查重结果，但新的运行边界和每次工具调用前会重新校验授权。
 
-资源禁用或版本漂移可在提交时返回 409，也可在运行边界记录失败：`agent_unavailable`、`resource_forbidden`、`model_disabled`、`skill_disabled`、`tool_disabled`、`tool_version_unavailable`、`mcp_server_disabled`。前端显示受控错误并保留已有消息和事件。默认 Agent 使用部署模型配置，并遵守工具注册表开关；其模型来源与后台模型库记录分开。
+资源禁用或版本漂移可在提交时返回 409，也可在运行边界记录失败，如 `agent_unavailable`、`resource_forbidden`、`model_disabled`、`skill_disabled`、`tool_disabled`、`tool_version_unavailable`、`mcp_server_disabled`。前端显示受控错误并保留已有消息和事件。模型来自所选 Agent 发布版本，并固定在当前 Run 的快照中。
 会话列表返回 status 字段，值为 regular 或 archived。删除会话前服务端拒绝仍有活动 Run 的请求；删除完成的会话会一并清理其 Run 事件和 Runtime Checkpoint。Phase 3 审计与用量记录独立留存。
 
-## Phase 3.5–3.6 治理契约
+## 工具执行与提问恢复
 
-Run 响应新增稳定 trace_id，错误体含 error.trace_id 与 error.request_id。审计查询与完整衔接说明见 [治理设计](phase-3-governance-design.md)。
+2026-11-13 起，工具直接执行 Agent 发布版本中的绑定。工具只读/写入分类、写入许可、用户调用确认和 `confirmation.*` 业务协议已移除。数据库移除确认表和 `waiting_confirmation` 状态，旧确认接口返回 404。
 
-waiting_confirmation 是活动状态，会话不可另开 Run、归档或删除。SSE 与 transcript-events 包含 confirmation.required/completed/rejected/expired/cancelled，保持同一 run_id、tool_call_id 和递增 seq。新增 run.waiting_confirmation 和 run.resumed。确认卡片使用官方 ToolFallbackApproval。
+运行检查当前成员的 Agent 使用授权及绑定有效性。新建 Session 和 Run 均要求显式 Agent，旧无 Agent 会话创建 Run 返回 `agent_required`。迁移将旧待确认运行结束为 `interrupted`、`error_code=tool_gate_removed`，并释放预留额度。
 
-POST /api/v1/confirmations/{confirmation_id}/decision：当前用户 Cookie，同源，必填 Idempotency-Key；body 为 {"approved":true,"note":null}，拒绝则 approved=false。返回 confirmation_id、run_id、status。浏览器不接收 capability，不提交工具参数。相同键相同决定幂等；变更决定返回 idempotency_conflict；已过期返回 confirmation_expired；其他已处理项返回 confirmation_already_resolved。
-
-未明确开放的写工具默认禁用；管理员启用写工具时须同时设置 write_enabled=true，且远端支持幂等键。已发往远端的写操作可能结果未知，不得通过 Run retry 自动重放。模拟 MES 写入只影响模拟数据。
+工具执行事件按 `tool.started → tool.completed/tool.failed/tool.cancelled` 保存。`ask_user_question` 使用独立 `question.*` 事件和 `waiting_input` 状态，回答后重新排队，Worker 使用同一 Runtime Thread 恢复。Schema 发现后的管理员版本确认通过 MCP 配置接口进行。
 
 ## Phase 3.7 配额与超时
 
@@ -97,7 +95,7 @@ POST /api/v1/confirmations/{confirmation_id}/decision：当前用户 Cookie，�
 
 创建 Run 与每步模型/工具调度检查额度，内部 `model.usage` 即时结算。超限 HTTP 返回 429 `quota_exceeded`，`error.quota_scope` 为作用域，`error.quota_metric` 为 `runs_per_day|model_calls_per_day|tokens_per_day|credits_per_day|concurrent_runs|credits`。运行中超限发 `quota.exceeded` 并结束 Run；事件包含 `error_code/quota_scope/quota_metric`。新 Run 限流返回 429 `rate_limited`、`error.retry_after_seconds` 与 `Retry-After`，Redis 不可用返回 503 `rate_limit_unavailable`。
 
-工具超时只发一次 `tool.failed`，`data.error_code=tool_timeout`；写入结果可能未知。Run 的 `execution_ms` 累加实际执行耗时，等待确认不计入总执行超时。取消时已发送输入和已收到推理/输出采用真实或估算计量，删除聊天不返还已消费额度。
+工具超时只发一次 `tool.failed`，`data.error_code=tool_timeout`；写入结果可能未知。Run 的 `execution_ms` 累加实际执行耗时，等待提问回答不计入总执行超时。取消时已发送输入和已收到推理/输出采用真实或估算计量，删除聊天不返还已消费额度。
 
 ## Phase 5 官方 present
 

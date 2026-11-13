@@ -12,19 +12,18 @@
 
 ## 注册与授权
 
-组件 ID `assistant-ui:generative-ui`，renderer key `assistant-ui.generative-ui`，来源包 `@assistant-ui/generative-ui`。内置工具 ID `builtin:present`，中文名 `界面与图表展示`，只读，contract `code:1`。
+组件 ID `assistant-ui:generative-ui`，renderer key `assistant-ui.generative-ui`，来源包 `@assistant-ui/generative-ui`。内置工具 ID `builtin:present`，中文名 `界面与图表展示`，contract `code:1`。
 
 API 启动时幂等登记种子；版本变化走既有不可变 manifest / ToolSpec，重启不覆盖管理员改名、说明或启停。不需要数据库迁移。
 
 全新数据库该种子为 v1。本地验收的两版草稿依次修正了数值上限的 JSONB 往返表示、硅基流动对超大 Schema 数值的兼容性，按不可变规则保留历史并发布为 v3；当前本机组件／工具版本为 v3，输出 renderer 和词表协议一致。Gemini 对该 renderer 明确支持 v1/v2/v3，并始终使用快照中的实际版本；不要把 npm 版本、数据库序号混为一谈或自动接受任意未来版本。
 
-- 用户需要 `tool.use` + `builtin:present` 精确授权，以及 `ui_component.use` + `assistant-ui:generative-ui` 精确授权。
-- 默认 Agent 自动采用启用且授权的当前工具、组件版本；没有该组件时，从工具快照和模型工具列表同时移除 `present`。
-- 自定义 Agent 需绑定 `builtin:present` 工具和该组件版本。只绑定工具不绑定组件时不暴露 `present`；绑定资源失效则沿用 Agent 不可用的拒绝规则。
-- 每次模型及工具调度实时检查当前权限和开关，默认 Agent 的组件也复核。流式模型输出期间撤权或禁用，尚未执行的 `present` 被拒绝，不产生可渲染结果。
+- 人员通过角色获得 Agent 的使用授权，工具与组件的使用范围来自该 Agent 的发布版本。
+- Agent 需绑定 `builtin:present` 工具和该组件版本。只绑定工具时，从工具快照和模型工具列表同时移除 `present`。绑定资源失效则沿用 Agent 不可用的拒绝规则。
+- 每次模型及工具调度实时检查当前 Agent 授权和资源开关。流式模型输出期间撤销 Agent 或禁用资源，尚未执行的 `present` 被拒绝。
 - 直接构造 `AgentRuntime` 时也必须有组件快照；模型工具表和 middleware 执行白名单都实施过滤。
 
-新种子不会自动扩大既有用户权限。管理员可在角色资源配置中授权上述工具和组件。`scripts/init-user.ps1` 显式初始化会纳入启用资源，但也会更新账号密码；不要为同步资源而静默重置现有用户。
+管理员在 Agent 编排中绑定上述工具和组件，再在权限分配页给角色分配 Agent。`scripts/init-user.ps1` 显式初始化会纳入可用的已发布 Agent，并更新账号密码。
 
 默认及自定义 Agent 都在运行时追加通用提示：画图、表格、指标看板、时间线优先用可用的 `present`；正文简短总结，不重复 ASCII 图；示例须标注模拟数据。既有数据库发布 Agent 自动获得后缀，不需改提示词或重新发布。
 

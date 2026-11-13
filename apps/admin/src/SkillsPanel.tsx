@@ -6,6 +6,7 @@ import {
   Flex,
   Form,
   Input,
+  Pagination,
   Row,
   Select,
   Space,
@@ -17,7 +18,7 @@ import {
 } from "antd";
 import { HelpCircle, Inbox, Package, Plus, Wrench } from "lucide-react";
 import { adminApi } from "./api";
-import { readRefs, toolEffectBadge } from "./catalog";
+import { readRefs } from "./catalog";
 import type { PanelProps, Skill, SkillRevision, SkillVersion } from "./catalog";
 import { DifyResourceSelector, type ResourceSelectorItem } from "./ResourceSelector";
 
@@ -25,12 +26,17 @@ export function SkillsPanel({ data, busy, action }: PanelProps) {
   const [uploading, setUploading] = useState<Skill | "new" | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [preview, setPreview] = useState<{
     skill: Skill;
     versions: SkillRevision[];
     selected: SkillVersion;
   } | null>(null);
   const [form] = Form.useForm<{ tools: string[] }>();
+  const pageCount = Math.max(1, Math.ceil(data.skills.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const pagedSkills = data.skills.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const serverNameMap = new Map(data.mcp.map((s) => [s.id, s.display_name]));
   const toolSelectorItems: ResourceSelectorItem[] = data.tools
     .filter(
@@ -49,10 +55,7 @@ export function SkillsPanel({ data, busy, action }: PanelProps) {
         groupTitle: isBuiltin ? "内置工具 (Built-in)" : `MCP · ${serverName}`,
         groupBadge: isBuiltin ? "系统内置" : "远程协议",
         versionBadge: `v${ver}`,
-        badges: [
-          { text: isBuiltin ? "内置" : serverName, tone: isBuiltin ? "blue" : "purple" },
-          toolEffectBadge(t),
-        ],
+        badges: [{ text: isBuiltin ? "内置" : serverName, tone: isBuiltin ? "blue" : "purple" }],
         description: `工具函数名：${t.name}`,
         icon: (
           <span
@@ -125,38 +128,44 @@ export function SkillsPanel({ data, busy, action }: PanelProps) {
           </Button>
         </Flex>
         <Row gutter={[14, 14]}>
-          <Col xs={24} sm={12} lg={8}>
-            <div className="eap-dify-create-card" onClick={() => setUploading("new")}>
-              <div>
-                <Space size={10} align="start">
-                  <span
-                    className="eap-agent-avatar"
-                    style={{
-                      width: 34,
-                      height: 34,
-                      background: "#ecfdf3",
-                      color: "#027a48",
-                    }}
-                  >
-                    <Plus size={17} />
-                  </span>
-                  <div>
-                    <Typography.Text strong style={{ display: "block", fontSize: 14 }}>
-                      上传 Skill ZIP
-                    </Typography.Text>
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      导入包含 SKILL.md 与参考资料的技能包供 Agent 调用
-                    </Typography.Text>
-                  </div>
+          {currentPage === 1 && (
+            <Col xs={24} sm={12} lg={8}>
+              <div className="eap-dify-create-card" onClick={() => setUploading("new")}>
+                <div>
+                  <Space size={10} align="start">
+                    <span
+                      className="eap-agent-avatar"
+                      style={{
+                        width: 34,
+                        height: 34,
+                        background: "#ecfdf3",
+                        color: "#027a48",
+                      }}
+                    >
+                      <Plus size={17} />
+                    </span>
+                    <div>
+                      <Typography.Text strong style={{ display: "block", fontSize: 14 }}>
+                        上传 Skill ZIP
+                      </Typography.Text>
+                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                        导入包含 SKILL.md 与参考资料的技能包供 Agent 调用
+                      </Typography.Text>
+                    </div>
+                  </Space>
+                </div>
+                <Space
+                  wrap
+                  size={[6, 6]}
+                  style={{ paddingTop: 10, borderTop: "1px dashed #e4e7ec" }}
+                >
+                  <span className="eap-meta-pill">SKILL.md</span>
+                  <span className="eap-meta-pill">版本化归档</span>
                 </Space>
               </div>
-              <Space wrap size={[6, 6]} style={{ paddingTop: 10, borderTop: "1px dashed #e4e7ec" }}>
-                <span className="eap-meta-pill">SKILL.md</span>
-                <span className="eap-meta-pill">版本化归档</span>
-              </Space>
-            </div>
-          </Col>
-          {data.skills.map((row) => (
+            </Col>
+          )}
+          {pagedSkills.map((row) => (
             <Col key={row.id} xs={24} sm={12} lg={8}>
               <div role="row" className="eap-dify-card">
                 <div>
@@ -226,6 +235,24 @@ export function SkillsPanel({ data, busy, action }: PanelProps) {
             </Col>
           ))}
         </Row>
+        <Flex justify="flex-end">
+          <Pagination
+            current={currentPage}
+            pageSize={pageSize}
+            total={data.skills.length}
+            showSizeChanger
+            pageSizeOptions={[10, 20, 50]}
+            showTotal={(total) => `共 ${total} 条`}
+            onChange={(nextPage, nextPageSize) => {
+              if (nextPageSize !== pageSize) {
+                setPage(1);
+                setPageSize(nextPageSize);
+              } else {
+                setPage(nextPage);
+              }
+            }}
+          />
+        </Flex>
       </Flex>
       <Drawer
         title={

@@ -1,4 +1,4 @@
-"""Public web citations; enterprise KB source paths retain their own ACL contract."""
+"""Public web citations and enterprise KB source paths use separate fetch contracts."""
 
 import hashlib
 import ipaddress

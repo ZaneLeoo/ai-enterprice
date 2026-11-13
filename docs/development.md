@@ -205,7 +205,7 @@ Phase 4 已接入知识文档上传、解析、索引、授权检索、引用、
 
 首次使用后台执行 `pwsh -NoProfile -File scripts/init-admin.ps1`，在本机输入管理员密码；脚本保存 PBKDF2 哈希和资源加密密钥到忽略的 `.env`。随后 `docker compose up -d --force-recreate api` 使其生效。在 8080 登录后台后可导入本机模型或创建模型，再创建草稿、绑定 Skill/工具版本并发布 Agent。8081 聊天页会发现启用的已发布 Agent，无需重新部署 Runtime。
 
-模型主机通过 `EAP_MODEL_ALLOWED_HOSTS` 配置；外部 MCP 的精确 HTTPS 端点通过 `EAP_MCP_ALLOWED_URLS` 配置，多个值用逗号分隔。修改部署白名单需要重建 API 容器。MCP Server 和单个工具分别启用；发现新工具后先查看变化、确认 Schema，再启用和绑定。当前仅开放只读工具。
+模型主机通过 `EAP_MODEL_ALLOWED_HOSTS` 配置，外部 MCP 的精确 HTTPS 端点通过 `EAP_MCP_ALLOWED_URLS` 配置，多个值用逗号分隔。修改部署白名单需要重建 API 容器。MCP Server 和单个工具分别启用，发现新工具后查看变化、确认 Schema 版本，再启用并绑定 Agent。工具执行使用 Agent 发布配置。
 
 加密资源依赖 `EAP_RESOURCE_KEY`，已有资源时保留该密钥。模型编辑留空保留原 Key；更换地址或供应商时重新提供 Key。后台登录会话仅存内存，API 重启需重新登录。企业用户登录会话保存在 PostgreSQL，账号禁用或凭据版本变化会立即撤销已有 Chat 会话。使用 `scripts/init-user.ps1` 初始化本地预览用户，使用 `scripts/verify-permissions.py` 验证本地用户授权闭环。
 
@@ -253,7 +253,7 @@ docker compose run --rm --no-deps -T -v "${modeCheckScripts}:/checks:ro" api /ap
 # 实际调用 Qwen3-Embedding-4B 与 Qwen3-Reranker-4B，不修改部署密钥或默认模型。
 ```
 
-本地 `.env` 配置 `EAP_EMBEDDING_BASE_URL`、`EAP_EMBEDDING_MODEL`、`EAP_EMBEDDING_API_KEY`；当前采用硅基流动 Qwen/Qwen3-Embedding-4B，`EAP_EMBEDDING_DIMENSIONS=1024`。凭据仅注入 API 和独立知识 MCP。启动七服务后，后台“知识库”页新建资料库、上传文档、指定角色和文档授权；Agent 同时绑定知识库和“知识检索”工具并发布。已获 Agent/Tool/KB 授权的用户可在 Chat 中提问。受限文档还需单独指定用户或角色。
+本地 `.env` 配置 `EAP_EMBEDDING_BASE_URL`、`EAP_EMBEDDING_MODEL`、`EAP_EMBEDDING_API_KEY`，当前采用硅基流动 Qwen/Qwen3-Embedding-4B，`EAP_EMBEDDING_DIMENSIONS=1024`。凭据注入 API 和独立知识 MCP。启动服务后，在后台知识库页新建资料库、上传文档，Agent 绑定知识库和知识检索工具后发布。管理员通过角色向人员分配 Agent，成员即可在 Chat 中检索它绑定知识库内的有效文档。
 
 分段 v4 修正：双换行等分隔符先切独立单元，超长单元才二次切分/重叠；Markdown 将标题与正文连接。旧索引需显式重建。创建向导使用真实文件预览 API，不再在浏览器计算或用示例替代 PDF/DOCX。以下脚本使用一次性数据库、不调用外部模型：
 
@@ -267,7 +267,7 @@ pwsh -NoProfile -File scripts/verify-control-browser.ps1 -Spec chunk-preview.spe
 # 不设置则使用合成40条样本。测试上传到一次性数据库，结束后清理。
 ```
 
-配置成功后文档上传会自动入队；后台可查看进度和失败原因、重试、更新文档、重建及删除。模型或地址变化需要重建索引。`init-user.ps1` 为本地开发用户授权当前启用知识库，保留受限文档 ACL；正式用户使用后台角色与文档授权，不运行开发种子脚本。
+配置成功后文档上传会自动入队，后台可查看进度和失败原因、重试、更新文档、重建及删除。模型或地址变化需要重建索引。`init-user.ps1` 为本地开发用户分配当前可用的已发布 Agent。正式人员通过后台角色分配 Agent。
 
 2026-11-11 流式与知识引用回归：Chat 复用官方 Sources / shadcn Dialog，点击来源实时获取完整授权原文；正文按模型chunk输出，过程使用独立ID。以下入口分别验证受控SSE/浏览器、真实PG/MCP来源权限和真实部署模型流式。最后一条使用已配置模型，会消耗少量Token，仅打印增量统计，不修改账号或会话。
 

@@ -58,7 +58,7 @@ def test_chart_variants_normalize_to_official_tree(variant: str) -> None:
     assert "key" not in node["series"][0]  # Official series use label, not key.
 
 
-def test_composed_dashboard_and_all_read_only_vocabulary() -> None:
+def test_composed_dashboard_and_component_vocabulary() -> None:
     node = {
         "_type": "Card",
         "title": "模拟数据看板",
@@ -182,7 +182,7 @@ def test_tool_and_component_registry_publish_same_flat_schema() -> None:
     component = next(item for item in COMPONENT_SEEDS if item[0] == COMPONENT_ID)
     assert component[5].data_schema == spec.input_schema
     assert component[5].source_package == "@assistant-ui/generative-ui"
-    assert spec.read_only and spec.contract == "code:1"
+    assert spec.contract == "code:1"
     # Schema numeric bounds must survive JSONB's exact numeric representation.
     bounds = schema["properties"]["data"]["items"]["properties"]["value"]
     assert type(bounds["maximum"]) is int and bounds["maximum"] == 10**15

@@ -83,9 +83,9 @@ def test_expiry_worker_retries_transient_failure_without_leaking_details(
         monkeypatch.setattr(manager, "expire_once", expire_once)
         try:
             with pytest.raises(asyncio.CancelledError):
-                await manager.expire_confirmations()
+                await manager.expire_questions()
             assert attempts == 2
-            assert "confirmation.expiry_retry" in caplog.text
+            assert "question.expiry_retry" in caplog.text
             assert "secret-database" not in caplog.text
         finally:
             await manager.rate_limiter.close()

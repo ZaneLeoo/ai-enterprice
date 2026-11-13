@@ -1,4 +1,4 @@
-"""Permission-scoped retrieval shared by administration and Agent MCP calls."""
+"""Tenant and Agent binding scoped retrieval shared by administration and MCP."""
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
@@ -17,7 +17,7 @@ from eap_api.knowledge_config import IndexingTechnique, RerankingMode, Retrieval
 from eap_api.knowledge_keyword import STOP_TERMS, keyword_terms
 from eap_api.knowledge_models import embedding_settings, rerank_settings
 from eap_api.knowledge_rerank import rerank
-from eap_api.store import ChatStore, Identity
+from eap_api.store import ChatStore
 
 
 class SearchInput(BaseModel):
@@ -109,8 +109,6 @@ class SearchResult(BaseModel):
 class KnowledgeScope:
     tenant_id: str
     knowledge_base_ids: tuple[str, ...]
-    identity: Identity | None = None
-    role_ids: tuple[str, ...] = ()
 
 
 ScopeLoader = Callable[[], Awaitable[KnowledgeScope]]
@@ -132,19 +130,12 @@ async def visible_versions(
         "AND j.document_id=d.id AND j.document_version=d.current_version "
         "WHERE d.tenant_id=%s AND d.knowledge_base_id=ANY(%s) AND k.enabled "
         "AND d.status='ready' AND j.status='succeeded' AND (%s OR j.profile=%s) "
-        "AND j.indexing_technique=k.indexing_technique "
-        "AND (%s OR d.access_level='tenant' OR EXISTS (SELECT 1 FROM knowledge_document_user_grants g "
-        "WHERE g.tenant_id=d.tenant_id AND g.document_id=d.id AND g.user_id=%s) "
-        "OR EXISTS (SELECT 1 FROM knowledge_document_role_grants g WHERE g.tenant_id=d.tenant_id "
-        "AND g.document_id=d.id AND g.role_id=ANY(%s)))",
+        "AND j.indexing_technique=k.indexing_technique",
         (
             scope.tenant_id,
             list(scope.knowledge_base_ids),
             not require_profile,
             profile_id(settings),
-            scope.identity is None,
-            scope.identity.user_id if scope.identity else "",
-            list(scope.role_ids),
         ),
     )
     return [(row["id"], row["active_index_job_id"], row["current_version"]) for row in rows]

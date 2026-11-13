@@ -26,7 +26,7 @@ Phase 2 提供管理员后台、模型库、Agent 草稿与发布版本、Skill 
 Compose 基础使用 admin、chat、api、worker、mcp-mock、mcp-knowledge、postgres、redis 八个服务；API 负责 HTTP、Run 创建、SSE 和控制操作，Run Worker 从 PostgreSQL 领取聊天 Run 并执行 Agent。可选 artifacts profile 增加私有 Runner，Office 任务容器由 Runner 临时创建/销毁。知识 MCP 独立进程，通过受保护运行凭证和当前授权读取 pgvector 资料。默认项目名 eap-dev；测试和生产命名约定分别为 eap-test 和 eap-prod，不能把名称切换等同于已达到生产就绪。
 
 PostgreSQL 存储 chat_sessions、chat_messages、chat_runs、chat_run_events；Checkpoint 使用官方 AsyncPostgresSaver 自身的迁移表。
-控制平面存储 control_models/model_versions、control_agents/agent_versions、control_skills/skill_versions、control_tools/tool_versions、control_mcp_servers；知识库元数据存储 knowledge_bases、knowledge_documents、knowledge_document_versions 及文档授权关系。配置与文档版本不可变，启用状态与生效指针单独维护。Fernet 加密模型 Key 和 MCP Token，密钥由部署配置提供，不进入公开响应或 Run 快照。
+控制平面存储 control_models/model_versions、control_agents/agent_versions、control_skills/skill_versions、control_tools/tool_versions、control_mcp_servers。知识库元数据存储 knowledge_bases、knowledge_documents、knowledge_document_versions。角色通过 identity_role_agents 向人员开放 Agent，工具、Skill、知识库和组件的成员访问范围来自 Agent 发布配置。配置与文档版本不可变，启用状态与生效指针单独维护。Fernet 加密模型 Key 和 MCP Token，密钥由部署配置提供，公开响应及 Run 快照使用资源引用。
 产品表通过 Alembic 管理。Redis 当前仅保留基础服务，不承担唯一持久化或运行真相来源。
 Run Worker 持有 PostgreSQL advisory lock 防止多个 Worker 重复消费同一数据库，API 不再持有该执行锁。Worker 使用 `chat_runs` 的 `queued` 状态、原子领取和租约字段消费 Run；API 与 Worker 继续共享数据库中的消息、事件和 Checkpoint。
 每次 Run 在 Session Thread 前缀下创建独立 Runtime Thread，固定配置快照，从成功消息重建上下文；不会恢复未知工具调用。
@@ -61,7 +61,7 @@ Pydantic 定义规范响应，FastAPI 自动生成 `/openapi.json`。测试验�
 - 当前限本地/测试环境。管理后台使用独立管理员登录；Chat 使用本地账号、角色及精确资源授权，运行和 MCP 边界复核当前身份。Phase 3 的审计、配额和写操作确认尚未完成。
 - API、Nginx 以非 root 身份运行，根文件系统只读并移除 Linux capabilities；知识文件写入专用持久化卷，其他临时文件使用受控临时目录。
 - 默认工具为计算器、时间查询和只读 Mock MES 工单查询。任意代码执行与真实业务写操作不在本阶段范围。
-- 可注册部署白名单内的外部只读 MCP；Skill 只含说明和参考资料，使用 StateBackend 按需读取绑定文档，不挂载宿主目录。统一工具管理不提供任意 HTTP 适配器或可执行代码上传。
+- 可注册部署白名单内的外部 MCP。工具随 Agent 发布版本加载，调用验证连接、Schema、租户身份和资源开关，并记录审计。Skill 包含说明和参考资料，使用 StateBackend 按需读取绑定文档。
 - 未来工具统一服务端调用，前端不持有模型或 MCP 密钥；写操作确认不替代业务系统审批。
 - V1 优先桌面浏览器。完整移动端、嵌入 SDK 和 Electron 后续评估；保留包边界以减少未来迁移。
 

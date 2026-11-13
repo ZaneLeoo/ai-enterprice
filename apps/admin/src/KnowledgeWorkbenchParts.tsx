@@ -1120,7 +1120,6 @@ export function DocumentChunkInspectorBody({
     original_filename: string;
     current_version: number;
     status: string;
-    access_level: string;
     chunking_config?: KnowledgeChunkingConfig | null | undefined;
     indexing_technique?: KnowledgeIndexingTechnique;
   };
@@ -1329,12 +1328,6 @@ export function DocumentChunkInspectorBody({
                   <Typography.Text type="secondary">文档版本</Typography.Text>
                   <Typography.Text>
                     v{page?.document_version ?? docMeta?.current_version ?? 1}
-                  </Typography.Text>
-                </Flex>
-                <Flex justify="space-between" gap={8}>
-                  <Typography.Text type="secondary">访问范围</Typography.Text>
-                  <Typography.Text>
-                    {docMeta?.access_level === "tenant" ? "知识库授权内" : "受限"}
                   </Typography.Text>
                 </Flex>
                 <Flex justify="space-between" gap={8}>

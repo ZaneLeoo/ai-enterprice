@@ -152,7 +152,6 @@ def interaction_tools(ask_question: AskQuestion | None = None) -> list[BaseTool]
             # Validate the public arguments in the coroutine after injection.
             args_schema=TodoListInput.model_json_schema(),
             infer_schema=False,
-            metadata={"eap_effect": "session_state", "eap_read_only": False},
         ),
         StructuredTool.from_function(
             name="ask_user_question",
@@ -160,7 +159,6 @@ def interaction_tools(ask_question: AskQuestion | None = None) -> list[BaseTool]
             coroutine=ask_user_question,
             args_schema=AskUserQuestionInput.model_json_schema(),
             infer_schema=False,
-            metadata={"eap_effect": "user_input", "eap_read_only": False},
         ),
     ]
 

@@ -216,7 +216,49 @@ body {
   display: grid;
   grid-template-columns: minmax(230px, 0.32fr) minmax(0, 1fr);
   gap: 14px;
-  align-items: stretch;
+  align-items: start;
+}
+
+.eap-identity-card {
+  min-width: 0;
+  border-radius: 10px;
+}
+
+.eap-identity-card .ant-table-body {
+  overflow-y: auto !important;
+  scrollbar-gutter: stable;
+}
+
+.eap-identity-filterbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--dify-border-subtle);
+}
+
+.eap-table-link {
+  height: auto;
+  padding: 0;
+  font-weight: 500;
+  justify-content: flex-start;
+  width: auto;
+  white-space: nowrap;
+}
+
+.eap-identity-card .ant-table-wrapper .ant-table-pagination {
+  margin-inline: 20px;
+}
+
+.eap-permission-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 76px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--dify-border-subtle);
 }
 
 .eap-permission-roles,
@@ -233,37 +275,7 @@ body {
   padding: 14px 12px 8px;
 }
 
-.eap-permission-role-item {
-  display: block;
-  margin: 0 8px 4px;
-  padding: 12px 10px;
-  border: 1px solid transparent;
-  border-radius: 9px;
-  cursor: pointer;
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease;
-}
-
-.eap-permission-role-item:hover {
-  background: #f5f7fa;
-}
-
-.eap-permission-role-item.is-selected {
-  background: #eff4ff;
-  border-color: #adc7ff;
-}
-
-.eap-permission-role-item .ant-list-item-meta-title {
-  margin-bottom: 0;
-}
-
-.eap-permission-role-item .ant-progress {
-  margin: 0;
-}
-
-.eap-permission-toolbar,
-.eap-permission-footer {
+.eap-permission-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -324,10 +336,45 @@ body {
   text-align: right;
 }
 
-.eap-permission-footer {
-  border-top: 1px solid var(--dify-border-subtle);
-  border-bottom: 0;
-  background: #f9fafb;
+.eap-permission-agent-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 16px 20px 4px;
+}
+
+.eap-permission-agent-card {
+  border-radius: 12px;
+  border: 1px solid var(--dify-border-subtle);
+  background: #fff;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+  cursor: pointer;
+}
+
+.eap-permission-agent-card:hover {
+  border-color: #adc7ff;
+  box-shadow: 0 4px 12px -2px rgba(21, 94, 239, 0.08);
+}
+
+.eap-permission-agent-card.is-selected {
+  border-color: #155eef;
+  box-shadow: 0 2px 8px -2px rgba(21, 94, 239, 0.12);
+}
+
+.eap-permission-agent-card .ant-card-body {
+  padding: 14px;
+}
+
+.eap-permission-agent-icon-lg {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #dbe7ff;
 }
 
 @media (max-width: 1120px) {
@@ -376,7 +423,6 @@ body {
   }
 
   .eap-permission-toolbar,
-  .eap-permission-footer,
   .eap-permission-agent-list {
     padding-left: 14px;
     padding-right: 14px;

@@ -2,9 +2,9 @@
 
 工具随后端代码发布，并进入现有工具注册表。标识分别为 `builtin:ask_user_question` 和 `builtin:write_todos`，模型工具名分别为 `ask_user_question` 和 `write_todos`。
 
-`ask_user_question` 发布 `code:user_input:1` 合同，effect 为 `user_input`。`write_todos` 发布 `code:session_state:1` 合同，effect 为 `session_state`。两者的 `read_only` 均为 false。工具的输入和输出 JSON Schema 可从管理 API 的工具版本查询。
+`ask_user_question` 发布 `code:user_input:1` 合同，`write_todos` 发布 `code:session_state:1` 合同。工具输入和输出 JSON Schema 可从管理 API 查询。
 
-服务启动登记工具时保留现有启停、名称和角色授权。默认 Agent 仅发现当前身份已经获得 `tool.use` 能力和对应工具资源授权的工具。已发布 Agent 还须绑定对应版本。运行和恢复均重新检查账号、资源授权、工具紧急开关、配额，沿用现有审计和用量边界。交互效果独立于 `external_write`，业务写工具继续执行原有 confirmation 流程。
+2026-11-13 起，角色仅分配 Agent，工具随 Agent 发布配置加载。运行和恢复检查当前账号、Agent 授权、绑定版本、工具启停和配额。工具注册表已移除 `read_only/effect/write_enabled`。补充提问使用 `waiting_input` 和原生 interrupt，回答后重新排队并从 Checkpoint 恢复。
 
 ## 提问
 

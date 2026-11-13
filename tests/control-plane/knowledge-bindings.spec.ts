@@ -11,7 +11,7 @@ const credentials = JSON.parse(readFileSync(credentialFile, "utf8")) as {
 const api = "http://127.0.0.1:5173/api/v1/admin";
 const knowledgeTool = "mcp:knowledge:knowledge_search";
 
-test("知识库自动关联工具；受限未授权提示与授权保存即时更新", async ({ page }, testInfo) => {
+test("知识库自动关联工具并通过 Agent 使用", async ({ page }, testInfo) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.setViewportSize({ width: 1440, height: 1050 });
@@ -28,7 +28,7 @@ test("知识库自动关联工具；受限未授权提示与授权保存即时�
   const kb = (await kbResponse.json()) as { id: string; name: string };
   const documentResponse = await page.request.post(`${api}/knowledge-bases/${kb.id}/documents`, {
     multipart: {
-      title: "受限维修文档",
+      title: "维修文档",
       file: {
         name: "repair.md",
         mimeType: "text/markdown",
@@ -37,11 +37,6 @@ test("知识库自动关联工具；受限未授权提示与授权保存即时�
     },
   });
   expect(documentResponse.status()).toBe(201);
-  const doc = (await documentResponse.json()) as { id: string };
-  const roleResponse = await page.request.post(`${api}/identity/roles`, {
-    data: { name: "维修资料读者", permissions: ["chat.use"] },
-  });
-  expect(roleResponse.status()).toBe(201);
   const modelResponse = await page.request.post(`${api}/models`, {
     data: {
       display_name: "自动关联合同模型",
@@ -53,26 +48,10 @@ test("知识库自动关联工具；受限未授权提示与授权保存即时�
   await page.reload();
   await page.getByRole("tab", { name: "知识库", exact: true }).click();
   await page.getByText(kb.name, { exact: true }).click();
-  const row = page.getByRole("row").filter({ hasText: "受限维修文档" });
+  const row = page.getByRole("row").filter({ hasText: "维修文档" });
   await expect(row).toContainText("已索引", { timeout: 60_000 });
-  await expect(row).toContainText("受限 · 未授权");
-  await expect(page.getByText("有受限文档尚未授权，Chat 无法检索这些文档")).toBeVisible();
-  await row.getByRole("button", { name: "文档授权", exact: true }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByText("尚未授权任何用户或角色")).toBeVisible();
-  await dialog.getByLabel("授权角色", { exact: true }).click();
-  await page
-    .locator(".ant-select-dropdown:visible")
-    .getByText("维修资料读者", { exact: true })
-    .click();
-  await page.keyboard.press("Escape");
-  await expect(dialog.getByText("尚未授权任何用户或角色")).toHaveCount(0);
-  await dialog.getByRole("button", { name: /^确\s*定$/ }).click();
-  await expect(dialog).toHaveCount(0);
-  await expect(row).not.toContainText("未授权");
-  await expect(page.getByText("有受限文档尚未授权，Chat 无法检索这些文档")).toHaveCount(0);
-  const document = await page.request.get(`${api}/knowledge-bases/${kb.id}/documents/${doc.id}`);
-  expect(((await document.json()) as { role_grant_count: number }).role_grant_count).toBe(1);
+  await expect(page.getByRole("button", { name: "文档授权", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "知识库角色授权", exact: true })).toHaveCount(0);
 
   await page.getByRole("button", { name: "返回工作台主页" }).click();
   await page.getByRole("tab", { name: "Agents", exact: true }).click();

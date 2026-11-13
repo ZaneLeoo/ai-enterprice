@@ -20,7 +20,7 @@ router = APIRouter(prefix="/api/v1/sessions", tags=["sessions"])
 class SessionInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str = Field(default="新对话", min_length=1, max_length=100)
-    agent_id: str | None = Field(default=None, min_length=1, max_length=80)
+    agent_id: str = Field(min_length=1, max_length=80)
 
 
 class SessionTitle(BaseModel):
@@ -33,9 +33,8 @@ async def create_session(
     payload: SessionInput, store: StoreDep, principal: PrincipalDep
 ) -> dict[str, Any]:
     require_permission(principal, "chat.use")
-    if payload.agent_id is not None:
-        async with store.pool.connection() as conn:
-            await resolve_agent_for_principal(conn, payload.agent_id, principal)
+    async with store.pool.connection() as conn:
+        await resolve_agent_for_principal(conn, payload.agent_id, principal)
     return await store.create_session(principal.identity, payload.title, payload.agent_id)
 
 

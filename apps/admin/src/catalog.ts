@@ -69,9 +69,6 @@ export type Tool = {
   source: "builtin" | "mcp";
   server_id?: string | null;
   enabled: boolean;
-  write_enabled?: boolean;
-  read_only?: boolean;
-  effect?: "read" | "external_write" | "artifact_create" | "user_input" | "session_state";
   description?: string;
   input_schema?: Record<string, unknown>;
   current_version: number | null;
@@ -83,7 +80,6 @@ export type ToolVersion = {
     description: string;
     input_schema: Record<string, unknown>;
     output_schema: Record<string, unknown> | null;
-    read_only: boolean;
   };
 };
 export type McpServer = {
@@ -109,11 +105,6 @@ export type ToolChange = {
     current: boolean;
   }[];
 };
-export type ResourceType = "agent" | "skill" | "tool" | "knowledge_base" | "ui_component";
-export type ResourceGrant = {
-  resource_type: ResourceType;
-  resource_id: string;
-};
 export type IdentityUser = {
   id: string;
   tenant_id: string;
@@ -133,6 +124,10 @@ export type IdentityDepartment = {
   parent_id?: string | null;
   enabled: boolean;
   member_count: number;
+  organization_id?: string | null;
+  organization_name?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
 };
 export type IdentityOrganization = { id: string; name: string; enabled: boolean };
 export type IdentityDirectory = {
@@ -144,6 +139,9 @@ export type IdentityDirectory = {
   member_count: number;
   department_count: number;
   role_count: number;
+  organization_count: number;
+  created_at?: string | null;
+  updated_at?: string | null;
 };
 export type IdentityRole = {
   id: string;
@@ -151,7 +149,11 @@ export type IdentityRole = {
   description: string;
   enabled: boolean;
   permissions: string[];
-  resources: ResourceGrant[];
+  agent_ids: string[];
+  member_count: number;
+  agent_count: number;
+  created_at?: string | null;
+  updated_at?: string | null;
 };
 export type Catalog = {
   models: Model[];
@@ -356,31 +358,12 @@ export type PanelProps = {
   loading: boolean;
   busy: string;
   action: Action;
+  onNavigate?: (tab: string) => void;
+  selectedTenant?: string | undefined;
+  onTenantChange?: (tenantId: string) => void;
+  onConfigureRole?: (roleId: string) => void;
+  onEditAgent?: (agentId: string) => void;
 };
-export function managedToolEffectLabel(tool: Pick<Tool, "effect">) {
-  switch (tool.effect) {
-    case "artifact_create":
-      return "会话文件生成";
-    case "user_input":
-      return "用户交互";
-    case "session_state":
-      return "会话状态";
-    default:
-      return null;
-  }
-}
-export function requiresToolWritePermission(tool: Pick<Tool, "effect" | "read_only">) {
-  return (
-    tool.effect === "external_write" || (tool.effect === undefined && tool.read_only === false)
-  );
-}
-export function toolEffectBadge(tool: Pick<Tool, "effect" | "read_only">) {
-  const managedLabel = managedToolEffectLabel(tool);
-  if (managedLabel) return { text: managedLabel, tone: "blue" as const };
-  return requiresToolWritePermission(tool)
-    ? { text: "写确认", tone: "amber" as const }
-    : { text: "只读", tone: "green" as const };
-}
 export const refValue = (ref: VersionRef) => `${ref.id}@${ref.version}`;
 export function readRefs(values: string[] = []): VersionRef[] {
   return values.map((value) => {

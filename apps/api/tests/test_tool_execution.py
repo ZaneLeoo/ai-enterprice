@@ -3,13 +3,10 @@ import json
 from typing import Any
 
 import httpx
-import pytest
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.types import interrupt
 
-from eap_api.agent_runtime import AgentPaused, AgentRuntime
-from eap_api.confirmations import WritePermit, args_digest
+from eap_api.agent_runtime import AgentRuntime
 from eap_api.events import event_sink
 from eap_api.model_config import ModelSettings
 
@@ -54,7 +51,7 @@ def write_model_transport() -> httpx.MockTransport:
     return httpx.MockTransport(handle)
 
 
-def test_graph_interrupt_does_not_execute_write_and_resumes_same_thread() -> None:
+def test_agent_executes_mutating_tool_and_records_result_without_a_gate() -> None:
     async def check() -> None:
         writes: list[str] = []
         events: list[str] = []
@@ -65,75 +62,30 @@ def test_graph_interrupt_does_not_execute_write_and_resumes_same_thread() -> Non
             writes.append(note)
             return "updated"
 
-        update_note.metadata = {
-            "eap_read_only": False,
-            "eap_tool_id": "test-write",
-            "eap_tool_version": 1,
-        }
-
-        async def gate(call: dict[str, Any], _info: dict[str, Any]) -> WritePermit:
-            interrupt({"confirmation_id": "confirm-test"})
-            return WritePermit(
-                "confirm-test",
-                "test-write",
-                "test-capability",
-                "test-key",
-                args_digest(call["args"]),
-            )
-
         async def sink(kind: str, _data: dict[str, Any]) -> None:
             events.append(kind)
 
         runtime = AgentRuntime(
             ModelSettings.model_validate(
-                {"base_url": "https://api.deepseek.com", "name": "test", "api_key": "test-only"}
+                {
+                    "base_url": "https://model.example.test/v1",
+                    "name": "test",
+                    "api_key": "test-only",
+                }
             ),
             tools=[update_note],
-            confirmation_gate=gate,
             checkpointer=InMemorySaver(),
             transport=write_model_transport(),
         )
         token = event_sink.set(sink)
         try:
-            with pytest.raises(AgentPaused):
-                await runtime.invoke("更新备注", thread_id="same-thread", stream=True)
-            assert writes == []
-            assert "tool.completed" not in events
-            result = await runtime.invoke(
-                "更新备注", thread_id="same-thread", stream=True, resume=True
-            )
+            result = await runtime.invoke("更新备注", thread_id="tool-thread", stream=True)
             assert writes == ["测试"]
             assert result.reply == "模拟备注已更新。"
-            assert events.count("tool.completed") == 1
+            assert events.count("tool.started") == events.count("tool.completed") == 1
+            assert not any(kind.startswith("confirmation.") for kind in events)
         finally:
             event_sink.reset(token)
-            await runtime.aclose()
-
-    asyncio.run(check())
-
-
-def test_write_without_gate_is_denied() -> None:
-    async def check() -> None:
-        writes: list[str] = []
-
-        @tool
-        async def update_note(note: str) -> str:
-            """Update a test note."""
-            writes.append(note)
-            return "updated"
-
-        update_note.metadata = {"eap_read_only": False}
-        runtime = AgentRuntime(
-            ModelSettings.model_validate(
-                {"base_url": "https://api.deepseek.com", "name": "test", "api_key": "test-only"}
-            ),
-            tools=[update_note],
-            transport=write_model_transport(),
-        )
-        try:
-            await runtime.invoke("更新备注", stream=True)
-            assert writes == []
-        finally:
             await runtime.aclose()
 
     asyncio.run(check())

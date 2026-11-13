@@ -1,49 +1,92 @@
 import { useMemo, useState } from "react";
 import {
   Button,
-  Card,
   Descriptions,
   Drawer,
   Flex,
   Form,
   Input,
+  Modal,
+  Pagination,
   Popconfirm,
   Select,
-  Space,
   Switch,
   Table,
   Tag,
+  TreeSelect,
   Typography,
 } from "antd";
-import { Eye, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Plus, RotateCcw, Search } from "lucide-react";
 import { adminApi } from "./api";
 import type { IdentityDepartment, PanelProps } from "./catalog";
+import { DateText, IdentityCard, TableActions, TenantSelect } from "./IdentityManagement";
+import { useIdentityPage } from "./identityPagination";
 
-type DepartmentFields = { code: string; name: string; parent_id?: string; enabled: boolean };
+type DepartmentFields = {
+  code: string;
+  name: string;
+  parent_id?: string;
+  organization_id?: string;
+  enabled: boolean;
+};
 
-export function DepartmentsPanel({ data, loading, busy, action }: PanelProps) {
-  const [query, setQuery] = useState("");
+export function DepartmentsPanel({
+  data,
+  busy,
+  action,
+  selectedTenant,
+  onTenantChange,
+}: PanelProps) {
+  const [organizationId, setOrganizationId] = useState<string>();
+  const [page, setPage] = useState(1);
+  const pageSize = 10;
+  const [keyword, setKeyword] = useState("");
+  const [enabled, setEnabled] = useState<boolean>();
   const [editing, setEditing] = useState<IdentityDepartment | "new" | null>(null);
   const [viewing, setViewing] = useState<IdentityDepartment | null>(null);
   const [form] = Form.useForm<DepartmentFields>();
+  const { result, loading, error, reload } = useIdentityPage<IdentityDepartment>(
+    "/identity/departments",
+    {
+      tenant_id: selectedTenant,
+      organization_id: organizationId,
+      keyword,
+      enabled,
+      page,
+      page_size: pageSize,
+    },
+  );
   const departmentMap = useMemo(
     () => new Map(data.departments.map((item) => [item.id, item])),
     [data.departments],
   );
-  const filtered = data.departments.filter((item) =>
-    [item.name, item.code].some((value) =>
-      value.toLowerCase().includes(query.trim().toLowerCase()),
-    ),
-  );
+  const treeData = useMemo(() => {
+    type TreeNode = { title: string; value: string; children: TreeNode[] };
+    const build = (parentId: string | null): TreeNode[] =>
+      data.departments
+        .filter((item) => (item.parent_id ?? null) === parentId)
+        .map((item) => ({
+          title: `${item.name} (${item.code})`,
+          value: item.id,
+          children: build(item.id),
+        }));
+    return build(null);
+  }, [data.departments]);
 
   function open(item: IdentityDepartment | "new") {
     form.setFieldsValue(
       item === "new"
-        ? { code: "", name: "", enabled: true }
+        ? {
+            code: "",
+            name: "",
+            enabled: true,
+            ...(organizationId ? { organization_id: organizationId } : {}),
+          }
         : {
             code: item.code,
             name: item.name,
             enabled: item.enabled,
+            ...(item.organization_id ? { organization_id: item.organization_id } : {}),
             ...(item.parent_id ? { parent_id: item.parent_id } : {}),
           },
     );
@@ -54,11 +97,16 @@ export function DepartmentsPanel({ data, loading, busy, action }: PanelProps) {
     const id = editing === "new" ? null : editing?.id;
     const ok = await action(
       `department-${id ?? "create"}`,
-      () =>
-        adminApi(`/identity/departments${id ? `/${id}` : ""}`, {
-          method: id ? "PUT" : "POST",
-          body: JSON.stringify({ ...values, parent_id: values.parent_id ?? null }),
-        }),
+      async () => {
+        await adminApi(
+          `/identity/departments${id ? `/${id}` : ""}?tenant_id=${selectedTenant ?? ""}`,
+          {
+            method: id ? "PUT" : "POST",
+            body: JSON.stringify({ ...values, parent_id: values.parent_id ?? null }),
+          },
+        );
+        await reload();
+      },
       id ? "部门已更新" : "部门已创建",
     );
     if (ok) setEditing(null);
@@ -66,108 +114,184 @@ export function DepartmentsPanel({ data, loading, busy, action }: PanelProps) {
 
   return (
     <>
-      <Card>
-        <Flex justify="space-between" wrap gap={12} style={{ marginBottom: 18 }}>
-          <Input
-            prefix={<Search size={15} />}
-            placeholder="搜索部门名称或编码"
-            aria-label="搜索部门"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            allowClear
-            style={{ maxWidth: 360 }}
-          />
+      <IdentityCard error={error}>
+        <div className="eap-identity-filterbar">
+          <Flex gap={12} wrap align="center">
+            <TenantSelect
+              tenants={data.tenants}
+              value={selectedTenant}
+              onChange={(value) => {
+                onTenantChange?.(value);
+                setOrganizationId(undefined);
+                setPage(1);
+              }}
+            />
+            <Select
+              aria-label="筛选组织"
+              placeholder="全部组织"
+              allowClear
+              style={{ width: 160 }}
+              value={organizationId}
+              onChange={(value) => {
+                setOrganizationId(value);
+                setPage(1);
+              }}
+              options={data.organizations
+                .filter((item) => item.id === selectedTenant || item.id !== selectedTenant)
+                .map((item) => ({ value: item.id, label: item.name }))}
+            />
+            <Input
+              prefix={<Search size={15} />}
+              placeholder="部门名称或编码"
+              aria-label="搜索部门"
+              value={keyword}
+              onChange={(event) => {
+                setKeyword(event.target.value);
+                setPage(1);
+              }}
+              allowClear
+              style={{ width: 220 }}
+            />
+            <Select
+              aria-label="部门状态"
+              value={enabled}
+              onChange={(value) => {
+                setEnabled(value);
+                setPage(1);
+              }}
+              allowClear
+              placeholder="全部状态"
+              style={{ width: 110 }}
+              options={[
+                { value: true, label: "已启用" },
+                { value: false, label: "已停用" },
+              ]}
+            />
+            <Button
+              icon={<RotateCcw size={14} />}
+              onClick={() => {
+                setKeyword("");
+                setOrganizationId(undefined);
+                setEnabled(undefined);
+                setPage(1);
+              }}
+            >
+              重置
+            </Button>
+          </Flex>
           <Button type="primary" icon={<Plus size={16} />} onClick={() => open("new")}>
             新增部门
           </Button>
+        </div>
+        <div style={{ height: "clamp(340px, calc(100dvh - 360px), 600px)" }}>
+          <Table<IdentityDepartment>
+            rowKey="id"
+            loading={loading}
+            dataSource={result.items}
+            scroll={{
+              x: 1000,
+              y: "clamp(240px, calc(100dvh - 415px), 520px)",
+            }}
+            pagination={false}
+            columns={[
+              {
+                title: "部门名称",
+                dataIndex: "name",
+                render: (name, item) => (
+                  <Button type="link" className="eap-table-link" onClick={() => setViewing(item)}>
+                    {name}
+                  </Button>
+                ),
+              },
+              {
+                title: "部门编码",
+                dataIndex: "code",
+                render: (code) => <Typography.Text code>{code}</Typography.Text>,
+              },
+              { title: "所属组织", dataIndex: "organization_name", render: (name) => name || "—" },
+              {
+                title: "上级部门",
+                dataIndex: "parent_id",
+                render: (id) => (id ? departmentMap.get(id)?.name : "根部门"),
+              },
+              { title: "人员数", dataIndex: "member_count", width: 90 },
+              {
+                title: "状态",
+                dataIndex: "enabled",
+                width: 90,
+                render: (value) => (
+                  <Tag color={value ? "success" : "default"}>{value ? "启用" : "停用"}</Tag>
+                ),
+              },
+              {
+                title: "创建时间",
+                dataIndex: "created_at",
+                width: 130,
+                render: (value) => <DateText value={value} />,
+              },
+              {
+                title: "操作",
+                fixed: "right",
+                width: 160,
+                render: (_, item) => (
+                  <TableActions>
+                    <Button type="link" size="small" onClick={() => open(item)}>
+                      编辑
+                    </Button>
+                    <Popconfirm
+                      title={`删除部门“${item.name}”？`}
+                      description="有下级部门或人员时不能删除。"
+                      okText="删除"
+                      okButtonProps={{ danger: true }}
+                      cancelText="取消"
+                      onConfirm={() =>
+                        void action(
+                          `department-delete-${item.id}`,
+                          async () => {
+                            await adminApi(
+                              `/identity/departments/${item.id}?tenant_id=${selectedTenant ?? ""}`,
+                              { method: "DELETE" },
+                            );
+                            await reload();
+                          },
+                          "部门已删除",
+                        )
+                      }
+                    >
+                      <Button type="link" danger size="small">
+                        删除
+                      </Button>
+                    </Popconfirm>
+                  </TableActions>
+                ),
+              },
+            ]}
+          />
+        </div>
+        <Flex justify="flex-end" style={{ padding: "12px 20px" }}>
+          <Pagination
+            current={page}
+            pageSize={pageSize}
+            total={result.total}
+            showSizeChanger={false}
+            showTotal={(total) => `共 ${total} 条`}
+            onChange={setPage}
+          />
         </Flex>
-        <Table<IdentityDepartment>
-          rowKey="id"
-          loading={loading}
-          dataSource={filtered}
-          pagination={{ pageSize: 10, hideOnSinglePage: true }}
-          columns={[
-            {
-              title: "部门名称",
-              dataIndex: "name",
-              render: (name, item) => (
-                <Button type="link" style={{ padding: 0 }} onClick={() => setViewing(item)}>
-                  {name}
-                </Button>
-              ),
-            },
-            {
-              title: "部门编码",
-              dataIndex: "code",
-              render: (code) => <Typography.Text code>{code}</Typography.Text>,
-            },
-            {
-              title: "上级部门",
-              dataIndex: "parent_id",
-              render: (id) => (id ? departmentMap.get(id)?.name : "根部门"),
-            },
-            { title: "人员数", dataIndex: "member_count", width: 100 },
-            {
-              title: "状态",
-              dataIndex: "enabled",
-              width: 100,
-              render: (enabled) => (
-                <Tag color={enabled ? "success" : "default"}>{enabled ? "启用" : "停用"}</Tag>
-              ),
-            },
-            {
-              title: "操作",
-              width: 140,
-              render: (_, item) => (
-                <Space size={2}>
-                  <Button
-                    type="text"
-                    icon={<Eye size={15} />}
-                    aria-label={`查看部门 ${item.name}`}
-                    onClick={() => setViewing(item)}
-                  />
-                  <Button
-                    type="text"
-                    icon={<Pencil size={15} />}
-                    aria-label={`编辑部门 ${item.name}`}
-                    onClick={() => open(item)}
-                  />
-                  <Popconfirm
-                    title={`删除部门“${item.name}”？`}
-                    description="有下级部门或人员时不能删除。"
-                    okText="删除"
-                    okButtonProps={{ danger: true }}
-                    cancelText="取消"
-                    onConfirm={() =>
-                      void action(
-                        `department-delete-${item.id}`,
-                        () => adminApi(`/identity/departments/${item.id}`, { method: "DELETE" }),
-                        "部门已删除",
-                      )
-                    }
-                  >
-                    <Button
-                      type="text"
-                      danger
-                      icon={<Trash2 size={15} />}
-                      aria-label={`删除部门 ${item.name}`}
-                    />
-                  </Popconfirm>
-                </Space>
-              ),
-            },
-          ]}
-        />
-      </Card>
+      </IdentityCard>
       <Drawer title="部门详情" open={viewing !== null} onClose={() => setViewing(null)}>
         {viewing && (
           <Descriptions
             column={1}
             bordered
-            size="small"
             items={[
               { key: "name", label: "部门名称", children: viewing.name },
               { key: "code", label: "部门编码", children: viewing.code },
+              {
+                key: "organization",
+                label: "所属组织",
+                children: viewing.organization_name || "—",
+              },
               {
                 key: "parent",
                 label: "上级部门",
@@ -179,30 +303,17 @@ export function DepartmentsPanel({ data, loading, busy, action }: PanelProps) {
           />
         )}
       </Drawer>
-      <Drawer
+      <Modal
         title={editing === "new" ? "新增部门" : "编辑部门"}
         open={editing !== null}
-        onClose={() => setEditing(null)}
+        onCancel={() => setEditing(null)}
+        onOk={() => form.submit()}
+        confirmLoading={busy.startsWith("department-")}
+        okText="保存"
+        cancelText="取消"
         destroyOnHidden
-        footer={
-          <Flex justify="end" gap={8}>
-            <Button onClick={() => setEditing(null)}>取消</Button>
-            <Button
-              type="primary"
-              loading={busy.startsWith("department-")}
-              onClick={() => form.submit()}
-            >
-              保存
-            </Button>
-          </Flex>
-        }
       >
-        <Form
-          form={form}
-          layout="vertical"
-          onFinish={(values) => void save(values)}
-          requiredMark={false}
-        >
+        <Form form={form} layout="vertical" onFinish={(values) => void save(values)}>
           <Form.Item name="name" label="部门名称" rules={[{ required: true, whitespace: true }]}>
             <Input maxLength={100} />
           </Form.Item>
@@ -219,21 +330,33 @@ export function DepartmentsPanel({ data, loading, busy, action }: PanelProps) {
           >
             <Input maxLength={80} />
           </Form.Item>
-          <Form.Item name="parent_id" label="上级部门" extra="不选择即为根部门。">
+          <Form.Item
+            name="organization_id"
+            label="所属组织"
+            rules={[{ required: true, message: "请选择所属组织" }]}
+          >
             <Select
+              options={data.organizations.map((item) => ({ value: item.id, label: item.name }))}
+            />
+          </Form.Item>
+          <Form.Item
+            name="parent_id"
+            label="上级部门"
+            extra="不选择即为根部门；不能选择自身或下级部门。"
+          >
+            <TreeSelect
+              treeData={treeData}
               allowClear
               showSearch
-              optionFilterProp="label"
-              options={data.departments
-                .filter((item) => item.id !== (editing !== "new" ? editing?.id : null))
-                .map((item) => ({ value: item.id, label: `${item.name} (${item.code})` }))}
+              treeNodeFilterProp="title"
+              treeDefaultExpandAll
             />
           </Form.Item>
           <Form.Item name="enabled" label="启用状态" valuePropName="checked">
             <Switch />
           </Form.Item>
         </Form>
-      </Drawer>
+      </Modal>
     </>
   );
 }

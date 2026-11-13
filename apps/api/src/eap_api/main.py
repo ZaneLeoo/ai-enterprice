@@ -39,7 +39,6 @@ from eap_api.knowledge_base import recover_document_uploads
 from eap_api.knowledge_base import router as knowledge_base_router
 from eap_api.knowledge_index import IndexWorker
 from eap_api.knowledge_index import router as knowledge_index_router
-from eap_api.knowledge_permissions import admin_router as knowledge_permissions_router
 from eap_api.knowledge_permissions import public_router as knowledge_public_router
 from eap_api.knowledge_retrieval import router as knowledge_retrieval_router
 from eap_api.model_config import ModelConfigurationError
@@ -256,7 +255,6 @@ def create_app() -> FastAPI:
         app.include_router(knowledge_base_router)
         app.include_router(knowledge_index_router)
         app.include_router(knowledge_retrieval_router)
-        app.include_router(knowledge_permissions_router)
         app.include_router(models_router)
         app.include_router(ui_components_router)
         app.include_router(usage_admin_router)

@@ -402,6 +402,9 @@ function Resources({
     organizations: [],
   });
   const [loading, setLoading] = useState(true);
+  const [selectedTenant, setSelectedTenant] = useState<string>();
+  const [permissionRoleId, setPermissionRoleId] = useState<string>();
+  const [editingAgentId, setEditingAgentId] = useState<string>();
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [messageApi, contextHolder] = message.useMessage();
@@ -409,7 +412,7 @@ function Resources({
     if (error instanceof AdminApiError && error.status === 401) onExpired();
     return describeError(error);
   }
-  async function load() {
+  async function load(tenantOverride?: string) {
     setLoading(true);
     try {
       const [
@@ -434,12 +437,20 @@ function Resources({
         adminApi<McpServer[]>("/mcp-servers"),
         adminApi<KnowledgeBase[]>("/knowledge-bases"),
         adminApi<UiComponent[]>("/ui-components"),
-        adminApi<IdentityUser[]>("/identity/users"),
-        adminApi<IdentityRole[]>("/identity/roles"),
-        adminApi<IdentityDepartment[]>("/identity/departments"),
+        adminApi<IdentityUser[]>(
+          `/identity/users?tenant_id=${tenantOverride ?? selectedTenant ?? ""}`,
+        ),
+        adminApi<IdentityRole[]>(
+          `/identity/roles?tenant_id=${tenantOverride ?? selectedTenant ?? ""}`,
+        ),
+        adminApi<IdentityDepartment[]>(
+          `/identity/departments?tenant_id=${tenantOverride ?? selectedTenant ?? ""}`,
+        ),
         adminApi<IdentityOrganization>("/identity/organization"),
         adminApi<IdentityDirectory[]>("/identity/tenants"),
-        adminApi<IdentityDirectory[]>("/identity/organizations"),
+        adminApi<IdentityDirectory[]>(
+          `/identity/organizations?tenant_id=${tenantOverride ?? selectedTenant ?? ""}`,
+        ),
       ]);
       const nextCatalog = {
         models,
@@ -456,6 +467,7 @@ function Resources({
         tenants,
         organizations,
       };
+      setSelectedTenant(tenantOverride ?? selectedTenant ?? organization.id);
       setData(nextCatalog);
       onCatalogLoaded?.(nextCatalog);
       setError("");
@@ -486,6 +498,23 @@ function Resources({
     }
   }
   const props: PanelProps = { data, loading, busy, action };
+  const panelProps: PanelProps = {
+    ...props,
+    selectedTenant,
+    onTenantChange: (tenantId) => {
+      setSelectedTenant(tenantId);
+      void load(tenantId);
+    },
+    onConfigureRole: (roleId) => {
+      setPermissionRoleId(roleId);
+      onTabChange("permissions");
+    },
+    onEditAgent: (agentId) => {
+      setEditingAgentId(agentId);
+      onTabChange("agents");
+    },
+    onNavigate: (tab) => onTabChange(tab as TabKey),
+  };
   const currentMeta = TAB_META[activeTab];
   const isFullKnowledge = activeTab === "knowledge" && Boolean(immersiveKnowledge);
 
@@ -522,7 +551,7 @@ function Resources({
         {error && <Alert type="error" showIcon title={error} style={{ marginBottom: 16 }} />}
         {activeTab === "home" && <HomeOverview data={data} onNavigate={onTabChange} />}
         {activeTab === "models" && <ModelsPanel {...props} />}
-        {activeTab === "agents" && <AgentsPanel {...props} />}
+        {activeTab === "agents" && <AgentsPanel {...props} initialEditingId={editingAgentId} />}
         {activeTab === "skills" && <SkillsPanel {...props} />}
         {activeTab === "tools" && <ToolsPanel {...props} />}
         {activeTab === "mcp" && <McpPanel {...props} />}
@@ -538,14 +567,18 @@ function Resources({
           />
         )}
         {activeTab === "ui-components" && <UiComponentsPanel {...props} />}
-        {activeTab === "tenants" && <DirectoryPanel {...props} resource="tenants" title="租户" />}
-        {activeTab === "organizations" && (
-          <DirectoryPanel {...props} resource="organizations" title="组织" />
+        {activeTab === "tenants" && (
+          <DirectoryPanel {...panelProps} resource="tenants" title="租户" />
         )}
-        {activeTab === "departments" && <DepartmentsPanel {...props} />}
-        {activeTab === "users" && <UsersPanel {...props} />}
-        {activeTab === "roles" && <RolesPanel {...props} />}
-        {activeTab === "permissions" && <PermissionsPanel key="permissions" {...props} />}
+        {activeTab === "organizations" && (
+          <DirectoryPanel {...panelProps} resource="organizations" title="组织" />
+        )}
+        {activeTab === "departments" && <DepartmentsPanel {...panelProps} />}
+        {activeTab === "users" && <UsersPanel {...panelProps} />}
+        {activeTab === "roles" && <RolesPanel {...panelProps} />}
+        {activeTab === "permissions" && (
+          <PermissionsPanel key="permissions" {...panelProps} initialRoleId={permissionRoleId} />
+        )}
         {activeTab === "usage" && (
           <UsagePanel onExpired={onExpired} users={data.users} agents={data.agents} />
         )}

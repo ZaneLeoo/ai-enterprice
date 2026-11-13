@@ -31,6 +31,8 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from sqlalchemy.engine import make_url
 
+from check_worker import running_worker
+
 ADMIN = "/api/v1/admin"
 BASE = ADMIN + "/knowledge-bases"
 
@@ -129,6 +131,7 @@ def main():
                 patch("eap_api.runtime_bindings.mcp_session", local_mcp),
                 patch.object(IndexWorker, "loop", parked),
                 TestClient(create_app()) as client,
+                client.portal.wrap_async_context_manager(running_worker(client.app)),
             ):
 
                 def checked(response, status=200):
@@ -152,7 +155,7 @@ def main():
                     doc = checked(
                         client.post(
                             f"{BASE}/{kb}/documents",
-                            data={"title": source.stem, "access_level": "tenant"},
+                            data={"title": source.stem},
                             files={
                                 "file": (
                                     source.name,
@@ -239,17 +242,8 @@ def main():
                             "permissions": [
                                 "chat.use",
                                 "agent.use",
-                                "tool.use",
-                                "knowledge_base.use",
                             ],
-                            "resources": [
-                                {"resource_type": "agent", "resource_id": agent["id"]},
-                                {
-                                    "resource_type": "tool",
-                                    "resource_id": KNOWLEDGE_TOOL_ID,
-                                },
-                                {"resource_type": "knowledge_base", "resource_id": kb},
-                            ],
+                            "agent_ids": [agent["id"]],
                         },
                     ),
                     201,

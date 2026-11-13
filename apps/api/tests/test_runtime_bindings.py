@@ -29,7 +29,6 @@ def test_registered_mcp_target_schema_and_last_moment_disable(
             "properties": {"record_id": {"type": "string"}},
             "required": ["record_id"],
         },
-        read_only=True,
         contract="connection:7",
     )
     calls: list[dict[str, Any]] = []
@@ -89,7 +88,6 @@ def test_remote_mcp_scope_fields_are_server_owned(monkeypatch: pytest.MonkeyPatc
             },
             "required": ["record_id", "tenant_id", "user_id"],
         },
-        read_only=True,
         contract="connection:7",
     )
     calls: list[dict[str, Any]] = []
@@ -141,7 +139,6 @@ def test_knowledge_runtime_ticket_is_hidden_and_injected(monkeypatch: pytest.Mon
             "properties": {"query": {"type": "string"}, "context_token": {"type": "string"}},
             "required": ["query", "context_token"],
         },
-        read_only=True,
         contract="connection:1",
     )
     calls: list[dict[str, Any]] = []

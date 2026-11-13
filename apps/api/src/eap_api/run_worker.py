@@ -47,7 +47,9 @@ class RunWorker:
         run_id = str(run["id"])
         try:
             model, limits = await self.manager.model_for_run(run)
-            await self.manager.execute(run, model, limits, claimed=True)
+            await self.manager.execute(
+                run, model, limits, resume=bool(run.get("is_resume")), claimed=True
+            )
         except ControlError as error:
             await self.manager.runs.finish(run_id, "failed", error.code)
         except Exception:  # noqa: BLE001 -- worker boundary must not expose credentials.

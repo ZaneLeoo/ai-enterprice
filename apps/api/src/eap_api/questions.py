@@ -7,12 +7,12 @@ from uuid import uuid4
 from langgraph.types import interrupt
 from psycopg.types.json import Jsonb
 
-from eap_api.confirmations import args_digest
 from eap_api.control_db import fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.interaction_contract import AskUserQuestionInput, QuestionAnswer
 from eap_api.run_store import TERMINAL, record
 from eap_api.store import ChatStore, Identity, StoreError
+from eap_api.tool_hash import args_digest
 
 
 class QuestionService:

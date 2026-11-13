@@ -15,7 +15,6 @@ import {
   Space,
   Switch,
   Table,
-  Tag,
   Tooltip,
   Typography,
   Upload,
@@ -29,7 +28,6 @@ import {
   HelpCircle,
   Home,
   Inbox,
-  KeyRound,
   Layers,
   Plus,
   RefreshCw,
@@ -76,7 +74,6 @@ type DocumentRow = {
   original_filename: string;
   status: string;
   current_version: number;
-  access_level: string;
   last_error: string | null;
   index_job_id: string | null;
   index_status: string | null;
@@ -84,18 +81,8 @@ type DocumentRow = {
   index_chunk_count: number | null;
   index_error: string | null;
   cleanup_pending: boolean;
-  user_grant_count?: number | null;
-  role_grant_count?: number | null;
 };
 
-function needsDocumentGrant(doc: DocumentRow) {
-  return (
-    doc.status !== "deleted" &&
-    doc.access_level === "restricted" &&
-    doc.user_grant_count === 0 &&
-    doc.role_grant_count === 0
-  );
-}
 type IndexJob = {
   id: string;
   document_version: number;
@@ -107,9 +94,6 @@ type IndexJob = {
   chunk_count: number;
   error_message: string | null;
 };
-type Grants = { access_level: string; user_ids: string[]; role_ids: string[] };
-type Role = { id: string; name: string; enabled: boolean };
-type User = { id: string; display_name: string; username: string; enabled: boolean };
 const statusLabels: Record<string, string> = {
   uploaded: "已上传",
   processing: "解析中",
@@ -148,10 +132,6 @@ export function KnowledgePanel({
     useState<KnowledgeRetrievalConfig>(DEFAULT_RETRIEVAL_CONFIG);
   const [uploading, setUploading] = useState(false);
   const [replacing, setReplacing] = useState<DocumentRow | null>(null);
-  const [grantState, setGrantState] = useState<{ doc: DocumentRow; grants: Grants } | null>(null);
-  const [baseGrants, setBaseGrants] = useState<string[] | null>(null);
-  const [roles, setRoles] = useState<Role[]>([]);
-  const [users, setUsers] = useState<User[]>([]);
   const [history, setHistory] = useState<{ document: DocumentRow; jobs: IndexJob[] } | null>(null);
   const [chunkDoc, setChunkDoc] = useState<DocumentRow | null>(null);
   const [chunkPage, setChunkPage] = useState<ChunkPageResponse | null>(null);
@@ -188,8 +168,7 @@ export function KnowledgePanel({
     diagnostics?: RetrievalDiagnostic[];
   } | null>(null);
   const [baseForm] = Form.useForm<KnowledgeBase>();
-  const [uploadForm] = Form.useForm<{ title: string; access_level: string; files: UploadFile[] }>();
-  const [grantsForm] = Form.useForm<Grants>();
+  const [uploadForm] = Form.useForm<{ title: string; files: UploadFile[] }>();
   const base = data.knowledge.find((item) => item.id === selected);
   const path = `/knowledge-bases/${selected}`;
 
@@ -384,23 +363,6 @@ export function KnowledgePanel({
       setPreviewPage(res);
     });
   }
-  async function showGrants(doc?: DocumentRow) {
-    await action("knowledge-grants", async () => {
-      const [roleRows, userRows] = await Promise.all([
-        adminApi<Role[]>("/identity/roles"),
-        adminApi<User[]>("/identity/users"),
-      ]);
-      setRoles(roleRows);
-      setUsers(userRows);
-      if (doc) {
-        const grants = await adminApi<Grants>(`${path}/documents/${doc.id}/grants`);
-        grantsForm.resetFields();
-        setGrantState({ doc, grants });
-      } else {
-        setBaseGrants((await adminApi<{ role_ids: string[] }>(`${path}/roles`)).role_ids);
-      }
-    });
-  }
   const filteredDocuments = documents.filter((doc) => {
     if (docStatusFilter !== "all") {
       if (docStatusFilter === "indexed" && doc.index_status !== "succeeded") return false;
@@ -457,7 +419,7 @@ export function KnowledgePanel({
               }))}
               onChange={(id) => selectBase(id ?? "")}
             />
-            <Tooltip title="知识库角色授权与文档授权共同生效：企业内可访问的文档仍要求知识库权限；受限文档还需要指定用户或角色。上传后自动生成向量索引，成功后才可检索。">
+            <Tooltip title="将知识库绑定到 Agent，并在权限分配中将 Agent 分配给角色。文档索引成功后可由该 Agent 检索。">
               <span className="eap-help-icon">
                 <HelpCircle size={14} />
               </span>
@@ -733,13 +695,6 @@ export function KnowledgePanel({
                     <Button
                       size="small"
                       disabled={!!busy}
-                      onClick={() => void showGrants(chunkDoc)}
-                    >
-                      文档授权
-                    </Button>
-                    <Button
-                      size="small"
-                      disabled={!!busy}
                       onClick={() =>
                         void action("knowledge-history", async () => {
                           setHistory({
@@ -783,7 +738,6 @@ export function KnowledgePanel({
                     original_filename: chunkDoc.original_filename,
                     current_version: chunkDoc.current_version,
                     status: chunkDoc.status,
-                    access_level: chunkDoc.access_level,
                     chunking_config: base.chunking_config,
                     indexing_technique: base.indexing_technique ?? "high_quality",
                   }}
@@ -820,14 +774,6 @@ export function KnowledgePanel({
                       onClick={() => openPreviewWorkbench()}
                     >
                       分段预览与调优
-                    </Button>
-                    <Button
-                      size="small"
-                      icon={<KeyRound size={13} />}
-                      disabled={!!busy}
-                      onClick={() => void showGrants()}
-                    >
-                      知识库角色授权
                     </Button>
                     <Button
                       size="small"
@@ -889,15 +835,6 @@ export function KnowledgePanel({
                   </Typography.Text>
                 </Flex>
 
-                {documents.some(needsDocumentGrant) && (
-                  <Alert
-                    type="warning"
-                    showIcon
-                    title="有受限文档尚未授权，Chat 无法检索这些文档"
-                    description="请点击对应文档的「文档授权」，指定可访问的用户或角色；如需所有具备知识库权限的用户访问，可将范围改为「知识库授权范围内」。授权保存后即时生效，无需重建索引。管理员召回测试不代表 Chat 用户已获授权。"
-                  />
-                )}
-
                 <Table<DocumentRow>
                   rowKey="id"
                   size="small"
@@ -949,20 +886,13 @@ export function KnowledgePanel({
                       ),
                     },
                     {
-                      title: "分段 / 权限",
+                      title: "分段数",
                       width: 148,
                       render: (_, doc) => (
                         <Space size={6} wrap>
                           <span className="eap-meta-pill">
                             {doc.index_chunk_count !== null ? `${doc.index_chunk_count} 分段` : "—"}
                           </span>
-                          {needsDocumentGrant(doc) ? (
-                            <Tag color="warning">受限 · 未授权</Tag>
-                          ) : (
-                            <span className="eap-meta-pill">
-                              {doc.access_level === "tenant" ? "库授权内" : "受限"}
-                            </span>
-                          )}
                         </Space>
                       ),
                     },
@@ -1040,14 +970,6 @@ export function KnowledgePanel({
                             }}
                           >
                             更新文档
-                          </Button>
-                          <Button
-                            size="small"
-                            type="text"
-                            disabled={!!busy || doc.status === "deleted"}
-                            onClick={() => void showGrants(doc)}
-                          >
-                            文档授权
                           </Button>
                           <Button
                             size="small"
@@ -1242,7 +1164,7 @@ export function KnowledgePanel({
 
                 <div className="eap-dify-setting-row">
                   <Typography.Text strong style={{ fontSize: 13 }}>
-                    启用状态与可见权限
+                    启用状态
                   </Typography.Text>
                   <Flex justify="space-between" align="center" wrap="wrap" gap={12}>
                     <Space size={8}>
@@ -1251,13 +1173,6 @@ export function KnowledgePanel({
                         {settingsEnabled ? "已启用（允许检索与上传）" : "已停用"}
                       </Typography.Text>
                     </Space>
-                    <Button
-                      size="small"
-                      icon={<KeyRound size={13} />}
-                      onClick={() => void showGrants()}
-                    >
-                      配置知识库角色授权
-                    </Button>
                   </Flex>
                 </div>
 
@@ -1706,7 +1621,6 @@ export function KnowledgePanel({
           layout="vertical"
           initialValues={{
             title: replacing ? replacing.title : "",
-            access_level: "restricted",
             files: [],
           }}
           onFinish={async (values) => {
@@ -1715,7 +1629,6 @@ export function KnowledgePanel({
             const body = new FormData();
             body.set("title", values.title);
             if (replacing) body.set("expected_version", String(replacing.current_version));
-            else body.set("access_level", values.access_level);
             body.set("file", file);
             if (
               await perform(
@@ -1740,23 +1653,10 @@ export function KnowledgePanel({
                 type="info"
                 showIcon
                 style={{ marginBottom: 12 }}
-                title="保留文档授权，旧版本立即停止检索"
+                title="新版本上传后，旧版本立即停止检索"
                 description="新版本解析或索引失败时需重新上传或重试，不会自动使用旧内容回答。"
               />
             )}
-            <Form.Item
-              name="access_level"
-              label="初始文档权限"
-              hidden={!!replacing}
-              extra="受限文档上传后还需指定用户或角色，否则 Chat 无法检索；已索引不等于已授权。"
-            >
-              <Select
-                options={[
-                  { value: "restricted", label: "受限（上传后指定用户或角色）" },
-                  { value: "tenant", label: "知识库授权范围内可访问" },
-                ]}
-              />
-            </Form.Item>
             <Form.Item
               name="files"
               label="上传文本文件"
@@ -1783,145 +1683,6 @@ export function KnowledgePanel({
             </Form.Item>
           </div>
         </Form>
-      </Drawer>
-      <Drawer
-        title={`文档授权 · ${grantState?.doc.title ?? ""}`}
-        open={!!grantState}
-        onClose={() => setGrantState(null)}
-        size="large"
-        destroyOnHidden
-        footer={
-          <Flex justify="flex-end" gap={8}>
-            <Button onClick={() => setGrantState(null)}>取消</Button>
-            <Button
-              type="primary"
-              loading={busy === "knowledge-grant-save"}
-              onClick={() => grantsForm.submit()}
-            >
-              确定
-            </Button>
-          </Flex>
-        }
-      >
-        <Form
-          key={grantState?.doc.id ?? "closed"}
-          form={grantsForm}
-          layout="vertical"
-          initialValues={
-            grantState?.grants ?? { access_level: "restricted", user_ids: [], role_ids: [] }
-          }
-          onFinish={async (values) => {
-            if (
-              grantState &&
-              (await perform(
-                "knowledge-grant-save",
-                () =>
-                  adminApi(`${path}/documents/${grantState.doc.id}/grants`, {
-                    method: "PUT",
-                    body: JSON.stringify(values),
-                  }),
-                "文档授权已保存",
-              ))
-            )
-              setGrantState(null);
-          }}
-        >
-          <div className="eap-config-section">
-            <Form.Item noStyle shouldUpdate>
-              {({ getFieldsValue }) => {
-                const values: Partial<Grants> = getFieldsValue();
-                return values.access_level === "restricted" &&
-                  !values.user_ids?.length &&
-                  !values.role_ids?.length ? (
-                  <Alert
-                    type="warning"
-                    showIcon
-                    title="尚未授权任何用户或角色"
-                    description="保存后，普通 Chat 用户无法检索此文档。指定用户或角色后，还需具备知识库访问权限；权限变更即时生效，无需重建索引。"
-                  />
-                ) : null;
-              }}
-            </Form.Item>
-            <Form.Item name="access_level" label="文档访问范围">
-              <Select
-                options={[
-                  { value: "restricted", label: "受限（指定用户或角色）" },
-                  { value: "tenant", label: "知识库授权范围内" },
-                ]}
-              />
-            </Form.Item>
-            <Form.Item name="user_ids" label="授权用户">
-              <Select
-                mode="multiple"
-                options={users.map((user) => ({
-                  value: user.id,
-                  label: `${user.display_name} (${user.username})`,
-                  disabled: !user.enabled,
-                }))}
-              />
-            </Form.Item>
-            <Form.Item name="role_ids" label="授权角色" style={{ marginBottom: 0 }}>
-              <Select
-                mode="multiple"
-                options={roles.map((role) => ({
-                  value: role.id,
-                  label: role.name,
-                  disabled: !role.enabled,
-                }))}
-              />
-            </Form.Item>
-          </div>
-        </Form>
-      </Drawer>
-      <Drawer
-        title="知识库角色授权"
-        open={baseGrants !== null}
-        onClose={() => setBaseGrants(null)}
-        size="large"
-        destroyOnHidden
-        footer={
-          <Flex justify="flex-end" gap={8}>
-            <Button onClick={() => setBaseGrants(null)}>取消</Button>
-            <Button
-              type="primary"
-              loading={busy === "knowledge-base-grants"}
-              onClick={async () => {
-                if (
-                  await action(
-                    "knowledge-base-grants",
-                    () =>
-                      adminApi(`${path}/roles`, {
-                        method: "PUT",
-                        body: JSON.stringify({ role_ids: baseGrants }),
-                      }),
-                    "知识库授权已保存",
-                  )
-                )
-                  setBaseGrants(null);
-              }}
-            >
-              确定
-            </Button>
-          </Flex>
-        }
-      >
-        <div className="eap-config-section">
-          <Typography.Paragraph type="secondary" style={{ fontSize: 12.5, marginBottom: 12 }}>
-            选择允许使用本知识库的角色。受限文档仍需文档授权；其他 Agent 和工具授权继续生效。
-          </Typography.Paragraph>
-          <Select
-            aria-label="知识库授权角色"
-            mode="multiple"
-            style={{ width: "100%" }}
-            value={baseGrants ?? []}
-            onChange={setBaseGrants}
-            options={roles.map((role) => ({
-              value: role.id,
-              label: role.name,
-              disabled: !role.enabled,
-            }))}
-          />
-        </div>
       </Drawer>
       <Drawer
         title={`索引记录 · ${history?.document.title ?? ""}`}

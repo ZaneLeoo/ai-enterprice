@@ -1,4 +1,4 @@
-"""Read-only MCP SDK connection and schema discovery."""
+"""MCP SDK connections and schema discovery."""
 
 import asyncio
 import json
@@ -165,7 +165,6 @@ def tool_spec(target: McpConnection, tool: Tool) -> ToolSpec:
         description=(tool.description or tool.name)[:2000],
         input_schema=tool.input_schema,
         output_schema=tool.output_schema,
-        read_only=bool(tool.annotations and tool.annotations.read_only_hint is True),
         contract=f"connection:{target.version}",
     )
 

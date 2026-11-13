@@ -17,8 +17,7 @@ from psycopg.errors import RaiseException
 from sqlalchemy.engine import make_url
 
 from eap_api.config import get_settings
-from eap_api.agent_runtime import AgentPaused, AgentRuntime
-from eap_api.confirmations import ConfirmationService, decide
+from eap_api.agent_runtime import AgentRuntime
 from eap_api.events import event_sink
 from eap_api.control_errors import ControlError
 from eap_api.control_tools import VersionRef
@@ -92,7 +91,7 @@ async def verify(database_url):
             ))
         identity = Identity(user.tenant_id, user.id)
         await audit_checks(store, identity)
-        await confirmation_checks(store, identity)
+        await tool_checks(store, identity)
         await quota_checks(store, identity)
         await quota_edge_checks(store)
     finally:
@@ -115,7 +114,7 @@ def model_transport(name, arguments):
     return httpx.MockTransport(handle)
 
 
-async def confirmation_checks(store, identity):
+async def tool_checks(store, identity):
     env = {**os.environ, "MCP_HOST": "127.0.0.1", "MCP_PORT": "18012"}
     server = subprocess.Popen([sys.executable, "-m", "eap_api.mcp_mock"], env=env,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -133,87 +132,32 @@ async def confirmation_checks(store, identity):
         target = McpConnection("mock-mes", "http://127.0.0.1:18012/mcp", 1)
         async with mcp_session(target) as client:
             spec = (await remote_tools(client, target))["mes_update_work_order_note"].model_dump()
-        assert spec["read_only"] is False
-        for outcome in ("approved", "rejected", "cancelled", "expired"):
-            runs = RunStore(store)
-            session = await store.create_session(identity)
-            run, _ = await runs.create(session["id"], identity, "write fixture", uuid4().hex, None,
-                {"identity": {"tenant_id": identity.tenant_id, "user_id": identity.user_id}})
-            await runs.start(run["id"])
-            service = ConfirmationService(store, run["id"], identity)
-            args = {"work_order_id": "WO-20261106-001", "note": "governance-" + outcome}
-            async def guard():
-                pass
-            implementation = remote_tool(target, "mes_update_work_order_note",
-                VersionRef(id="mcp:mock-mes:mes_update_work_order_note", version=1), spec,
-                identity, guard, confirmations=service)
-            implementation.metadata = {"eap_tool_id": "mcp:mock-mes:mes_update_work_order_note",
-                "eap_tool_version": 1, "eap_read_only": False, "eap_display_name": "模拟备注更新"}
-            model = ModelSettings.model_validate({"base_url": "https://api.deepseek.com", "name": "test", "api_key": "test-only"})
-            def runtime():
-                return AgentRuntime(model, tools=[implementation], confirmation_gate=service.gate,
-                    checkpointer=store.checkpointer, transport=model_transport(implementation.name, args))
-            async def sink(kind, data):
-                await runs.emit(run["id"], kind, data)
-            sink_token = event_sink.set(sink)
-            agent = runtime()
-            try:
-                try:
-                    await implementation.ainvoke(args)
-                except ControlError as exc:
-                    assert exc.code == "write_confirmation_required"
-                else:
-                    raise AssertionError("write bypass accepted")
-                try:
-                    await agent.invoke("更新模拟备注", thread_id=run["runtime_thread_id"], stream=True)
-                except AgentPaused:
-                    pass
-                else:
-                    raise AssertionError("write did not interrupt")
-                await agent.aclose()
-                async with store.pool.connection() as conn:
-                    confirmation = await (await conn.execute("SELECT * FROM tool_confirmations WHERE run_id=%s", (run["id"],))).fetchone()
-                    count = await (await conn.execute("SELECT count(*) AS total FROM mock_mes_write_receipts")).fetchone()
-                    assert count["total"] == (1 if outcome != "approved" else 0)
-                assert (await runs.get(run["id"], identity))["status"] == "waiting_confirmation"
-                try:
-                    await store.archive_session(session["id"], identity)
-                except Exception as exc:
-                    assert str(exc) == "session_busy"
-                else:
-                    raise AssertionError("pending write could be archived")
-                if outcome in {"cancelled", "expired"}:
-                    if outcome == "cancelled":
-                        await runs.request_cancel(run["id"], identity)
-                    else:
-                        from eap_api.run_store import cancel_pending
-                        async with store.pool.connection() as conn, conn.transaction():
-                            await cancel_pending(conn, run["id"], "expired")
-                    await runs.finish(run["id"], "cancelled" if outcome == "cancelled" else "failed")
-                else:
-                    decision_key = uuid4().hex
-                    results = await asyncio.gather(*[decide(store, identity, confirmation["id"], outcome=="approved", None, decision_key) for _ in range(2)])
-                    assert results[0] == results[1]
-                    try:
-                        await decide(store, identity, confirmation["id"], outcome!="approved", None, decision_key)
-                    except ControlError as exc:
-                        assert exc.code == "idempotency_conflict"
-                    else:
-                        raise AssertionError("changed decision accepted")
-                    await runs.finish(run["id"], "failed", "confirmation_expired", expire_pending=True)
-                    assert (await runs.get(run["id"], identity))["status"] == "waiting_confirmation"
-                    assert await runs.start(run["id"], resume=True)
-                    agent = runtime()
-                    reply = await agent.invoke("更新模拟备注", thread_id=run["runtime_thread_id"], stream=True, resume=True)
-                    await runs.finish(run["id"], "succeeded", final_output=reply.reply)
-                replay = await runs.transcript_events(session["id"], identity)
-                assert sum(item["kind"] == "tool.started" for item in replay) == 1
-                expected = "completed" if outcome == "approved" else outcome
-                assert any(item["kind"] == "confirmation."+expected for item in replay)
-            finally:
-                event_sink.reset(sink_token)
-                await agent.aclose()
-        print("PASS: PostgreSQL graph interrupt/resume, real MCP write, decision idempotency, rejection/cancel/expiry/replay")
+        assert "read_only" not in spec and "effect" not in spec
+        implementation = remote_tool(target, "mes_update_work_order_note",
+            VersionRef(id="mcp:mock-mes:mes_update_work_order_note", version=1), spec,
+            identity, lambda: asyncio.sleep(0))
+        assert set(implementation.args) == {"work_order_id", "note"}
+        result = json.loads(await implementation.ainvoke({"work_order_id": "WO-20261106-001", "note": "direct tool"}))
+        assert result["status"] == "updated"
+        async with store.pool.connection() as conn:
+            note = await (await conn.execute("SELECT note FROM mock_mes_notes WHERE tenant_id=%s", (identity.tenant_id,))).fetchone()
+            assert note["note"] == "direct tool"
+        key = uuid4().hex
+        arguments = {"work_order_id": "WO-20261106-001", "note": "concurrent receipt", "tenant_id": identity.tenant_id, "user_id": identity.user_id, "idempotency_key": key}
+
+        async def repeat_call(payload):
+            async with mcp_session(target) as client:
+                response = await client.call_tool("mes_update_work_order_note", payload)
+                assert not response.is_error
+                return response.structured_content
+
+        receipts = await asyncio.gather(repeat_call(arguments), repeat_call(arguments))
+        assert receipts[0] == receipts[1] and receipts[0]["status"] == "updated"
+        assert await repeat_call({**arguments, "note": "changed"}) == {"error": "idempotency_conflict"}
+        async with store.pool.connection() as conn:
+            receipt_count = await (await conn.execute("SELECT count(*) AS n FROM mock_mes_write_receipts WHERE tenant_id=%s AND execution_key=%s", (identity.tenant_id, key))).fetchone()
+            assert receipt_count["n"] == 1
+        print("PASS: real MCP mutation executes directly with server-owned identity, concurrent receipt deduplication and conflicting-key rejection")
     finally:
         server.terminate()
         server.wait(timeout=10)

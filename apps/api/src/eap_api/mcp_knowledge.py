@@ -5,7 +5,6 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -18,7 +17,7 @@ from eap_api.store import ChatStore
 server: MCPServer[Any] = MCPServer("EAP Knowledge", log_level="CRITICAL")
 
 
-@server.tool(annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False))
+@server.tool()
 async def knowledge_search(query: str, context_token: str) -> dict[str, Any]:
     """检索当前 Agent 和用户获准访问的企业知识。返回来源标题、版本、片段和引用链接；无结果时明确报告资料不足。"""
     settings = get_settings()

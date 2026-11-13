@@ -73,7 +73,6 @@ def office_tools(submit: SubmitArtifact | None = None) -> list[BaseTool]:
                 ),
                 args_schema=OfficeInput,
                 coroutine=bind(name),
-                metadata={"eap_effect": "artifact_create"},
             )
         )
     return tools

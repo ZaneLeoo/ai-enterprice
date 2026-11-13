@@ -202,8 +202,9 @@ async def verify(database_url):
     try:
         async with store.pool.connection() as conn:
             await conn.execute(
-                "INSERT INTO identity_tenants(id,name) VALUES('other','其他企业')"
+                "INSERT INTO identity_tenants(id,code,name) VALUES('other','other','其他企业')"
             )
+            await conn.execute("INSERT INTO identity_organizations(tenant_id,id,code,name) VALUES('other','other','other','其他企业')")
             payload = UserInput(
                 username="operator",
                 display_name="操作员",
@@ -224,14 +225,13 @@ async def verify(database_url):
             )
             assert "password" not in user.model_dump_json()
             assert not (await resolve_principal(conn, identity)).permissions
+            await conn.execute("INSERT INTO control_models(id,display_name) VALUES('identity-model','Identity')")
+            await conn.execute("INSERT INTO control_agents(id,draft_model_id,draft) VALUES('mes-agent','identity-model','{}')")
             role = RoleInput.model_validate(
                 {
                     "name": "工单查询",
-                    "permissions": ["chat.use", "agent.use", "tool.use"],
-                    "resources": [
-                        {"resource_type": "agent", "resource_id": "mes-agent"},
-                        {"resource_type": "tool", "resource_id": "mes-tool"},
-                    ],
+                    "permissions": ["chat.use", "agent.use"],
+                    "agent_ids": ["mes-agent"],
                 }
             )
             # Identical role IDs in different tenants must remain separate.
@@ -243,22 +243,16 @@ async def verify(database_url):
             await replace_user_roles(conn, identity, ["operator"])
             await replace_user_roles(conn, other_identity, ["operator"])
             allowed = await resolve_principal(conn, identity)
-            assert allowed.allows("agent", "mes-agent") and allowed.allows(
-                "tool", "mes-tool"
-            )
-            assert not allowed.allows("agent", "another-agent")
-            assert not (await resolve_principal(conn, other_identity)).allows(
-                "tool", "mes-tool"
-            )
+            assert allowed.allows_agent("mes-agent")
+            assert not allowed.allows_agent("another-agent")
+            assert not (await resolve_principal(conn, other_identity)).allows_agent("mes-agent")
             try:
                 await replace_user_roles(conn, identity, ["other-only"])
             except ControlError as error:
                 assert error.code == "role_not_found"
             else:
                 raise AssertionError("cross-tenant role assignment accepted")
-            assert (await resolve_principal(conn, identity)).allows(
-                "agent", "mes-agent"
-            )
+            assert (await resolve_principal(conn, identity)).allows_agent("mes-agent")
             # The composite FK also rejects crossing tenants outside the service.
             try:
                 async with conn.transaction():
@@ -278,16 +272,14 @@ async def verify(database_url):
                     RoleInput(
                         name="invalid",
                         permissions=["arbitrary.permission"],
-                        resources=[],
+                        agent_ids=[],
                     ),
                 )
             except ControlError as error:
                 assert error.code == "unknown_permission"
             else:
                 raise AssertionError("unknown permission accepted")
-            assert (await resolve_principal(conn, identity)).allows(
-                "agent", "mes-agent"
-            )
+            assert (await resolve_principal(conn, identity)).allows_agent("mes-agent")
             await save_role(
                 conn,
                 "demo-enterprise",
@@ -319,9 +311,7 @@ async def verify(database_url):
                 enabled=True,
                 password=SecretStr("reset-test-only-password"),
             )
-            assert (await resolve_principal(conn, identity)).allows(
-                "agent", "mes-agent"
-            )
+            assert (await resolve_principal(conn, identity)).allows_agent("mes-agent")
             await conn.execute(
                 "UPDATE identity_tenants SET enabled=false WHERE id='demo-enterprise'"
             )

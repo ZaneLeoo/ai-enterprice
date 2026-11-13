@@ -47,10 +47,9 @@ def package(extension: str, extra: dict[str, str] | None = None) -> bytes:
     return stream.getvalue()
 
 
-def test_builtin_creation_is_distinct_from_business_write_and_has_object_schema() -> None:
+def test_builtin_creation_has_object_schema() -> None:
     for tool in office_tools():
         spec = builtin_spec(tool)
-        assert not spec.read_only and spec.effect == "artifact_create"
         assert spec.input_schema["type"] == "object"
         assert "tenant_id" not in spec.input_schema["properties"]
         assert "code" not in spec.input_schema["properties"]
@@ -86,9 +85,7 @@ def test_managed_tool_runs_under_guard_and_receipt_never_claims_file_success() -
         async def sink(kind: str, data: dict[str, Any]) -> None:
             captured.append((kind, data))
 
-        tool = office_tools(submit)[0].model_copy(
-            update={"metadata": {"eap_effect": "artifact_create", "eap_read_only": False}}
-        )
+        tool = office_tools(submit)[0]
         middleware = AllowedToolsMiddleware([tool], guard=guard)
         call = {
             "id": "call",

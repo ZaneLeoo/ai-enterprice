@@ -5,7 +5,7 @@ from pydantic import ValidationError
 
 from eap_api.admin_auth import password_matches
 from eap_api.control_errors import ControlError
-from eap_api.identity import Principal, ResourceGrant, UserInput, UserView, hash_password
+from eap_api.identity import Principal, RoleInput, UserInput, UserView, hash_password
 from eap_api.identity_admin import OrganizationInput, UserProfileInput
 from eap_api.identity_auth import UserLogin
 from eap_api.store import Identity
@@ -60,21 +60,21 @@ def test_password_policy_applies_to_resets_and_creation() -> None:
         )
 
 
-def test_resource_use_requires_capability_and_explicit_grant() -> None:
+def test_role_assignment_grants_only_explicit_agents() -> None:
     principal = Principal(
         identity=Identity("enterprise", "user"),
         username="operator",
         display_name="操作员",
         role_ids=frozenset({"role"}),
-        permissions=frozenset({"console.manage", "agent.use"}),
-        resources=frozenset({("agent", "allowed"), ("tool", "no-capability")}),
+        permissions=frozenset({"chat.use", "agent.use"}),
+        agent_ids=frozenset({"allowed"}),
     )
-    assert principal.allows("agent", "allowed")
-    assert not principal.allows("agent", "other")
-    assert not principal.allows("tool", "no-capability")
-    assert not principal.allows("knowledge_base", "future")
+    assert principal.allows_agent("allowed")
+    assert not principal.allows_agent("other")
     with pytest.raises(ValidationError):
-        ResourceGrant(resource_type="agent", resource_id="*")
+        RoleInput(name="role", agent_ids=["*"])
+    with pytest.raises(ValidationError):
+        RoleInput.model_validate({"name": "role", "resources": []})
 
 
 @pytest.mark.parametrize(

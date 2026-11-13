@@ -1,17 +1,5 @@
 import { useEffect, useState } from "react";
-import {
-  Alert,
-  Button,
-  Col,
-  Flex,
-  Input,
-  Progress,
-  Row,
-  Select,
-  Space,
-  Typography,
-  Upload,
-} from "antd";
+import { Alert, Button, Col, Flex, Input, Progress, Row, Space, Typography, Upload } from "antd";
 import type { UploadFile } from "antd";
 import {
   ArrowLeft,
@@ -81,7 +69,6 @@ export function DifyKnowledgeWizard({
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [docTitle, setDocTitle] = useState("");
-  const [accessLevel, setAccessLevel] = useState<"restricted" | "tenant">("restricted");
   const [kbName, setKbName] = useState("");
   const [chunking, setChunking] = useState<KnowledgeChunkingConfig>(() =>
     targetBase ? normalizeChunking(targetBase.chunking_config) : { ...DEFAULT_CHUNKING_CONFIG },
@@ -236,7 +223,6 @@ export function DifyKnowledgeWizard({
 
       const formData = new FormData();
       formData.set("title", finalTitle);
-      formData.set("access_level", accessLevel);
       formData.set("file", fileObj);
 
       const uploaded = await adminApi<UploadedDocSummary>(`/knowledge-bases/${kb.id}/documents`, {
@@ -358,28 +344,6 @@ export function DifyKnowledgeWizard({
                   placeholder="输入便于检索引用展示的文档标题"
                   onChange={(e) => setDocTitle(e.target.value)}
                 />
-              </Col>
-              <Col xs={24} sm={10}>
-                <Typography.Text
-                  strong
-                  style={{ fontSize: 12.5, display: "block", marginBottom: 4 }}
-                >
-                  初始文档权限
-                </Typography.Text>
-                <Select
-                  style={{ width: "100%" }}
-                  value={accessLevel}
-                  options={[
-                    { value: "restricted", label: "受限（上传后指定用户或角色）" },
-                    { value: "tenant", label: "知识库授权范围内可访问" },
-                  ]}
-                  onChange={setAccessLevel}
-                />
-                {accessLevel === "restricted" && (
-                  <Typography.Paragraph type="secondary">
-                    上传后请在「文档授权」指定用户或角色，否则 Chat 无法检索此文档。
-                  </Typography.Paragraph>
-                )}
               </Col>
             </Row>
           )}

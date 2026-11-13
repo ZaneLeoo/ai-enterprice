@@ -123,11 +123,11 @@ def main():
                 worker = client.app.state.index_worker
                 store = client.app.state.chat_store
 
-                def upload(text, title="设备流程", access="tenant", base=kb):
+                def upload(text, title="设备流程", base=kb):
                     return ok(
                         client.post(
                             f"{BASE}/{base}/documents",
-                            data={"title": title, "access_level": access},
+                            data={"title": title},
                             files={"file": ("manual.md", text.encode(), "text/markdown")},
                         ),
                         201,
@@ -287,61 +287,10 @@ def main():
                 )
                 assert reranked["diagnostics"][0]["reranking_applied"]
 
-                secret = upload(
-                    "UNIQUE-2048-Z 机密信息 SECRET-NEVER-SEND", "私密资料", "restricted"
-                )
-                run()
-
                 async def reader_scope():
-                    return KnowledgeScope(
-                        "demo-enterprise", (kb,), Identity("demo-enterprise", "contract-reader")
-                    )
-
-                async def revoke_during_rerank(settings, query, documents, model):
-                    assert all("SECRET-NEVER-SEND" not in content for content in documents)
-                    with psycopg.connect(dsn) as conn:
-                        conn.execute(
-                            "UPDATE knowledge_documents SET access_level='restricted' WHERE id=%s",
-                            (special["id"],),
-                        )
-                    return await ranking(settings, query, documents, model)
+                    return KnowledgeScope("demo-enterprise", (kb,))
 
                 request = SearchInput(query="UNIQUE-2048-Z", reranking_mode="reranking_model")
-                with patch("eap_api.knowledge_retrieval.rerank", revoke_during_rerank):
-                    assert client.portal.call(
-                        search, store, get_settings(), request, reader_scope
-                    ).no_answer
-                with psycopg.connect(dsn) as conn:
-                    conn.execute(
-                        "UPDATE knowledge_documents SET access_level='tenant' WHERE id=%s",
-                        (special["id"],),
-                    )
-                calls = 0
-
-                async def revoke_before_rerank():
-                    nonlocal calls
-                    calls += 1
-                    if calls == 3:
-                        with psycopg.connect(dsn) as conn:
-                            conn.execute(
-                                "UPDATE knowledge_documents SET access_level='restricted' WHERE id=%s",
-                                (special["id"],),
-                            )
-                    return await reader_scope()
-
-                with patch(
-                    "eap_api.knowledge_retrieval.rerank",
-                    side_effect=AssertionError("revoked content sent to reranker"),
-                ):
-                    assert client.portal.call(
-                        search, store, get_settings(), request, revoke_before_rerank
-                    ).no_answer
-                with psycopg.connect(dsn) as conn:
-                    conn.execute(
-                        "UPDATE knowledge_documents SET access_level='tenant' WHERE id=%s",
-                        (special["id"],),
-                    )
-
                 async def replace_during_rerank(settings, query, documents, model):
                     updated = await asyncio.to_thread(
                         client.post,
@@ -364,7 +313,7 @@ def main():
                         search, store, get_settings(), request, reader_scope
                     ).no_answer
                 print(
-                    "PASS: Rerank explicit fallback/scores; restricted chunks excluded; revocation before/after I/O and version races denied"
+                    "PASS: Rerank explicit fallback/scores and document version races denied"
                 )
 
                 upload("UNIQUE-2048-Z 第二知识库独立配置。", base=other)
@@ -380,7 +329,6 @@ def main():
                     return KnowledgeScope(
                         "demo-enterprise",
                         (kb, other),
-                        Identity("demo-enterprise", "contract-reader"),
                     )
 
                 with patch(
@@ -398,7 +346,6 @@ def main():
                     assert all(d.config.search_method == "full_text" for d in multi.diagnostics)
                 assert client.delete(specialpath).status_code == 204
                 assert client.get(specialpath + "/chunks").status_code == 404
-                assert secret["id"] != special["id"]
                 print(
                     "PASS: per-KB persisted policies share Agent search path; cross-base rank merge and deleted chunk access denied"
                 )

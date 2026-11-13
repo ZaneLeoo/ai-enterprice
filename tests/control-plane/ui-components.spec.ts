@@ -9,7 +9,7 @@ const credentials = JSON.parse(readFileSync(credentialFile, "utf8")) as {
   password: string;
 };
 
-test("Generative UI Registry：官方组件配置与默认 Agent 真实折线图渲染", async ({
+test("Generative UI Registry：官方组件配置与已发布 Agent 真实折线图渲染", async ({
   page,
   context,
 }) => {
@@ -40,9 +40,8 @@ test("Generative UI Registry：官方组件配置与默认 Agent 真实折线图
   await expect(editDialog).not.toBeVisible();
 
   const components = await page.request.get("http://127.0.0.1:5173/api/v1/admin/ui-components");
-  const workOrder = ((await components.json()) as { id: string; current_version: number }[]).find(
-    (component) => component.id === "eap:work-order-card",
-  )!;
+  const componentItems = (await components.json()) as { id: string; current_version: number }[];
+  const workOrder = componentItems.find((component) => component.id === "eap:work-order-card")!;
   const model = await page.request.post("http://127.0.0.1:5173/api/v1/admin/models", {
     data: {
       display_name: "组件绑定合同模型",
@@ -72,6 +71,38 @@ test("Generative UI Registry：官方组件配置与默认 Agent 真实折线图
     ((await published.json()) as { config: { ui_components: unknown[] } }).config.ui_components,
   ).toEqual([{ id: workOrder.id, version: workOrder.current_version }]);
 
+  const api = "http://127.0.0.1:5173/api/v1/admin";
+  let liveModels = (await (await page.request.get(`${api}/models`)).json()) as {
+    id: string;
+    display_name: string;
+  }[];
+  if (!liveModels.some((item) => item.display_name.startsWith("本机 ·"))) {
+    const imported = await page.request.post(`${api}/models/import-local`);
+    expect(imported.status()).toBe(201);
+    liveModels = [...liveModels, (await imported.json()) as { id: string; display_name: string }];
+  }
+  const liveModel = liveModels.find((item) => item.display_name.startsWith("本机 ·"))!;
+  const present = componentItems.find((item) => item.id === "assistant-ui:generative-ui")!;
+  const tools = (await (await page.request.get(`${api}/tools`)).json()) as {
+    id: string;
+    current_version: number;
+  }[];
+  const presentTool = tools.find((item) => item.id === "builtin:present")!;
+  const chartResponse = await page.request.post(`${api}/agents`, {
+    data: {
+      draft: {
+        name: "图表展示助手",
+        model_id: liveModel.id,
+        prompt: "按要求调用 present 展示图表，数据标明模拟来源。",
+        tools: [{ id: presentTool.id, version: presentTool.current_version }],
+        ui_components: [{ id: present.id, version: present.current_version }],
+      },
+    },
+  });
+  expect(chartResponse.status()).toBe(201);
+  const chartAgent = (await chartResponse.json()) as { id: string };
+  expect((await page.request.post(`${api}/agents/${chartAgent.id}/publish`)).status()).toBe(201);
+
   const userRes = await page.request.post("http://127.0.0.1:5173/api/v1/admin/identity/users", {
     data: {
       username: "browser-present-reader",
@@ -85,7 +116,7 @@ test("Generative UI Registry：官方组件配置与默认 Agent 真实折线图
     data: {
       name: "图表展示角色",
       permissions: ["chat.use", "agent.use"],
-      resources: [{ resource_type: "agent", resource_id: agentView.id }],
+      agent_ids: [chartAgent.id],
     },
   });
   expect(roleRes.ok()).toBeTruthy();

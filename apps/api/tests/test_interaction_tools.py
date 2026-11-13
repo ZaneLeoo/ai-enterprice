@@ -152,12 +152,10 @@ def test_answer_trim_and_cancel_contract() -> None:
         QuestionAnswer(answers={"format": "表格"}, cancelled=True)
 
 
-def test_code_contracts_publish_effects_and_output_schemas() -> None:
+def test_code_contracts_publish_output_schemas() -> None:
     specs = {tool.name: builtin_spec(tool) for tool in interaction_tools()}
-    assert specs["write_todos"].effect == "session_state"
-    assert specs["ask_user_question"].effect == "user_input"
     for spec in specs.values():
-        assert spec.contract.startswith("code:") and not spec.read_only
+        assert spec.contract.startswith("code:")
         assert spec.output_schema is not None
         assert "runtime" not in spec.input_schema["properties"]
 

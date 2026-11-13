@@ -23,7 +23,9 @@ from eap_api.config import get_settings
 from eap_api.control_errors import ControlError
 from eap_api.control_tools import seed_builtin_tools
 from eap_api.identity import hash_password
+from check_worker import running_worker
 from eap_api.main import create_app
+from eap_api.store import Identity
 from eap_api.tools import builtin_tools
 from eap_api.web_config import WebSettings, web_settings
 from eap_api.web_contract import WEB_TOOL_NAMES
@@ -151,7 +153,7 @@ async def verify():
         patch("eap_api.runtime_bindings.builtin_tools", bound_builtins),
     ):
         app = create_app()
-        async with app.router.lifespan_context(app):
+        async with app.router.lifespan_context(app), running_worker(app):
             transport = httpx.ASGITransport(app=app)
             async with (
                 httpx.AsyncClient(
@@ -179,7 +181,7 @@ async def verify():
                 ]
                 for item in (search, fetch):
                     versions = await request(admin, "GET", f"/admin/tools/{item['id']}/versions")
-                    assert len(versions) == 1 and versions[0]["spec"]["read_only"]
+                    assert len(versions) == 1
                     assert versions[0]["spec"]["input_schema"]["type"] == "object"
                     assert TEST_KEY not in json.dumps(versions)
                 model = await request(
@@ -211,15 +213,16 @@ async def verify():
                     },
                 )
                 await request(admin, "POST", f"/admin/agents/{agent['id']}/publish", 201)
+                full_agent = await request(admin, "POST", "/admin/agents", 201, json={"draft": {
+                    "name": "完整联网助手", "model_id": model["id"], "tools": refs}})
+                await request(admin, "POST", f"/admin/agents/{full_agent['id']}/publish", 201)
                 role_payload = {
                     "name": "隔离搜索角色",
-                    "permissions": ["chat.use", "agent.use", "tool.use"],
-                    "resources": [
-                        {"resource_type": "tool", "resource_id": ref["id"]} for ref in refs
-                    ]
-                    + [{"resource_type": "agent", "resource_id": agent["id"]}],
+                    "permissions": ["chat.use", "agent.use"],
+                    "agent_ids": [agent["id"], full_agent["id"]],
                 }
                 role = await request(admin, "POST", "/admin/identity/roles", 201, json=role_payload)
+                users = []
                 for name, user_client in (("web-user", owner), ("web-other", other)):
                     user = await request(
                         admin,
@@ -232,6 +235,7 @@ async def verify():
                             "password": PASSWORD,
                         },
                     )
+                    users.append(user)
                     await request(
                         admin,
                         "PUT",
@@ -248,7 +252,7 @@ async def verify():
 
                 async def start(agent_id=None):
                     session = await request(
-                        owner, "POST", "/sessions", 201, json={"agent_id": agent_id}
+                        owner, "POST", "/sessions", 201, json={"agent_id": agent_id or full_agent["id"]}
                     )
                     run = await request(
                         owner,
@@ -306,46 +310,13 @@ async def verify():
                 await check_run(agent["id"], expected=False)
                 assert len(external_calls) == before
                 print(
-                    "PASS: built-in registry/schema, default/custom bindings, real graph, full source SSE/replay and session isolation"
+                    "PASS: built-in registry/schema, Agent bindings, real graph, full source SSE/replay and session isolation"
                 )
 
-                state.update(tool="web_search", expected=set())
-                await request(
-                    admin,
-                    "PUT",
-                    f"/admin/identity/roles/{role['id']}",
-                    json={**role_payload, "permissions": ["chat.use", "agent.use"]},
-                )
-                before = len(external_calls)
-                await check_run(expected=False)
-                assert len(external_calls) == before
-                await request(
-                    admin,
-                    "PUT",
-                    f"/admin/identity/roles/{role['id']}",
-                    json=role_payload,
-                )
-                await request(
-                    admin,
-                    "PATCH",
-                    f"/admin/tools/{search['id']}",
-                    json={"display_name": "管理员搜索名称", "enabled": False},
-                )
-                await seed_builtin_tools(app.state.chat_store)
-                seeded = await request(admin, "GET", f"/admin/tools/{search['id']}")
-                assert not seeded["enabled"] and seeded["display_name"] == "管理员搜索名称"
-                assert seeded["current_version"] == 1
-                state["expected"] = {"web_fetch"}
-                await check_run(expected=False)
-                await request(
-                    admin,
-                    "PATCH",
-                    f"/admin/tools/{search['id']}",
-                    json={"display_name": "网络搜索", "enabled": True},
-                )
-                print(
-                    "PASS: capability/resource intersection, unbound tool rejection and idempotent seed preserving disable/name"
-                )
+                await request(admin, "PUT", f"/admin/identity/roles/{role['id']}", json={**role_payload, "agent_ids": []})
+                await request(owner, "POST", "/sessions", 403, json={"agent_id": full_agent["id"]})
+                await request(admin, "PUT", f"/admin/identity/roles/{role['id']}", json=role_payload)
+                print("PASS: Agent authorization and unbound tool rejection")
 
                 state.update(expected=WEB_TOOL_NAMES, pause=True)
                 before = len(external_calls)
@@ -358,7 +329,15 @@ async def verify():
                     json={"display_name": "网络搜索", "enabled": False},
                 )
                 release.set()
-                done = await finished(owner, run["id"])
+                for _ in range(200):
+                    done = await app.state.run_manager.runs.get(run["id"], Identity("demo-enterprise", users[0]["id"]))
+                    if done["status"] == "failed":
+                        break
+                    await asyncio.sleep(.05)
+                await seed_builtin_tools(app.state.chat_store)
+                seeded = await request(admin, "GET", f"/admin/tools/{search['id']}")
+                assert not seeded["enabled"] and seeded["current_version"] == 1
+                await request(admin, "PATCH", f"/admin/tools/{search['id']}", json={"display_name": "网络搜索", "enabled": True})
                 assert done["status"] == "failed" and done["error_code"] == "tool_disabled"
                 assert len(external_calls) == before
                 events = await request(owner, "GET", f"/sessions/{session['id']}/transcript-events")

@@ -1,4 +1,4 @@
-"""Local-only stdin bootstrap for a Chat test user and current read-only resources."""
+"""Local-only stdin bootstrap for a Chat test user and published Agents."""
 
 import asyncio
 import json
@@ -10,7 +10,6 @@ from pydantic import BaseModel, ConfigDict, SecretStr
 from eap_api.config import get_settings
 from eap_api.control_db import fetch_all, fetch_one
 from eap_api.identity import (
-    ResourceGrant,
     RoleInput,
     UserInput,
     create_user,
@@ -67,44 +66,14 @@ async def bootstrap(payload: BootstrapInput) -> dict[str, Any]:
                 conn,
                 "SELECT id FROM control_agents WHERE enabled AND published_version IS NOT NULL",
             )
-            skills = await fetch_all(conn, "SELECT id FROM control_skills WHERE enabled")
-            tools = await fetch_all(
-                conn,
-                "SELECT id FROM control_tools WHERE enabled AND current_version IS NOT NULL "
-                "AND current_version=observed_version",
-            )
-            knowledge = await fetch_all(
-                conn, "SELECT id FROM knowledge_bases WHERE tenant_id=%s AND enabled", (tenant_id,)
-            )
-            components = await fetch_all(
-                conn,
-                "SELECT id FROM control_ui_components WHERE enabled AND current_version IS NOT NULL",
-            )
-            resources = [
-                *(ResourceGrant(resource_type="agent", resource_id=row["id"]) for row in agents),
-                *(ResourceGrant(resource_type="skill", resource_id=row["id"]) for row in skills),
-                *(ResourceGrant(resource_type="tool", resource_id=row["id"]) for row in tools),
-                *(
-                    ResourceGrant(resource_type="knowledge_base", resource_id=row["id"])
-                    for row in knowledge
-                ),
-                *(
-                    ResourceGrant(resource_type="ui_component", resource_id=row["id"])
-                    for row in components
-                ),
-            ]
             role = RoleInput(
                 name="本地 Chat 用户",
                 description="由 init-user.ps1 创建的本地测试角色",
                 permissions=[
                     "chat.use",
                     "agent.use",
-                    "skill.use",
-                    "tool.use",
-                    "knowledge_base.use",
-                    "ui_component.use",
                 ],
-                resources=resources,
+                agent_ids=[row["id"] for row in agents],
             )
             role_exists = await fetch_one(
                 conn,
@@ -118,10 +87,6 @@ async def bootstrap(payload: BootstrapInput) -> dict[str, Any]:
                 "user_id": user_id,
                 "role_id": ROLE_ID,
                 "agents": len(agents),
-                "skills": len(skills),
-                "tools": len(tools),
-                "knowledge_bases": len(knowledge),
-                "ui_components": len(components),
             }
     finally:
         await store.close()

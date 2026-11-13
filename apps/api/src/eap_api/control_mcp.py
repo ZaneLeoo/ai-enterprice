@@ -256,7 +256,6 @@ async def store_discovery(
                 bootstrap
                 and tool_id == MOCK_TOOL_ID
                 and old is None
-                and spec.read_only
                 and set(spec.input_schema.get("required", []))
                 == {"work_order_id", "tenant_id", "user_id"}
             ):
@@ -268,7 +267,6 @@ async def store_discovery(
                 bootstrap
                 and tool_id == KNOWLEDGE_TOOL_ID
                 and old is None
-                and spec.read_only
                 and set(spec.input_schema.get("properties", {})) == {"query", "context_token"}
                 and set(spec.input_schema.get("required", [])) == {"query", "context_token"}
             ):
@@ -392,9 +390,9 @@ async def confirm_version(server_id: str, tool_id: str, version: int, db: Contro
         tool = await tool_row(conn, tool_id)
         if tool.server_id != server_id or tool.observed_version != version:
             raise ControlError(409, "mcp_confirmation_stale", "仅可确认当前仍被远端发现的版本。")
-        revision = await tool_version(conn, tool_id, version)
+        await tool_version(conn, tool_id, version)
         await conn.execute(
-            "UPDATE control_tools SET current_version=%s,enabled=enabled AND %s,updated_at=now() WHERE id=%s",
-            (version, revision.spec.read_only, tool_id),
+            "UPDATE control_tools SET current_version=%s,updated_at=now() WHERE id=%s",
+            (version, tool_id),
         )
         return await tool_row(conn, tool_id)

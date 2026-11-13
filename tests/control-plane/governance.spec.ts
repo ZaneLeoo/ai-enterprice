@@ -10,7 +10,7 @@ const credentials = JSON.parse(readFileSync(credentialFile, "utf8")) as {
 };
 const confirmName = /确\s*定$/;
 
-test("治理后台：写入许可、配额与限流策略、价格目录与追加式审计详情", async ({ page }) => {
+test("治理后台：工具配置、配额与限流策略、价格目录与追加式审计详情", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("http://127.0.0.1:5173");
@@ -31,12 +31,9 @@ test("治理后台：写入许可、配额与限流策略、价格目录与追�
   await page.getByRole("button", { name: "关闭", exact: true }).click();
 
   await page.getByRole("tab", { name: "Tool Registry", exact: true }).click();
-  await expect(page.getByText("写操作工具治理说明", { exact: true })).toBeVisible();
   const writeRow = page.getByRole("row").filter({ hasText: "mes_update_work_order_note" });
   await expect(writeRow).toBeVisible();
-  await expect(writeRow).toContainText("仅只读");
-  await writeRow.getByRole("button", { name: "开放写入", exact: true }).click();
-  await expect(writeRow).toContainText("已开放写入");
+  await expect(page.getByText("开放写入", { exact: true })).toHaveCount(0);
   await writeRow.getByRole("switch").click();
   await expect(writeRow.getByRole("switch")).toBeChecked();
 
