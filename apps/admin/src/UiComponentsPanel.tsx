@@ -2,11 +2,11 @@ import { useMemo, useState } from "react";
 import {
   Button,
   Drawer,
-  Empty,
   Flex,
   Form,
   Input,
   Segmented,
+  Skeleton,
   Space,
   Switch,
   Table,
@@ -26,6 +26,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { adminApi } from "./api";
+import { PanelBoundary } from "./PanelBoundary";
 import type { PanelProps, UiComponent, UiComponentVersion } from "./catalog";
 
 type ComponentFields = Pick<UiComponent, "display_name" | "description">;
@@ -455,7 +456,7 @@ function renderWorkOrderLivePreview() {
   );
 }
 
-export function UiComponentsPanel({ data, loading, busy, action }: PanelProps) {
+export function UiComponentsPanel({ data, loading, busy, action, read }: PanelProps) {
   const [editing, setEditing] = useState<UiComponent | null>(null);
   const [history, setHistory] = useState<{
     component: UiComponent;
@@ -521,9 +522,12 @@ export function UiComponentsPanel({ data, loading, busy, action }: PanelProps) {
               value={categoryTab}
               onChange={(val) => setCategoryTab(val as CategoryTab)}
               options={[
-                { label: `全部组件 (${data.uiComponents.length})`, value: "all" },
-                { label: `通用 · 官方 assistant-ui (${officialCount})`, value: "assistant-ui" },
-                { label: `业务 · 平台自研 EAP (${eapCount})`, value: "eap" },
+                { label: `全部组件 (${loading ? "…" : data.uiComponents.length})`, value: "all" },
+                {
+                  label: `通用 · 官方 assistant-ui (${loading ? "…" : officialCount})`,
+                  value: "assistant-ui",
+                },
+                { label: `业务 · 平台自研 EAP (${loading ? "…" : eapCount})`, value: "eap" },
               ]}
             />
             <Tooltip title="通用组件由大模型通过 present 工具自由拼装图表与看板；业务组件绑定固定业务工具（如 mes_get_work_order）渲染定制卡片。">
@@ -537,250 +541,256 @@ export function UiComponentsPanel({ data, loading, busy, action }: PanelProps) {
           </Typography.Text>
         </Flex>
 
-        {filteredComponents.length > 0 ? (
-          <div className="eap-genui-split">
-            <Flex vertical gap={10}>
-              {filteredComponents.map((row) => {
-                const isSelected = activeComponent?.id === row.id;
-                const isOfficial = row.source === "assistant-ui";
-                return (
-                  <div
-                    key={row.id}
-                    role="row"
-                    className={`eap-genui-list-item ${isSelected ? "is-selected" : ""}`}
-                    onClick={() => setSelectedId(row.id)}
-                  >
-                    <Flex justify="space-between" align="flex-start" gap={8}>
-                      <Space size={10} align="start">
-                        <span
-                          className="eap-agent-avatar"
-                          style={{
-                            width: 36,
-                            height: 36,
-                            background: isOfficial ? "#eff4ff" : "#f5f3ff",
-                            color: isOfficial ? "#155eef" : "#6941c6",
-                          }}
-                        >
-                          {isOfficial ? <Layers size={17} /> : <Briefcase size={17} />}
-                        </span>
-                        <div>
-                          <Space size={6} wrap>
-                            <Typography.Text strong style={{ fontSize: 14 }}>
-                              {row.display_name}
-                            </Typography.Text>
-                            <span className="eap-code-pill" style={{ fontSize: 11 }}>
-                              {row.name}
-                            </span>
-                          </Space>
-                          <Space size={4} wrap style={{ marginTop: 5 }}>
-                            <span
-                              className={`eap-dify-badge ${
-                                isOfficial ? "is-vision" : "is-reasoning"
-                              }`}
-                            >
-                              {isOfficial ? "通用 · 模型自由组合" : "业务 · 固定工具卡片"}
-                            </span>
-                            <span className="eap-meta-pill">{row.source}</span>
-                            <span className="eap-meta-pill">
-                              v{row.current_version ?? "未发布"}
-                            </span>
-                          </Space>
-                        </div>
-                      </Space>
-                      <div onClick={(e) => e.stopPropagation()}>
-                        <Switch
-                          size="small"
-                          checked={row.enabled}
-                          disabled={!!busy || row.current_version === null}
-                          aria-label={`启用 ${row.display_name}`}
-                          onChange={(enabled) =>
-                            void action(`ui-component-${row.id}`, () =>
-                              adminApi(`/ui-components/${encodeURIComponent(row.id)}`, {
-                                method: "PATCH",
-                                body: JSON.stringify({
-                                  display_name: row.display_name,
-                                  description: row.description,
-                                  enabled,
+        <PanelBoundary
+          loading={loading}
+          skeleton={<Skeleton active paragraph={{ rows: 8 }} />}
+          empty={filteredComponents.length === 0}
+          emptyText="暂无 Generative UI 组件"
+        >
+          {filteredComponents.length > 0 ? (
+            <div className="eap-genui-split">
+              <Flex vertical gap={10}>
+                {filteredComponents.map((row) => {
+                  const isSelected = activeComponent?.id === row.id;
+                  const isOfficial = row.source === "assistant-ui";
+                  return (
+                    <div
+                      key={row.id}
+                      role="row"
+                      className={`eap-genui-list-item ${isSelected ? "is-selected" : ""}`}
+                      onClick={() => setSelectedId(row.id)}
+                    >
+                      <Flex justify="space-between" align="flex-start" gap={8}>
+                        <Space size={10} align="start">
+                          <span
+                            className="eap-agent-avatar"
+                            style={{
+                              width: 36,
+                              height: 36,
+                              background: isOfficial ? "#eff4ff" : "#f5f3ff",
+                              color: isOfficial ? "#155eef" : "#6941c6",
+                            }}
+                          >
+                            {isOfficial ? <Layers size={17} /> : <Briefcase size={17} />}
+                          </span>
+                          <div>
+                            <Space size={6} wrap>
+                              <Typography.Text strong style={{ fontSize: 14 }}>
+                                {row.display_name}
+                              </Typography.Text>
+                              <span className="eap-code-pill" style={{ fontSize: 11 }}>
+                                {row.name}
+                              </span>
+                            </Space>
+                            <Space size={4} wrap style={{ marginTop: 5 }}>
+                              <span
+                                className={`eap-dify-badge ${
+                                  isOfficial ? "is-vision" : "is-reasoning"
+                                }`}
+                              >
+                                {isOfficial ? "通用 · 模型自由组合" : "业务 · 固定工具卡片"}
+                              </span>
+                              <span className="eap-meta-pill">{row.source}</span>
+                              <span className="eap-meta-pill">
+                                v{row.current_version ?? "未发布"}
+                              </span>
+                            </Space>
+                          </div>
+                        </Space>
+                        <div onClick={(e) => e.stopPropagation()}>
+                          <Switch
+                            size="small"
+                            checked={row.enabled}
+                            disabled={!!busy || row.current_version === null}
+                            aria-label={`启用 ${row.display_name}`}
+                            onChange={(enabled) =>
+                              void action(`ui-component-${row.id}`, () =>
+                                adminApi(`/ui-components/${encodeURIComponent(row.id)}`, {
+                                  method: "PATCH",
+                                  body: JSON.stringify({
+                                    display_name: row.display_name,
+                                    description: row.description,
+                                    enabled,
+                                  }),
                                 }),
-                              }),
-                            )
-                          }
+                              )
+                            }
+                          />
+                        </div>
+                      </Flex>
+                      <Typography.Paragraph
+                        type="secondary"
+                        ellipsis={{ rows: 2 }}
+                        style={{ fontSize: 12.5, marginTop: 10, marginBottom: 10 }}
+                      >
+                        {row.description}
+                      </Typography.Paragraph>
+                      <Flex
+                        justify="space-between"
+                        align="center"
+                        style={{ paddingTop: 8, borderTop: "1px solid #f2f4f7" }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
+                          {row.id}
+                        </Typography.Text>
+                        <Space size={6}>
+                          <Button
+                            size="small"
+                            type={isSelected ? "primary" : "default"}
+                            ghost={isSelected}
+                            icon={<Eye size={12} />}
+                            onClick={() => setSelectedId(row.id)}
+                          >
+                            预览
+                          </Button>
+                          <Button size="small" onClick={() => open(row)}>
+                            编辑说明
+                          </Button>
+                          <Button
+                            size="small"
+                            loading={busy === `ui-component-versions-${row.id}`}
+                            disabled={!!busy}
+                            onClick={() =>
+                              void read(`ui-component-versions-${row.id}`, async () => {
+                                const versions = await adminApi<UiComponentVersion[]>(
+                                  `/ui-components/${encodeURIComponent(row.id)}/versions`,
+                                );
+                                setHistory({ component: row, versions });
+                              })
+                            }
+                          >
+                            版本历史
+                          </Button>
+                        </Space>
+                      </Flex>
+                    </div>
+                  );
+                })}
+              </Flex>
+
+              {activeComponent && (
+                <div className="eap-genui-preview-stage">
+                  <div className="eap-genui-preview-header">
+                    <Space size={10} align="center" wrap>
+                      <Sparkles size={16} color="#155eef" />
+                      <Typography.Text strong style={{ fontSize: 14.5 }}>
+                        实时渲染预览 · {activeComponent.display_name}
+                      </Typography.Text>
+                      <span className="eap-code-pill" style={{ fontSize: 11 }}>
+                        <Wrench size={10} style={{ marginRight: 4 }} />
+                        关联工具：
+                        {activeComponent.source === "assistant-ui"
+                          ? "present（界面与图表展示）"
+                          : "mes_get_work_order（工单查询）"}
+                      </span>
+                    </Space>
+
+                    <Space size={8} wrap>
+                      {activeComponent.source === "assistant-ui" && (
+                        <Segmented
+                          size="small"
+                          value={vocabDemo}
+                          onChange={(val) => setVocabDemo(val as VocabDemoKey)}
+                          options={[
+                            {
+                              label: (
+                                <Space size={4}>
+                                  <BarChart3 size={12} />
+                                  <span>折线图与 KPI</span>
+                                </Space>
+                              ),
+                              value: "chart",
+                            },
+                            {
+                              label: (
+                                <Space size={4}>
+                                  <Table2 size={12} />
+                                  <span>结构化表格</span>
+                                </Space>
+                              ),
+                              value: "table",
+                            },
+                            {
+                              label: (
+                                <Space size={4}>
+                                  <ListOrdered size={12} />
+                                  <span>时间线看板</span>
+                                </Space>
+                              ),
+                              value: "timeline",
+                            },
+                          ]}
                         />
-                      </div>
-                    </Flex>
-                    <Typography.Paragraph
-                      type="secondary"
-                      ellipsis={{ rows: 2 }}
-                      style={{ fontSize: 12.5, marginTop: 10, marginBottom: 10 }}
-                    >
-                      {row.description}
-                    </Typography.Paragraph>
-                    <Flex
-                      justify="space-between"
-                      align="center"
-                      style={{ paddingTop: 8, borderTop: "1px solid #f2f4f7" }}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
-                        {row.id}
-                      </Typography.Text>
-                      <Space size={6}>
-                        <Button
-                          size="small"
-                          type={isSelected ? "primary" : "default"}
-                          ghost={isSelected}
-                          icon={<Eye size={12} />}
-                          onClick={() => setSelectedId(row.id)}
-                        >
-                          预览
-                        </Button>
-                        <Button size="small" onClick={() => open(row)}>
-                          编辑说明
-                        </Button>
-                        <Button
-                          size="small"
-                          disabled={!!busy}
-                          onClick={() =>
-                            void action(`ui-component-versions-${row.id}`, async () => {
-                              const versions = await adminApi<UiComponentVersion[]>(
-                                `/ui-components/${encodeURIComponent(row.id)}/versions`,
-                              );
-                              setHistory({ component: row, versions });
-                            })
-                          }
-                        >
-                          版本历史
-                        </Button>
-                      </Space>
-                    </Flex>
-                  </div>
-                );
-              })}
-            </Flex>
-
-            {activeComponent && (
-              <div className="eap-genui-preview-stage">
-                <div className="eap-genui-preview-header">
-                  <Space size={10} align="center" wrap>
-                    <Sparkles size={16} color="#155eef" />
-                    <Typography.Text strong style={{ fontSize: 14.5 }}>
-                      实时渲染预览 · {activeComponent.display_name}
-                    </Typography.Text>
-                    <span className="eap-code-pill" style={{ fontSize: 11 }}>
-                      <Wrench size={10} style={{ marginRight: 4 }} />
-                      关联工具：
-                      {activeComponent.source === "assistant-ui"
-                        ? "present（界面与图表展示）"
-                        : "mes_get_work_order（工单查询）"}
-                    </span>
-                  </Space>
-
-                  <Space size={8} wrap>
-                    {activeComponent.source === "assistant-ui" && (
-                      <Segmented
+                      )}
+                      <Button
                         size="small"
-                        value={vocabDemo}
-                        onChange={(val) => setVocabDemo(val as VocabDemoKey)}
-                        options={[
-                          {
-                            label: (
-                              <Space size={4}>
-                                <BarChart3 size={12} />
-                                <span>折线图与 KPI</span>
-                              </Space>
-                            ),
-                            value: "chart",
-                          },
-                          {
-                            label: (
-                              <Space size={4}>
-                                <Table2 size={12} />
-                                <span>结构化表格</span>
-                              </Space>
-                            ),
-                            value: "table",
-                          },
-                          {
-                            label: (
-                              <Space size={4}>
-                                <ListOrdered size={12} />
-                                <span>时间线看板</span>
-                              </Space>
-                            ),
-                            value: "timeline",
-                          },
-                        ]}
-                      />
-                    )}
-                    <Button
-                      size="small"
-                      icon={<Code2 size={13} />}
-                      type={showSchemaJson ? "primary" : "default"}
-                      ghost={showSchemaJson}
-                      onClick={() => setShowSchemaJson((prev) => !prev)}
-                    >
-                      {showSchemaJson ? "返回画布预览" : "查看模型调用 JSON"}
-                    </Button>
-                  </Space>
-                </div>
-
-                {activeComponent.source === "assistant-ui" && (
-                  <div
-                    style={{
-                      padding: "10px 20px",
-                      borderBottom: "1px solid #f2f4f7",
-                      background: "#fcfcfd",
-                    }}
-                  >
-                    <Space size={[6, 6]} wrap>
-                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        内置可组合原子组件：
-                      </Typography.Text>
-                      {VOCAB_ATOM_PILLS.map((pill) => (
-                        <span key={pill} className="eap-dify-badge">
-                          {pill}
-                        </span>
-                      ))}
+                        icon={<Code2 size={13} />}
+                        type={showSchemaJson ? "primary" : "default"}
+                        ghost={showSchemaJson}
+                        onClick={() => setShowSchemaJson((prev) => !prev)}
+                      >
+                        {showSchemaJson ? "返回画布预览" : "查看模型调用 JSON"}
+                      </Button>
                     </Space>
                   </div>
-                )}
 
-                <div className="eap-genui-canvas">
-                  {showSchemaJson ? (
-                    <div className="eap-genui-mock-card">
-                      <Typography.Text
-                        strong
-                        style={{ display: "block", fontSize: 13, marginBottom: 8 }}
-                      >
-                        {activeComponent.source === "assistant-ui"
-                          ? "大模型调用 present 工具传入的声明式组件树 JSON 示例："
-                          : "mes_get_work_order 工具返回并触发工单卡片渲染的数据载荷："}
-                      </Typography.Text>
-                      <Input.TextArea
-                        readOnly
-                        autoSize={{ minRows: 10, maxRows: 18 }}
-                        style={{ fontFamily: "monospace", fontSize: 12 }}
-                        value={JSON.stringify(
-                          activeComponent.source === "assistant-ui"
-                            ? VOCAB_SAMPLE_TREES[vocabDemo]
-                            : WORK_ORDER_SAMPLE_JSON,
-                          null,
-                          2,
-                        )}
-                      />
+                  {activeComponent.source === "assistant-ui" && (
+                    <div
+                      style={{
+                        padding: "10px 20px",
+                        borderBottom: "1px solid #f2f4f7",
+                        background: "#fcfcfd",
+                      }}
+                    >
+                      <Space size={[6, 6]} wrap>
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                          内置可组合原子组件：
+                        </Typography.Text>
+                        {VOCAB_ATOM_PILLS.map((pill) => (
+                          <span key={pill} className="eap-dify-badge">
+                            {pill}
+                          </span>
+                        ))}
+                      </Space>
                     </div>
-                  ) : activeComponent.source === "assistant-ui" ? (
-                    renderVocabLivePreview(vocabDemo)
-                  ) : (
-                    renderWorkOrderLivePreview()
                   )}
+
+                  <div className="eap-genui-canvas">
+                    {showSchemaJson ? (
+                      <div className="eap-genui-mock-card">
+                        <Typography.Text
+                          strong
+                          style={{ display: "block", fontSize: 13, marginBottom: 8 }}
+                        >
+                          {activeComponent.source === "assistant-ui"
+                            ? "大模型调用 present 工具传入的声明式组件树 JSON 示例："
+                            : "mes_get_work_order 工具返回并触发工单卡片渲染的数据载荷："}
+                        </Typography.Text>
+                        <Input.TextArea
+                          readOnly
+                          autoSize={{ minRows: 10, maxRows: 18 }}
+                          style={{ fontFamily: "monospace", fontSize: 12 }}
+                          value={JSON.stringify(
+                            activeComponent.source === "assistant-ui"
+                              ? VOCAB_SAMPLE_TREES[vocabDemo]
+                              : WORK_ORDER_SAMPLE_JSON,
+                            null,
+                            2,
+                          )}
+                        />
+                      </div>
+                    ) : activeComponent.source === "assistant-ui" ? (
+                      renderVocabLivePreview(vocabDemo)
+                    ) : (
+                      renderWorkOrderLivePreview()
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
-          </div>
-        ) : (
-          !loading && <Empty description="暂无 Generative UI 组件" />
-        )}
+              )}
+            </div>
+          ) : null}
+        </PanelBoundary>
       </Flex>
       <Drawer
         title={

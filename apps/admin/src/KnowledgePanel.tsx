@@ -15,6 +15,7 @@ import {
   Segmented,
   Spin,
   Select,
+  Skeleton,
   Space,
   Switch,
   Table,
@@ -40,6 +41,7 @@ import {
 } from "lucide-react";
 import type { UploadFile } from "antd";
 import { adminApi } from "./api";
+import { PanelBoundary } from "./PanelBoundary";
 import { useAdminPage, useResourceQuery } from "./pagination";
 import { ResourcePager, ResourceStatus } from "./ResourceListParts";
 import type {
@@ -113,6 +115,7 @@ export function KnowledgePanel({
   data,
   busy,
   action,
+  read,
   onImmersiveChange,
   onNavigateTab,
   onRefreshCatalog,
@@ -227,7 +230,7 @@ export function KnowledgePanel({
   }
   async function loadDocuments() {
     if (!selected) return;
-    await action("knowledge-documents", async () => {
+    await read("knowledge-documents", async () => {
       const rows = await adminApi<DocumentRow[]>(`${path}/documents`);
       if (selectedRef.current === selected) setDocuments(rows);
     });
@@ -290,7 +293,7 @@ export function KnowledgePanel({
   }
   async function runHitTest(query: string) {
     if (!base || !query.trim()) return;
-    await action("knowledge-search", async () => {
+    await read("knowledge-search", async () => {
       const cfg = normalizeRetrieval(testRetrieval, base.indexing_technique);
       const res = await adminApi<{
         sources: HitSource[];
@@ -324,7 +327,7 @@ export function KnowledgePanel({
     });
   }
   async function loadDocumentChunks(doc: DocumentRow, kw: string, nextOffset: number) {
-    await action("knowledge-chunks", async () => {
+    await read("knowledge-chunks", async () => {
       const params = new URLSearchParams({
         offset: String(nextOffset),
         limit: "50",
@@ -358,7 +361,7 @@ export function KnowledgePanel({
   }
   async function runChunkPreview() {
     if (!base) return;
-    await action("knowledge-chunk-preview", async () => {
+    await read("knowledge-chunk-preview", async () => {
       const body =
         previewMode === "document"
           ? {
@@ -710,7 +713,7 @@ export function KnowledgePanel({
                       size="small"
                       disabled={!!busy}
                       onClick={() =>
-                        void action("knowledge-history", async () => {
+                        void read("knowledge-history", async () => {
                           setHistory({
                             document: chunkDoc,
                             jobs: await adminApi<IndexJob[]>(
@@ -845,210 +848,226 @@ export function KnowledgePanel({
                     />
                   </Space>
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    共 {filteredDocuments.length} 篇文档 · 点击文档名称可进入分段详情与技术参数视图
+                    {busy === "knowledge-documents" && documents.length === 0
+                      ? "文档加载中…"
+                      : `共 ${filteredDocuments.length} 篇文档 · 点击文档名称可进入分段详情与技术参数视图`}
                   </Typography.Text>
                 </Flex>
 
-                <Table<DocumentRow>
-                  rowKey="id"
-                  size="small"
-                  dataSource={filteredDocuments}
-                  pagination={filteredDocuments.length > 10 ? { pageSize: 10 } : false}
-                  scroll={{ x: 920 }}
-                  columns={[
-                    {
-                      title: "#",
-                      width: 40,
-                      render: (_, __, index) => (
-                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                          {index + 1}
-                        </Typography.Text>
-                      ),
-                    },
-                    {
-                      title: "名称",
-                      width: 240,
-                      render: (_, doc) => (
-                        <Space size={8}>
-                          <FileText size={15} color="#155eef" style={{ flexShrink: 0 }} />
-                          <Space orientation="vertical" size={0}>
-                            <Typography.Link
-                              strong
-                              disabled={doc.status === "deleted"}
-                              onClick={() => {
-                                if (doc.status !== "deleted") void loadDocumentChunks(doc, "", 0);
-                              }}
-                            >
-                              {doc.title}
-                            </Typography.Link>
-                            <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
-                              {doc.original_filename} · v{doc.current_version}
-                            </Typography.Text>
+                <PanelBoundary
+                  loading={busy === "knowledge-documents" && documents.length === 0}
+                  skeleton={
+                    <Flex vertical gap={10} style={{ paddingTop: 4 }}>
+                      {[0, 1, 2, 3].map((key) => (
+                        <Skeleton key={key} active title={false} paragraph={{ rows: 1 }} />
+                      ))}
+                    </Flex>
+                  }
+                >
+                  <Table<DocumentRow>
+                    rowKey="id"
+                    size="small"
+                    dataSource={filteredDocuments}
+                    pagination={filteredDocuments.length > 10 ? { pageSize: 10 } : false}
+                    scroll={{ x: 920 }}
+                    columns={[
+                      {
+                        title: "#",
+                        width: 40,
+                        render: (_, __, index) => (
+                          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                            {index + 1}
+                          </Typography.Text>
+                        ),
+                      },
+                      {
+                        title: "名称",
+                        width: 240,
+                        render: (_, doc) => (
+                          <Space size={8}>
+                            <FileText size={15} color="#155eef" style={{ flexShrink: 0 }} />
+                            <Space orientation="vertical" size={0}>
+                              <Typography.Link
+                                strong
+                                disabled={doc.status === "deleted"}
+                                onClick={() => {
+                                  if (doc.status !== "deleted") void loadDocumentChunks(doc, "", 0);
+                                }}
+                              >
+                                {doc.title}
+                              </Typography.Link>
+                              <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
+                                {doc.original_filename} · v{doc.current_version}
+                              </Typography.Text>
+                            </Space>
                           </Space>
-                        </Space>
-                      ),
-                    },
-                    {
-                      title: "分段模式",
-                      width: 90,
-                      render: () => (
-                        <span className="eap-meta-pill">
-                          {normalizeChunking(base.chunking_config).mode === "parent_child"
-                            ? "父子"
-                            : "通用"}
-                        </span>
-                      ),
-                    },
-                    {
-                      title: "分段数",
-                      width: 148,
-                      render: (_, doc) => (
-                        <Space size={6} wrap>
+                        ),
+                      },
+                      {
+                        title: "分段模式",
+                        width: 90,
+                        render: () => (
                           <span className="eap-meta-pill">
-                            {doc.index_chunk_count !== null ? `${doc.index_chunk_count} 分段` : "—"}
+                            {normalizeChunking(base.chunking_config).mode === "parent_child"
+                              ? "父子"
+                              : "通用"}
                           </span>
-                        </Space>
-                      ),
-                    },
-                    {
-                      title: "状态",
-                      width: 116,
-                      render: (_, doc) => (
-                        <Space orientation="vertical" size={2}>
-                          <span
-                            className={`eap-corner-badge ${doc.index_status === "succeeded" && doc.status !== "deleted" ? "is-published" : ""}`}
-                          >
+                        ),
+                      },
+                      {
+                        title: "分段数",
+                        width: 148,
+                        render: (_, doc) => (
+                          <Space size={6} wrap>
+                            <span className="eap-meta-pill">
+                              {doc.index_chunk_count !== null
+                                ? `${doc.index_chunk_count} 分段`
+                                : "—"}
+                            </span>
+                          </Space>
+                        ),
+                      },
+                      {
+                        title: "状态",
+                        width: 116,
+                        render: (_, doc) => (
+                          <Space orientation="vertical" size={2}>
                             <span
-                              className={`eap-status-dot ${
-                                doc.status === "deleted"
-                                  ? "is-gray"
-                                  : doc.index_status === "succeeded"
-                                    ? "is-green"
-                                    : doc.index_status === "failed" || doc.status === "failed"
-                                      ? "is-amber"
-                                      : "is-gray"
-                              }`}
-                            />
-                            {doc.status === "deleted"
-                              ? "已删除"
-                              : (statusLabels[doc.index_status ?? ""] ??
-                                statusLabels[doc.status] ??
-                                doc.status)}
-                          </span>
-                          {doc.index_status === "running" && (
-                            <Progress
-                              size="small"
-                              percent={
-                                doc.index_chunk_count
-                                  ? Math.round(
-                                      (100 * (doc.index_completed_chunks ?? 0)) /
-                                        doc.index_chunk_count,
-                                    )
-                                  : 0
-                              }
-                            />
-                          )}
-                          {(doc.last_error || doc.index_error) && (
-                            <Typography.Text type="danger" style={{ fontSize: 11.5 }}>
-                              {doc.last_error || doc.index_error}
-                            </Typography.Text>
-                          )}
-                        </Space>
-                      ),
-                    },
-                    {
-                      title: "操作",
-                      render: (_, doc) => (
-                        <Space wrap size={4}>
-                          <Button
-                            size="small"
-                            type="text"
-                            disabled={!!busy || doc.status === "deleted"}
-                            onClick={() => void loadDocumentChunks(doc, "", 0)}
-                          >
-                            查看切片
-                          </Button>
-                          <Button
-                            size="small"
-                            type="text"
-                            disabled={
-                              !!busy ||
-                              !base.enabled ||
-                              ["deleted", "processing"].includes(doc.status)
-                            }
-                            onClick={() => {
-                              uploadForm.resetFields();
-                              uploadForm.setFieldsValue({ title: doc.title });
-                              setReplacing(doc);
-                              setUploading(true);
-                            }}
-                          >
-                            更新文档
-                          </Button>
-                          <Button
-                            size="small"
-                            type="text"
-                            disabled={!!busy}
-                            onClick={() =>
-                              void action("knowledge-history", async () => {
-                                setHistory({
-                                  document: doc,
-                                  jobs: await adminApi<IndexJob[]>(
-                                    `${path}/documents/${doc.id}/index-jobs`,
-                                  ),
-                                });
-                              })
-                            }
-                          >
-                            索引记录
-                          </Button>
-                          <Button
-                            size="small"
-                            type="text"
-                            disabled={
-                              !!busy ||
-                              doc.status !== "ready" ||
-                              ["queued", "running"].includes(doc.index_status ?? "")
-                            }
-                            onClick={() =>
-                              void perform(
-                                "knowledge-index",
-                                () =>
-                                  adminApi(
-                                    `${path}/documents/${doc.id}/index-jobs${doc.index_status === "failed" && doc.index_job_id ? `/${doc.index_job_id}/retry` : ""}`,
-                                    { method: "POST" },
-                                  ),
-                                "索引任务已排队",
-                              )
-                            }
-                          >
-                            {doc.index_status === "failed" ? "重试索引" : "重建索引"}
-                          </Button>
-                          <Popconfirm
-                            title="删除此文档及所有版本文件？"
-                            description="立即停止检索并取消索引任务；文件随后自动清理。"
-                            onConfirm={() =>
-                              perform(
-                                "knowledge-delete",
-                                () => adminApi(`${path}/documents/${doc.id}`, { method: "DELETE" }),
-                                "文档已删除",
-                              )
-                            }
-                          >
+                              className={`eap-corner-badge ${doc.index_status === "succeeded" && doc.status !== "deleted" ? "is-published" : ""}`}
+                            >
+                              <span
+                                className={`eap-status-dot ${
+                                  doc.status === "deleted"
+                                    ? "is-gray"
+                                    : doc.index_status === "succeeded"
+                                      ? "is-green"
+                                      : doc.index_status === "failed" || doc.status === "failed"
+                                        ? "is-amber"
+                                        : "is-gray"
+                                }`}
+                              />
+                              {doc.status === "deleted"
+                                ? "已删除"
+                                : (statusLabels[doc.index_status ?? ""] ??
+                                  statusLabels[doc.status] ??
+                                  doc.status)}
+                            </span>
+                            {doc.index_status === "running" && (
+                              <Progress
+                                size="small"
+                                percent={
+                                  doc.index_chunk_count
+                                    ? Math.round(
+                                        (100 * (doc.index_completed_chunks ?? 0)) /
+                                          doc.index_chunk_count,
+                                      )
+                                    : 0
+                                }
+                              />
+                            )}
+                            {(doc.last_error || doc.index_error) && (
+                              <Typography.Text type="danger" style={{ fontSize: 11.5 }}>
+                                {doc.last_error || doc.index_error}
+                              </Typography.Text>
+                            )}
+                          </Space>
+                        ),
+                      },
+                      {
+                        title: "操作",
+                        render: (_, doc) => (
+                          <Space wrap size={4}>
                             <Button
                               size="small"
                               type="text"
-                              danger
-                              disabled={!!busy || ["deleted", "processing"].includes(doc.status)}
+                              disabled={!!busy || doc.status === "deleted"}
+                              onClick={() => void loadDocumentChunks(doc, "", 0)}
                             >
-                              删除文档
+                              查看切片
                             </Button>
-                          </Popconfirm>
-                        </Space>
-                      ),
-                    },
-                  ]}
-                />
+                            <Button
+                              size="small"
+                              type="text"
+                              disabled={
+                                !!busy ||
+                                !base.enabled ||
+                                ["deleted", "processing"].includes(doc.status)
+                              }
+                              onClick={() => {
+                                uploadForm.resetFields();
+                                uploadForm.setFieldsValue({ title: doc.title });
+                                setReplacing(doc);
+                                setUploading(true);
+                              }}
+                            >
+                              更新文档
+                            </Button>
+                            <Button
+                              size="small"
+                              type="text"
+                              disabled={!!busy}
+                              onClick={() =>
+                                void read("knowledge-history", async () => {
+                                  setHistory({
+                                    document: doc,
+                                    jobs: await adminApi<IndexJob[]>(
+                                      `${path}/documents/${doc.id}/index-jobs`,
+                                    ),
+                                  });
+                                })
+                              }
+                            >
+                              索引记录
+                            </Button>
+                            <Button
+                              size="small"
+                              type="text"
+                              disabled={
+                                !!busy ||
+                                doc.status !== "ready" ||
+                                ["queued", "running"].includes(doc.index_status ?? "")
+                              }
+                              onClick={() =>
+                                void perform(
+                                  "knowledge-index",
+                                  () =>
+                                    adminApi(
+                                      `${path}/documents/${doc.id}/index-jobs${doc.index_status === "failed" && doc.index_job_id ? `/${doc.index_job_id}/retry` : ""}`,
+                                      { method: "POST" },
+                                    ),
+                                  "索引任务已排队",
+                                )
+                              }
+                            >
+                              {doc.index_status === "failed" ? "重试索引" : "重建索引"}
+                            </Button>
+                            <Popconfirm
+                              title="删除此文档及所有版本文件？"
+                              description="立即停止检索并取消索引任务；文件随后自动清理。"
+                              onConfirm={() =>
+                                perform(
+                                  "knowledge-delete",
+                                  () =>
+                                    adminApi(`${path}/documents/${doc.id}`, { method: "DELETE" }),
+                                  "文档已删除",
+                                )
+                              }
+                            >
+                              <Button
+                                size="small"
+                                type="text"
+                                danger
+                                disabled={!!busy || ["deleted", "processing"].includes(doc.status)}
+                              >
+                                删除文档
+                              </Button>
+                            </Popconfirm>
+                          </Space>
+                        ),
+                      },
+                    ]}
+                  />
+                </PanelBoundary>
 
                 {/* Clean Dify-style quick Hit-Testing Card in Documents view */}
                 <Card
@@ -1321,10 +1340,13 @@ export function KnowledgePanel({
                         <BookOpen size={18} aria-hidden="true" />
                       </span>
                       <div className="eap-resource-title">
-                        <Typography.Text strong ellipsis>
+                        <Typography.Text strong ellipsis={{ tooltip: item.name }}>
                           {item.name}
                         </Typography.Text>
-                        <Typography.Paragraph type="secondary" ellipsis={{ rows: 2 }}>
+                        <Typography.Paragraph
+                          type="secondary"
+                          ellipsis={{ rows: 2, tooltip: item.description || "暂无说明" }}
+                        >
                           {item.description || "暂无说明"}
                         </Typography.Paragraph>
                       </div>
@@ -1365,6 +1387,7 @@ export function KnowledgePanel({
           <ResourcePager
             result={basePage}
             label="知识库"
+            loading={basesLoading}
             onChange={(page, size) =>
               listQuery.update({ page: size === listQuery.pageSize ? page : 1, size })
             }

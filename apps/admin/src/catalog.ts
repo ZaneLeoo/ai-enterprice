@@ -351,16 +351,24 @@ export type UsageRecord = {
   credits: string;
   created_at: string;
 };
+export type ActionOptions = {
+  /** 默认 true：成功后重拉整个 catalog，让其他面板与计数同步。 */
+  reload?: boolean;
+};
 export type Action = (
   key: string,
   job: () => Promise<unknown>,
   success?: string,
+  options?: ActionOptions,
 ) => Promise<boolean>;
+/** 只读取数据、不改变服务端状态的 action，成功后不重拉 catalog。 */
+export type ReadAction = (key: string, job: () => Promise<unknown>) => Promise<boolean>;
 export type PanelProps = {
   data: Catalog;
   loading: boolean;
   busy: string;
   action: Action;
+  read: ReadAction;
   onNavigate?: (tab: string) => void;
   selectedTenant?: string | undefined;
   onTenantChange?: (tenantId: string) => void;

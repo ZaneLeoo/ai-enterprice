@@ -1,0 +1,7 @@
+.eap-panel-boundary {
+  padding: 4px 0;
+}
+
+.eap-panel-boundary .ant-empty {
+  margin-block: 24px;
+}

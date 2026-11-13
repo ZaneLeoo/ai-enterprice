@@ -27,7 +27,7 @@ import { readRefs } from "./catalog";
 import type { PanelProps, Skill, SkillRevision, SkillVersion } from "./catalog";
 import { DifyResourceSelector, type ResourceSelectorItem } from "./ResourceSelector";
 
-export function SkillsPanel({ data, busy, action }: PanelProps) {
+export function SkillsPanel({ data, busy, action, read }: PanelProps) {
   const [uploading, setUploading] = useState<Skill | "new" | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState("");
@@ -119,7 +119,7 @@ export function SkillsPanel({ data, busy, action }: PanelProps) {
       closeUpload();
   }
   async function show(skill: Skill) {
-    await action("skill-preview", async () => {
+    await read(`skill-preview-${skill.id}`, async () => {
       const [versions, selected] = await Promise.all([
         adminApi<SkillRevision[]>(`/skills/${skill.id}/versions`),
         adminApi<SkillVersion>(`/skills/${skill.id}/versions/${skill.current_version}`),
@@ -210,6 +210,7 @@ export function SkillsPanel({ data, busy, action }: PanelProps) {
                       <Button
                         size="small"
                         type="text"
+                        loading={busy === `skill-preview-${row.id}`}
                         disabled={!!busy}
                         onClick={() => void show(row)}
                       >
@@ -231,6 +232,7 @@ export function SkillsPanel({ data, busy, action }: PanelProps) {
         <ResourcePager
           result={result}
           label="Skill"
+          loading={pageLoading}
           onChange={(page, size) =>
             query.update({ page: size === query.pageSize ? page : 1, size })
           }
@@ -338,7 +340,7 @@ export function SkillsPanel({ data, busy, action }: PanelProps) {
                 label: `v${v.version} · ${v.description}`,
               }))}
               onChange={(version) =>
-                void action("skill-version", async () => {
+                void read("skill-version", async () => {
                   const selected = await adminApi<SkillVersion>(
                     `/skills/${preview.skill.id}/versions/${version}`,
                   );

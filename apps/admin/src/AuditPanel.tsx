@@ -31,8 +31,8 @@ export function AuditPanel({ onExpired }: { onExpired: () => void }) {
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
   const [limit, setLimit] = useState(20);
-  const [loading, setLoading] = useState(false);
-  const [detailLoading, setDetailLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [detailLoadingId, setDetailLoadingId] = useState<string | null>(null);
   const [selected, setSelected] = useState<AuditRecord | null>(null);
   const [filters, setFilters] = useState<AuditFilterFields>({});
   const [messageApi, contextHolder] = message.useMessage();
@@ -69,7 +69,8 @@ export function AuditPanel({ onExpired }: { onExpired: () => void }) {
   }, [filters, limit, load]);
 
   async function inspectRecord(id: string) {
-    setDetailLoading(true);
+    // 按行记录加载态：否则首条记录永远不转圈（上一条 id 才会命中）。
+    setDetailLoadingId(id);
     try {
       const record = await adminApi<AuditRecord>(`/audit/${encodeURIComponent(id)}`);
       setSelected(record);
@@ -77,7 +78,7 @@ export function AuditPanel({ onExpired }: { onExpired: () => void }) {
       if (error instanceof AdminApiError && error.status === 401) onExpired();
       else messageApi.error(describeError(error));
     } finally {
-      setDetailLoading(false);
+      setDetailLoadingId(null);
     }
   }
 
@@ -190,7 +191,7 @@ export function AuditPanel({ onExpired }: { onExpired: () => void }) {
             render: (_, row) => (
               <Button
                 size="small"
-                loading={detailLoading && selected?.id === row.id}
+                loading={detailLoadingId === row.id}
                 onClick={() => void inspectRecord(row.id)}
               >
                 详情

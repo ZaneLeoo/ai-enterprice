@@ -54,7 +54,7 @@ export function UsagePanel({
   const [prices, setPrices] = useState<PriceVersion[]>([]);
   const [accounts, setAccounts] = useState<CreditAccount[]>([]);
   const [records, setRecords] = useState<UsageRecord[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [priceModalOpen, setPriceModalOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<CreditAccount | null>(null);

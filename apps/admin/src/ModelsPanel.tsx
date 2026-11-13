@@ -14,6 +14,7 @@ import {
   Popover,
   Row,
   Select,
+  Skeleton,
   Space,
   Switch,
   Tooltip,
@@ -38,6 +39,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { adminApi } from "./api";
+import { PanelBoundary } from "./PanelBoundary";
 import type { Model, ModelConfig, PanelProps } from "./catalog";
 import {
   readStoredDefaultModels,
@@ -119,7 +121,7 @@ function matchProviderKeyForModel(m: Model): VendorKey {
   return "custom";
 }
 
-export function ModelsPanel({ data, busy, action }: PanelProps) {
+export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
   const [editing, setEditing] = useState<Model | "new" | null>(null);
   const [presetVendor, setPresetVendor] = useState<VendorKey>("deepseek");
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
@@ -631,7 +633,7 @@ export function ModelsPanel({ data, busy, action }: PanelProps) {
         <Flex justify="space-between" align="center" wrap="wrap" gap={12}>
           <Space size={8} align="center">
             <Typography.Text strong style={{ fontSize: 14 }}>
-              模型供应商 · 已接入模型 ({data.models.length})
+              模型供应商 · 已接入模型 ({loading ? "…" : data.models.length})
             </Typography.Text>
             <span className="eap-meta-pill">内置 {BUILTIN_PROVIDERS.length} 家主流厂商</span>
             <Tooltip title="配置为 Agent 提供推理能力的语言模型端点与密钥；支持 DeepSeek 与 OpenAI 兼容协议。">
@@ -682,220 +684,235 @@ export function ModelsPanel({ data, busy, action }: PanelProps) {
           </Space>
         </Flex>
 
-        <Flex vertical gap={12}>
-          {customModels.length > 0 && (
-            <div className="eap-provider-card is-configured">
-              <div
-                className="eap-provider-header"
-                style={{ background: "linear-gradient(135deg, #f5f8ff 0%, #ffffff 100%)" }}
-              >
-                <Space size={14} align="start">
-                  <VendorLogo vendor="custom" size={24} />
-                  <div>
-                    <Space size={8} align="center">
-                      <Typography.Text strong style={{ fontSize: 15 }}>
-                        自定义 OpenAI 兼容供应商
-                      </Typography.Text>
-                      <span className="eap-meta-pill">openai-compatible</span>
-                    </Space>
-                    <div style={{ marginTop: 4 }}>
-                      <Space size={6} wrap>
-                        <span className="eap-meta-pill">LLM</span>
-                        <span className="eap-meta-pill">CHAT</span>
-                        <span className="eap-meta-pill">REASONING</span>
-                      </Space>
-                    </div>
-                  </div>
-                </Space>
-                <Space size={10}>
-                  <span className="eap-corner-badge is-published">
-                    <span className="eap-status-dot is-green" />
-                    API-KEY · {customModels.length}
-                  </span>
-                  <Button size="small" icon={<Plus size={13} />} onClick={() => open("new")}>
-                    添加模型
-                  </Button>
-                </Space>
-              </div>
-              <div className="eap-provider-models-panel">
-                {customModels.map((m) => renderModelRow(m))}
-              </div>
-            </div>
-          )}
-
-          {sortedProviders.map((provider) => {
-            const providerModels = groupedModels[provider.key] ?? [];
-            const expanded = isCardExpanded(provider.key, providerModels.length);
-            const credentialLabel = providerModels[0]?.config.credential_name || "API KEY 1";
-
-            return (
-              <div
-                key={provider.key}
-                className={`eap-provider-card ${providerModels.length > 0 ? "is-configured" : ""}`}
-              >
-                <div
-                  className="eap-provider-header"
-                  style={{
-                    background:
-                      providerModels.length > 0
-                        ? provider.accentBg
-                        : "linear-gradient(135deg, #f9fafb 0%, #ffffff 100%)",
-                  }}
-                >
-                  <Space size={14} align="start">
-                    <VendorLogo vendor={provider.key} size={24} />
-                    <div>
-                      <Space size={8} align="center" wrap>
-                        <Typography.Text strong style={{ fontSize: 15 }}>
-                          {provider.name}
-                        </Typography.Text>
-                        <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-                          {provider.enName}
-                        </Typography.Text>
-                        <span className="eap-code-pill" style={{ fontSize: 11 }}>
-                          {provider.host}
-                        </span>
-                      </Space>
-                      <Typography.Text
-                        type="secondary"
-                        style={{ display: "block", fontSize: 12, marginTop: 2 }}
-                      >
-                        {provider.description}
-                      </Typography.Text>
-                      <Space size={6} wrap style={{ marginTop: 8 }}>
-                        {provider.capabilities.map((cap) => (
-                          <span key={cap} className="eap-meta-pill">
-                            {cap}
-                          </span>
-                        ))}
-                      </Space>
-                    </div>
-                  </Space>
-
-                  {/* Dify-style right-side Credential Box */}
-                  <div className="eap-dify-cred-box">
-                    <div className="eap-dify-cred-label">
-                      <span
-                        className={`eap-status-dot ${
-                          providerModels.length > 0 ? "is-green" : "is-gray"
-                        }`}
-                      />
-                      <span>{providerModels.length > 0 ? credentialLabel : "需要 API 密钥"}</span>
-                    </div>
-                    {providerModels.length > 0 ? (
-                      <Popover
-                        trigger="click"
-                        placement="bottomRight"
-                        open={!!credPopoverOpen[provider.key]}
-                        onOpenChange={(v) =>
-                          setCredPopoverOpen((prev) => ({ ...prev, [provider.key]: v }))
-                        }
-                        content={
-                          <div className="eap-dify-cred-popover">
-                            <div className="eap-dify-cred-popover-title">API 密钥</div>
-                            <div className="eap-dify-cred-item">
-                              <Space size={6}>
-                                <Check size={14} color="#155eef" />
-                                <span className="eap-status-dot is-green" />
-                                <Typography.Text style={{ fontSize: 13 }}>
-                                  {credentialLabel}
-                                </Typography.Text>
-                              </Space>
-                              <Space size={4}>
-                                <Tooltip title="编辑 API 密钥凭据">
-                                  <Button
-                                    type="text"
-                                    size="small"
-                                    icon={<SlidersHorizontal size={13} />}
-                                    onClick={() => openCredentialModal(provider)}
-                                  />
-                                </Tooltip>
-                                <Popconfirm
-                                  title="删除此供应商凭据？"
-                                  description="已被 Agent 引用的模型不能删除。"
-                                  onConfirm={() => void removeProviderCredential(provider)}
-                                >
-                                  <Button
-                                    type="text"
-                                    size="small"
-                                    danger
-                                    icon={<Trash2 size={13} />}
-                                  />
-                                </Popconfirm>
-                              </Space>
-                            </div>
-                            <Button block onClick={() => openCredentialModal(provider)}>
-                              添加 API 密钥
-                            </Button>
-                          </div>
-                        }
-                      >
-                        <button type="button" className="eap-dify-cred-btn">
-                          <SlidersHorizontal size={13} />
-                          <span>配置</span>
-                        </button>
-                      </Popover>
-                    ) : (
-                      <button
-                        type="button"
-                        className="eap-dify-cred-btn"
-                        onClick={() => openCredentialModal(provider)}
-                      >
-                        <SlidersHorizontal size={13} />
-                        <span>配置</span>
-                      </button>
-                    )}
+        <PanelBoundary
+          loading={loading}
+          skeleton={
+            <Flex vertical gap={12}>
+              {[0, 1, 2].map((key) => (
+                <div key={key} className="eap-provider-card">
+                  <div className="eap-provider-header" style={{ background: "#fcfcfd" }}>
+                    <Skeleton active paragraph={{ rows: 1 }} />
                   </div>
                 </div>
-
-                {/* Dify-style bottom action bar: N 个模型 (left) + 添加模型 / 发现模型 (right) */}
-                <div className="eap-provider-footer-bar">
-                  {providerModels.length > 0 ? (
-                    <span
-                      className="eap-provider-toggle"
-                      style={{ marginTop: 0 }}
-                      onClick={() => toggleCard(provider.key, providerModels.length)}
-                    >
-                      {providerModels.length} 个模型
-                      {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                    </span>
-                  ) : (
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      配置 API 密钥后可从远端发现或添加模型
-                    </Typography.Text>
-                  )}
+              ))}
+            </Flex>
+          }
+        >
+          <Flex vertical gap={12}>
+            {customModels.length > 0 && (
+              <div className="eap-provider-card is-configured">
+                <div
+                  className="eap-provider-header"
+                  style={{ background: "linear-gradient(135deg, #f5f8ff 0%, #ffffff 100%)" }}
+                >
+                  <Space size={14} align="start">
+                    <VendorLogo vendor="custom" size={24} />
+                    <div>
+                      <Space size={8} align="center">
+                        <Typography.Text strong style={{ fontSize: 15 }}>
+                          自定义 OpenAI 兼容供应商
+                        </Typography.Text>
+                        <span className="eap-meta-pill">openai-compatible</span>
+                      </Space>
+                      <div style={{ marginTop: 4 }}>
+                        <Space size={6} wrap>
+                          <span className="eap-meta-pill">LLM</span>
+                          <span className="eap-meta-pill">CHAT</span>
+                          <span className="eap-meta-pill">REASONING</span>
+                        </Space>
+                      </div>
+                    </div>
+                  </Space>
                   <Space size={10}>
-                    <Button
-                      size="small"
-                      type="text"
-                      icon={<Compass size={13} />}
-                      onClick={() => openDiscovery(provider)}
-                    >
-                      发现模型
-                    </Button>
-                    <Button
-                      size="small"
-                      type="text"
-                      icon={<Plus size={13} />}
-                      onClick={() => {
-                        open("new");
-                        setTimeout(() => applyVendorInDrawer(provider), 0);
-                      }}
-                    >
+                    <span className="eap-corner-badge is-published">
+                      <span className="eap-status-dot is-green" />
+                      API-KEY · {customModels.length}
+                    </span>
+                    <Button size="small" icon={<Plus size={13} />} onClick={() => open("new")}>
                       添加模型
                     </Button>
                   </Space>
                 </div>
-
-                {expanded && providerModels.length > 0 && (
-                  <div className="eap-provider-models-panel">
-                    {providerModels.map((m) => renderModelRow(m))}
-                  </div>
-                )}
+                <div className="eap-provider-models-panel">
+                  {customModels.map((m) => renderModelRow(m))}
+                </div>
               </div>
-            );
-          })}
-        </Flex>
+            )}
+
+            {sortedProviders.map((provider) => {
+              const providerModels = groupedModels[provider.key] ?? [];
+              const expanded = isCardExpanded(provider.key, providerModels.length);
+              const credentialLabel = providerModels[0]?.config.credential_name || "API KEY 1";
+
+              return (
+                <div
+                  key={provider.key}
+                  className={`eap-provider-card ${providerModels.length > 0 ? "is-configured" : ""}`}
+                >
+                  <div
+                    className="eap-provider-header"
+                    style={{
+                      background:
+                        providerModels.length > 0
+                          ? provider.accentBg
+                          : "linear-gradient(135deg, #f9fafb 0%, #ffffff 100%)",
+                    }}
+                  >
+                    <Space size={14} align="start">
+                      <VendorLogo vendor={provider.key} size={24} />
+                      <div>
+                        <Space size={8} align="center" wrap>
+                          <Typography.Text strong style={{ fontSize: 15 }}>
+                            {provider.name}
+                          </Typography.Text>
+                          <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
+                            {provider.enName}
+                          </Typography.Text>
+                          <span className="eap-code-pill" style={{ fontSize: 11 }}>
+                            {provider.host}
+                          </span>
+                        </Space>
+                        <Typography.Text
+                          type="secondary"
+                          style={{ display: "block", fontSize: 12, marginTop: 2 }}
+                        >
+                          {provider.description}
+                        </Typography.Text>
+                        <Space size={6} wrap style={{ marginTop: 8 }}>
+                          {provider.capabilities.map((cap) => (
+                            <span key={cap} className="eap-meta-pill">
+                              {cap}
+                            </span>
+                          ))}
+                        </Space>
+                      </div>
+                    </Space>
+
+                    {/* Dify-style right-side Credential Box */}
+                    <div className="eap-dify-cred-box">
+                      <div className="eap-dify-cred-label">
+                        <span
+                          className={`eap-status-dot ${
+                            providerModels.length > 0 ? "is-green" : "is-gray"
+                          }`}
+                        />
+                        <span>{providerModels.length > 0 ? credentialLabel : "需要 API 密钥"}</span>
+                      </div>
+                      {providerModels.length > 0 ? (
+                        <Popover
+                          trigger="click"
+                          placement="bottomRight"
+                          open={!!credPopoverOpen[provider.key]}
+                          onOpenChange={(v) =>
+                            setCredPopoverOpen((prev) => ({ ...prev, [provider.key]: v }))
+                          }
+                          content={
+                            <div className="eap-dify-cred-popover">
+                              <div className="eap-dify-cred-popover-title">API 密钥</div>
+                              <div className="eap-dify-cred-item">
+                                <Space size={6}>
+                                  <Check size={14} color="#155eef" />
+                                  <span className="eap-status-dot is-green" />
+                                  <Typography.Text style={{ fontSize: 13 }}>
+                                    {credentialLabel}
+                                  </Typography.Text>
+                                </Space>
+                                <Space size={4}>
+                                  <Tooltip title="编辑 API 密钥凭据">
+                                    <Button
+                                      type="text"
+                                      size="small"
+                                      icon={<SlidersHorizontal size={13} />}
+                                      onClick={() => openCredentialModal(provider)}
+                                    />
+                                  </Tooltip>
+                                  <Popconfirm
+                                    title="删除此供应商凭据？"
+                                    description="已被 Agent 引用的模型不能删除。"
+                                    onConfirm={() => void removeProviderCredential(provider)}
+                                  >
+                                    <Button
+                                      type="text"
+                                      size="small"
+                                      danger
+                                      icon={<Trash2 size={13} />}
+                                    />
+                                  </Popconfirm>
+                                </Space>
+                              </div>
+                              <Button block onClick={() => openCredentialModal(provider)}>
+                                添加 API 密钥
+                              </Button>
+                            </div>
+                          }
+                        >
+                          <button type="button" className="eap-dify-cred-btn">
+                            <SlidersHorizontal size={13} />
+                            <span>配置</span>
+                          </button>
+                        </Popover>
+                      ) : (
+                        <button
+                          type="button"
+                          className="eap-dify-cred-btn"
+                          onClick={() => openCredentialModal(provider)}
+                        >
+                          <SlidersHorizontal size={13} />
+                          <span>配置</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Dify-style bottom action bar: N 个模型 (left) + 添加模型 / 发现模型 (right) */}
+                  <div className="eap-provider-footer-bar">
+                    {providerModels.length > 0 ? (
+                      <span
+                        className="eap-provider-toggle"
+                        style={{ marginTop: 0 }}
+                        onClick={() => toggleCard(provider.key, providerModels.length)}
+                      >
+                        {providerModels.length} 个模型
+                        {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                      </span>
+                    ) : (
+                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                        配置 API 密钥后可从远端发现或添加模型
+                      </Typography.Text>
+                    )}
+                    <Space size={10}>
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<Compass size={13} />}
+                        onClick={() => openDiscovery(provider)}
+                      >
+                        发现模型
+                      </Button>
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<Plus size={13} />}
+                        onClick={() => {
+                          open("new");
+                          setTimeout(() => applyVendorInDrawer(provider), 0);
+                        }}
+                      >
+                        添加模型
+                      </Button>
+                    </Space>
+                  </div>
+
+                  {expanded && providerModels.length > 0 && (
+                    <div className="eap-provider-models-panel">
+                      {providerModels.map((m) => renderModelRow(m))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </Flex>
+        </PanelBoundary>
       </Flex>
 
       {/* 新建 / 编辑模型 Drawer */}

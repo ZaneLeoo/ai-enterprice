@@ -231,8 +231,9 @@ export function PermissionsPanel({
           <Form.Item
             name="enabled"
             label="状态"
-            getValueProps={(value: boolean | undefined) => ({ value: value ?? "all" })}
-            normalize={(value: boolean | "all") => (value === "all" ? undefined : value)}
+            // Option 是单值，表单里仍存成数组，保持 IdentityFilterFields 一致
+            getValueProps={(value?: boolean[]) => ({ value: value?.[0] ?? "all" })}
+            normalize={(value: boolean | "all") => (value === "all" ? undefined : [value])}
           >
             <Radio.Group
               aria-label="角色状态"

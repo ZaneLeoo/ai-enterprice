@@ -123,6 +123,7 @@ export function AgentsPanel({
   data,
   busy,
   action,
+  read,
   initialEditingId,
 }: PanelProps & { initialEditingId?: string | undefined }) {
   const initialEditing = initialEditingId
@@ -196,6 +197,30 @@ export function AgentsPanel({
     targetForm.setFieldValue("ui_components", Array.from(nextUi));
   }
 
+  /**
+   * 新建草稿的完整初始值。必须显式 setFieldsValue，不能只依赖 Form 的
+   * initialValues：rc-field-form 在 store 已有值时以 store 为准，
+   * 从详情返回后再点「新增」会残留上一个 Agent 的字段。
+   */
+  function emptyDraft(): Partial<DraftFields> {
+    return {
+      name: "",
+      description: "",
+      prompt: "你是企业工作助手，请准确、简洁地用中文回答。",
+      model_id: resolveDefaultModelId(data.models, "LLM") ?? "",
+      tools: [],
+      skills: [],
+      knowledge_bases: [],
+      ui_components: [],
+      limits: {
+        max_model_calls: 6,
+        max_graph_steps: 64,
+        timeout_seconds: 60,
+        max_output_tokens: 2048,
+      },
+    };
+  }
+
   function open(agent: Agent | "new") {
     form.resetFields();
     if (agent !== "new") {
@@ -206,10 +231,7 @@ export function AgentsPanel({
         ui_components: agent.draft.ui_components.map(refValue),
       });
     } else {
-      const defaultLlmId = resolveDefaultModelId(data.models, "LLM");
-      form.setFieldsValue({
-        ...(defaultLlmId ? { model_id: defaultLlmId } : {}),
-      });
+      form.setFieldsValue(emptyDraft());
     }
     syncDependencies({}, form);
     setStudioSubTab("configure");
@@ -289,7 +311,7 @@ export function AgentsPanel({
   }
 
   async function showHistory(agent: Agent) {
-    await action("agent-history", async () => {
+    await read("agent-history", async () => {
       const versions = await adminApi<AgentVersion[]>(`/agents/${agent.id}/versions`);
       setHistory({ agent, versions });
     });
@@ -608,6 +630,7 @@ export function AgentsPanel({
                   <Button
                     size="small"
                     icon={<History size={13} />}
+                    loading={busy === "agent-history"}
                     onClick={() => void showHistory(activeStudioAgent)}
                   >
                     版本历史
@@ -1089,6 +1112,7 @@ export function AgentsPanel({
           <ResourcePager
             result={agentPage}
             label="Agent"
+            loading={pageLoading}
             onChange={(page, size) =>
               query.update({ page: size === query.pageSize ? page : 1, size })
             }

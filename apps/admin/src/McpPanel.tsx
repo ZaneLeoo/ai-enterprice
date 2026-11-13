@@ -115,7 +115,7 @@ type ServerFields = {
 
 type HeaderRow = { key: string; value: string };
 
-export function McpPanel({ data, busy, action }: PanelProps) {
+export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
   const [editing, setEditing] = useState<McpServer | "new" | null>(null);
   const [changes, setChanges] = useState<{ server: McpServer; rows: ToolChange[] } | null>(null);
   const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
@@ -211,7 +211,7 @@ export function McpPanel({ data, busy, action }: PanelProps) {
       close();
   }
   async function showChanges(server: McpServer) {
-    await action("mcp-changes", async () => {
+    await read(`mcp-changes-${server.id}`, async () => {
       const rows = await adminApi<ToolChange[]>(`/mcp-servers/${server.id}/changes`);
       setChanges({ server, rows });
     });
@@ -380,6 +380,7 @@ export function McpPanel({ data, busy, action }: PanelProps) {
                             type="text"
                             size="small"
                             aria-label={`${row.display_name} 更多操作`}
+                            loading={busy === `mcp-changes-${row.id}`}
                             disabled={!!busy}
                             icon={<MoreHorizontal size={16} />}
                           />
@@ -398,6 +399,7 @@ export function McpPanel({ data, busy, action }: PanelProps) {
         <ResourcePager
           result={result}
           label="服务"
+          loading={loading}
           onChange={(page, size) =>
             query.update({ page: size === query.pageSize ? page : 1, size })
           }

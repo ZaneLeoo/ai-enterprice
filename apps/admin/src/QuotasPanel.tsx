@@ -9,6 +9,7 @@ import {
   Input,
   InputNumber,
   Select,
+  Skeleton,
   Space,
   Table,
   Tooltip,
@@ -48,7 +49,7 @@ export function QuotasPanel({
   users?: IdentityUser[];
 }) {
   const [data, setData] = useState<QuotasResponse | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(false);
   const [initialPolicy, setInitialPolicy] = useState<Partial<PolicyFormFields>>({});
@@ -151,35 +152,35 @@ export function QuotasPanel({
   return (
     <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
       {contextHolder}
-      {data?.defaults && (
-        <Card
-          size="small"
-          title={
-            <Space size={6}>
-              <span>默认工程配额基线</span>
-              <Tooltip title="租户、用户、Agent 三级策略在每次 Run 准入、模型调用与工具调度边界取交集执行。默认 Agent 作用域 ID 填 _default。">
-                <span className="eap-help-icon">
-                  <HelpCircle size={14} />
-                </span>
-              </Tooltip>
-            </Space>
-          }
-          extra={
-            <Space>
-              <Button
-                size="small"
-                icon={<RefreshCw size={13} />}
-                onClick={() => void load()}
-                loading={loading}
-              >
-                刷新配额
-              </Button>
-              <Button size="small" type="primary" icon={<Plus size={13} />} onClick={openCreate}>
-                配置配额策略
-              </Button>
-            </Space>
-          }
-        >
+      <Card
+        size="small"
+        title={
+          <Space size={6}>
+            <span>默认工程配额基线</span>
+            <Tooltip title="租户、用户、Agent 三级策略在每次 Run 准入、模型调用与工具调度边界取交集执行。默认 Agent 作用域 ID 填 _default。">
+              <span className="eap-help-icon">
+                <HelpCircle size={14} />
+              </span>
+            </Tooltip>
+          </Space>
+        }
+        extra={
+          <Space>
+            <Button
+              size="small"
+              icon={<RefreshCw size={13} />}
+              onClick={() => void load()}
+              loading={loading}
+            >
+              刷新配额
+            </Button>
+            <Button size="small" type="primary" icon={<Plus size={13} />} onClick={openCreate}>
+              配置配额策略
+            </Button>
+          </Space>
+        }
+      >
+        {data?.defaults ? (
           <Descriptions size="small" column={{ xs: 1, sm: 2, md: 4 }}>
             <Descriptions.Item label="每日 Run 上限">
               {data.defaults.runs_per_day}
@@ -200,8 +201,10 @@ export function QuotasPanel({
               {data.defaults.tool_timeout_seconds} 秒
             </Descriptions.Item>
           </Descriptions>
-        </Card>
-      )}
+        ) : (
+          <Skeleton active title={false} paragraph={{ rows: 2 }} />
+        )}
+      </Card>
       <Card size="small" title="已配置的配额策略">
         <Table<GovernancePolicy>
           size="small"

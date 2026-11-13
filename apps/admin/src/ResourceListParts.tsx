@@ -4,16 +4,19 @@ import type { PageResult } from "./pagination";
 export function ResourcePager<T>({
   result,
   label,
+  loading,
   onChange,
 }: {
   result: PageResult<T>;
   label: string;
+  /** 资源目录还在加载：先不显示「共 0 个」，避免把未加载当成空列表。 */
+  loading?: boolean;
   onChange: (page: number, size: number) => void;
 }) {
   return (
     <Flex className="eap-resource-pager" align="center" justify="space-between" gap={12} wrap>
       <Typography.Text type="secondary">
-        共 {result.total} 个{label}
+        共 {loading ? "…" : result.total} 个{label}
       </Typography.Text>
       <Pagination
         current={result.page}
@@ -21,6 +24,7 @@ export function ResourcePager<T>({
         total={result.total}
         showSizeChanger
         pageSizeOptions={[9, 18, 27]}
+        disabled={!!loading}
         locale={{ items_per_page: "个/页" }}
         onChange={onChange}
       />

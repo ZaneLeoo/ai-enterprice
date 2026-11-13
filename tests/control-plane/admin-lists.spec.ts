@@ -221,6 +221,13 @@ test("资源卡片真实分页、URL 恢复和 Agent 菜单独立操作", async 
   await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog", { name: /编排工作台/ })).toBeVisible();
   await page.getByRole("button", { name: "返回", exact: true }).click();
+  // 回归：从详情返回后立刻新建，表单不能残留上一个 Agent 的字段
+  await page.getByRole("button", { name: "新建 Agent", exact: true }).click();
+  const createStudio = page.getByRole("dialog", { name: "新建 Agent 编排工作台", exact: true });
+  await expect(createStudio.getByLabel("名称", { exact: true })).toHaveValue("");
+  await expect(createStudio.getByLabel("说明", { exact: true })).toHaveValue("");
+  await page.getByRole("button", { name: /^取\s*消$/ }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.locator('.eap-resource-pager [title="2"]').click();
   await expect(page.getByRole("article")).toHaveCount(2);
   await expect(page).toHaveURL(/agents.page=2/);

@@ -9,6 +9,7 @@ import {
   Input,
   Result,
   Row,
+  Skeleton,
   Space,
   Spin,
   Tooltip,
@@ -38,6 +39,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { Route, Routes, useSearchParams } from "react-router-dom";
+import { PanelBoundary } from "./PanelBoundary";
 import { adminApi, AdminApiError, describeError } from "./api";
 import { McpLogo } from "./ProviderLogos";
 import { AgentsPanel } from "./AgentsPanel";
@@ -56,6 +58,7 @@ import { PermissionsPanel } from "./PermissionsPanel";
 import { RolesPanel } from "./RolesPanel";
 import { UsersPanel } from "./UsersPanel";
 import type {
+  ActionOptions,
   Agent,
   Catalog,
   IdentityDepartment,
@@ -67,6 +70,7 @@ import type {
   McpServer,
   Model,
   PanelProps,
+  ReadAction,
   Skill,
   Tool,
   UiComponent,
@@ -166,7 +170,15 @@ function NotFound() {
   );
 }
 
-function HomeOverview({ data, onNavigate }: { data: Catalog; onNavigate: (tab: TabKey) => void }) {
+function HomeOverview({
+  data,
+  loading,
+  onNavigate,
+}: {
+  data: Catalog;
+  loading: boolean;
+  onNavigate: (tab: TabKey) => void;
+}) {
   const publishedAgents = data.agents.filter((a) => a.published_version !== null);
   const enabledModels = data.models.filter((m) => m.enabled);
   const enabledTools = data.tools.filter((t) => t.enabled && t.current_version !== null);
@@ -225,148 +237,179 @@ function HomeOverview({ data, onNavigate }: { data: Catalog; onNavigate: (tab: T
         </Flex>
       </div>
 
-      <Row gutter={[14, 14]}>
-        <Col xs={12} sm={6}>
-          <div
-            className="eap-dify-card"
-            style={{ cursor: "pointer", padding: "14px 16px" }}
-            onClick={() => onNavigate("agents")}
-          >
-            <Flex justify="space-between" align="center">
-              <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-                已发布 Agents
-              </Typography.Text>
-              <Bot size={16} color="#155eef" />
-            </Flex>
-            <div style={{ marginTop: 8 }}>
-              <Typography.Text strong style={{ fontSize: 22 }}>
-                {publishedAgents.length}
-              </Typography.Text>
-              <Typography.Text type="secondary" style={{ fontSize: 12.5, marginLeft: 4 }}>
-                / {data.agents.length}
-              </Typography.Text>
-            </div>
-          </div>
-        </Col>
-        <Col xs={12} sm={6}>
-          <div
-            className="eap-dify-card"
-            style={{ cursor: "pointer", padding: "14px 16px" }}
-            onClick={() => onNavigate("models")}
-          >
-            <Flex justify="space-between" align="center">
-              <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-                在线模型
-              </Typography.Text>
-              <Cpu size={16} color="#475467" />
-            </Flex>
-            <div style={{ marginTop: 8 }}>
-              <Typography.Text strong style={{ fontSize: 22 }}>
-                {enabledModels.length}
-              </Typography.Text>
-              <Typography.Text type="secondary" style={{ fontSize: 12.5, marginLeft: 4 }}>
-                / {data.models.length}
-              </Typography.Text>
-            </div>
-          </div>
-        </Col>
-        <Col xs={12} sm={6}>
-          <div
-            className="eap-dify-card"
-            style={{ cursor: "pointer", padding: "14px 16px" }}
-            onClick={() => onNavigate("tools")}
-          >
-            <Flex justify="space-between" align="center">
-              <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-                可用工具 & Skills
-              </Typography.Text>
-              <Wrench size={16} color="#475467" />
-            </Flex>
-            <div style={{ marginTop: 8 }}>
-              <Typography.Text strong style={{ fontSize: 22 }}>
-                {enabledTools.length}
-              </Typography.Text>
-              <Typography.Text type="secondary" style={{ fontSize: 12.5, marginLeft: 6 }}>
-                + {enabledSkills.length} Skills
-              </Typography.Text>
-            </div>
-          </div>
-        </Col>
-        <Col xs={12} sm={6}>
-          <div
-            className="eap-dify-card"
-            style={{ cursor: "pointer", padding: "14px 16px" }}
-            onClick={() => onNavigate("users")}
-          >
-            <Flex justify="space-between" align="center">
-              <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-                账号与角色
-              </Typography.Text>
-              <ShieldCheck size={16} color="#475467" />
-            </Flex>
-            <div style={{ marginTop: 8 }}>
-              <Typography.Text strong style={{ fontSize: 22 }}>
-                {data.users.length}
-              </Typography.Text>
-              <Typography.Text type="secondary" style={{ fontSize: 12.5, marginLeft: 6 }}>
-                账号 · {data.roles.length} 角色
-              </Typography.Text>
-            </div>
-          </div>
-        </Col>
-      </Row>
-
-      <div>
-        <Flex justify="space-between" align="center" style={{ marginBottom: 10 }}>
-          <Typography.Text strong style={{ fontSize: 14 }}>
-            最近 Agents
-          </Typography.Text>
-          <Button type="link" size="small" onClick={() => onNavigate("agents")}>
-            全部 Agents →
-          </Button>
-        </Flex>
-        <Row gutter={[14, 14]}>
-          {data.agents.slice(0, 6).map((agent) => (
-            <Col key={agent.id} xs={24} sm={12} md={8}>
+      <PanelBoundary loading={loading} skeleton={<HomeSkeleton />}>
+        <Flex vertical gap={20}>
+          <Row gutter={[14, 14]}>
+            <Col xs={12} sm={6}>
               <div
                 className="eap-dify-card"
                 style={{ cursor: "pointer", padding: "14px 16px" }}
                 onClick={() => onNavigate("agents")}
               >
                 <Flex justify="space-between" align="center">
-                  <Space size={10}>
-                    <span
-                      className="eap-agent-avatar"
-                      style={{ background: "#eff4ff", color: "#155eef", width: 32, height: 32 }}
-                    >
-                      <Bot size={16} />
-                    </span>
-                    <div>
-                      <Typography.Text strong style={{ display: "block", fontSize: 13.5 }}>
-                        {agent.draft.name}
-                      </Typography.Text>
-                      <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
-                        工具 {agent.draft.tools.length} · 知识库{" "}
-                        {agent.draft.knowledge_bases.length} · UI {agent.draft.ui_components.length}
-                      </Typography.Text>
-                    </div>
-                  </Space>
-                  {agent.published_version !== null ? (
-                    <span className="eap-corner-badge is-published">
-                      <span className="eap-status-dot is-green" />v{agent.published_version}
-                    </span>
-                  ) : (
-                    <span className="eap-corner-badge">
-                      <span className="eap-status-dot is-gray" />
-                      草稿
-                    </span>
-                  )}
+                  <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
+                    已发布 Agents
+                  </Typography.Text>
+                  <Bot size={16} color="#155eef" />
                 </Flex>
+                <div style={{ marginTop: 8 }}>
+                  <Typography.Text strong style={{ fontSize: 22 }}>
+                    {publishedAgents.length}
+                  </Typography.Text>
+                  <Typography.Text type="secondary" style={{ fontSize: 12.5, marginLeft: 4 }}>
+                    / {data.agents.length}
+                  </Typography.Text>
+                </div>
               </div>
             </Col>
-          ))}
-        </Row>
-      </div>
+            <Col xs={12} sm={6}>
+              <div
+                className="eap-dify-card"
+                style={{ cursor: "pointer", padding: "14px 16px" }}
+                onClick={() => onNavigate("models")}
+              >
+                <Flex justify="space-between" align="center">
+                  <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
+                    在线模型
+                  </Typography.Text>
+                  <Cpu size={16} color="#475467" />
+                </Flex>
+                <div style={{ marginTop: 8 }}>
+                  <Typography.Text strong style={{ fontSize: 22 }}>
+                    {enabledModels.length}
+                  </Typography.Text>
+                  <Typography.Text type="secondary" style={{ fontSize: 12.5, marginLeft: 4 }}>
+                    / {data.models.length}
+                  </Typography.Text>
+                </div>
+              </div>
+            </Col>
+            <Col xs={12} sm={6}>
+              <div
+                className="eap-dify-card"
+                style={{ cursor: "pointer", padding: "14px 16px" }}
+                onClick={() => onNavigate("tools")}
+              >
+                <Flex justify="space-between" align="center">
+                  <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
+                    可用工具 & Skills
+                  </Typography.Text>
+                  <Wrench size={16} color="#475467" />
+                </Flex>
+                <div style={{ marginTop: 8 }}>
+                  <Typography.Text strong style={{ fontSize: 22 }}>
+                    {enabledTools.length}
+                  </Typography.Text>
+                  <Typography.Text type="secondary" style={{ fontSize: 12.5, marginLeft: 6 }}>
+                    + {enabledSkills.length} Skills
+                  </Typography.Text>
+                </div>
+              </div>
+            </Col>
+            <Col xs={12} sm={6}>
+              <div
+                className="eap-dify-card"
+                style={{ cursor: "pointer", padding: "14px 16px" }}
+                onClick={() => onNavigate("users")}
+              >
+                <Flex justify="space-between" align="center">
+                  <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
+                    账号与角色
+                  </Typography.Text>
+                  <ShieldCheck size={16} color="#475467" />
+                </Flex>
+                <div style={{ marginTop: 8 }}>
+                  <Typography.Text strong style={{ fontSize: 22 }}>
+                    {data.users.length}
+                  </Typography.Text>
+                  <Typography.Text type="secondary" style={{ fontSize: 12.5, marginLeft: 6 }}>
+                    账号 · {data.roles.length} 角色
+                  </Typography.Text>
+                </div>
+              </div>
+            </Col>
+          </Row>
+
+          <div>
+            <Flex justify="space-between" align="center" style={{ marginBottom: 10 }}>
+              <Typography.Text strong style={{ fontSize: 14 }}>
+                最近 Agents
+              </Typography.Text>
+              <Button type="link" size="small" onClick={() => onNavigate("agents")}>
+                全部 Agents →
+              </Button>
+            </Flex>
+            <Row gutter={[14, 14]}>
+              {data.agents.slice(0, 6).map((agent) => (
+                <Col key={agent.id} xs={24} sm={12} md={8}>
+                  <div
+                    className="eap-dify-card"
+                    style={{ cursor: "pointer", padding: "14px 16px" }}
+                    onClick={() => onNavigate("agents")}
+                  >
+                    <Flex justify="space-between" align="center">
+                      <Space size={10}>
+                        <span
+                          className="eap-agent-avatar"
+                          style={{ background: "#eff4ff", color: "#155eef", width: 32, height: 32 }}
+                        >
+                          <Bot size={16} />
+                        </span>
+                        <div>
+                          <Typography.Text strong style={{ display: "block", fontSize: 13.5 }}>
+                            {agent.draft.name}
+                          </Typography.Text>
+                          <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
+                            工具 {agent.draft.tools.length} · 知识库{" "}
+                            {agent.draft.knowledge_bases.length} · UI{" "}
+                            {agent.draft.ui_components.length}
+                          </Typography.Text>
+                        </div>
+                      </Space>
+                      {agent.published_version !== null ? (
+                        <span className="eap-corner-badge is-published">
+                          <span className="eap-status-dot is-green" />v{agent.published_version}
+                        </span>
+                      ) : (
+                        <span className="eap-corner-badge">
+                          <span className="eap-status-dot is-gray" />
+                          草稿
+                        </span>
+                      )}
+                    </Flex>
+                  </div>
+                </Col>
+              ))}
+            </Row>
+          </div>
+        </Flex>
+      </PanelBoundary>
+    </Flex>
+  );
+}
+
+/** 主页统计与最近 Agents 的骨架，尺寸与真实卡片一致，避免加载完成时页面跳动。 */
+function HomeSkeleton() {
+  return (
+    <Flex vertical gap={20}>
+      <Row gutter={[14, 14]}>
+        {[0, 1, 2, 3].map((key) => (
+          <Col key={key} xs={12} sm={6}>
+            <div className="eap-dify-card" style={{ padding: "14px 16px" }}>
+              <Skeleton active title={false} paragraph={{ rows: 2, width: ["60%", "40%"] }} />
+            </div>
+          </Col>
+        ))}
+      </Row>
+      <Row gutter={[14, 14]}>
+        {[0, 1, 2].map((key) => (
+          <Col key={key} xs={24} sm={12} md={8}>
+            <div className="eap-dify-card" style={{ padding: "14px 16px" }}>
+              <Skeleton active paragraph={{ rows: 3 }} />
+            </div>
+          </Col>
+        ))}
+      </Row>
     </Flex>
   );
 }
@@ -483,11 +526,18 @@ function Resources({
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  async function action(key: string, job: () => Promise<unknown>, success?: string) {
+  async function action(
+    key: string,
+    job: () => Promise<unknown>,
+    success?: string,
+    options?: ActionOptions,
+  ) {
     setBusy(key);
     try {
       await job();
-      await load();
+      // 读操作不重拉 catalog：否则打开一次详情会连带 13 个列表请求，
+      // 知识库轮询还会把全站按钮周期性地置为 disabled。
+      if (options?.reload !== false) await load();
       if (success) messageApi.success(success);
       return true;
     } catch (error) {
@@ -497,7 +547,8 @@ function Resources({
       setBusy("");
     }
   }
-  const props: PanelProps = { data, loading, busy, action };
+  const read: ReadAction = (key, job) => action(key, job, undefined, { reload: false });
+  const props: PanelProps = { data, loading, busy, action, read };
   const panelProps: PanelProps = {
     ...props,
     selectedTenant,
@@ -561,7 +612,9 @@ function Resources({
         style={isFullKnowledge ? { padding: 0 } : undefined}
       >
         {error && <Alert type="error" showIcon title={error} style={{ marginBottom: 16 }} />}
-        {activeTab === "home" && <HomeOverview data={data} onNavigate={onTabChange} />}
+        {activeTab === "home" && (
+          <HomeOverview data={data} loading={loading} onNavigate={onTabChange} />
+        )}
         {activeTab === "models" && <ModelsPanel {...props} />}
         {activeTab === "agents" && <AgentsPanel {...props} initialEditingId={editingAgentId} />}
         {activeTab === "skills" && <SkillsPanel {...props} />}

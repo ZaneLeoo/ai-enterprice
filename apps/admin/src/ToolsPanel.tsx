@@ -24,7 +24,7 @@ import type { PanelProps, Tool, ToolVersion } from "./catalog";
 import { useAdminPage, useResourceQuery } from "./pagination";
 import { ResourcePager, ResourceStatus } from "./ResourceListParts";
 
-export function ToolsPanel({ data, loading, busy, action }: PanelProps) {
+export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
   const [editing, setEditing] = useState<Tool | null>(null);
   const query = useResourceQuery("tools");
   const sourceFilter = ["builtin", "mcp"].includes(query.read("source"))
@@ -174,9 +174,10 @@ export function ToolsPanel({ data, loading, busy, action }: PanelProps) {
                           <Button
                             size="small"
                             type="text"
+                            loading={busy === "tool-versions"}
                             disabled={!!busy}
                             onClick={() =>
-                              void action("tool-versions", async () => {
+                              void read("tool-versions", async () => {
                                 const versions = await adminApi<ToolVersion[]>(
                                   `/tools/${encodeURIComponent(tool.id)}/versions`,
                                 );
@@ -200,6 +201,7 @@ export function ToolsPanel({ data, loading, busy, action }: PanelProps) {
         <ResourcePager
           result={result}
           label="工具"
+          loading={loading}
           onChange={(page, size) =>
             query.update({ page: size === query.pageSize ? page : 1, size })
           }
