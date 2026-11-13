@@ -15,7 +15,7 @@ export default {
     },
   ],
   rules: {
-    "type-enum": [2, "always", ["feat", "fix", "chore", "refactor", "docs", "test", "ci"]],
+    "type-enum": [2, "always", ["feat", "fix", "chore", "refactor", "docs", "test", "ci", "perf"]],
     "scope-empty": [2, "never"],
     "scope-lowercase": [2, "always"],
     "subject-chinese": [2, "always"],
