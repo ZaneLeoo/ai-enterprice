@@ -8,9 +8,11 @@ import {
   Drawer,
   Empty,
   Flex,
+  Form,
   Input,
   Modal,
   Pagination,
+  Radio,
   Segmented,
   Skeleton,
   Space,
@@ -30,7 +32,7 @@ import {
 } from "lucide-react";
 import { adminApi, describeError } from "./api";
 import type { Agent, IdentityRole, IdentityUser, PanelProps } from "./catalog";
-import { IdentityCard, IdentitySearch, TenantSelect } from "./IdentityManagement";
+import { IdentityCard, TenantSelect } from "./IdentityManagement";
 import { useAdminPage, useIdentityFilters } from "./pagination";
 
 const AGENT_ICONS = [Bot, Wrench, BookOpen, FileText, BarChart3];
@@ -203,27 +205,59 @@ export function PermissionsPanel({
         description="工具、Skill、知识库和交互组件跟随 Agent 的已发布配置生效；多个角色的授权取并集。"
         style={{ padding: "8px 12px" }}
       />
-      <Flex gap={12} align="center" wrap>
-        <Typography.Text strong>当前租户</Typography.Text>
-        <TenantSelect
-          tenants={data.tenants}
-          value={selectedTenant ?? data.organization?.id ?? null}
-          onChange={(value) => {
-            onTenantChange?.(value);
-            setRoleId(undefined);
-            setDraftIds(null);
-            setRoleLoadId(null);
-          }}
-        />
-      </Flex>
+      <Card className="eap-query-card" variant="borderless">
+        <Form
+          name="permission-role-query"
+          form={roleTable.form}
+          layout="inline"
+          onFinish={roleTable.search}
+          className="eap-query-form eap-role-query"
+        >
+          <Form.Item label="当前租户">
+            <TenantSelect
+              tenants={data.tenants}
+              value={selectedTenant ?? data.organization?.id ?? null}
+              onChange={(value) => {
+                onTenantChange?.(value);
+                setRoleId(undefined);
+                setDraftIds(null);
+                setRoleLoadId(null);
+              }}
+            />
+          </Form.Item>
+          <Form.Item name="keyword" label="角色名">
+            <Input aria-label="搜索角色" placeholder="搜索角色名称" allowClear maxLength={200} />
+          </Form.Item>
+          <Form.Item
+            name="enabled"
+            label="状态"
+            getValueProps={(value: boolean | undefined) => ({ value: value ?? "all" })}
+            normalize={(value: boolean | "all") => (value === "all" ? undefined : value)}
+          >
+            <Radio.Group
+              aria-label="角色状态"
+              options={[
+                { value: "all", label: "全部" },
+                { value: true, label: "启用" },
+                { value: false, label: "停用" },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item className="eap-query-actions">
+            <Space>
+              <Button type="primary" htmlType="submit" icon={<Search size={14} />}>
+                查询
+              </Button>
+              <Button icon={<RotateCcw size={14} />} onClick={roleTable.reset}>
+                重置
+              </Button>
+            </Space>
+          </Form.Item>
+        </Form>
+      </Card>
       <div className="eap-permission-layout">
         <div className="eap-permission-roles">
-          <IdentityCard
-            error={rolesError}
-            filters={
-              <IdentitySearch table={roleTable} label="角色" placeholder="搜索角色名称或说明" />
-            }
-          >
+          <IdentityCard error={rolesError}>
             <div className="eap-table-toolbar">
               <Typography.Text strong>选择角色</Typography.Text>
               <Typography.Text type="secondary">共 {roleResult.total} 条</Typography.Text>

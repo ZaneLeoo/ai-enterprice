@@ -257,19 +257,6 @@
   font-size: 15px;
 }
 
-.eap-resource-title-link.ant-btn {
-  display: block;
-  max-width: 100%;
-  height: auto;
-  padding: 0;
-  overflow: hidden;
-  color: var(--dify-text-primary);
-  font-size: 15px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .eap-resource-title > .ant-typography-secondary {
   margin: 2px 0 0;
   color: var(--dify-text-muted);
@@ -375,7 +362,21 @@
   padding: 16px 18px;
 }
 
-.eap-agent-card-open {
+.eap-knowledge-card {
+  position: relative;
+}
+
+.eap-resource-card-open {
+  z-index: 1;
+}
+
+.eap-knowledge-card .eap-resource-status.ant-btn {
+  position: relative;
+  z-index: 2;
+}
+
+.eap-agent-card-open,
+.eap-resource-card-open {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -386,6 +387,7 @@
 }
 
 .eap-agent-card-open:focus-visible,
+.eap-resource-card-open:focus-visible,
 .eap-agent-more:focus-visible {
   outline: 2px solid #1677ff;
   outline-offset: 2px;
@@ -485,22 +487,11 @@
   min-height: 0;
 }
 
-.eap-permission-roles .eap-query-form > .ant-form-item {
-  flex: 1 1 100%;
-}
-
-.eap-permission-roles .eap-query-form .ant-form-item-label {
-  width: 64px;
-}
-
-.eap-permission-roles .eap-query-form .ant-input-affix-wrapper,
-.eap-permission-roles .eap-query-form .ant-select,
-.eap-permission-roles .eap-query-form .ant-picker-range {
-  width: 100%;
-}
-
-.eap-permission-roles .eap-query-form .eap-query-actions {
-  flex-basis: auto;
+.eap-role-query .ant-radio-group {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  white-space: nowrap;
 }
 
 .eap-permission-roles .ant-pagination {

@@ -87,7 +87,7 @@ export function useResourceQuery(scope: string) {
 
 type IdentityFilterFields = {
   keyword?: string;
-  enabled?: boolean[];
+  enabled?: boolean | boolean[];
   created?: RangePickerProps["value"];
   organization_id?: string;
   department_id?: string;
@@ -101,9 +101,14 @@ export function useIdentityFilters() {
   const [pageSize, setPageSize] = useState(10);
   const [selectedKeys, setSelectedKeys] = useState<Key[]>([]);
   function search(values: IdentityFilterFields) {
+    const enabled = Array.isArray(values.enabled)
+      ? values.enabled.length === 1
+        ? values.enabled[0]
+        : undefined
+      : values.enabled;
     setQuery({
       keyword: values.keyword?.trim(),
-      enabled: values.enabled?.length === 1 ? values.enabled[0] : undefined,
+      enabled,
       organization_id: values.organization_id,
       department_id: values.department_id,
       role_id: values.role_id,

@@ -47,7 +47,7 @@ test("知识库自动关联工具并通过 Agent 使用", async ({ page }, testI
   expect(modelResponse.status()).toBe(201);
   await page.reload();
   await page.getByRole("tab", { name: "知识库", exact: true }).click();
-  await page.getByText(kb.name, { exact: true }).click();
+  await page.getByRole("button", { name: `打开 ${kb.name}`, exact: true }).click();
   const row = page.getByRole("row").filter({ hasText: "维修文档" });
   await expect(row).toContainText("已索引", { timeout: 60_000 });
   await expect(page.getByRole("button", { name: "文档授权", exact: true })).toHaveCount(0);

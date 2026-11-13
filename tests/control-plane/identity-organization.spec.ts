@@ -86,6 +86,9 @@ test("六个独立身份管理页面与权限分配 CRUD", async ({ page }) => {
   await page.getByRole("dialog").getByLabel("角色名称").fill("E2E 操作员");
   await page.getByRole("dialog").getByLabel("角色说明").fill("独立权限分配测试角色");
   await saveDrawer(page);
+  const roleRow = page.getByRole("row").filter({ hasText: "E2E 操作员" });
+  await expect(roleRow.getByRole("cell").nth(1)).toHaveText("E2E 操作员");
+  await expect(roleRow.getByRole("cell").nth(2)).toHaveText("独立权限分配测试角色");
   await page.getByRole("button", { name: "E2E 操作员", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("独立权限分配测试角色");
   await page.getByRole("button", { name: "关闭", exact: true }).click();
@@ -109,6 +112,8 @@ test("六个独立身份管理页面与权限分配 CRUD", async ({ page }) => {
   await page.keyboard.press("Escape");
   await saveDrawer(page);
   const userRow = page.getByRole("row").filter({ hasText: "E2E 计划员" });
+  await expect(userRow.getByRole("cell").nth(1)).not.toContainText("e2e-operator");
+  await expect(userRow.getByRole("cell").nth(2)).toHaveText("e2e-operator");
   await expect(userRow).toContainText("E2E 一车间");
   await expect(userRow).toContainText("E2E 操作员");
   await userRow.getByRole("button", { name: "E2E 计划员", exact: true }).click();

@@ -21,7 +21,43 @@ async function login(page: Page) {
 test("身份列表查询、跨页选择、分页尺寸和三种桌面高度", async ({ page }, testInfo) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  await page.setViewportSize({ width: 1440, height: 900 });
   await login(page);
+  for (let index = 0; index < 3; index++) {
+    const response = await page.request.post(`${api}/identity/tenants`, {
+      data: { code: `scroll-tenant-${index}`, name: `滚动验收租户 ${index}` },
+    });
+    expect(response.status()).toBe(201);
+  }
+  for (const tab of ["租户", "组织", "部门", "人员", "角色"]) {
+    await page.getByRole("tab", { name: tab, exact: true }).click();
+    await expect(page.locator(".eap-page-header")).toContainText(`${tab}管理`);
+    await expect(page.locator(".eap-page-body .ant-spin-spinning")).toHaveCount(0);
+    const body = page.locator(".eap-table-viewport .ant-table-body");
+    await expect(body).toBeVisible();
+    await expect
+      .poll(() => body.evaluate((element) => getComputedStyle(element).overflowY))
+      .toBe("auto");
+    for (const zoom of [1, 1.25]) {
+      await page.evaluate((value) => (document.documentElement.style.zoom = String(value)), zoom);
+      const metrics = await body.evaluate((element) => ({
+        height: element.clientHeight,
+        content: element.scrollHeight,
+        gutter: (element as HTMLElement).offsetWidth - element.clientWidth,
+      }));
+      expect(metrics.content).toBeLessThanOrEqual(metrics.height);
+      expect(metrics.gutter).toBe(0);
+      await page.screenshot({
+        path: testInfo.outputPath(`small-${tab}-${zoom}.png`),
+        animations: "disabled",
+      });
+    }
+    await page.evaluate(() => (document.documentElement.style.zoom = ""));
+  }
+  await page.getByRole("tab", { name: "人员", exact: true }).click();
+  await expect(page.getByRole("columnheader", { name: "登录账号", exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "角色", exact: true }).click();
+  await expect(page.getByRole("columnheader", { name: "角色说明", exact: true })).toBeVisible();
   for (let index = 0; index < 23; index++) {
     const response = await page.request.post(`${api}/identity/roles`, {
       data: { name: `列表验收角色 ${String(index).padStart(2, "0")}`, enabled: index % 2 === 0 },
@@ -56,6 +92,13 @@ test("身份列表查询、跨页选择、分页尺寸和三种桌面高度", as
   await page.locator(".eap-table-pager .ant-select").click();
   await page.locator(".ant-select-dropdown:visible").getByText("20 条/页", { exact: true }).click();
   await expect(rows).toHaveCount(20);
+  await expect
+    .poll(() =>
+      page
+        .locator(".eap-table-viewport .ant-table-body")
+        .evaluate((element) => element.scrollHeight > element.clientHeight),
+    )
+    .toBe(true);
   await expect(page.locator('.eap-table-pager [title="1"]')).toHaveClass(
     /ant-pagination-item-active/,
   );
@@ -85,6 +128,27 @@ test("身份列表查询、跨页选择、分页尺寸和三种桌面高度", as
     await expect(page.locator(".eap-table-pager").first()).toBeInViewport();
     await expect(page.getByRole("button", { name: "查询", exact: true })).toBeVisible();
     await expect(page.locator(".eap-page-body .ant-spin-spinning")).toHaveCount(0);
+    if (tab === "权限分配") {
+      const filters = page.locator(".eap-role-query");
+      await expect(filters.getByLabel("搜索角色", { exact: true })).toBeVisible();
+      await expect(filters.getByRole("radio")).toHaveCount(3);
+      await expect(filters.getByLabel("创建时间范围")).toHaveCount(0);
+      await filters.getByRole("radio", { name: "停用", exact: true }).check();
+      await filters.getByRole("button", { name: "查询", exact: true }).click();
+      await expect(page.locator(".eap-table-viewport .ant-table-row")).toHaveCount(10);
+      await expect(page.locator(".eap-table-viewport .ant-table-row").first()).toContainText(
+        "停用",
+      );
+      await filters.getByRole("button", { name: "重置", exact: true }).click();
+      await expect(filters.getByRole("radio", { name: "全部", exact: true })).toBeChecked();
+      for (const width of [1366, 1440, 1920]) {
+        await page.setViewportSize({ width, height: 900 });
+        const topPositions = await filters
+          .locator(":scope > .ant-form-item")
+          .evaluateAll((items) => items.map((item) => item.getBoundingClientRect().top));
+        expect(Math.max(...topPositions) - Math.min(...topPositions)).toBeLessThan(2);
+      }
+    }
     await page.screenshot({ path: testInfo.outputPath(`${tab}.png`), animations: "disabled" });
   }
   expect(errors).toEqual([]);
@@ -170,17 +234,15 @@ test("资源卡片真实分页、URL 恢复和 Agent 菜单独立操作", async 
   await expect(page.getByRole("article")).toHaveCount(9);
   await page.screenshot({ path: testInfo.outputPath("agents.png"), animations: "disabled" });
 
-  expect(
-    (
-      await page.request.post(`${api}/knowledge-bases`, {
-        data: {
-          name: "资源卡片验收知识库",
-          indexing_technique: "economical",
-          description: "用于管理员配置与维护知识文档",
-        },
-      })
-    ).status(),
-  ).toBe(201);
+  const knowledgeResponse = await page.request.post(`${api}/knowledge-bases`, {
+    data: {
+      name: "资源卡片验收知识库",
+      indexing_technique: "economical",
+      description: "用于管理员配置与维护知识文档",
+    },
+  });
+  expect(knowledgeResponse.status()).toBe(201);
+  const knowledge = (await knowledgeResponse.json()) as { id: string; name: string };
   expect(
     (
       await page.request.post(`${api}/skills`, {
@@ -205,6 +267,38 @@ test("资源卡片真实分页、URL 恢复和 Agent 菜单独立操作", async 
       path: testInfo.outputPath(`${tab.replaceAll(" ", "-")}.png`),
       animations: "disabled",
     });
+  }
+  const knowledgeCard = page.getByRole("article", { name: knowledge.name, exact: true });
+  await expect(knowledgeCard).not.toContainText(knowledge.id);
+  await expect(knowledgeCard.getByRole("button", { name: "编辑", exact: true })).toHaveCount(0);
+  await expect(knowledgeCard.getByRole("button", { name: "管理文档", exact: true })).toHaveCount(0);
+  await knowledgeCard.getByRole("switch").click();
+  await expect(knowledgeCard.getByRole("switch")).not.toBeChecked();
+  await expect(knowledgeCard).toBeVisible();
+  await expect(knowledgeCard.getByRole("switch")).toBeEnabled();
+  await knowledgeCard.getByRole("switch").focus();
+  await page.keyboard.press("Space");
+  await expect(knowledgeCard.getByRole("switch")).toBeChecked();
+  await expect(knowledgeCard).toBeVisible();
+  await knowledgeCard.click({ position: { x: 12, y: 12 } });
+  await expect(page.getByRole("button", { name: "上传文档", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  const description = page
+    .locator(".eap-dify-setting-row")
+    .filter({ hasText: "知识库描述" })
+    .getByRole("textbox");
+  await description.fill("已通过详情设置更新知识库");
+  await page.getByRole("button", { name: /^保\s*存$/ }).click();
+  await expect(page.getByRole("button", { name: /^保\s*存$/ })).not.toBeDisabled();
+  await page.getByRole("button", { name: "返回知识库列表", exact: true }).click();
+  await expect(knowledgeCard).toContainText("已通过详情设置更新知识库");
+  for (const key of ["Enter", "Space"]) {
+    await knowledgeCard
+      .getByRole("button", { name: `打开 ${knowledge.name}`, exact: true })
+      .focus();
+    await page.keyboard.press(key);
+    await expect(page.getByRole("button", { name: "上传文档", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "返回知识库列表", exact: true }).click();
   }
   await page.getByRole("tab", { name: "Tool Registry", exact: true }).click();
   await expect(page.getByRole("article")).toHaveCount(9);

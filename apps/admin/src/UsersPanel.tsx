@@ -164,31 +164,24 @@ export function UsersPanel({ data, busy, action, selectedTenant, onTenantChange 
             loading={loading}
             dataSource={result.items}
             scroll={{
-              x: 900,
+              x: 1150,
               y: "var(--eap-table-body-height, 400px)",
             }}
             pagination={false}
             columns={[
               {
                 title: "人员",
+                width: 180,
                 render: (_, user) => (
                   <Space>
                     <Avatar size={34}>{user.display_name.slice(0, 1)}</Avatar>
-                    <Flex vertical gap={1} style={{ minWidth: 0, maxWidth: 220 }}>
-                      <Button
-                        type="link"
-                        className="eap-table-link"
-                        onClick={() => setViewing(user)}
-                      >
-                        {user.display_name}
-                      </Button>
-                      <Typography.Text type="secondary" ellipsis>
-                        {user.username}
-                      </Typography.Text>
-                    </Flex>
+                    <Button type="link" className="eap-table-link" onClick={() => setViewing(user)}>
+                      {user.display_name}
+                    </Button>
                   </Space>
                 ),
               },
+              { title: "登录账号", dataIndex: "username", width: 170, ellipsis: true },
               { title: "部门", dataIndex: "department_name", render: (name) => name || "未分配" },
               { title: "角色", render: (_, user) => roleTags(user) },
               {

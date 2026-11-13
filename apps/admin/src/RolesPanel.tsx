@@ -3,7 +3,6 @@ import {
   Button,
   Descriptions,
   Drawer,
-  Flex,
   Form,
   Input,
   Modal,
@@ -125,27 +124,26 @@ export function RolesPanel({
             loading={loading}
             dataSource={result.items}
             scroll={{
-              x: 850,
+              x: 1150,
               y: "var(--eap-table-body-height, 400px)",
             }}
             pagination={false}
             columns={[
               {
                 title: "角色名称",
+                width: 180,
                 render: (_, role) => (
-                  <Flex vertical gap={3} style={{ minWidth: 0, maxWidth: 280 }}>
-                    <Button type="link" className="eap-table-link" onClick={() => setViewing(role)}>
-                      {role.name}
-                    </Button>
-                    <Typography.Text
-                      type="secondary"
-                      ellipsis={{ tooltip: role.description }}
-                      style={{ fontSize: 12 }}
-                    >
-                      {role.description || "暂无说明"}
-                    </Typography.Text>
-                  </Flex>
+                  <Button type="link" className="eap-table-link" onClick={() => setViewing(role)}>
+                    {role.name}
+                  </Button>
                 ),
+              },
+              {
+                title: "角色说明",
+                dataIndex: "description",
+                width: 200,
+                ellipsis: true,
+                render: (description) => description || "—",
               },
               {
                 title: "关联人员",

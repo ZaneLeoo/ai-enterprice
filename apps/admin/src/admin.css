@@ -226,7 +226,6 @@ body {
 
 .eap-identity-card .ant-table-body {
   overflow-y: auto !important;
-  scrollbar-gutter: stable;
 }
 
 .eap-identity-filterbar {

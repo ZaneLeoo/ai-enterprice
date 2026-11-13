@@ -146,7 +146,7 @@ export function KnowledgePanel({
   const [docSearch, setDocSearch] = useState("");
   const [docStatusFilter, setDocStatusFilter] = useState<string>("all");
   const [documents, setDocuments] = useState<DocumentRow[]>([]);
-  const [editing, setEditing] = useState<KnowledgeBase | "new" | null>(null);
+  const [creating, setCreating] = useState(false);
   const [formChunking, setFormChunking] =
     useState<KnowledgeChunkingConfig>(DEFAULT_CHUNKING_CONFIG);
   const [formRetrieval, setFormRetrieval] =
@@ -258,19 +258,13 @@ export function KnowledgePanel({
     if (ok) await loadDocuments();
     return ok;
   }
-  function openBase(value: KnowledgeBase | "new") {
+  function openCreateBase() {
     baseForm.resetFields();
-    if (value === "new") {
-      setFormChunking({ ...DEFAULT_CHUNKING_CONFIG });
-      setFormRetrieval({ ...DEFAULT_RETRIEVAL_CONFIG });
-    } else {
-      setFormChunking(normalizeChunking(value.chunking_config));
-      setFormRetrieval(normalizeRetrieval(value.retrieval_config));
-    }
-    setEditing(value);
+    setFormChunking({ ...DEFAULT_CHUNKING_CONFIG });
+    setFormRetrieval({ ...DEFAULT_RETRIEVAL_CONFIG });
+    setCreating(true);
   }
-  async function saveBase(values: KnowledgeBase) {
-    const id = editing && editing !== "new" ? editing.id : "";
+  async function createBase(values: KnowledgeBase) {
     const payload = {
       ...values,
       chunking_config: normalizeChunking(formChunking),
@@ -279,8 +273,8 @@ export function KnowledgePanel({
     const ok = await action(
       "knowledge-save",
       async () => {
-        const saved = await adminApi<KnowledgeBase>(`/knowledge-bases${id ? `/${id}` : ""}`, {
-          method: id ? "PUT" : "POST",
+        const saved = await adminApi<KnowledgeBase>("/knowledge-bases", {
+          method: "POST",
           body: JSON.stringify(payload),
         });
         selectedRef.current = saved.id;
@@ -292,7 +286,7 @@ export function KnowledgePanel({
       },
       "知识库已保存",
     );
-    if (ok) setEditing(null);
+    if (ok) setCreating(false);
   }
   async function runHitTest(query: string) {
     if (!base || !query.trim()) return;
@@ -412,7 +406,7 @@ export function KnowledgePanel({
           onCancel={() => setWizardMode(null)}
           onOpenEmptyBaseModal={() => {
             setWizardMode(null);
-            openBase("new");
+            openCreateBase();
           }}
           onCompleteToDocuments={(kbId) => {
             setWizardMode(null);
@@ -448,7 +442,7 @@ export function KnowledgePanel({
             onSearch={(value) => listQuery.update({ q: value.trim() }, true)}
           />
           <Space className="eap-resource-create">
-            <Button onClick={() => openBase("new")}>新建知识库</Button>
+            <Button onClick={openCreateBase}>新建知识库</Button>
             <Button
               type="primary"
               icon={<Plus size={14} />}
@@ -1310,24 +1304,27 @@ export function KnowledgePanel({
             <Row gutter={[16, 16]}>
               {basePage.items.map((item) => (
                 <Col key={item.id} xs={24} sm={12} lg={8}>
-                  <Card role="article" aria-label={item.name} className="eap-resource-card">
+                  <Card
+                    role="article"
+                    aria-label={item.name}
+                    className="eap-resource-card eap-knowledge-card"
+                  >
+                    <button
+                      type="button"
+                      className="eap-resource-card-open"
+                      aria-label={`打开 ${item.name}`}
+                      title={item.name}
+                      onClick={() => selectBase(item.id)}
+                    />
                     <div className="eap-resource-card-head">
                       <span className="eap-resource-icon is-orange">
-                        <BookOpen size={18} />
+                        <BookOpen size={18} aria-hidden="true" />
                       </span>
                       <div className="eap-resource-title">
-                        <Button
-                          type="link"
-                          className="eap-resource-title-link"
-                          onClick={() => selectBase(item.id)}
-                          title={item.name}
-                        >
+                        <Typography.Text strong ellipsis>
                           {item.name}
-                        </Button>
-                        <Typography.Paragraph
-                          type="secondary"
-                          ellipsis={{ rows: 2, tooltip: item.description }}
-                        >
+                        </Typography.Text>
+                        <Typography.Paragraph type="secondary" ellipsis={{ rows: 2 }}>
                           {item.description || "暂无说明"}
                         </Typography.Paragraph>
                       </div>
@@ -1356,19 +1353,6 @@ export function KnowledgePanel({
                           ? "父子分段"
                           : "通用分段"}
                       </Typography.Text>
-                    </div>
-                    <div className="eap-resource-card-foot">
-                      <Typography.Text className="eap-resource-id" ellipsis={{ tooltip: item.id }}>
-                        {item.id}
-                      </Typography.Text>
-                      <Space size={4}>
-                        <Button size="small" type="text" onClick={() => openBase(item)}>
-                          编辑
-                        </Button>
-                        <Button size="small" type="text" onClick={() => selectBase(item.id)}>
-                          管理文档
-                        </Button>
-                      </Space>
                     </div>
                   </Card>
                 </Col>
@@ -1459,16 +1443,16 @@ export function KnowledgePanel({
             >
               <BookOpen size={15} />
             </span>
-            <span>{editing === "new" ? "新建知识库" : "编辑知识库"}</span>
+            <span>新建知识库</span>
           </Space>
         }
-        open={!!editing}
-        onClose={() => setEditing(null)}
+        open={creating}
+        onClose={() => setCreating(false)}
         size="large"
         destroyOnHidden
         footer={
           <Flex justify="flex-end" gap={8}>
-            <Button onClick={() => setEditing(null)}>取消</Button>
+            <Button onClick={() => setCreating(false)}>取消</Button>
             <Button
               type="primary"
               loading={busy === "knowledge-save"}
@@ -1480,13 +1464,10 @@ export function KnowledgePanel({
         }
       >
         <Form
-          key={editing === "new" ? "new" : editing?.id}
           form={baseForm}
           layout="vertical"
-          initialValues={
-            editing && editing !== "new" ? editing : { enabled: true, description: "" }
-          }
-          onFinish={(values) => void saveBase(values)}
+          initialValues={{ enabled: true, description: "" }}
+          onFinish={(values) => void createBase(values)}
         >
           <div className="eap-config-section">
             <Form.Item
