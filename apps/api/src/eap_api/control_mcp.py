@@ -5,6 +5,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends
+from psycopg import sql
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
@@ -31,6 +32,7 @@ from eap_api.mcp_catalog import (
     connection,
     discover_catalog,
 )
+from eap_api.pagination import CatalogQueryDep, PageView, catalog_list
 from eap_api.secret_vault import seal
 from eap_api.store import ChatStore
 
@@ -111,10 +113,22 @@ def duplicate() -> ControlError:
 
 
 @router.get("")
-async def list_servers(db: ControlDB) -> list[ServerView]:
+async def list_servers(
+    db: ControlDB, query: CatalogQueryDep
+) -> list[ServerView] | PageView[ServerView]:
     async with db.pool.connection() as conn:
-        rows = await fetch_all(conn, "SELECT * FROM control_mcp_servers ORDER BY display_name,id")
-    return [public_server(row) for row in rows]
+        return await catalog_list(
+            conn,
+            ServerView,
+            query,
+            select=sql.SQL(
+                "SELECT *,encrypted_token IS NOT NULL AS has_token FROM control_mcp_servers WHERE "
+                "(%s::text IS NULL OR concat_ws(' ',display_name,id,url) ILIKE '%%'||%s::text||'%%') "
+                "AND (%s::boolean IS NULL OR enabled=%s::boolean)"
+            ),
+            params=(query.keyword, query.keyword, query.enabled, query.enabled),
+            order=sql.SQL(" ORDER BY display_name,id"),
+        )
 
 
 @router.get("/{server_id}")

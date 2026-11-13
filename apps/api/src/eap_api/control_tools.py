@@ -8,6 +8,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends
 from jsonschema import Draft202012Validator
 from langchain_core.tools import BaseTool
+from psycopg import sql
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -16,6 +17,7 @@ from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_models import Label
 from eap_api.interaction_contract import INTERACTION_NAMES, QuestionResult, TodoListInput
+from eap_api.pagination import CatalogQueryDep, PageView, catalog_list
 from eap_api.store import ChatStore
 from eap_api.tools import builtin_tools
 
@@ -214,19 +216,26 @@ async def seed_builtin_tools(store: ChatStore) -> None:
 
 
 @router.get("")
-async def list_tools(db: ControlDB) -> list[ToolView]:
+async def list_tools(
+    db: ControlDB, query: CatalogQueryDep, source: Literal["builtin", "mcp"] | None = None
+) -> list[ToolView] | PageView[ToolView]:
     async with db.pool.connection() as conn:
-        rows = await fetch_all(
+        return await catalog_list(
             conn,
-            """SELECT t.*,
+            ToolView,
+            query,
+            select=sql.SQL("""SELECT t.*,
                 COALESCE(v.spec->>'description', '') AS description,
                 COALESCE(v.spec->'input_schema', '{}'::jsonb) AS input_schema
             FROM control_tools t
             LEFT JOIN control_tool_versions v
               ON v.tool_id = t.id AND v.version = COALESCE(t.current_version, t.observed_version)
-            ORDER BY t.source, t.display_name, t.id""",
+            WHERE (%s::text IS NULL OR concat_ws(' ',t.display_name,t.name,t.notes,t.id) ILIKE '%%'||%s::text||'%%')
+            AND (%s::boolean IS NULL OR t.enabled=%s::boolean)
+            AND (%s::text IS NULL OR t.source=%s::text)"""),
+            params=(query.keyword, query.keyword, query.enabled, query.enabled, source, source),
+            order=sql.SQL(" ORDER BY t.source,t.display_name,t.id"),
         )
-    return [ToolView.model_validate(row) for row in rows]
 
 
 @router.get("/{tool_id}")

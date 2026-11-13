@@ -1,6 +1,7 @@
 """Administrator endpoints for local users, roles and Agent assignments."""
 
-from typing import Annotated
+from datetime import datetime
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Query
@@ -33,6 +34,7 @@ from eap_api.identity import (
     save_user_profile,
     set_user_access,
 )
+from eap_api.pagination import PageView, created_filter, created_params, page_query
 from eap_api.store import Identity
 
 router = APIRouter(
@@ -40,11 +42,11 @@ router = APIRouter(
 )
 
 
-class PageView[ViewT: BaseModel](BaseModel):
-    items: list[ViewT]
-    total: int
-    page: int
-    page_size: int
+class BatchDeleteInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ids: list[Annotated[str, Field(min_length=1, max_length=80)]] = Field(
+        min_length=1, max_length=500
+    )
 
 
 class UserAccessInput(BaseModel):
@@ -110,26 +112,6 @@ def scoped_tenant(tenant_id: str | None) -> str:
     return selected
 
 
-async def page_query(
-    conn: Conn,
-    *,
-    select: sql.SQL | sql.Composed,
-    params: tuple[object, ...],
-    order: sql.SQL,
-    page: int,
-    page_size: int,
-) -> tuple[list[dict[str, object]], int]:
-    count = await fetch_one(
-        conn, sql.SQL("SELECT count(*)::int AS total FROM ({}) rows").format(select), params
-    )
-    rows: list[dict[str, object]] = await fetch_all(
-        conn,
-        select + order + sql.SQL(" LIMIT %s OFFSET %s"),
-        (*params, page_size, (page - 1) * page_size),
-    )
-    return rows, int(count["total"]) if count else 0
-
-
 DIRECTORY_SELECT = (
     "SELECT t.id,t.code,t.name,t.description,t.enabled,"
     "(SELECT count(*)::int FROM identity_users u WHERE u.tenant_id=t.id) AS member_count,"
@@ -192,6 +174,8 @@ async def list_users(
     department_id: str | None = None,
     role_id: str | None = None,
     enabled: bool | None = None,
+    created_from: datetime | None = None,
+    created_to: datetime | None = None,
     page: int | None = None,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> list[UserView] | PageView[UserView]:
@@ -211,7 +195,7 @@ async def list_users(
                     "(%s::text IS NULL OR EXISTS (SELECT 1 FROM identity_user_roles f WHERE f.tenant_id=u.tenant_id AND f.user_id=u.id AND f.role_id=%s::text))"
                 ),
             ]
-            where = sql.SQL(" WHERE ") + sql.SQL(" AND ").join(filters)
+            where = sql.SQL(" WHERE ") + sql.SQL(" AND ").join(filters) + created_filter("u")
             params = (
                 selected_tenant,
                 keyword,
@@ -223,10 +207,11 @@ async def list_users(
                 enabled,
                 role_id,
                 role_id,
+                *created_params(created_from, created_to),
             )
             statement = (
                 sql.SQL(
-                    "SELECT u.id,u.tenant_id,u.username,u.display_name,u.enabled,u.department_id,"
+                    "SELECT u.id,u.tenant_id,u.username,u.display_name,u.enabled,u.department_id,u.created_at,u.updated_at,"
                     "d.code AS department_code,d.name AS department_name,"
                     "COALESCE(array_agg(ur.role_id ORDER BY ur.role_id) FILTER (WHERE ur.role_id IS NOT NULL), '{}') AS role_ids "
                     "FROM identity_users u "
@@ -236,7 +221,7 @@ async def list_users(
                 + where
                 + sql.SQL(" GROUP BY u.tenant_id,u.id,d.code,d.name")
             )
-            rows, total = await page_query(
+            rows, total, current = await page_query(
                 conn,
                 select=statement,
                 params=params,
@@ -247,12 +232,12 @@ async def list_users(
             return PageView[UserView](
                 items=[UserView.model_validate(row) for row in rows],
                 total=total,
-                page=page,
+                page=current,
                 page_size=page_size,
             )
         rows = await fetch_all(
             conn,
-            "SELECT u.id,u.tenant_id,u.username,u.display_name,u.enabled,u.department_id,"
+            "SELECT u.id,u.tenant_id,u.username,u.display_name,u.enabled,u.department_id,u.created_at,u.updated_at,"
             "d.code AS department_code,d.name AS department_name,"
             "COALESCE(array_agg(ur.role_id ORDER BY ur.role_id) FILTER (WHERE ur.role_id IS NOT NULL), '{}') AS role_ids "
             "FROM identity_users u "
@@ -271,10 +256,12 @@ async def add_user(payload: UserInput, db: ControlDB) -> UserView:
 
 
 @router.post("/users/managed", response_model=UserView, status_code=201)
-async def create_managed_user(payload: UserSaveInput, db: ControlDB) -> UserView:
+async def create_managed_user(
+    payload: UserSaveInput, db: ControlDB, tenant_id: str | None = None
+) -> UserView:
     if payload.username is None or payload.password is None:
         raise ControlError(422, "credentials_required", "新增人员必须提供账号和初始密码。")
-    selected_tenant = tenant_id()
+    selected_tenant = scoped_tenant(tenant_id)
     user_input = UserInput.model_validate(
         {
             "username": payload.username,
@@ -314,7 +301,7 @@ async def get_user(user_id: str, db: ControlDB, tenant_id: str | None = None) ->
     async with db.pool.connection() as conn:
         row = await fetch_one(
             conn,
-            "SELECT u.id,u.tenant_id,u.username,u.display_name,u.enabled,u.department_id,"
+            "SELECT u.id,u.tenant_id,u.username,u.display_name,u.enabled,u.department_id,u.created_at,u.updated_at,"
             "d.code AS department_code,d.name AS department_name,"
             "COALESCE(array_agg(ur.role_id ORDER BY ur.role_id) FILTER (WHERE ur.role_id IS NOT NULL), '{}') AS role_ids "
             "FROM identity_users u "
@@ -409,6 +396,8 @@ async def list_tenants(
     db: ControlDB,
     keyword: str | None = None,
     enabled: bool | None = None,
+    created_from: datetime | None = None,
+    created_to: datetime | None = None,
     page: int | None = None,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> list[DirectoryView] | PageView[DirectoryView]:
@@ -416,14 +405,22 @@ async def list_tenants(
         if page is not None:
             if page < 1:
                 raise ControlError(422, "invalid_page", "页码必须从 1 开始。")
-            params = (keyword, keyword, keyword, enabled, enabled)
-            rows, total = await page_query(
+            params = (
+                keyword,
+                keyword,
+                keyword,
+                enabled,
+                enabled,
+                *created_params(created_from, created_to),
+            )
+            rows, total, current = await page_query(
                 conn,
                 select=sql.SQL(DIRECTORY_SELECT)
                 + sql.SQL(
                     "WHERE (%s::text IS NULL OR t.name ILIKE '%%'||%s::text||'%%' OR t.code ILIKE '%%'||%s::text||'%%') "
                     "AND (%s::boolean IS NULL OR t.enabled=%s::boolean)"
-                ),
+                )
+                + created_filter("t"),
                 params=params,
                 order=sql.SQL(" ORDER BY t.name,t.id"),
                 page=page,
@@ -432,7 +429,7 @@ async def list_tenants(
             return PageView[DirectoryView](
                 items=[DirectoryView.model_validate(row) for row in rows],
                 total=total,
-                page=page,
+                page=current,
                 page_size=page_size,
             )
         return await list_directory(conn)
@@ -482,6 +479,8 @@ async def list_organizations(
     tenant_id: str | None = None,
     keyword: str | None = None,
     enabled: bool | None = None,
+    created_from: datetime | None = None,
+    created_to: datetime | None = None,
     page: int | None = None,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> list[DirectoryView] | PageView[DirectoryView]:
@@ -492,16 +491,21 @@ async def list_organizations(
         keyword,
         enabled,
         enabled,
+        *created_params(created_from, created_to),
     )
-    statement = sql.SQL(ORGANIZATION_SELECT) + sql.SQL(
-        "WHERE o.tenant_id=%s AND (%s::text IS NULL OR o.name ILIKE '%%'||%s::text||'%%' "
-        "OR o.code ILIKE '%%'||%s::text||'%%') AND (%s::boolean IS NULL OR o.enabled=%s::boolean)"
+    statement = (
+        sql.SQL(ORGANIZATION_SELECT)
+        + sql.SQL(
+            "WHERE o.tenant_id=%s AND (%s::text IS NULL OR o.name ILIKE '%%'||%s::text||'%%' "
+            "OR o.code ILIKE '%%'||%s::text||'%%') AND (%s::boolean IS NULL OR o.enabled=%s::boolean)"
+        )
+        + created_filter("o")
     )
     async with db.pool.connection() as conn:
         if page is not None:
             if page < 1:
                 raise ControlError(422, "invalid_page", "页码必须从 1 开始。")
-            rows, total = await page_query(
+            rows, total, current = await page_query(
                 conn,
                 select=statement,
                 params=params,
@@ -512,7 +516,7 @@ async def list_organizations(
             return PageView[DirectoryView](
                 items=[DirectoryView.model_validate(row) for row in rows],
                 total=total,
-                page=page,
+                page=current,
                 page_size=page_size,
             )
         rows = await fetch_all(conn, statement + sql.SQL(" ORDER BY o.name,o.id"), params)
@@ -624,6 +628,8 @@ async def list_departments(
     organization_id: str | None = None,
     keyword: str | None = None,
     enabled: bool | None = None,
+    created_from: datetime | None = None,
+    created_to: datetime | None = None,
     parent_id: str | None = None,
     page: int | None = None,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
@@ -644,14 +650,19 @@ async def list_departments(
                 enabled,
                 parent_id,
                 parent_id,
+                *created_params(created_from, created_to),
             )
-            statement = sql.SQL(DEPARTMENT_SELECT) + sql.SQL(
-                "WHERE d.tenant_id=%s AND (%s::text IS NULL OR d.organization_id=%s::text) "
-                "AND (%s::text IS NULL OR d.name ILIKE '%%'||%s::text||'%%' OR d.code ILIKE '%%'||%s::text||'%%') "
-                "AND (%s::boolean IS NULL OR d.enabled=%s::boolean) AND (%s::text IS NULL OR d.parent_id=%s::text) "
-                "GROUP BY d.tenant_id,d.id,o.name"
+            statement = (
+                sql.SQL(DEPARTMENT_SELECT)
+                + sql.SQL(
+                    "WHERE d.tenant_id=%s AND (%s::text IS NULL OR d.organization_id=%s::text) "
+                    "AND (%s::text IS NULL OR d.name ILIKE '%%'||%s::text||'%%' OR d.code ILIKE '%%'||%s::text||'%%') "
+                    "AND (%s::boolean IS NULL OR d.enabled=%s::boolean) AND (%s::text IS NULL OR d.parent_id=%s::text) "
+                )
+                + created_filter("d")
+                + sql.SQL(" GROUP BY d.tenant_id,d.id,o.name")
             )
-            rows, total = await page_query(
+            rows, total, current = await page_query(
                 conn,
                 select=statement,
                 params=params,
@@ -662,7 +673,7 @@ async def list_departments(
             return PageView[DepartmentView](
                 items=[DepartmentView.model_validate(row) for row in rows],
                 total=total,
-                page=page,
+                page=current,
                 page_size=page_size,
             )
         rows = await fetch_all(
@@ -724,6 +735,8 @@ async def list_roles(
     tenant_id: str | None = None,
     keyword: str | None = None,
     enabled: bool | None = None,
+    created_from: datetime | None = None,
+    created_to: datetime | None = None,
     page: int | None = None,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> list[RoleView] | PageView[RoleView]:
@@ -732,13 +745,21 @@ async def list_roles(
         if page is not None:
             if page < 1:
                 raise ControlError(422, "invalid_page", "页码必须从 1 开始。")
-            params = (selected_tenant, keyword, keyword, keyword, enabled, enabled)
+            params = (
+                selected_tenant,
+                keyword,
+                keyword,
+                keyword,
+                enabled,
+                enabled,
+                *created_params(created_from, created_to),
+            )
             statement = sql.SQL(
                 "SELECT r.* FROM identity_roles r WHERE r.tenant_id=%s "
                 "AND (%s::text IS NULL OR r.name ILIKE '%%'||%s::text||'%%' OR r.description ILIKE '%%'||%s::text||'%%') "
                 "AND (%s::boolean IS NULL OR r.enabled=%s::boolean)"
-            )
-            rows, total = await page_query(
+            ) + created_filter("r")
+            rows, total, current = await page_query(
                 conn,
                 select=statement,
                 params=params,
@@ -751,7 +772,7 @@ async def list_roles(
                     await tenant_role_view(conn, selected_tenant, str(row["id"])) for row in rows
                 ],
                 total=total,
-                page=page,
+                page=current,
                 page_size=page_size,
             )
         rows = await fetch_all(
@@ -791,3 +812,49 @@ async def update_role(
     async with db.pool.connection() as conn:
         await save_role(conn, selected_tenant, role_id, payload)
         return await tenant_role_view(conn, selected_tenant, role_id)
+
+
+@router.post("/{resource}/batch-delete", status_code=204)
+async def batch_delete(
+    resource: Literal["tenants", "organizations", "departments", "users", "roles"],
+    payload: BatchDeleteInput,
+    db: ControlDB,
+    tenant_id: str | None = None,
+) -> None:
+    selected_tenant = scoped_tenant(tenant_id)
+    ids = sorted(set(payload.ids))
+    try:
+        async with db.pool.connection() as conn, conn.transaction():
+            if resource == "departments":
+                rows = await fetch_all(
+                    conn,
+                    "WITH RECURSIVE tree AS ("
+                    "SELECT id,0 AS depth FROM identity_departments WHERE tenant_id=%s AND parent_id IS NULL "
+                    "UNION ALL SELECT d.id,t.depth+1 FROM identity_departments d JOIN tree t ON d.parent_id=t.id "
+                    "WHERE d.tenant_id=%s) SELECT id FROM tree WHERE id=ANY(%s) ORDER BY depth DESC,id",
+                    (selected_tenant, selected_tenant, ids),
+                )
+                if {row["id"] for row in rows} != set(ids):
+                    raise ControlError(404, "department_not_found", "所选部门不存在。")
+                ids = [row["id"] for row in rows]
+            for item_id in ids:
+                if resource == "users":
+                    await delete_user(conn, Identity(selected_tenant, item_id))
+                elif resource == "roles":
+                    await delete_role(conn, selected_tenant, item_id)
+                elif resource == "departments":
+                    await delete_department(conn, selected_tenant, item_id)
+                elif resource == "tenants":
+                    await delete_directory(conn, item_id)
+                else:
+                    row = await fetch_one(
+                        conn,
+                        "DELETE FROM identity_organizations WHERE tenant_id=%s AND id=%s RETURNING id",
+                        (selected_tenant, item_id),
+                    )
+                    if row is None:
+                        raise ControlError(404, "organization_not_found", "所选组织不存在。")
+    except ForeignKeyViolation:
+        raise ControlError(
+            409, "identity_in_use", "所选记录仍有关联业务数据，请先处理关联。整批删除已回滚。"
+        ) from None

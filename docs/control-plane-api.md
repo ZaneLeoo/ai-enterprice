@@ -15,6 +15,7 @@
 | POST /models/{id}/test                                   | 用已存凭据测试真实模型连接                |
 | GET/POST /agents                                         | Agent 列表、新建草稿                      |
 | GET/PUT/DELETE /agents/{id}                              | 查看、保存草稿/状态、删除从未发布的 Agent |
+| PATCH /agents/{id}/metadata                              | 原子更新草稿名称和简介                    |
 | POST /agents/{id}/publish                                | 新增不可变发布版本                        |
 | GET /agents/{id}/versions                                | 发布历史，含绑定模型修订                  |
 | POST /agents/{id}/activate/{version}                     | 切换生效版本，保留草稿与历史              |
@@ -35,6 +36,16 @@
 模型写入使用 `display_name`、`enabled`、`config`、可选 `api_key`。config 包含 base_url、provider、model_name、thinking、timeout_seconds、probe_max_tokens、temperature。新建必须提供 Key；编辑留空保留。连接地址/供应商变更需重新输入 Key。响应只有 `has_key`，不返回 Key 或密文。配置或 Key 改动产生独立修订，已发布 Agent 继续引用原修订。
 
 Agent 写入使用 `enabled`、`draft`。draft 包括 name、description、prompt、model_id、limits、tools、skills；两类绑定均为 `{ "id": "...", "version": 1 }` 数组。limits 包含模型调用次数、图步数、总超时和输出上限。保存草稿不影响发布版本。发布/回退都校验资源有效性、工具名称冲突及 Skill 工具依赖；Skill 的工具引用必须包含在 Agent 显式绑定范围内。
+
+Agent 卡片的编辑信息调用 `PATCH /agents/{id}/metadata`，仅接受 `name` 和 `description`，通过 JSONB 合并原子更新这两个草稿字段。工具、Skill、知识库、模型及提示词等绑定由编排工作台保存。名称与简介随下一次发布进入运行快照。
+
+## 管理列表分页
+
+Agent、工具、MCP、Skill 和知识库列表接受 `page`、`page_size`、`keyword`、`enabled`。提供 `page` 时，查询在 PostgreSQL 中进行筛选、总数统计和 LIMIT/OFFSET 分页，返回 `items`、`total`、`page`、`page_size`。页码从 1 开始，最大 1,000,000，页大小默认 9、上限 100。请求页超出结果范围时返回最后一页，空结果返回第 1 页。省略 `page` 时返回数组，供 Agent 编排的资源选择器加载目录。
+
+额外筛选包括 Agent 的 `status=published|draft`、工具的 `source=builtin|mcp`，以及知识库的 `indexing_technique=high_quality|economical`。关键字最多 200 字符，根据名称、说明或资源标识查询。MCP 响应仅含 `has_token`，分页查询同样经过公开响应模型过滤。
+
+Admin 资源卡片提供 9、18、27 条页大小，搜索和筛选从第 1 页开始。当前页面与资源列表条件保存在 URL，支持刷新和浏览器前进后退。身份列表分页和批量删除见 [身份与权限模型](identity-and-permissions.md)。
 
 Skill 上传为 multipart：`file` ZIP、`tools` JSON 数组。仅接受 SKILL.md 与 UTF-8 参考资料，拒绝脚本、链接、目录越界和超限包；文本保存到数据库，不解压到宿主目录。新版本保持相同 name。旧版本文档保留，运行时通过官方 SkillsMiddleware 按需读取，只开放该 Run 绑定版本的具体路径。
 

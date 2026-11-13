@@ -1,16 +1,19 @@
 import { useState } from "react";
 import {
+  Alert,
   Button,
+  Card,
+  Empty,
   Col,
   Drawer,
   Flex,
   Form,
   Input,
-  Pagination,
   Row,
+  Segmented,
+  Spin,
   Select,
   Space,
-  Switch,
   Tabs,
   Tooltip,
   Typography,
@@ -18,6 +21,8 @@ import {
 } from "antd";
 import { HelpCircle, Inbox, Package, Plus, Wrench } from "lucide-react";
 import { adminApi } from "./api";
+import { useAdminPage, useResourceQuery } from "./pagination";
+import { ResourcePager, ResourceStatus } from "./ResourceListParts";
 import { readRefs } from "./catalog";
 import type { PanelProps, Skill, SkillRevision, SkillVersion } from "./catalog";
 import { DifyResourceSelector, type ResourceSelectorItem } from "./ResourceSelector";
@@ -26,17 +31,30 @@ export function SkillsPanel({ data, busy, action }: PanelProps) {
   const [uploading, setUploading] = useState<Skill | "new" | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const query = useResourceQuery("skills");
+  const status = ["enabled", "disabled"].includes(query.read("status"))
+    ? query.read("status")
+    : "all";
+  const {
+    result,
+    loading: pageLoading,
+    error,
+  } = useAdminPage<Skill>(
+    "/skills",
+    {
+      page: query.page,
+      page_size: query.pageSize,
+      keyword: query.keyword,
+      enabled: status === "all" ? undefined : status === "enabled",
+    },
+    data,
+  );
   const [preview, setPreview] = useState<{
     skill: Skill;
     versions: SkillRevision[];
     selected: SkillVersion;
   } | null>(null);
   const [form] = Form.useForm<{ tools: string[] }>();
-  const pageCount = Math.max(1, Math.ceil(data.skills.length / pageSize));
-  const currentPage = Math.min(page, pageCount);
-  const pagedSkills = data.skills.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const serverNameMap = new Map(data.mcp.map((s) => [s.id, s.display_name]));
   const toolSelectorItems: ResourceSelectorItem[] = data.tools
     .filter(
@@ -111,91 +129,64 @@ export function SkillsPanel({ data, busy, action }: PanelProps) {
   }
   return (
     <>
-      <Flex vertical gap="middle">
-        <Flex justify="space-between" align="center" wrap="wrap" gap={12}>
-          <Space size={6} align="center">
-            <Typography.Text strong style={{ fontSize: 14 }}>
-              Skills 技能包 ({data.skills.length})
-            </Typography.Text>
-            <Tooltip title="上传包含 SKILL.md 与参考资料的 ZIP 技能包，Agent 可在运行时按需读取SOP与参考模板。">
-              <span className="eap-help-icon">
-                <HelpCircle size={14} />
-              </span>
-            </Tooltip>
-          </Space>
-          <Button type="primary" icon={<Plus size={14} />} onClick={() => setUploading("new")}>
+      <div className="eap-resource-list">
+        <div className="eap-resource-toolbar">
+          <Segmented
+            value={status}
+            onChange={(value) =>
+              query.update({ status: value === "all" ? undefined : String(value) }, true)
+            }
+            options={[
+              { value: "all", label: `全部 ${data.skills.length}` },
+              { value: "enabled", label: "已启用" },
+              { value: "disabled", label: "已停用" },
+            ]}
+          />
+          <Input.Search
+            key={query.keyword}
+            defaultValue={query.keyword}
+            maxLength={200}
+            allowClear
+            aria-label="搜索 Skill"
+            placeholder="搜索技能包名称或说明..."
+            onSearch={(value) => query.update({ q: value.trim() }, true)}
+          />
+          <Button
+            className="eap-resource-create"
+            type="primary"
+            icon={<Plus size={14} />}
+            onClick={() => setUploading("new")}
+          >
             上传 Skill ZIP
           </Button>
-        </Flex>
-        <Row gutter={[14, 14]}>
-          {currentPage === 1 && (
-            <Col xs={24} sm={12} lg={8}>
-              <div className="eap-dify-create-card" onClick={() => setUploading("new")}>
-                <div>
-                  <Space size={10} align="start">
-                    <span
-                      className="eap-agent-avatar"
-                      style={{
-                        width: 34,
-                        height: 34,
-                        background: "#ecfdf3",
-                        color: "#027a48",
-                      }}
-                    >
-                      <Plus size={17} />
+        </div>
+        {error && <Alert type="error" showIcon title={error} />}
+        <Spin spinning={pageLoading}>
+          <Row gutter={[16, 16]}>
+            {result.items.map((row) => (
+              <Col key={row.id} xs={24} sm={12} lg={8}>
+                <Card role="article" aria-label={row.name} className="eap-resource-card">
+                  <div className="eap-resource-card-head">
+                    <span className="eap-resource-icon is-green">
+                      <Package size={18} />
                     </span>
-                    <div>
-                      <Typography.Text strong style={{ display: "block", fontSize: 14 }}>
-                        上传 Skill ZIP
+                    <div className="eap-resource-title">
+                      <Typography.Text strong ellipsis={{ tooltip: row.name }}>
+                        {row.name}
                       </Typography.Text>
-                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        导入包含 SKILL.md 与参考资料的技能包供 Agent 调用
-                      </Typography.Text>
-                    </div>
-                  </Space>
-                </div>
-                <Space
-                  wrap
-                  size={[6, 6]}
-                  style={{ paddingTop: 10, borderTop: "1px dashed #e4e7ec" }}
-                >
-                  <span className="eap-meta-pill">SKILL.md</span>
-                  <span className="eap-meta-pill">版本化归档</span>
-                </Space>
-              </div>
-            </Col>
-          )}
-          {pagedSkills.map((row) => (
-            <Col key={row.id} xs={24} sm={12} lg={8}>
-              <div role="row" className="eap-dify-card">
-                <div>
-                  <Flex justify="space-between" align="flex-start" gap={8}>
-                    <Space size={10} align="start">
-                      <span
-                        className="eap-agent-avatar"
-                        style={{
-                          width: 34,
-                          height: 34,
-                          background: "#ecfdf3",
-                          color: "#027a48",
-                        }}
+                      <Typography.Paragraph
+                        type="secondary"
+                        ellipsis={{ rows: 2, tooltip: row.description }}
                       >
-                        <Package size={17} />
-                      </span>
-                      <div>
-                        <Typography.Text strong style={{ display: "block", fontSize: 14 }}>
-                          {row.name}
-                        </Typography.Text>
-                        <span className="eap-meta-pill" style={{ marginTop: 2 }}>
-                          v{row.current_version}
-                        </span>
-                      </div>
-                    </Space>
-                    <Switch
-                      size="small"
-                      checked={row.enabled}
+                        {row.description || "暂无说明"}
+                      </Typography.Paragraph>
+                    </div>
+                  </div>
+                  <div className="eap-resource-meta">
+                    <ResourceStatus
+                      enabled={row.enabled}
+                      name={row.name}
                       disabled={!!busy}
-                      aria-label={`启用 ${row.name}`}
                       onChange={(enabled) =>
                         void action(`skill-${row.id}`, () =>
                           adminApi(`/skills/${row.id}`, {
@@ -205,55 +196,46 @@ export function SkillsPanel({ data, busy, action }: PanelProps) {
                         )
                       }
                     />
-                  </Flex>
-                  <Typography.Paragraph
-                    type="secondary"
-                    ellipsis={{ rows: 2 }}
-                    style={{ fontSize: 12.5, marginTop: 10, marginBottom: 12 }}
-                  >
-                    {row.description || "无描述"}
-                  </Typography.Paragraph>
-                </div>
-                <Flex
-                  justify="space-between"
-                  align="center"
-                  style={{ paddingTop: 10, borderTop: "1px solid #f2f4f7" }}
-                >
-                  <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
-                    {row.id}
-                  </Typography.Text>
-                  <Space size={6}>
-                    <Button size="small" disabled={!!busy} onClick={() => void show(row)}>
-                      文档与版本
-                    </Button>
-                    <Button size="small" onClick={() => setUploading(row)}>
-                      上传新版本
-                    </Button>
-                  </Space>
-                </Flex>
-              </div>
-            </Col>
-          ))}
-        </Row>
-        <Flex justify="flex-end">
-          <Pagination
-            current={currentPage}
-            pageSize={pageSize}
-            total={data.skills.length}
-            showSizeChanger
-            pageSizeOptions={[10, 20, 50]}
-            showTotal={(total) => `共 ${total} 条`}
-            onChange={(nextPage, nextPageSize) => {
-              if (nextPageSize !== pageSize) {
-                setPage(1);
-                setPageSize(nextPageSize);
-              } else {
-                setPage(nextPage);
-              }
-            }}
-          />
-        </Flex>
-      </Flex>
+                    {row.current_version > 1 && (
+                      <Typography.Text className="eap-resource-version">
+                        v{row.current_version}
+                      </Typography.Text>
+                    )}
+                  </div>
+                  <div className="eap-resource-card-foot">
+                    <Typography.Text className="eap-resource-id" ellipsis={{ tooltip: row.id }}>
+                      {row.id}
+                    </Typography.Text>
+                    <Space size={4}>
+                      <Button
+                        size="small"
+                        type="text"
+                        disabled={!!busy}
+                        onClick={() => void show(row)}
+                      >
+                        文档与版本
+                      </Button>
+                      <Button size="small" type="text" onClick={() => setUploading(row)}>
+                        上传新版
+                      </Button>
+                    </Space>
+                  </div>
+                </Card>
+              </Col>
+            ))}
+          </Row>
+          {!result.items.length && !pageLoading && !error && (
+            <Empty description="没有匹配的 Skill" />
+          )}
+        </Spin>
+        <ResourcePager
+          result={result}
+          label="Skill"
+          onChange={(page, size) =>
+            query.update({ page: size === query.pageSize ? page : 1, size })
+          }
+        />
+      </div>
       <Drawer
         title={
           <Space size={8}>

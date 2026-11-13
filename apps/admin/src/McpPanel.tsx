@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 import {
+  Alert,
   Button,
+  Card,
   Col,
   Drawer,
   Dropdown,
@@ -10,28 +12,28 @@ import {
   Input,
   InputNumber,
   Modal,
-  Pagination,
   Popconfirm,
   Row,
+  Spin,
   Segmented,
   Space,
   Switch,
   Table,
   Tabs,
-  Tooltip,
   Typography,
 } from "antd";
 import {
   ChevronDown,
   ChevronUp,
   Code2,
-  HelpCircle,
   MoreHorizontal,
   Plus,
   RefreshCw,
   Trash2,
 } from "lucide-react";
 import { adminApi } from "./api";
+import { useAdminPage, useResourceQuery } from "./pagination";
+import { ResourcePager, ResourceStatus } from "./ResourceListParts";
 import { McpLogo } from "./ProviderLogos";
 import type { McpServer, PanelProps, Tool, ToolChange } from "./catalog";
 
@@ -119,9 +121,24 @@ export function McpPanel({ data, busy, action }: PanelProps) {
   const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
   const [expandedToolId, setExpandedToolId] = useState<string | null>(null);
   const [showRawSchemaToolId, setShowRawSchemaToolId] = useState<string | null>(null);
-  const [searchText, setSearchText] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const query = useResourceQuery("mcp");
+  const status = ["enabled", "disabled"].includes(query.read("status"))
+    ? query.read("status")
+    : "all";
+  const {
+    result,
+    loading: pageLoading,
+    error,
+  } = useAdminPage<McpServer>(
+    "/mcp-servers",
+    {
+      page: query.page,
+      page_size: query.pageSize,
+      keyword: query.keyword,
+      enabled: status === "all" ? undefined : status === "enabled",
+    },
+    data,
+  );
   const [modalTab, setModalTab] = useState<"auth" | "headers" | "config">("auth");
   const [dynamicReg, setDynamicReg] = useState(false);
   const [customHeaders, setCustomHeaders] = useState<HeaderRow[]>([{ key: "", value: "" }]);
@@ -131,20 +148,6 @@ export function McpPanel({ data, busy, action }: PanelProps) {
     () => data.mcp.find((item) => item.id === selectedServerId) ?? null,
     [data.mcp, selectedServerId],
   );
-
-  const filteredServers = useMemo(() => {
-    if (!searchText.trim()) return data.mcp;
-    const q = searchText.trim().toLowerCase();
-    return data.mcp.filter(
-      (item) =>
-        item.display_name.toLowerCase().includes(q) ||
-        item.id.toLowerCase().includes(q) ||
-        item.url.toLowerCase().includes(q),
-    );
-  }, [data.mcp, searchText]);
-  const pageCount = Math.max(1, Math.ceil(filteredServers.length / pageSize));
-  const currentPage = Math.min(page, pageCount);
-  const pagedServers = filteredServers.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   function toolsForServer(serverId: string): Tool[] {
     return data.tools.filter(
@@ -235,218 +238,171 @@ export function McpPanel({ data, busy, action }: PanelProps) {
 
   return (
     <>
-      <Flex vertical gap="middle">
-        <Flex justify="space-between" align="center" wrap="wrap" gap={12}>
-          <Space size={10} align="center" wrap>
-            <Input.Search
-              allowClear
-              placeholder="搜索 MCP 服务或标识符..."
-              style={{ width: 260 }}
-              value={searchText}
-              onChange={(e) => {
-                setSearchText(e.target.value);
-                setPage(1);
-              }}
-            />
-            <Space size={5} align="center">
-              <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-                共 {data.mcp.length} 个服务
-              </Typography.Text>
-              <Tooltip title="连接并管理 Streamable HTTP MCP 服务器；点击任意卡片可在右侧展开查看工具列表、结构化输入参数与启停状态。">
-                <span className="eap-help-icon">
-                  <HelpCircle size={14} />
-                </span>
-              </Tooltip>
-            </Space>
-          </Space>
-          <Space size={8}>
-            <Button icon={<Plus size={14} />} onClick={() => open("new")}>
-              添加 MCP 服务 (HTTP)
-            </Button>
-            <Button type="primary" icon={<Plus size={14} />} onClick={() => open("new")}>
-              注册 MCP Server
-            </Button>
-          </Space>
-        </Flex>
-
-        <Row gutter={[14, 14]}>
-          {pagedServers.map((row) => {
-            const rowTools = toolsForServer(row.id);
-            const pendingCount = rowTools.filter(
-              (t) => t.current_version !== t.observed_version,
-            ).length;
-            const isSelected = selectedServer?.id === row.id;
-            return (
-              <Col key={row.id} xs={24} sm={12} lg={8}>
-                <div
-                  role="row"
-                  className={`eap-mcp-card ${isSelected ? "is-selected" : ""}`}
-                  onClick={() => {
-                    setSelectedServerId(row.id);
-                    const firstTool = rowTools[0];
-                    setExpandedToolId(firstTool ? firstTool.id : null);
-                  }}
-                >
-                  <div>
-                    <Flex justify="space-between" align="flex-start" gap={10}>
-                      <Space size={12} align="start">
-                        <span className="eap-mcp-icon-badge">
-                          <McpLogo size={21} />
-                        </span>
-                        <div>
-                          <Typography.Text
-                            strong
-                            style={{ display: "block", fontSize: 15, color: "#101828" }}
-                          >
-                            {row.display_name}
-                          </Typography.Text>
-                          <Typography.Text
-                            type="secondary"
-                            style={{ fontSize: 12, display: "block", marginTop: 1 }}
-                          >
-                            {row.id}
-                          </Typography.Text>
-                        </div>
-                      </Space>
-                      <div onClick={(e) => e.stopPropagation()}>
-                        <Switch
-                          size="small"
-                          checked={row.enabled}
-                          disabled={!!busy}
-                          aria-label={`启用 ${row.display_name}`}
-                          onChange={(enabled) =>
-                            void action(`mcp-${row.id}`, () =>
-                              adminApi(`/mcp-servers/${row.id}`, {
-                                method: "PUT",
-                                body: JSON.stringify({
-                                  display_name: row.display_name,
-                                  url: row.url,
-                                  enabled,
-                                }),
-                              }),
-                            )
-                          }
-                        />
-                      </div>
-                    </Flex>
-
-                    <Flex
-                      justify="space-between"
-                      align="center"
-                      style={{ marginTop: 16, paddingBottom: 10 }}
-                    >
-                      <Space size={6} wrap>
-                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                          {rowTools.length > 0 ? `${rowTools.length} 个工具` : "无可用工具"}
-                        </Typography.Text>
-                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                          ·
-                        </Typography.Text>
-                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                          {formatRelativeUpdate(row.last_sync_at ?? row.updated_at)}
-                        </Typography.Text>
-                        {pendingCount > 0 && (
-                          <span className="eap-corner-badge is-warning">
-                            {pendingCount} 项待确认
-                          </span>
-                        )}
-                      </Space>
-                      <Tooltip
-                        title={
-                          row.enabled
-                            ? `服务已连接 · 连接版本 v${row.connection_version}`
-                            : "服务已停用"
-                        }
-                      >
-                        <span
-                          className={`eap-status-dot ${row.enabled ? "is-green" : "is-gray"}`}
-                        />
-                      </Tooltip>
-                    </Flex>
-                  </div>
-
-                  <Flex
-                    justify="space-between"
-                    align="center"
-                    wrap="wrap"
-                    gap={6}
-                    style={{ paddingTop: 10, borderTop: "1px solid #f2f4f7" }}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <Typography.Text
-                      type="secondary"
-                      ellipsis
-                      style={{ fontSize: 11.5, maxWidth: 150 }}
-                    >
-                      {maskServerUrl(row.url)}
-                    </Typography.Text>
-                    <Space size={4} wrap>
-                      <Button size="small" onClick={() => open(row)}>
-                        编辑
-                      </Button>
-                      <Button
-                        size="small"
-                        disabled={!!busy}
-                        loading={busy === `mcp-test-${row.id}`}
-                        onClick={() =>
-                          void action(
-                            `mcp-test-${row.id}`,
-                            () => adminApi(`/mcp-servers/${row.id}/test`, { method: "POST" }),
-                            "MCP 连接与工具发现成功",
-                          )
-                        }
-                      >
-                        测试连接
-                      </Button>
-                      <Button
-                        size="small"
-                        disabled={!!busy}
-                        loading={busy === `mcp-sync-${row.id}`}
-                        onClick={() =>
-                          void action(
-                            `mcp-sync-${row.id}`,
-                            async () => {
-                              await adminApi(`/mcp-servers/${row.id}/sync`, { method: "POST" });
-                              const rows = await adminApi<ToolChange[]>(
-                                `/mcp-servers/${row.id}/changes`,
-                              );
-                              setChanges({ server: row, rows });
-                            },
-                            "工具发现已刷新",
-                          )
-                        }
-                      >
-                        刷新工具
-                      </Button>
-                      <Button size="small" disabled={!!busy} onClick={() => void showChanges(row)}>
-                        变化与影响
-                      </Button>
-                    </Space>
-                  </Flex>
-                </div>
-              </Col>
-            );
-          })}
-        </Row>
-        <Flex justify="flex-end">
-          <Pagination
-            current={currentPage}
-            pageSize={pageSize}
-            total={filteredServers.length}
-            showSizeChanger
-            pageSizeOptions={[10, 20, 50]}
-            showTotal={(total) => `共 ${total} 条`}
-            onChange={(nextPage, nextPageSize) => {
-              if (nextPageSize !== pageSize) {
-                setPage(1);
-                setPageSize(nextPageSize);
-              } else {
-                setPage(nextPage);
-              }
-            }}
+      <div className="eap-resource-list">
+        <div className="eap-resource-toolbar">
+          <Segmented
+            value={status}
+            onChange={(value) =>
+              query.update({ status: value === "all" ? undefined : String(value) }, true)
+            }
+            options={[
+              { value: "all", label: `全部服务 (${data.mcp.length})` },
+              { value: "enabled", label: "已启用" },
+              { value: "disabled", label: "已停用" },
+            ]}
           />
-        </Flex>
-      </Flex>
+          <Input.Search
+            key={query.keyword}
+            defaultValue={query.keyword}
+            maxLength={200}
+            allowClear
+            aria-label="搜索 MCP"
+            placeholder="搜索 MCP 服务或标识符..."
+            onSearch={(value) => query.update({ q: value.trim() }, true)}
+          />
+          <Button
+            className="eap-resource-create"
+            type="primary"
+            icon={<Plus size={14} />}
+            onClick={() => open("new")}
+          >
+            注册 MCP Server
+          </Button>
+        </div>
+        {error && <Alert type="error" showIcon title={error} />}
+        <Spin spinning={pageLoading}>
+          <Row gutter={[16, 16]}>
+            {result.items.map((row) => {
+              const rowTools = toolsForServer(row.id);
+              const pendingCount = rowTools.filter(
+                (tool) => tool.current_version !== tool.observed_version,
+              ).length;
+              return (
+                <Col key={row.id} xs={24} sm={12} lg={8}>
+                  <Card role="article" aria-label={row.display_name} className="eap-resource-card">
+                    <div className="eap-resource-card-head">
+                      <span className="eap-resource-icon is-purple">
+                        <McpLogo size={20} />
+                      </span>
+                      <div className="eap-resource-title">
+                        <Typography.Text strong ellipsis={{ tooltip: row.display_name }}>
+                          {row.display_name}
+                        </Typography.Text>
+                        <Typography.Text
+                          className="eap-resource-call"
+                          ellipsis={{ tooltip: row.id }}
+                        >
+                          {row.id}
+                        </Typography.Text>
+                      </div>
+                    </div>
+                    <div className="eap-resource-meta">
+                      <ResourceStatus
+                        enabled={row.enabled}
+                        name={row.display_name}
+                        disabled={!!busy}
+                        onChange={(enabled) =>
+                          void action(`mcp-${row.id}`, () =>
+                            adminApi(`/mcp-servers/${row.id}`, {
+                              method: "PUT",
+                              body: JSON.stringify({
+                                display_name: row.display_name,
+                                url: row.url,
+                                enabled,
+                              }),
+                            }),
+                          )
+                        }
+                      />
+                      <Typography.Text type="secondary">{rowTools.length} 个工具</Typography.Text>
+                      {pendingCount > 0 && (
+                        <Typography.Text className="eap-resource-version is-pending">
+                          {pendingCount} 项待确认
+                        </Typography.Text>
+                      )}
+                    </div>
+                    <Typography.Text type="secondary" className="eap-resource-sync">
+                      {formatRelativeUpdate(row.last_sync_at)}
+                    </Typography.Text>
+                    <div className="eap-resource-card-foot">
+                      <Typography.Text
+                        className="eap-resource-id"
+                        ellipsis={{ tooltip: maskServerUrl(row.url) }}
+                      >
+                        {maskServerUrl(row.url)}
+                      </Typography.Text>
+                      <Space size={2}>
+                        <Button
+                          type="text"
+                          size="small"
+                          onClick={() => {
+                            setSelectedServerId(row.id);
+                            setExpandedToolId(rowTools[0]?.id ?? null);
+                          }}
+                        >
+                          工具详情
+                        </Button>
+                        <Button type="text" size="small" onClick={() => open(row)}>
+                          编辑
+                        </Button>
+                        <Dropdown
+                          trigger={["click"]}
+                          menu={{
+                            items: [
+                              { key: "test", label: "测试连接" },
+                              { key: "sync", label: "刷新工具" },
+                              { key: "changes", label: "变化与影响" },
+                            ],
+                            onClick: ({ key }) => {
+                              if (key === "changes") {
+                                void showChanges(row);
+                                return;
+                              }
+                              void action(
+                                `mcp-${key}-${row.id}`,
+                                async () => {
+                                  await adminApi(`/mcp-servers/${row.id}/${key}`, {
+                                    method: "POST",
+                                  });
+                                  if (key === "sync") {
+                                    const rows = await adminApi<ToolChange[]>(
+                                      `/mcp-servers/${row.id}/changes`,
+                                    );
+                                    setChanges({ server: row, rows });
+                                  }
+                                },
+                                key === "sync" ? "工具发现已刷新" : "MCP 连接与工具发现成功",
+                              );
+                            },
+                          }}
+                        >
+                          <Button
+                            type="text"
+                            size="small"
+                            aria-label={`${row.display_name} 更多操作`}
+                            disabled={!!busy}
+                            icon={<MoreHorizontal size={16} />}
+                          />
+                        </Dropdown>
+                      </Space>
+                    </div>
+                  </Card>
+                </Col>
+              );
+            })}
+          </Row>
+          {!result.items.length && !pageLoading && !error && (
+            <Empty description="没有匹配的 MCP 服务" />
+          )}
+        </Spin>
+        <ResourcePager
+          result={result}
+          label="服务"
+          onChange={(page, size) =>
+            query.update({ page: size === query.pageSize ? page : 1, size })
+          }
+        />
+      </div>
 
       {/* Dify-Style Right-Side MCP Server Detail Panel + Enhanced Tool Inspector */}
       <Drawer

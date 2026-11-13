@@ -9,17 +9,24 @@ import {
   Modal,
   Pagination,
   Popconfirm,
-  Select,
+  Space,
   Switch,
   Table,
   Tag,
   Typography,
 } from "antd";
-import { KeyRound, Plus, RotateCcw, Search } from "lucide-react";
+import { KeyRound, Plus } from "lucide-react";
 import { adminApi } from "./api";
 import type { IdentityRole, PanelProps } from "./catalog";
-import { DateText, IdentityCard, TableActions, TenantSelect } from "./IdentityManagement";
-import { useIdentityPage } from "./identityPagination";
+import {
+  DateText,
+  IdentityCard,
+  IdentitySearch,
+  IdentityBulkDelete,
+  TableActions,
+  TenantSelect,
+} from "./IdentityManagement";
+import { useAdminPage, useIdentityFilters } from "./pagination";
 
 export function RolesPanel({
   data,
@@ -29,20 +36,15 @@ export function RolesPanel({
   onTenantChange,
   onConfigureRole,
 }: PanelProps) {
-  const [page, setPage] = useState(1);
-  const pageSize = 10;
-  const [keyword, setKeyword] = useState("");
-  const [enabled, setEnabled] = useState<boolean>();
+  const table = useIdentityFilters();
   const [editing, setEditing] = useState<IdentityRole | "new" | null>(null);
   const [viewing, setViewing] = useState<IdentityRole | null>(null);
   const [form] = Form.useForm<{ name: string; description: string; enabled: boolean }>();
-  const { result, loading, error, reload } = useIdentityPage<IdentityRole>("/identity/roles", {
-    tenant_id: selectedTenant,
-    keyword,
-    enabled,
-    page,
-    page_size: pageSize,
-  });
+  const { result, loading, error, reload } = useAdminPage<IdentityRole>(
+    "/identity/roles",
+    { tenant_id: selectedTenant, ...table.query, page: table.page, page_size: table.pageSize },
+    data,
+  );
 
   function open(role: IdentityRole | "new") {
     form.setFieldsValue(
@@ -78,67 +80,53 @@ export function RolesPanel({
 
   return (
     <>
-      <IdentityCard error={error}>
-        <div className="eap-identity-filterbar">
-          <Flex gap={12} wrap align="center">
-            <TenantSelect
-              tenants={data.tenants}
-              value={selectedTenant}
-              onChange={(value) => {
-                onTenantChange?.(value);
-                setPage(1);
-              }}
+      <IdentityCard
+        error={error}
+        filters={
+          <IdentitySearch table={table} label="角色" placeholder="角色名称或说明">
+            <Form.Item label="租户">
+              <TenantSelect
+                tenants={data.tenants}
+                value={selectedTenant ?? data.organization?.id}
+                onChange={(value) => onTenantChange?.(value)}
+              />
+            </Form.Item>
+          </IdentitySearch>
+        }
+      >
+        <div className="eap-table-toolbar">
+          <Space size="middle" wrap>
+            <Typography.Text strong>共 {result.total} 条</Typography.Text>
+            <Typography.Text type="secondary">已选 {table.selectedKeys.length} 项</Typography.Text>
+            <IdentityBulkDelete
+              resource="roles"
+              tenant={selectedTenant}
+              table={table}
+              busy={busy}
+              action={action}
+              onDeleted={reload}
             />
-            <Input
-              prefix={<Search size={15} />}
-              placeholder="角色名称或说明"
-              aria-label="搜索角色"
-              value={keyword}
-              onChange={(event) => {
-                setKeyword(event.target.value);
-                setPage(1);
-              }}
-              allowClear
-              style={{ width: 240 }}
-            />
-            <Select
-              aria-label="角色状态"
-              value={enabled}
-              onChange={(value) => {
-                setEnabled(value);
-                setPage(1);
-              }}
-              allowClear
-              placeholder="全部状态"
-              style={{ width: 120 }}
-              options={[
-                { value: true, label: "已启用" },
-                { value: false, label: "已停用" },
-              ]}
-            />
-            <Button
-              icon={<RotateCcw size={14} />}
-              onClick={() => {
-                setKeyword("");
-                setEnabled(undefined);
-                setPage(1);
-              }}
-            >
-              重置
-            </Button>
-          </Flex>
+          </Space>
           <Button type="primary" icon={<Plus size={16} />} onClick={() => open("new")}>
             新增角色
           </Button>
         </div>
-        <div style={{ height: "clamp(340px, calc(100dvh - 360px), 600px)" }}>
+        <div className="eap-table-viewport">
           <Table<IdentityRole>
+            className="eap-identity-table"
+            size="middle"
+            bordered
+            rowSelection={{
+              selectedRowKeys: table.selectedKeys,
+              onChange: table.setSelectedKeys,
+              preserveSelectedRowKeys: true,
+            }}
             rowKey="id"
             loading={loading}
             dataSource={result.items}
             scroll={{
               x: 850,
-              y: "clamp(240px, calc(100dvh - 415px), 520px)",
+              y: "var(--eap-table-body-height, 400px)",
             }}
             pagination={false}
             columns={[
@@ -182,7 +170,7 @@ export function RolesPanel({
               {
                 title: "创建时间",
                 dataIndex: "created_at",
-                width: 130,
+                width: 168,
                 render: (value) => <DateText value={value} />,
               },
               {
@@ -232,16 +220,18 @@ export function RolesPanel({
             ]}
           />
         </div>
-        <Flex justify="flex-end" style={{ padding: "12px 20px" }}>
+        <div className="eap-table-pager">
           <Pagination
-            current={page}
-            pageSize={pageSize}
+            current={result.page}
+            pageSize={table.pageSize}
             total={result.total}
-            showSizeChanger={false}
+            showSizeChanger
+            pageSizeOptions={[10, 20, 50, 100]}
+            showQuickJumper
             showTotal={(total) => `共 ${total} 条`}
-            onChange={setPage}
+            onChange={table.changePage}
           />
-        </Flex>
+        </div>
       </IdentityCard>
       <Drawer
         title="角色详情"
@@ -278,6 +268,7 @@ export function RolesPanel({
         )}
       </Drawer>
       <Modal
+        forceRender
         title={editing === "new" ? "新增角色" : "编辑角色"}
         open={editing !== null}
         onCancel={() => setEditing(null)}
@@ -287,7 +278,12 @@ export function RolesPanel({
         cancelText="取消"
         destroyOnHidden
       >
-        <Form form={form} layout="vertical" onFinish={(values) => void save(values)}>
+        <Form
+          name="role-editor"
+          form={form}
+          layout="vertical"
+          onFinish={(values) => void save(values)}
+        >
           <Form.Item name="name" label="角色名称" rules={[{ required: true, whitespace: true }]}>
             <Input maxLength={100} />
           </Form.Item>

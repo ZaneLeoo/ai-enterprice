@@ -77,6 +77,11 @@ def main():
                 archive.writestr(
                     "browser-skill/references/check.txt", "browser-reference-verified"
                 )
+            with ZipFile("/eap-e2e/list-skill.zip", "w") as archive:
+                archive.writestr(
+                    "list-skill/SKILL.md",
+                    "---\nname: list-skill\ndescription: Resource card acceptance\n---\nReview the configured resources.",
+                )
             # Uvicorn re-raises captured signals after graceful app shutdown.
             # A Python handler lets the outer finally drop the disposable DB.
             signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))

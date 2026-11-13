@@ -3,24 +3,31 @@ import {
   Button,
   Descriptions,
   Drawer,
-  Flex,
   Form,
   Input,
   Modal,
   Pagination,
   Popconfirm,
   Select,
+  Space,
   Switch,
   Table,
   Tag,
   TreeSelect,
   Typography,
 } from "antd";
-import { Plus, RotateCcw, Search } from "lucide-react";
+import { Plus } from "lucide-react";
 import { adminApi } from "./api";
 import type { IdentityDepartment, PanelProps } from "./catalog";
-import { DateText, IdentityCard, TableActions, TenantSelect } from "./IdentityManagement";
-import { useIdentityPage } from "./identityPagination";
+import {
+  DateText,
+  IdentityCard,
+  IdentitySearch,
+  IdentityBulkDelete,
+  TableActions,
+  TenantSelect,
+} from "./IdentityManagement";
+import { useAdminPage, useIdentityFilters } from "./pagination";
 
 type DepartmentFields = {
   code: string;
@@ -37,24 +44,15 @@ export function DepartmentsPanel({
   selectedTenant,
   onTenantChange,
 }: PanelProps) {
-  const [organizationId, setOrganizationId] = useState<string>();
-  const [page, setPage] = useState(1);
-  const pageSize = 10;
-  const [keyword, setKeyword] = useState("");
-  const [enabled, setEnabled] = useState<boolean>();
+  const table = useIdentityFilters();
   const [editing, setEditing] = useState<IdentityDepartment | "new" | null>(null);
   const [viewing, setViewing] = useState<IdentityDepartment | null>(null);
   const [form] = Form.useForm<DepartmentFields>();
-  const { result, loading, error, reload } = useIdentityPage<IdentityDepartment>(
+  const organizationId = Form.useWatch("organization_id", form);
+  const { result, loading, error, reload } = useAdminPage<IdentityDepartment>(
     "/identity/departments",
-    {
-      tenant_id: selectedTenant,
-      organization_id: organizationId,
-      keyword,
-      enabled,
-      page,
-      page_size: pageSize,
-    },
+    { tenant_id: selectedTenant, ...table.query, page: table.page, page_size: table.pageSize },
+    data,
   );
   const departmentMap = useMemo(
     () => new Map(data.departments.map((item) => [item.id, item])),
@@ -64,23 +62,27 @@ export function DepartmentsPanel({
     type TreeNode = { title: string; value: string; children: TreeNode[] };
     const build = (parentId: string | null): TreeNode[] =>
       data.departments
-        .filter((item) => (item.parent_id ?? null) === parentId)
+        .filter(
+          (item) =>
+            item.organization_id === organizationId && (item.parent_id ?? null) === parentId,
+        )
         .map((item) => ({
           title: `${item.name} (${item.code})`,
           value: item.id,
           children: build(item.id),
         }));
     return build(null);
-  }, [data.departments]);
+  }, [data.departments, organizationId]);
 
   function open(item: IdentityDepartment | "new") {
+    form.resetFields();
     form.setFieldsValue(
       item === "new"
         ? {
             code: "",
             name: "",
             enabled: true,
-            ...(organizationId ? { organization_id: organizationId } : {}),
+            organization_id: table.form.getFieldValue("organization_id"),
           }
         : {
             code: item.code,
@@ -114,83 +116,61 @@ export function DepartmentsPanel({
 
   return (
     <>
-      <IdentityCard error={error}>
-        <div className="eap-identity-filterbar">
-          <Flex gap={12} wrap align="center">
-            <TenantSelect
-              tenants={data.tenants}
-              value={selectedTenant}
-              onChange={(value) => {
-                onTenantChange?.(value);
-                setOrganizationId(undefined);
-                setPage(1);
-              }}
+      <IdentityCard
+        error={error}
+        filters={
+          <IdentitySearch table={table} label="部门" placeholder="部门名称或编码">
+            <Form.Item label="租户">
+              <TenantSelect
+                tenants={data.tenants}
+                value={selectedTenant ?? data.organization?.id}
+                onChange={(value) => onTenantChange?.(value)}
+              />
+            </Form.Item>
+            <Form.Item label="组织" name="organization_id">
+              <Select
+                aria-label="筛选组织"
+                placeholder="全部组织"
+                allowClear
+                options={data.organizations.map((item) => ({ value: item.id, label: item.name }))}
+              />
+            </Form.Item>
+          </IdentitySearch>
+        }
+      >
+        <div className="eap-table-toolbar">
+          <Space size="middle" wrap>
+            <Typography.Text strong>共 {result.total} 条</Typography.Text>
+            <Typography.Text type="secondary">已选 {table.selectedKeys.length} 项</Typography.Text>
+            <IdentityBulkDelete
+              resource="departments"
+              tenant={selectedTenant}
+              table={table}
+              busy={busy}
+              action={action}
+              onDeleted={reload}
             />
-            <Select
-              aria-label="筛选组织"
-              placeholder="全部组织"
-              allowClear
-              style={{ width: 160 }}
-              value={organizationId}
-              onChange={(value) => {
-                setOrganizationId(value);
-                setPage(1);
-              }}
-              options={data.organizations
-                .filter((item) => item.id === selectedTenant || item.id !== selectedTenant)
-                .map((item) => ({ value: item.id, label: item.name }))}
-            />
-            <Input
-              prefix={<Search size={15} />}
-              placeholder="部门名称或编码"
-              aria-label="搜索部门"
-              value={keyword}
-              onChange={(event) => {
-                setKeyword(event.target.value);
-                setPage(1);
-              }}
-              allowClear
-              style={{ width: 220 }}
-            />
-            <Select
-              aria-label="部门状态"
-              value={enabled}
-              onChange={(value) => {
-                setEnabled(value);
-                setPage(1);
-              }}
-              allowClear
-              placeholder="全部状态"
-              style={{ width: 110 }}
-              options={[
-                { value: true, label: "已启用" },
-                { value: false, label: "已停用" },
-              ]}
-            />
-            <Button
-              icon={<RotateCcw size={14} />}
-              onClick={() => {
-                setKeyword("");
-                setOrganizationId(undefined);
-                setEnabled(undefined);
-                setPage(1);
-              }}
-            >
-              重置
-            </Button>
-          </Flex>
+          </Space>
           <Button type="primary" icon={<Plus size={16} />} onClick={() => open("new")}>
             新增部门
           </Button>
         </div>
-        <div style={{ height: "clamp(340px, calc(100dvh - 360px), 600px)" }}>
+        <div className="eap-table-viewport">
           <Table<IdentityDepartment>
+            className="eap-identity-table"
+            size="middle"
+            bordered
+            rowSelection={{
+              selectedRowKeys: table.selectedKeys,
+              onChange: table.setSelectedKeys,
+              preserveSelectedRowKeys: true,
+            }}
             rowKey="id"
             loading={loading}
             dataSource={result.items}
             scroll={{
               x: 1000,
-              y: "clamp(240px, calc(100dvh - 415px), 520px)",
+              y: "var(--eap-table-body-height, 400px)",
             }}
             pagination={false}
             columns={[
@@ -226,7 +206,7 @@ export function DepartmentsPanel({
               {
                 title: "创建时间",
                 dataIndex: "created_at",
-                width: 130,
+                width: 168,
                 render: (value) => <DateText value={value} />,
               },
               {
@@ -268,16 +248,18 @@ export function DepartmentsPanel({
             ]}
           />
         </div>
-        <Flex justify="flex-end" style={{ padding: "12px 20px" }}>
+        <div className="eap-table-pager">
           <Pagination
-            current={page}
-            pageSize={pageSize}
+            current={result.page}
+            pageSize={table.pageSize}
             total={result.total}
-            showSizeChanger={false}
+            showSizeChanger
+            pageSizeOptions={[10, 20, 50, 100]}
+            showQuickJumper
             showTotal={(total) => `共 ${total} 条`}
-            onChange={setPage}
+            onChange={table.changePage}
           />
-        </Flex>
+        </div>
       </IdentityCard>
       <Drawer title="部门详情" open={viewing !== null} onClose={() => setViewing(null)}>
         {viewing && (
@@ -304,6 +286,7 @@ export function DepartmentsPanel({
         )}
       </Drawer>
       <Modal
+        forceRender
         title={editing === "new" ? "新增部门" : "编辑部门"}
         open={editing !== null}
         onCancel={() => setEditing(null)}
@@ -313,7 +296,12 @@ export function DepartmentsPanel({
         cancelText="取消"
         destroyOnHidden
       >
-        <Form form={form} layout="vertical" onFinish={(values) => void save(values)}>
+        <Form
+          name="department-editor"
+          form={form}
+          layout="vertical"
+          onFinish={(values) => void save(values)}
+        >
           <Form.Item name="name" label="部门名称" rules={[{ required: true, whitespace: true }]}>
             <Input maxLength={100} />
           </Form.Item>
@@ -336,6 +324,7 @@ export function DepartmentsPanel({
             rules={[{ required: true, message: "请选择所属组织" }]}
           >
             <Select
+              onChange={() => form.setFieldValue("parent_id", undefined)}
               options={data.organizations.map((item) => ({ value: item.id, label: item.name }))}
             />
           </Form.Item>

@@ -5,17 +5,19 @@ import {
   Card,
   Col,
   Drawer,
+  Empty,
   Flex,
   Form,
   Input,
   Popconfirm,
   Progress,
   Row,
+  Segmented,
+  Spin,
   Select,
   Space,
   Switch,
   Table,
-  Tooltip,
   Typography,
   Upload,
 } from "antd";
@@ -25,7 +27,6 @@ import {
   Eye,
   FileText,
   FileUp,
-  HelpCircle,
   Home,
   Inbox,
   Layers,
@@ -39,6 +40,8 @@ import {
 } from "lucide-react";
 import type { UploadFile } from "antd";
 import { adminApi } from "./api";
+import { useAdminPage, useResourceQuery } from "./pagination";
+import { ResourcePager, ResourceStatus } from "./ResourceListParts";
 import type {
   KnowledgeBase,
   KnowledgeChunkingConfig,
@@ -118,6 +121,24 @@ export function KnowledgePanel({
   onNavigateTab?: ((tab: string) => void) | undefined;
   onRefreshCatalog?: (() => void) | undefined;
 }) {
+  const listQuery = useResourceQuery("knowledge");
+  const technique = ["high_quality", "economical"].includes(listQuery.read("technique"))
+    ? listQuery.read("technique")
+    : "all";
+  const {
+    result: basePage,
+    loading: basesLoading,
+    error: basesError,
+  } = useAdminPage<KnowledgeBase>(
+    "/knowledge-bases",
+    {
+      page: listQuery.page,
+      page_size: listQuery.pageSize,
+      keyword: listQuery.keyword,
+      indexing_technique: technique === "all" ? undefined : technique,
+    },
+    data,
+  );
   const [selected, setSelected] = useState("");
   const selectedRef = useRef("");
   const [wizardMode, setWizardMode] = useState<"create_kb" | "add_doc" | null>(null);
@@ -405,39 +426,38 @@ export function KnowledgePanel({
   return (
     <Flex vertical gap={base ? 0 : "middle"}>
       {!base && (
-        <Flex justify="space-between" align="center" wrap="wrap" gap={12}>
-          <Space wrap size={8}>
-            <Select
-              allowClear
-              aria-label="选择知识库"
-              placeholder="选择知识库"
-              style={{ minWidth: 240 }}
-              value={selected || undefined}
-              options={data.knowledge.map((item) => ({
-                value: item.id,
-                label: `${item.name}${item.enabled ? "" : "（已停用）"}`,
-              }))}
-              onChange={(id) => selectBase(id ?? "")}
-            />
-            <Tooltip title="将知识库绑定到 Agent，并在权限分配中将 Agent 分配给角色。文档索引成功后可由该 Agent 检索。">
-              <span className="eap-help-icon">
-                <HelpCircle size={14} />
-              </span>
-            </Tooltip>
-          </Space>
-          <Space size={8}>
-            <Button icon={<Plus size={14} />} onClick={() => openBase("new")}>
-              新建知识库
-            </Button>
+        <div className="eap-resource-toolbar">
+          <Segmented
+            value={technique}
+            onChange={(value) =>
+              listQuery.update({ technique: value === "all" ? undefined : String(value) }, true)
+            }
+            options={[
+              { value: "all", label: `全部知识库 (${data.knowledge.length})` },
+              { value: "high_quality", label: "高质量" },
+              { value: "economical", label: "经济索引" },
+            ]}
+          />
+          <Input.Search
+            key={listQuery.keyword}
+            defaultValue={listQuery.keyword}
+            maxLength={200}
+            allowClear
+            aria-label="搜索知识库"
+            placeholder="搜索知识库名称或说明..."
+            onSearch={(value) => listQuery.update({ q: value.trim() }, true)}
+          />
+          <Space className="eap-resource-create">
+            <Button onClick={() => openBase("new")}>新建知识库</Button>
             <Button
               type="primary"
-              icon={<FileUp size={14} />}
+              icon={<Plus size={14} />}
               onClick={() => setWizardMode("create_kb")}
             >
-              创建知识库（向导）
+              导入文档创建
             </Button>
           </Space>
-        </Flex>
+        </div>
       )}
       {base ? (
         <div className="eap-dify-kb-shell">
@@ -1284,124 +1304,88 @@ export function KnowledgePanel({
           </div>
         </div>
       ) : (
-        <Row gutter={[14, 14]}>
-          <Col xs={24} sm={12} lg={8}>
-            <div className="eap-dify-create-card" onClick={() => setWizardMode("create_kb")}>
-              <div>
-                <Space size={10} align="start">
-                  <span
-                    className="eap-agent-avatar"
-                    style={{
-                      width: 34,
-                      height: 34,
-                      background: "#eff4ff",
-                      color: "#155eef",
-                    }}
-                  >
-                    <Plus size={17} />
-                  </span>
-                  <div>
-                    <Typography.Text strong style={{ display: "block", fontSize: 14 }}>
-                      创建知识库
-                    </Typography.Text>
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      从本地文件导入数据，构建通用或父子分段知识库
-                    </Typography.Text>
-                  </div>
-                </Space>
-              </div>
-              <Flex
-                justify="space-between"
-                align="center"
-                style={{ paddingTop: 10, borderTop: "1px dashed #e4e7ec" }}
-              >
-                <Space wrap size={[6, 6]}>
-                  <span className="eap-meta-pill">通用 / 父子分段</span>
-                  <span className="eap-meta-pill">高质量 / 经济</span>
-                </Space>
-                <Button
-                  type="link"
-                  size="small"
-                  style={{ padding: 0, fontSize: 12 }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openBase("new");
-                  }}
-                >
-                  创建一个空知识库
-                </Button>
-              </Flex>
-            </div>
-          </Col>
-          {data.knowledge.map((item) => (
-            <Col key={item.id} xs={24} sm={12} lg={8}>
-              <div
-                className="eap-dify-card"
-                style={{ cursor: "pointer" }}
-                onClick={() => selectBase(item.id)}
-              >
-                <Flex justify="space-between" align="flex-start" gap={8}>
-                  <Space size={10} align="start">
-                    <span
-                      className="eap-agent-avatar"
-                      style={{
-                        width: 34,
-                        height: 34,
-                        background: "#fff6ed",
-                        color: "#c4320a",
-                      }}
-                    >
-                      <BookOpen size={17} />
-                    </span>
-                    <div>
-                      <Typography.Text strong style={{ display: "block", fontSize: 14 }}>
-                        {item.name}
-                      </Typography.Text>
-                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        点击进入管理文档与向量索引
+        <div className="eap-resource-list">
+          {basesError && <Alert type="error" showIcon title={basesError} />}
+          <Spin spinning={basesLoading}>
+            <Row gutter={[16, 16]}>
+              {basePage.items.map((item) => (
+                <Col key={item.id} xs={24} sm={12} lg={8}>
+                  <Card role="article" aria-label={item.name} className="eap-resource-card">
+                    <div className="eap-resource-card-head">
+                      <span className="eap-resource-icon is-orange">
+                        <BookOpen size={18} />
+                      </span>
+                      <div className="eap-resource-title">
+                        <Button
+                          type="link"
+                          className="eap-resource-title-link"
+                          onClick={() => selectBase(item.id)}
+                          title={item.name}
+                        >
+                          {item.name}
+                        </Button>
+                        <Typography.Paragraph
+                          type="secondary"
+                          ellipsis={{ rows: 2, tooltip: item.description }}
+                        >
+                          {item.description || "暂无说明"}
+                        </Typography.Paragraph>
+                      </div>
+                    </div>
+                    <div className="eap-resource-meta">
+                      <ResourceStatus
+                        enabled={item.enabled}
+                        name={item.name}
+                        disabled={!!busy}
+                        onChange={(enabled) =>
+                          void action(`knowledge-${item.id}`, () =>
+                            adminApi(`/knowledge-bases/${item.id}`, {
+                              method: "PUT",
+                              body: JSON.stringify({
+                                name: item.name,
+                                description: item.description,
+                                enabled,
+                              }),
+                            }),
+                          )
+                        }
+                      />
+                      <Typography.Text type="secondary">
+                        {item.indexing_technique === "economical" ? "经济索引" : "高质量"} ·{" "}
+                        {normalizeChunking(item.chunking_config).mode === "parent_child"
+                          ? "父子分段"
+                          : "通用分段"}
                       </Typography.Text>
                     </div>
-                  </Space>
-                  <span className={`eap-corner-badge ${item.enabled ? "is-published" : ""}`}>
-                    <span className={`eap-status-dot ${item.enabled ? "is-green" : "is-gray"}`} />
-                    {item.enabled ? "已启用" : "已停用"}
-                  </span>
-                </Flex>
-                {item.description && (
-                  <Typography.Paragraph
-                    type="secondary"
-                    ellipsis={{ rows: 2 }}
-                    style={{ fontSize: 12.5, marginTop: 10, marginBottom: 0 }}
-                  >
-                    {item.description}
-                  </Typography.Paragraph>
-                )}
-                <Space
-                  wrap
-                  size={[6, 6]}
-                  style={{ marginTop: 12, paddingTop: 10, borderTop: "1px dashed #eaecf0" }}
-                >
-                  <span className="eap-meta-pill">
-                    {normalizeChunking(item.chunking_config).mode === "parent_child"
-                      ? "父子分段"
-                      : "通用"}
-                  </span>
-                  <span className="eap-meta-pill">
-                    {(item.indexing_technique ?? "high_quality") === "economical"
-                      ? "经济 · 倒排索引"
-                      : `高质量 · ${
-                          (
-                            SEARCH_METHOD_META[
-                              normalizeRetrieval(item.retrieval_config).search_method
-                            ] ?? SEARCH_METHOD_META.hybrid
-                          ).title
-                        }`}
-                  </span>
-                </Space>
-              </div>
-            </Col>
-          ))}
-        </Row>
+                    <div className="eap-resource-card-foot">
+                      <Typography.Text className="eap-resource-id" ellipsis={{ tooltip: item.id }}>
+                        {item.id}
+                      </Typography.Text>
+                      <Space size={4}>
+                        <Button size="small" type="text" onClick={() => openBase(item)}>
+                          编辑
+                        </Button>
+                        <Button size="small" type="text" onClick={() => selectBase(item.id)}>
+                          管理文档
+                        </Button>
+                      </Space>
+                    </div>
+                  </Card>
+                </Col>
+              ))}
+            </Row>
+            {!basePage.items.length && !basesLoading && !basesError && (
+              <Empty description="没有匹配的知识库" />
+            )}
+          </Spin>
+          <ResourcePager
+            result={basePage}
+            label="知识库"
+            onChange={(page, size) =>
+              listQuery.update({ page: size === listQuery.pageSize ? page : 1, size })
+            }
+          />
+        </div>
       )}
       {/* Dify ModifyRetrievalModal Drawer when clicking [混合检索 · Top K] pill */}
       <Drawer

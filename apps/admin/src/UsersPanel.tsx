@@ -17,11 +17,18 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { KeyRound, Plus, RotateCcw, Search } from "lucide-react";
+import { KeyRound, Plus } from "lucide-react";
 import { adminApi } from "./api";
 import type { IdentityUser, PanelProps } from "./catalog";
-import { IdentityCard, TableActions, TenantSelect } from "./IdentityManagement";
-import { useIdentityPage } from "./identityPagination";
+import {
+  DateText,
+  IdentityCard,
+  IdentitySearch,
+  IdentityBulkDelete,
+  TableActions,
+  TenantSelect,
+} from "./IdentityManagement";
+import { useAdminPage, useIdentityFilters } from "./pagination";
 
 type UserFields = {
   username: string;
@@ -33,29 +40,21 @@ type UserFields = {
 };
 
 export function UsersPanel({ data, busy, action, selectedTenant, onTenantChange }: PanelProps) {
-  const [page, setPage] = useState(1);
-  const pageSize = 10;
-  const [keyword, setKeyword] = useState("");
-  const [departmentId, setDepartmentId] = useState<string>();
-  const [roleId, setRoleId] = useState<string>();
-  const [enabled, setEnabled] = useState<boolean>();
+  const table = useIdentityFilters();
   const [editing, setEditing] = useState<IdentityUser | "new" | null>(null);
   const [viewing, setViewing] = useState<IdentityUser | null>(null);
   const [resetting, setResetting] = useState<IdentityUser | null>(null);
   const [form] = Form.useForm<UserFields>();
   const [passwordForm] = Form.useForm<{ password: string }>();
-  const { result, loading, error, reload } = useIdentityPage<IdentityUser>("/identity/users", {
-    tenant_id: selectedTenant,
-    keyword,
-    department_id: departmentId,
-    role_id: roleId,
-    enabled,
-    page,
-    page_size: pageSize,
-  });
+  const { result, loading, error, reload } = useAdminPage<IdentityUser>(
+    "/identity/users",
+    { tenant_id: selectedTenant, ...table.query, page: table.page, page_size: table.pageSize },
+    data,
+  );
   const roleMap = new Map(data.roles.map((role) => [role.id, role]));
 
   function open(user: IdentityUser | "new") {
+    form.resetFields();
     form.setFieldsValue(
       user === "new"
         ? { username: "", display_name: "", password: "", role_ids: [], enabled: true }
@@ -78,7 +77,7 @@ export function UsersPanel({ data, busy, action, selectedTenant, onTenantChange 
         await adminApi(
           id
             ? `/identity/users/${id}/managed?tenant_id=${selectedTenant ?? ""}`
-            : "/identity/users/managed",
+            : `/identity/users/managed?tenant_id=${selectedTenant ?? ""}`,
           { method: id ? "PUT" : "POST", body: JSON.stringify(values) },
         );
         await reload();
@@ -102,95 +101,71 @@ export function UsersPanel({ data, busy, action, selectedTenant, onTenantChange 
 
   return (
     <>
-      <IdentityCard error={error}>
-        <div className="eap-identity-filterbar">
-          <Flex gap={12} wrap align="center">
-            <TenantSelect
-              tenants={data.tenants}
-              value={selectedTenant}
-              onChange={(value) => {
-                onTenantChange?.(value);
-                setPage(1);
-              }}
+      <IdentityCard
+        error={error}
+        filters={
+          <IdentitySearch table={table} label="人员" placeholder="姓名或登录账号">
+            <Form.Item label="租户">
+              <TenantSelect
+                tenants={data.tenants}
+                value={selectedTenant ?? data.organization?.id}
+                onChange={(value) => onTenantChange?.(value)}
+              />
+            </Form.Item>
+            <Form.Item label="部门" name="department_id">
+              <Select
+                aria-label="筛选部门"
+                placeholder="全部部门"
+                showSearch
+                optionFilterProp="label"
+                allowClear
+                options={data.departments.map((item) => ({ value: item.id, label: item.name }))}
+              />
+            </Form.Item>
+            <Form.Item label="角色" name="role_id">
+              <Select
+                aria-label="筛选角色"
+                placeholder="全部角色"
+                allowClear
+                options={data.roles.map((item) => ({ value: item.id, label: item.name }))}
+              />
+            </Form.Item>
+          </IdentitySearch>
+        }
+      >
+        <div className="eap-table-toolbar">
+          <Space size="middle" wrap>
+            <Typography.Text strong>共 {result.total} 条</Typography.Text>
+            <Typography.Text type="secondary">已选 {table.selectedKeys.length} 项</Typography.Text>
+            <IdentityBulkDelete
+              resource="users"
+              tenant={selectedTenant}
+              table={table}
+              busy={busy}
+              action={action}
+              onDeleted={reload}
             />
-            <Input
-              prefix={<Search size={15} />}
-              placeholder="姓名或登录账号"
-              aria-label="搜索人员"
-              value={keyword}
-              onChange={(event) => {
-                setKeyword(event.target.value);
-                setPage(1);
-              }}
-              allowClear
-              style={{ width: 210 }}
-            />
-            <Select
-              aria-label="筛选部门"
-              placeholder="全部部门"
-              allowClear
-              showSearch
-              optionFilterProp="label"
-              style={{ width: 150 }}
-              value={departmentId}
-              onChange={(value) => {
-                setDepartmentId(value);
-                setPage(1);
-              }}
-              options={data.departments.map((item) => ({ value: item.id, label: item.name }))}
-            />
-            <Select
-              aria-label="筛选角色"
-              placeholder="全部角色"
-              allowClear
-              style={{ width: 140 }}
-              value={roleId}
-              onChange={(value) => {
-                setRoleId(value);
-                setPage(1);
-              }}
-              options={data.roles.map((item) => ({ value: item.id, label: item.name }))}
-            />
-            <Select
-              aria-label="人员状态"
-              value={enabled}
-              onChange={(value) => {
-                setEnabled(value);
-                setPage(1);
-              }}
-              allowClear
-              placeholder="全部状态"
-              style={{ width: 110 }}
-              options={[
-                { value: true, label: "已启用" },
-                { value: false, label: "已停用" },
-              ]}
-            />
-            <Button
-              icon={<RotateCcw size={14} />}
-              onClick={() => {
-                setKeyword("");
-                setDepartmentId(undefined);
-                setRoleId(undefined);
-                setEnabled(undefined);
-                setPage(1);
-              }}
-            >
-              重置
-            </Button>
-          </Flex>
+          </Space>
           <Button type="primary" icon={<Plus size={16} />} onClick={() => open("new")}>
             新增人员
           </Button>
         </div>
-        <div style={{ height: "clamp(340px, calc(100dvh - 360px), 600px)" }}>
+        <div className="eap-table-viewport">
           <Table<IdentityUser>
+            className="eap-identity-table"
+            size="middle"
+            bordered
+            rowSelection={{
+              selectedRowKeys: table.selectedKeys,
+              onChange: table.setSelectedKeys,
+              preserveSelectedRowKeys: true,
+            }}
             rowKey="id"
             loading={loading}
             dataSource={result.items}
             scroll={{
               x: 900,
-              y: "clamp(240px, calc(100dvh - 415px), 520px)",
+              y: "var(--eap-table-body-height, 400px)",
             }}
             pagination={false}
             columns={[
@@ -223,6 +198,12 @@ export function UsersPanel({ data, busy, action, selectedTenant, onTenantChange 
                 render: (value) => (
                   <Tag color={value ? "success" : "default"}>{value ? "启用" : "停用"}</Tag>
                 ),
+              },
+              {
+                title: "创建时间",
+                dataIndex: "created_at",
+                width: 168,
+                render: (value) => <DateText value={value} />,
               },
               {
                 title: "操作",
@@ -274,16 +255,18 @@ export function UsersPanel({ data, busy, action, selectedTenant, onTenantChange 
             ]}
           />
         </div>
-        <Flex justify="flex-end" style={{ padding: "12px 20px" }}>
+        <div className="eap-table-pager">
           <Pagination
-            current={page}
-            pageSize={pageSize}
+            current={result.page}
+            pageSize={table.pageSize}
             total={result.total}
-            showSizeChanger={false}
+            showSizeChanger
+            pageSizeOptions={[10, 20, 50, 100]}
+            showQuickJumper
             showTotal={(total) => `共 ${total} 条`}
-            onChange={setPage}
+            onChange={table.changePage}
           />
-        </Flex>
+        </div>
       </IdentityCard>
       <Drawer
         title="人员详情"
@@ -324,6 +307,7 @@ export function UsersPanel({ data, busy, action, selectedTenant, onTenantChange 
         )}
       </Drawer>
       <Modal
+        forceRender
         title={editing === "new" ? "新增人员" : "编辑人员"}
         open={editing !== null}
         onCancel={() => setEditing(null)}
@@ -333,7 +317,12 @@ export function UsersPanel({ data, busy, action, selectedTenant, onTenantChange 
         cancelText="取消"
         destroyOnHidden
       >
-        <Form form={form} layout="vertical" onFinish={(values) => void save(values)}>
+        <Form
+          name="user-editor"
+          form={form}
+          layout="vertical"
+          onFinish={(values) => void save(values)}
+        >
           <Form.Item
             name="display_name"
             label="姓名"
@@ -395,6 +384,7 @@ export function UsersPanel({ data, busy, action, selectedTenant, onTenantChange 
         </Form>
       </Modal>
       <Modal
+        forceRender
         title={`重置密码 · ${resetting?.display_name ?? ""}`}
         open={resetting !== null}
         onCancel={() => setResetting(null)}
@@ -405,6 +395,7 @@ export function UsersPanel({ data, busy, action, selectedTenant, onTenantChange 
         destroyOnHidden
       >
         <Form
+          name="user-password"
           form={passwordForm}
           layout="vertical"
           onFinish={(values) =>

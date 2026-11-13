@@ -44,6 +44,8 @@ test("六个独立身份管理页面与权限分配 CRUD", async ({ page }) => {
   await expect(page.getByRole("row").filter({ hasText: "E2E 已编辑租户" })).toBeVisible();
 
   await page.getByRole("tab", { name: "组织", exact: true }).click();
+  await expect(page.locator(".eap-page-header")).toContainText("组织管理");
+  await expect(page.locator(".eap-page-body .ant-spin-spinning")).toHaveCount(0);
   await page
     .getByRole("row")
     .filter({ hasText: "本地企业" })
@@ -142,7 +144,8 @@ test("六个独立身份管理页面与权限分配 CRUD", async ({ page }) => {
   await expect(page.getByLabel("搜索角色", { exact: true })).toBeVisible();
   await expect(page.getByRole("checkbox", { name: /启用权限/ })).toHaveCount(0);
   await page.getByLabel("搜索角色", { exact: true }).fill("E2E 操作员");
-  await expect(page.getByRole("listitem").getByText("E2E 操作员", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "查询", exact: true }).click();
+  await expect(page.getByRole("row").getByText("E2E 操作员", { exact: true })).toBeVisible();
   await page.getByRole("radio", { name: "E2E 操作员", exact: true }).check();
   await page.getByRole("checkbox", { name: "分配 E2E 工单助手", exact: true }).check();
   await page.getByRole("button", { name: "保存分配", exact: true }).click();

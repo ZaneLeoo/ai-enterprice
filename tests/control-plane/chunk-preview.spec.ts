@@ -21,7 +21,7 @@ async function startWizard(page: Page) {
   await page.getByLabel("密码", { exact: true }).fill(credentials.password);
   await page.getByRole("button", { name: /^登\s*录$/ }).click();
   await page.getByRole("tab", { name: "知识库", exact: true }).click();
-  await page.getByRole("button", { name: "创建知识库（向导）", exact: true }).click();
+  await page.getByRole("button", { name: "导入文档创建", exact: true }).click();
 }
 
 test("真实 Markdown 预览、修改分段规则与发布索引保持 41 段一致", async ({ page }, testInfo) => {

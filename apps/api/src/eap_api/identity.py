@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import secrets
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Annotated
 from uuid import uuid4
 
@@ -62,6 +63,8 @@ class UserView(BaseModel):
     department_id: str | None = None
     department_code: str | None = None
     department_name: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 class DepartmentInput(BaseModel):

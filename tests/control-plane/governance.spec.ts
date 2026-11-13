@@ -21,17 +21,19 @@ test("治理后台：工具配置、配额与限流策略、价格目录与追�
 
   await page.getByRole("tab", { name: "MCP Servers", exact: true }).click();
   await page
-    .getByRole("row")
-    .filter({ hasText: "Mock MES" })
-    .getByRole("button", { name: "刷新工具", exact: true })
+    .getByRole("article", { name: "Mock MES", exact: true })
+    .getByRole("button", { name: "Mock MES 更多操作", exact: true })
     .click();
+  await page.getByRole("menuitem", { name: "刷新工具", exact: true }).click();
   await page.getByRole("button", { name: "确认版本", exact: true }).click();
   await page.getByRole("button", { name: confirmName }).last().click();
   await expect(page.getByText("没有待确认变化", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "关闭", exact: true }).click();
 
   await page.getByRole("tab", { name: "Tool Registry", exact: true }).click();
-  const writeRow = page.getByRole("row").filter({ hasText: "mes_update_work_order_note" });
+  await page.getByLabel("搜索工具", { exact: true }).fill("mes_update_work_order_note");
+  await page.getByLabel("搜索工具", { exact: true }).press("Enter");
+  const writeRow = page.getByRole("article").filter({ hasText: "mes_update_work_order_note" });
   await expect(writeRow).toBeVisible();
   await expect(page.getByText("开放写入", { exact: true })).toHaveCount(0);
   await writeRow.getByRole("switch").click();

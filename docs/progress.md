@@ -4,6 +4,8 @@
 
 ## 当前状态
 
+- Admin 列表与卡片重构已完成（2026-11-13，IMP-061，接续 `3d798ca`）。按本地 `antd-table-example` 统一五类身份表格及权限分配中的单选角色表格，接通查询、日期筛选、跨页选择、事务化批量删除与 SQL 分页。工具、MCP、Skill、知识库改用统一资源卡片，Agent 使用简洁卡片与整卡编排入口，三类首位新增预设卡片已移除。完整门禁前端45项、后端380项通过，隔离PG身份合同、控制平面12项浏览器回归通过，最终3项列表合同复验通过，包含状态筛选、跨Agent编辑、授权草稿保留和三种桌面高度。API/Worker/MCP/Admin本地容器更新完成，九服务健康、三端HTTP200及PG/Redis通过，8080实际构建包含新列表样式和操作。Agent卡片资料保存到草稿，发布后供成员使用。Admin构建存在既有包体积提示。提交通过 `git log -1 --oneline -- apps/admin/src/resourceLists.css` 查询。
+
 - Agent 单一授权与工具闸门清理已完成（2026-11-13，IMP-060，接续 `bef6e9e`）。角色通过 `agent_ids` 分配 Agent，工具、Skill、知识库和 UI 组件由 Agent 发布配置提供。数据库删除下游资源授权、文档 ACL、工具分类、写入许可和调用确认结构，本地已升级到 `0031_remove_tool_gates`。现有组织目录迁移及身份管理页面一并接通，修复默认租户显示与实际请求范围不一致的问题。统一门禁前端45项、后端380项通过，隔离PG/MCP/HTTP覆盖直接执行、撤权、知识检索与来源、配额审计、提问恢复、Office任务容器和带历史数据的迁移往返。控制平面9个用例分别通过，包含角色勾选Agent并保存、真实模型工单与图表；Chat相关桌面22项通过。API/Worker/MCP/Admin/Chat本地镜像更新完成，九服务健康、三端HTTP200及PG/Redis通过，两个MCP服务的现有工具绑定与远端Schema一致。旧受限文档采用Agent整库范围，历史无Agent会话保留读取管理，新Run需指定Agent。结构回退无法重建已删除策略，升级前备份存放于忽略的`.local`目录。本项覆盖IMP-059的旧授权兼容、文档ACL和写确认保留策略，提交通过`git log -1 --oneline -- apps/api/migrations/versions/0031_remove_tool_gates.py`查询。
 
 - 组织与部门管理补充已完成（2026-11-12，IMP-056，接续 `d970fc5`）。复用租户作为组织，新增多级部门、人员归属、组织名称编辑和 Chat 租户编码登录。隔离 PostgreSQL 验证目录、人数、重复编码、跨租户关联、并发部门循环、创建人员与部门编辑并存、指定租户登录和带数据迁移回退。Admin/Chat 完整浏览器流程通过，覆盖创建、编辑、调部门、启停、空部门删除和租户登录；前端45项、后端378项及完整静态门禁通过。API/Worker/Admin/Chat本地镜像已更新，基础八服务及办公Runner共九服务健康，8080/8081实际构建登录入口与原登录授权合同通过，数据库为 `0027_identity_departments`。管理端当前组织由部署配置确定，租户开通和外部身份同步属于后续能力。接口与权限语义见 [身份与权限模型](identity-and-permissions.md)，提交通过 `git log -1 --oneline -- apps/api/migrations/versions/0027_identity_departments.py` 查询。

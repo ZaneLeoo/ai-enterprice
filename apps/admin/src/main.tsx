@@ -6,6 +6,7 @@ import zhCN from "antd/locale/zh_CN";
 import { App } from "./App";
 import "antd/dist/reset.css";
 import "./admin.css";
+import "./resourceLists.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing root element");

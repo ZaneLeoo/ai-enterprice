@@ -61,10 +61,10 @@ test("后台配置与版本管理 → 官方选择器 → 已发布 Agent 真实
 
   await page.getByRole("tab", { name: "MCP Servers", exact: true }).click();
   await page
-    .getByRole("row")
-    .filter({ hasText: "Mock MES" })
-    .getByRole("button", { name: "刷新工具", exact: true })
+    .getByRole("article", { name: "Mock MES", exact: true })
+    .getByRole("button", { name: "Mock MES 更多操作", exact: true })
     .click();
+  await page.getByRole("menuitem", { name: "刷新工具", exact: true }).click();
   const changesDrawer = page.getByRole("dialog", { name: "Mock MES · 变化与影响" });
   await expect(changesDrawer).toBeVisible();
   const confirmVersionBtn = changesDrawer.getByRole("button", { name: "确认版本", exact: true });
@@ -76,7 +76,9 @@ test("后台配置与版本管理 → 官方选择器 → 已发布 Agent 真实
   await changesDrawer.getByRole("button", { name: "关闭", exact: true }).click();
   await expect(changesDrawer).not.toBeVisible();
   await page.getByRole("tab", { name: "Tool Registry", exact: true }).click();
-  row = page.getByRole("row").filter({ hasText: "calculator" });
+  await page.getByLabel("搜索工具", { exact: true }).fill("calculator");
+  await page.getByLabel("搜索工具", { exact: true }).press("Enter");
+  row = page.getByRole("article", { name: "计算器", exact: true });
   await row.getByRole("switch").click();
   await expect(row.getByRole("switch")).not.toBeChecked();
   await row.getByRole("switch").click();
@@ -88,8 +90,11 @@ test("后台配置与版本管理 → 官方选择器 → 已发布 Agent 真实
   await dialog.locator('input[type="file"]').setInputFiles(skillZip);
   await selectOption(page, "引用工具与版本", "计算器 · v1");
   await dialog.getByRole("button", { name: confirmName }).click();
-  await expect(page.getByRole("row").filter({ hasText: "browser-skill" })).toBeVisible();
-  await page.getByRole("button", { name: "文档与版本" }).click();
+  await expect(page.getByRole("article", { name: "browser-skill", exact: true })).toBeVisible();
+  await page
+    .getByRole("article", { name: "browser-skill", exact: true })
+    .getByRole("button", { name: "文档与版本" })
+    .click();
   await expect(page.getByRole("textbox", { name: "SKILL.md", exact: true })).toHaveValue(
     /Browser acceptance/,
   );
@@ -111,22 +116,24 @@ test("后台配置与版本管理 → 官方选择器 → 已发布 Agent 真实
   await selectOption(page, "工具与版本", "查询模拟工单 · v1");
   await selectOption(page, "Skills 与版本", "browser-skill · v1");
   await dialog.getByRole("button", { name: /保存草稿$/ }).click();
-  row = page.getByRole("row").filter({ hasText: "浏览器验收助手" });
+  row = page.getByRole("article", { name: "浏览器验收助手", exact: true });
   await expect(row).toContainText("草稿");
-  await row.getByRole("button", { name: "发布草稿" }).click();
-  await page.getByRole("button", { name: confirmName }).last().click();
-  await expect(row).toContainText("v1");
-  await row.getByRole("button", { name: "编辑草稿" }).click();
+  await row.getByRole("button", { name: "打开 浏览器验收助手", exact: true }).click();
+  await page.getByRole("button", { name: "发布更新", exact: true }).click();
+  await expect(row.getByText("草稿", { exact: true })).toHaveCount(0);
+  await row.getByRole("button", { name: "打开 浏览器验收助手", exact: true }).click();
   dialog = page.getByRole("dialog");
   await dialog
     .getByLabel("提示词", { exact: true })
     .fill("你是第二版助手，使用工具查询并说明 Mock 来源。");
   await dialog.getByRole("button", { name: /保存草稿$/ }).click();
-  await row.getByRole("button", { name: "发布草稿" }).click();
-  await page.getByRole("button", { name: confirmName }).last().click();
-  await expect(row).toContainText("v2");
-  await row.getByRole("button", { name: "版本历史" }).click();
-  const drawer = page.getByRole("dialog");
+  await row.getByRole("button", { name: "打开 浏览器验收助手", exact: true }).click();
+  await page.getByRole("button", { name: "发布更新", exact: true }).click();
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "打开 浏览器验收助手", exact: true }).click();
+  await page.getByRole("button", { name: "版本历史", exact: true }).click();
+  const drawer = page.getByRole("dialog", { name: /发布历史/ });
+  await expect(drawer.getByRole("row")).toHaveCount(3);
   await drawer
     .getByRole("row")
     .filter({ has: page.getByRole("button", { name: "切换至此版本" }) })
@@ -136,7 +143,8 @@ test("后台配置与版本管理 → 官方选择器 → 已发布 Agent 真实
   await expect(drawer.getByText("当前生效", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "关闭", exact: true }).click();
   await expect(drawer).not.toBeVisible();
-  await expect(row).toContainText("v1");
+  await page.getByRole("button", { name: "返回", exact: true }).click();
+  await expect(row).toBeVisible();
   await page.screenshot({
     path: testInfo.outputPath("admin-agents.png"),
     fullPage: true,

@@ -3,14 +3,13 @@ import {
   Alert,
   Button,
   Card,
+  Table,
   Checkbox,
   Drawer,
   Empty,
   Flex,
   Input,
-  List,
   Modal,
-  Radio,
   Pagination,
   Segmented,
   Skeleton,
@@ -29,14 +28,13 @@ import {
   ShieldCheck,
   Wrench,
 } from "lucide-react";
-import { adminApi } from "./api";
+import { adminApi, describeError } from "./api";
 import type { Agent, IdentityRole, IdentityUser, PanelProps } from "./catalog";
-import { IdentityCard, TenantSelect } from "./IdentityManagement";
-import { useIdentityPage } from "./identityPagination";
+import { IdentityCard, IdentitySearch, TenantSelect } from "./IdentityManagement";
+import { useAdminPage, useIdentityFilters } from "./pagination";
 
 const AGENT_ICONS = [Bot, Wrench, BookOpen, FileText, BarChart3];
 const AGENT_PAGE_SIZE = 10;
-const ROLE_PAGE_SIZE = 10;
 
 type AssignmentFilter = "all" | "assigned" | "unassigned";
 
@@ -55,8 +53,8 @@ export function PermissionsPanel({
   initialRoleId,
 }: PanelProps & { initialRoleId?: string | undefined }) {
   const [roleId, setRoleId] = useState<string | undefined>(initialRoleId);
-  const [roleSearch, setRoleSearch] = useState("");
-  const [rolePage, setRolePage] = useState(1);
+  const roleTable = useIdentityFilters();
+  const [roleError, setRoleError] = useState("");
   const [agentPage, setAgentPage] = useState(1);
   const [agentSearch, setAgentSearch] = useState("");
   const [filter, setFilter] = useState<AssignmentFilter>("all");
@@ -64,21 +62,21 @@ export function PermissionsPanel({
   const [role, setRole] = useState<IdentityRole | null>(null);
   const [roleLoadId, setRoleLoadId] = useState<string | null>(null);
   const [membersOpen, setMembersOpen] = useState(false);
-  const { result: roleResult, loading: rolesLoading } = useIdentityPage<IdentityRole>(
+  const {
+    result: roleResult,
+    loading: rolesLoading,
+    error: rolesError,
+  } = useAdminPage<IdentityRole>(
     "/identity/roles",
     {
       tenant_id: selectedTenant,
-      keyword: roleSearch,
-      page: rolePage,
-      page_size: ROLE_PAGE_SIZE,
+      ...roleTable.query,
+      page: roleTable.page,
+      page_size: roleTable.pageSize,
     },
+    data,
   );
-  const rolePageCount = Math.max(1, Math.ceil(roleResult.total / ROLE_PAGE_SIZE));
-  const currentRolePage = Math.min(rolePage, rolePageCount);
-  const selectedRoleId =
-    roleId && roleResult.items.some((item) => item.id === roleId)
-      ? roleId
-      : roleResult.items[0]?.id;
+  const selectedRoleId = roleId ?? data.roles[0]?.id;
   const roleLoading = !!selectedRoleId && roleLoadId !== selectedRoleId;
   const saving = busy.startsWith("permission-save-");
 
@@ -87,13 +85,22 @@ export function PermissionsPanel({
     let active = true;
     void adminApi<IdentityRole>(
       `/identity/roles/${selectedRoleId}?tenant_id=${selectedTenant ?? ""}`,
-    ).then((item) => {
-      if (active) {
-        setRole(item);
-        setDraftIds(null);
-        setRoleLoadId(selectedRoleId);
-      }
-    });
+    )
+      .then((item) => {
+        if (active) {
+          setRole(item);
+          setDraftIds(null);
+          setRoleLoadId(selectedRoleId);
+          setRoleError("");
+        }
+      })
+      .catch((cause) => {
+        if (active) {
+          setRole(null);
+          setRoleError(describeError(cause));
+          setRoleLoadId(selectedRoleId);
+        }
+      });
     return () => {
       active = false;
     };
@@ -187,7 +194,7 @@ export function PermissionsPanel({
   }
 
   return (
-    <Flex vertical gap={16}>
+    <Flex vertical gap={12} className="eap-permission-page">
       <Alert
         type="info"
         showIcon
@@ -210,88 +217,77 @@ export function PermissionsPanel({
         />
       </Flex>
       <div className="eap-permission-layout">
-        <Card
-          className="eap-permission-roles"
-          style={{
-            height: "clamp(420px, calc(100dvh - 300px), 660px)",
-            display: "flex",
-            flexDirection: "column",
-            flex: "none",
-          }}
-          title={
-            <Flex justify="space-between">
-              <span>选择角色</span>
-              <Typography.Text type="secondary">{roleResult.total}</Typography.Text>
-            </Flex>
-          }
-          styles={{
-            body: {
-              padding: 0,
-              display: "flex",
-              flexDirection: "column",
-              flex: 1,
-              minHeight: 0,
-            },
-          }}
-        >
-          <div className="eap-permission-role-search">
-            <Input
-              prefix={<Search size={15} />}
-              aria-label="搜索角色"
-              placeholder="搜索角色"
-              allowClear
-              value={roleSearch}
-              onChange={(event) => {
-                setRoleSearch(event.target.value);
-                setRolePage(1);
-              }}
-            />
-          </div>
-          {loading || rolesLoading ? (
-            <Skeleton active style={{ padding: 20 }} />
-          ) : (
-            <>
-              <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
-                <List
-                  dataSource={roleResult.items}
-                  locale={{
-                    emptyText: (
-                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无角色" />
-                    ),
-                  }}
-                  renderItem={(item) => (
-                    <List.Item style={{ padding: "12px 16px" }} onClick={() => selectRole(item.id)}>
-                      <Radio
-                        checked={item.id === selectedRoleId}
-                        onChange={() => selectRole(item.id)}
-                        onClick={(event) => event.stopPropagation()}
-                        style={{ width: "100%" }}
+        <div className="eap-permission-roles">
+          <IdentityCard
+            error={rolesError}
+            filters={
+              <IdentitySearch table={roleTable} label="角色" placeholder="搜索角色名称或说明" />
+            }
+          >
+            <div className="eap-table-toolbar">
+              <Typography.Text strong>选择角色</Typography.Text>
+              <Typography.Text type="secondary">共 {roleResult.total} 条</Typography.Text>
+            </div>
+            <div className="eap-table-viewport">
+              <Table<IdentityRole>
+                className="eap-identity-table"
+                bordered
+                size="middle"
+                rowKey="id"
+                loading={loading || rolesLoading}
+                dataSource={roleResult.items}
+                pagination={false}
+                scroll={{ x: 360, y: "var(--eap-table-body-height, 320px)" }}
+                rowSelection={{
+                  type: "radio",
+                  selectedRowKeys: selectedRoleId ? [selectedRoleId] : [],
+                  onChange: (keys) => {
+                    if (keys[0]) selectRole(String(keys[0]));
+                  },
+                  getCheckboxProps: (item) => ({ disabled: saving, "aria-label": item.name }),
+                }}
+                columns={[
+                  {
+                    title: "角色名称",
+                    dataIndex: "name",
+                    ellipsis: true,
+                    render: (name, item) => (
+                      <Button
+                        type="link"
+                        className="eap-table-link"
+                        disabled={saving}
+                        onClick={() => selectRole(item.id)}
                       >
-                        <Typography.Text ellipsis style={{ maxWidth: 200 }}>
-                          {item.name}
-                        </Typography.Text>
-                      </Radio>
-                    </List.Item>
-                  )}
-                />
-              </div>
-              <Flex
-                justify="flex-end"
-                style={{ padding: "10px 12px", borderTop: "1px solid #f2f4f7" }}
-              >
-                <Pagination
-                  size="small"
-                  current={currentRolePage}
-                  total={roleResult.total}
-                  pageSize={ROLE_PAGE_SIZE}
-                  showSizeChanger={false}
-                  showTotal={(total) => `共 ${total} 条`}
-                  onChange={setRolePage}
-                />
-              </Flex>
-            </>
-          )}
-        </Card>
+                        {name}
+                      </Button>
+                    ),
+                  },
+                  { title: "人员", dataIndex: "member_count", width: 68 },
+                  {
+                    title: "状态",
+                    dataIndex: "enabled",
+                    width: 80,
+                    render: (enabled) => (
+                      <Tag color={enabled ? "success" : "default"}>{enabled ? "启用" : "停用"}</Tag>
+                    ),
+                  },
+                ]}
+              />
+            </div>
+            <div className="eap-table-pager">
+              <Pagination
+                size="small"
+                current={roleResult.page}
+                total={roleResult.total}
+                pageSize={roleTable.pageSize}
+                showSizeChanger
+                pageSizeOptions={[10, 20, 50, 100]}
+                showQuickJumper
+                onChange={roleTable.changePage}
+              />
+            </div>
+          </IdentityCard>
+        </div>
         <IdentityCard>
           <Flex
             className="eap-permission-editor-head"
@@ -338,8 +334,12 @@ export function PermissionsPanel({
               </Button>
             </Space>
           </Flex>
-          {roleLoading || !role ? (
+          {roleError ? (
+            <Alert type="error" title={roleError} showIcon />
+          ) : roleLoading ? (
             <Skeleton active style={{ padding: 24 }} />
+          ) : !role ? (
+            <Empty description="请选择角色以分配 Agent" />
           ) : (
             <>
               <div className="eap-permission-toolbar">
@@ -377,14 +377,7 @@ export function PermissionsPanel({
                   </Checkbox>
                 </Space>
               </div>
-              <div
-                className="eap-permission-agent-grid"
-                style={{
-                  height: "clamp(200px, calc(100dvh - 480px), 480px)",
-                  overflowY: "auto",
-                  alignContent: "start",
-                }}
-              >
+              <div className="eap-permission-agent-grid">
                 {pageAgents.length === 0 ? (
                   <Empty
                     image={Empty.PRESENTED_IMAGE_SIMPLE}

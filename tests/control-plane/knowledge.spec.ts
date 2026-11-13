@@ -29,6 +29,7 @@ test("知识库管理：上传索引、检索来源和 Agent 绑定", async ({ p
   let modal = page.getByRole("dialog");
   await modal.getByLabel("知识库名称", { exact: true }).fill("浏览器 MES 规范");
   await modal.getByRole("button", { name: confirmName }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "上传文档", exact: true })).toBeVisible();
   const bases = await page.request.get("http://127.0.0.1:5173/api/v1/admin/knowledge-bases");
   const base = ((await bases.json()) as { id: string; name: string }[]).find(
@@ -117,7 +118,7 @@ test("全屏三步向导：父子分段实时预览、子块召回详情弹窗�
   await page.getByRole("tab", { name: "知识库", exact: true }).click();
 
   // 1. 进入全屏三步创建向导（验证全局侧栏已收起）
-  await page.getByRole("button", { name: "创建知识库（向导）", exact: true }).click();
+  await page.getByRole("button", { name: "导入文档创建", exact: true }).click();
   await expect(page.getByRole("tablist", { name: "控制台导航" })).toHaveCount(0);
 
   const sampleMd = [
@@ -180,7 +181,7 @@ test("全屏三步向导：父子分段实时预览、子块召回详情弹窗�
   // 返回知识库列表，再验证「经济模式（倒排索引）」创建与免向量召回
   await page.getByRole("button", { name: "知识库", exact: true }).click();
   await expect(page.getByRole("tablist", { name: "控制台导航" })).toBeVisible();
-  await page.getByRole("button", { name: "创建知识库（向导）", exact: true }).click();
+  await page.getByRole("button", { name: "导入文档创建", exact: true }).click();
   await page.locator('input[type="file"]').setInputFiles({
     name: "wms-economical.md",
     mimeType: "text/markdown",

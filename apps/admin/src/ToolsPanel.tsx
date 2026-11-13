@@ -1,31 +1,49 @@
 import { useState } from "react";
 import {
+  Alert,
   Button,
+  Card,
   Col,
   Drawer,
   Empty,
   Flex,
   Form,
   Input,
-  Pagination,
   Row,
+  Spin,
   Segmented,
   Space,
-  Switch,
   Table,
+  Tooltip,
   Typography,
 } from "antd";
-import { Wrench } from "lucide-react";
+import { HelpCircle, Wrench } from "lucide-react";
 import { adminApi } from "./api";
 import { McpLogo } from "./ProviderLogos";
 import type { PanelProps, Tool, ToolVersion } from "./catalog";
+import { useAdminPage, useResourceQuery } from "./pagination";
+import { ResourcePager, ResourceStatus } from "./ResourceListParts";
 
 export function ToolsPanel({ data, loading, busy, action }: PanelProps) {
   const [editing, setEditing] = useState<Tool | null>(null);
-  const [sourceFilter, setSourceFilter] = useState<"all" | "builtin" | "mcp">("all");
-  const [searchText, setSearchText] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const query = useResourceQuery("tools");
+  const sourceFilter = ["builtin", "mcp"].includes(query.read("source"))
+    ? query.read("source")
+    : "all";
+  const {
+    result,
+    loading: pageLoading,
+    error,
+  } = useAdminPage<Tool>(
+    "/tools",
+    {
+      page: query.page,
+      page_size: query.pageSize,
+      keyword: query.keyword,
+      source: sourceFilter === "all" ? undefined : sourceFilter,
+    },
+    data,
+  );
   const [history, setHistory] = useState<{ tool: Tool; versions: ToolVersion[] } | null>(null);
   const [form] = Form.useForm<{ display_name: string; notes: string }>();
   async function update(
@@ -48,180 +66,145 @@ export function ToolsPanel({ data, loading, busy, action }: PanelProps) {
     );
   }
 
-  const filteredTools = data.tools.filter((tool) => {
-    if (sourceFilter !== "all" && tool.source !== sourceFilter) return false;
-    if (searchText.trim()) {
-      const q = searchText.trim().toLowerCase();
-      return (
-        tool.display_name.toLowerCase().includes(q) ||
-        tool.name.toLowerCase().includes(q) ||
-        tool.notes.toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
-  const pageCount = Math.max(1, Math.ceil(filteredTools.length / pageSize));
-  const currentPage = Math.min(page, pageCount);
-  const pagedTools = filteredTools.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-
   return (
     <>
-      <Flex
-        justify="space-between"
-        align="center"
-        wrap="wrap"
-        gap={12}
-        style={{ marginBottom: 16 }}
-      >
-        <Space wrap>
+      <div className="eap-resource-list">
+        <div className="eap-resource-toolbar">
           <Segmented
             value={sourceFilter}
-            onChange={(val) => {
-              setSourceFilter(val as "all" | "builtin" | "mcp");
-              setPage(1);
-            }}
+            onChange={(value) =>
+              query.update({ source: value === "all" ? undefined : String(value) }, true)
+            }
             options={[
               { label: `全部工具 (${data.tools.length})`, value: "all" },
               {
-                label: `内置 (${data.tools.filter((t) => t.source === "builtin").length})`,
+                label: `内置 (${data.tools.filter((tool) => tool.source === "builtin").length})`,
                 value: "builtin",
               },
               {
-                label: `MCP 发现 (${data.tools.filter((t) => t.source === "mcp").length})`,
+                label: `MCP 发现 (${data.tools.filter((tool) => tool.source === "mcp").length})`,
                 value: "mcp",
               },
             ]}
           />
           <Input.Search
+            key={query.keyword}
+            defaultValue={query.keyword}
+            maxLength={200}
             allowClear
+            aria-label="搜索工具"
             placeholder="搜索工具名称或调用名..."
-            style={{ width: 240 }}
-            value={searchText}
-            onChange={(e) => {
-              setSearchText(e.target.value);
-              setPage(1);
-            }}
+            onSearch={(value) => query.update({ q: value.trim() }, true)}
           />
-        </Space>
-      </Flex>
-      {filteredTools.length > 0 ? (
-        <>
-          <Row gutter={[14, 14]}>
-            {pagedTools.map((tool) => (
-              <Col key={`card-${tool.id}`} xs={24} sm={12} lg={8}>
-                <div role="row" className="eap-dify-card">
-                  <div>
-                    <Flex justify="space-between" align="flex-start" gap={8}>
-                      <Space align="start" size={10}>
+          <Typography.Text type="secondary" className="eap-resource-hint">
+            工具说明来源{" "}
+            <Tooltip title="工具说明由代码或 MCP 发现维护，后台可编辑显示名称与管理备注。">
+              <HelpCircle size={14} />
+            </Tooltip>
+          </Typography.Text>
+        </div>
+        {error && <Alert type="error" showIcon title={error} />}
+        <Spin spinning={pageLoading || loading}>
+          {result.items.length ? (
+            <Row gutter={[16, 16]}>
+              {result.items.map((tool) => {
+                const pending =
+                  tool.current_version !== tool.observed_version || tool.current_version === null;
+                const version = pending
+                  ? tool.observed_version === null
+                    ? "远端已移除"
+                    : `待确认 v${tool.observed_version}`
+                  : tool.current_version! > 1
+                    ? `v${tool.current_version}`
+                    : "";
+                return (
+                  <Col key={tool.id} xs={24} sm={12} lg={8}>
+                    <Card
+                      role="article"
+                      aria-label={tool.display_name}
+                      className="eap-resource-card"
+                    >
+                      <div className="eap-resource-card-head">
                         <span
-                          className="eap-agent-avatar"
-                          style={{
-                            width: 34,
-                            height: 34,
-                            background: tool.source === "builtin" ? "#eff4ff" : "#f4f3ff",
-                            color: tool.source === "builtin" ? "#155eef" : "#5925dc",
-                          }}
+                          className={`eap-resource-icon ${tool.source === "mcp" ? "is-purple" : "is-blue"}`}
                         >
-                          {tool.source === "builtin" ? <Wrench size={16} /> : <McpLogo size={17} />}
+                          {tool.source === "builtin" ? <Wrench size={18} /> : <McpLogo size={18} />}
                         </span>
-                        <div>
-                          <Typography.Text strong style={{ display: "block", fontSize: 14 }}>
+                        <div className="eap-resource-title">
+                          <Typography.Text strong ellipsis={{ tooltip: tool.display_name }}>
                             {tool.display_name}
                           </Typography.Text>
-                          <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
-                            {tool.name}
-                          </Typography.Text>
+                          {tool.name !== tool.display_name && (
+                            <Typography.Text
+                              className="eap-resource-call"
+                              ellipsis={{ tooltip: tool.name }}
+                            >
+                              {tool.name}
+                            </Typography.Text>
+                          )}
                         </div>
-                      </Space>
-                      <Switch
-                        size="small"
-                        checked={tool.enabled}
-                        disabled={!!busy}
-                        aria-label={`启用 ${tool.display_name}`}
-                        onChange={(enabled) => void update(tool, { enabled })}
-                      />
-                    </Flex>
-                    {tool.notes && (
-                      <Typography.Paragraph
-                        type="secondary"
-                        ellipsis={{ rows: 1 }}
-                        style={{ fontSize: 12.5, marginTop: 8, marginBottom: 0 }}
-                      >
-                        {tool.notes}
-                      </Typography.Paragraph>
-                    )}
-                    <Space wrap size={[6, 6]} style={{ marginTop: 10, marginBottom: 12 }}>
-                      <span className="eap-meta-pill">{tool.source}</span>
-                      <span className="eap-meta-pill">
-                        v{tool.current_version ?? "待确认"} / {tool.observed_version ?? "已移除"}
-                      </span>
-                    </Space>
-                  </div>
-                  <Flex
-                    justify="space-between"
-                    align="center"
-                    wrap="wrap"
-                    gap={6}
-                    style={{ paddingTop: 10, borderTop: "1px solid #f2f4f7" }}
-                  >
-                    <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                      {tool.id}
-                    </Typography.Text>
-                    <Space size={4} wrap>
-                      <Button
-                        size="small"
-                        onClick={() => {
-                          form.setFieldsValue({
-                            display_name: tool.display_name,
-                            notes: tool.notes,
-                          });
-                          setEditing(tool);
-                        }}
-                      >
-                        编辑说明
-                      </Button>
-                      <Button
-                        size="small"
-                        disabled={!!busy}
-                        onClick={() =>
-                          void action("tool-versions", async () => {
-                            const versions = await adminApi<ToolVersion[]>(
-                              `/tools/${encodeURIComponent(tool.id)}/versions`,
-                            );
-                            setHistory({ tool, versions });
-                          })
-                        }
-                      >
-                        Schema 历史
-                      </Button>
-                    </Space>
-                  </Flex>
-                </div>
-              </Col>
-            ))}
-          </Row>
-          <Flex justify="flex-end" style={{ marginTop: 16 }}>
-            <Pagination
-              current={currentPage}
-              pageSize={pageSize}
-              total={filteredTools.length}
-              showSizeChanger
-              pageSizeOptions={[10, 20, 50]}
-              showTotal={(total) => `共 ${total} 条`}
-              onChange={(nextPage, nextPageSize) => {
-                if (nextPageSize !== pageSize) {
-                  setPage(1);
-                  setPageSize(nextPageSize);
-                } else {
-                  setPage(nextPage);
-                }
-              }}
-            />
-          </Flex>
-        </>
-      ) : (
-        !loading && <Empty description="暂无匹配的工具" />
-      )}
+                      </div>
+                      <div className="eap-resource-meta">
+                        <ResourceStatus
+                          enabled={tool.enabled}
+                          name={tool.display_name}
+                          disabled={!!busy}
+                          loading={busy === `tool-${tool.id}`}
+                          onChange={(enabled) => void update(tool, { enabled })}
+                        />
+                        {version && (
+                          <Typography.Text
+                            className={`eap-resource-version ${pending ? "is-pending" : ""}`}
+                          >
+                            {version}
+                          </Typography.Text>
+                        )}
+                      </div>
+                      <div className="eap-resource-card-foot">
+                        <Typography.Text
+                          className="eap-resource-id"
+                          ellipsis={{ tooltip: tool.id }}
+                        >
+                          {tool.id}
+                        </Typography.Text>
+                        <Space size={4}>
+                          <Button size="small" type="text" onClick={() => setEditing(tool)}>
+                            编辑
+                          </Button>
+                          <Button
+                            size="small"
+                            type="text"
+                            disabled={!!busy}
+                            onClick={() =>
+                              void action("tool-versions", async () => {
+                                const versions = await adminApi<ToolVersion[]>(
+                                  `/tools/${encodeURIComponent(tool.id)}/versions`,
+                                );
+                                setHistory({ tool, versions });
+                              })
+                            }
+                          >
+                            版本历史
+                          </Button>
+                        </Space>
+                      </div>
+                    </Card>
+                  </Col>
+                );
+              })}
+            </Row>
+          ) : (
+            !pageLoading && !error && <Empty description="没有匹配的工具" />
+          )}
+        </Spin>
+        <ResourcePager
+          result={result}
+          label="工具"
+          onChange={(page, size) =>
+            query.update({ page: size === query.pageSize ? page : 1, size })
+          }
+        />
+      </div>
       <Drawer
         title={
           <Space size={8}>
@@ -231,7 +214,7 @@ export function ToolsPanel({ data, loading, busy, action }: PanelProps) {
             >
               <Wrench size={15} />
             </span>
-            <span>{`工具说明 · ${editing?.display_name ?? ""}`}</span>
+            <span>{`编辑工具 · ${editing?.display_name ?? ""}`}</span>
           </Space>
         }
         open={!!editing}
@@ -282,7 +265,7 @@ export function ToolsPanel({ data, loading, busy, action }: PanelProps) {
         </Form>
       </Drawer>
       <Drawer
-        title={`${history?.tool.display_name ?? ""} · Schema 历史`}
+        title={`${history?.tool.display_name ?? ""} · 版本历史`}
         open={!!history}
         onClose={() => setHistory(null)}
         size="large"

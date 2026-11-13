@@ -37,6 +37,7 @@ export type AgentDraft = {
 };
 export type Agent = {
   id: string;
+  updated_at: string;
   draft: AgentDraft;
   enabled: boolean;
   published_version: number | null;
@@ -115,6 +116,8 @@ export type IdentityUser = {
   department_id?: string | null;
   department_code?: string | null;
   department_name?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
 };
 export type IdentityDepartment = {
   id: string;

@@ -1,0 +1,561 @@
+.eap-studio-shell:has(.eap-table-page-body) {
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.eap-page-header {
+  flex: none;
+}
+
+.eap-app-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.eap-table-page-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 12px 20px;
+  overflow: hidden;
+  background: #f5f7fa;
+}
+
+.eap-identity-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+}
+
+.eap-query-card,
+.eap-identity-card {
+  border-radius: 10px;
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 4%),
+    0 4px 12px rgb(0 0 0 / 4%);
+}
+
+.eap-query-card {
+  flex: none;
+}
+
+.eap-query-card > .ant-card-body {
+  padding: 14px 20px;
+}
+
+.eap-query-form {
+  gap: 12px 16px;
+}
+
+.eap-query-form .ant-form-item {
+  margin: 0;
+}
+
+.eap-query-form .ant-input-affix-wrapper,
+.eap-query-form .ant-input {
+  width: 190px;
+}
+
+.eap-query-form .ant-select {
+  width: 160px;
+}
+
+.eap-query-form .ant-picker-range {
+  width: 260px;
+}
+
+.eap-query-form .eap-query-actions {
+  margin-left: auto;
+}
+
+.eap-identity-card {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.eap-identity-card > .ant-card-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 10px 20px;
+}
+
+.eap-table-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 32px;
+  margin-bottom: 6px;
+}
+
+.eap-table-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.eap-identity-table .ant-table-thead > tr > th {
+  height: 44px !important;
+  padding: 6px 16px !important;
+  background: #fafafa;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.eap-identity-table .ant-table-tbody > tr.ant-table-row > td {
+  height: var(--eap-table-row-height, 48px) !important;
+  padding: 6px 16px !important;
+}
+
+.eap-identity-table .ant-table-body {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(0 0 0 / 22%) transparent;
+}
+
+.eap-identity-table .ant-avatar {
+  width: 24px;
+  height: 24px;
+  color: #fff;
+  background: #1677ff;
+  font-size: 12px;
+}
+
+.eap-identity-table .ant-table-cell-fix-right {
+  white-space: nowrap;
+}
+
+.eap-table-pager {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  padding-top: 8px;
+}
+
+.eap-resource-page-body {
+  flex: 1;
+  background: #f5f7fa;
+}
+
+.eap-resource-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 1500px;
+  margin: 0 auto;
+}
+
+.eap-resource-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.eap-resource-toolbar > .ant-input-search {
+  width: 280px;
+  max-width: 100%;
+}
+
+.eap-resource-create,
+.eap-resource-hint {
+  margin-left: auto;
+}
+
+.eap-resource-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.eap-resource-list .ant-row > .ant-col {
+  display: flex;
+}
+
+.eap-resource-card {
+  width: 100%;
+  height: 100%;
+  border-radius: 12px;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.eap-resource-card:hover {
+  border-color: #d9e4f5;
+  box-shadow: 0 4px 16px rgb(22 119 255 / 8%);
+}
+
+.eap-resource-card > .ant-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  padding: 16px;
+}
+
+.eap-resource-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.eap-resource-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+
+.eap-resource-icon.is-blue {
+  color: #1677ff;
+  background: #eef4ff;
+}
+
+.eap-resource-icon.is-purple {
+  color: #7c4dff;
+  background: #f6efff;
+}
+
+.eap-resource-icon.is-green {
+  color: #027a48;
+  background: #ecfdf3;
+}
+
+.eap-resource-icon.is-orange {
+  color: #c4320a;
+  background: #fff6ed;
+}
+
+.eap-resource-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.eap-resource-title > .ant-typography {
+  display: block;
+}
+
+.eap-resource-title > .ant-typography:first-child {
+  font-size: 15px;
+}
+
+.eap-resource-title-link.ant-btn {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  padding: 0;
+  overflow: hidden;
+  color: var(--dify-text-primary);
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eap-resource-title > .ant-typography-secondary {
+  margin: 2px 0 0;
+  color: var(--dify-text-muted);
+  font-size: 12px;
+}
+
+.eap-resource-call,
+.eap-resource-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.eap-resource-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: 12px;
+}
+
+.eap-resource-status.ant-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-color: #f0f0f0;
+  border-radius: 6px;
+  color: var(--dify-text-secondary);
+  background: #fafafa;
+  font-size: 12px;
+  box-shadow: none;
+}
+
+.eap-resource-status .eap-status-dot {
+  background: #bfbfbf;
+}
+
+.eap-resource-status.is-on .eap-status-dot {
+  background: #52c41a;
+  box-shadow: 0 0 0 3px rgb(82 196 26 / 12%);
+}
+
+.eap-resource-version {
+  margin-left: auto;
+  color: var(--dify-text-muted);
+  font-size: 12px;
+}
+
+.eap-resource-version.is-pending {
+  color: #b54708;
+}
+
+.eap-resource-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid #f2f3f5;
+}
+
+.eap-resource-id {
+  flex: 1;
+  min-width: 0;
+  color: var(--dify-text-muted);
+}
+
+.eap-resource-sync {
+  font-size: 12px;
+}
+
+.eap-resource-pager {
+  padding: 4px 0 8px;
+}
+
+.eap-resource-pager .ant-pagination {
+  margin-left: auto;
+}
+
+.eap-agent-card {
+  position: relative;
+  width: 100%;
+  min-height: 142px;
+  border-color: #f2f3f5;
+  border-radius: 12px;
+  box-shadow:
+    0 1px 3px rgb(16 24 40 / 4%),
+    0 1px 2px rgb(16 24 40 / 3%);
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.eap-agent-card:hover {
+  border-color: #e6e8ec;
+  box-shadow: 0 6px 18px rgb(16 24 40 / 8%);
+}
+
+.eap-agent-card > .ant-card-body {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 28px;
+  height: 100%;
+  padding: 16px 18px;
+}
+
+.eap-agent-card-open {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border: none;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.eap-agent-card-open:focus-visible,
+.eap-agent-more:focus-visible {
+  outline: 2px solid #1677ff;
+  outline-offset: 2px;
+}
+
+.eap-agent-card-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.eap-agent-card-avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.eap-agent-card-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.eap-agent-card-info > .ant-typography {
+  display: block;
+  line-height: 22px;
+}
+
+.eap-agent-card-info > .ant-typography-secondary {
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.eap-agent-more.ant-btn {
+  position: relative;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-top: 4px;
+  color: var(--dify-text-muted);
+  background: #f7f7f8;
+  pointer-events: auto;
+}
+
+.eap-agent-draft {
+  position: absolute;
+  top: 0;
+  right: 16px;
+  padding: 0 8px;
+  border-radius: 0 0 6px 6px;
+  color: #7c5cff;
+  background: #f4f0ff;
+  font-size: 11px;
+  line-height: 18px;
+  pointer-events: none;
+}
+
+.eap-agent-card-bottom {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--dify-text-muted);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.eap-agent-card-bottom > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.eap-agent-card-time {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.eap-permission-page {
+  flex: 1;
+  min-height: 0;
+}
+
+.eap-permission-layout {
+  flex: 1;
+  grid-template-columns: minmax(360px, 0.6fr) minmax(0, 1fr);
+  align-items: stretch;
+  min-height: 0;
+}
+
+.eap-permission-roles {
+  min-height: 0;
+}
+
+.eap-permission-roles .eap-query-form > .ant-form-item {
+  flex: 1 1 100%;
+}
+
+.eap-permission-roles .eap-query-form .ant-form-item-label {
+  width: 64px;
+}
+
+.eap-permission-roles .eap-query-form .ant-input-affix-wrapper,
+.eap-permission-roles .eap-query-form .ant-select,
+.eap-permission-roles .eap-query-form .ant-picker-range {
+  width: 100%;
+}
+
+.eap-permission-roles .eap-query-form .eap-query-actions {
+  flex-basis: auto;
+}
+
+.eap-permission-roles .ant-pagination {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 6px;
+}
+
+.eap-permission-agent-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  align-content: start;
+}
+
+.eap-permission-editor-head,
+.eap-permission-toolbar {
+  flex: none;
+  padding: 10px 0;
+}
+
+@media (max-width: 1100px) {
+  .eap-permission-layout {
+    grid-template-columns: minmax(320px, 0.7fr) minmax(0, 1fr);
+  }
+
+  .eap-permission-agent-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .eap-permission-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: 440px minmax(480px, 1fr);
+    overflow: auto;
+  }
+
+  .eap-table-page-body {
+    padding: 10px;
+  }
+
+  .eap-query-card > .ant-card-body,
+  .eap-identity-card > .ant-card-body {
+    padding: 12px;
+  }
+
+  .eap-resource-hint {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eap-resource-card,
+  .eap-agent-card {
+    transition: none;
+  }
+}

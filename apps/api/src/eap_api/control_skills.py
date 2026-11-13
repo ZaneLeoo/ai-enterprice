@@ -5,6 +5,7 @@ from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Form, UploadFile
+from psycopg import sql
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
@@ -13,6 +14,7 @@ from eap_api.admin_auth import ADMIN_PATH, require_admin
 from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_tools import VersionRef, active_tool
+from eap_api.pagination import CatalogQueryDep, PageView, catalog_list
 from eap_api.skill_package import MAX_UPLOAD, SkillPackage, read_skill_package
 
 router = APIRouter(
@@ -114,14 +116,23 @@ async def append_skill(
 
 
 @router.get("")
-async def list_skills(db: ControlDB) -> list[SkillView]:
+async def list_skills(
+    db: ControlDB, query: CatalogQueryDep
+) -> list[SkillView] | PageView[SkillView]:
     async with db.pool.connection() as conn:
-        rows = await fetch_all(
+        return await catalog_list(
             conn,
-            "SELECT s.*,v.description FROM control_skills s JOIN control_skill_versions v "
-            "ON v.skill_id=s.id AND v.version=s.current_version ORDER BY s.name",
+            SkillView,
+            query,
+            select=sql.SQL(
+                "SELECT s.*,v.description FROM control_skills s JOIN control_skill_versions v "
+                "ON v.skill_id=s.id AND v.version=s.current_version WHERE "
+                "(%s::text IS NULL OR concat_ws(' ',s.name,v.description,s.id) ILIKE '%%'||%s::text||'%%') "
+                "AND (%s::boolean IS NULL OR s.enabled=%s::boolean)"
+            ),
+            params=(query.keyword, query.keyword, query.enabled, query.enabled),
+            order=sql.SQL(" ORDER BY s.name,s.id"),
         )
-    return [SkillView.model_validate(row) for row in rows]
 
 
 @router.post("", status_code=201)

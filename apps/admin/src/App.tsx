@@ -37,7 +37,7 @@ import {
   UserRound,
   Wrench,
 } from "lucide-react";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes, useSearchParams } from "react-router-dom";
 import { adminApi, AdminApiError, describeError } from "./api";
 import { McpLogo } from "./ProviderLogos";
 import { AgentsPanel } from "./AgentsPanel";
@@ -114,7 +114,7 @@ const TAB_META: Record<TabKey, { title: string; tooltip: string }> = {
   },
   knowledge: {
     title: "企业知识库",
-    tooltip: "管理多源企业文档、切片向量索引、双重角色权限与召回测试。",
+    tooltip: "管理企业文档、切片索引与召回测试，在 Agent 编排中配置知识库。",
   },
   models: {
     title: "模型库",
@@ -122,7 +122,7 @@ const TAB_META: Record<TabKey, { title: string; tooltip: string }> = {
   },
   tools: {
     title: "Tool Registry",
-    tooltip: "统一治理内置工具与 MCP 工具的 Schema 版本、启停状态及写操作确认许可。",
+    tooltip: "管理内置工具与 MCP 工具的 Schema 版本和启停状态。",
   },
   mcp: {
     title: "MCP Servers",
@@ -516,6 +516,15 @@ function Resources({
     onNavigate: (tab) => onTabChange(tab as TabKey),
   };
   const currentMeta = TAB_META[activeTab];
+  const isIdentityTable = [
+    "tenants",
+    "organizations",
+    "departments",
+    "users",
+    "roles",
+    "permissions",
+  ].includes(activeTab);
+  const isResourceList = ["agents", "tools", "mcp", "skills", "knowledge"].includes(activeTab);
   const isFullKnowledge = activeTab === "knowledge" && Boolean(immersiveKnowledge);
 
   return (
@@ -547,7 +556,10 @@ function Resources({
           </Button>
         </div>
       )}
-      <div className="eap-page-body" style={isFullKnowledge ? { padding: 0 } : undefined}>
+      <div
+        className={`eap-page-body ${isIdentityTable ? "eap-table-page-body" : ""} ${isResourceList && !isFullKnowledge ? "eap-resource-page-body" : ""}`}
+        style={isFullKnowledge ? { padding: 0 } : undefined}
+      >
         {error && <Alert type="error" showIcon title={error} style={{ marginBottom: 16 }} />}
         {activeTab === "home" && <HomeOverview data={data} onNavigate={onTabChange} />}
         {activeTab === "models" && <ModelsPanel {...props} />}
@@ -568,16 +580,26 @@ function Resources({
         )}
         {activeTab === "ui-components" && <UiComponentsPanel {...props} />}
         {activeTab === "tenants" && (
-          <DirectoryPanel {...panelProps} resource="tenants" title="租户" />
+          <DirectoryPanel
+            key={`tenants-${selectedTenant}`}
+            {...panelProps}
+            resource="tenants"
+            title="租户"
+          />
         )}
         {activeTab === "organizations" && (
-          <DirectoryPanel {...panelProps} resource="organizations" title="组织" />
+          <DirectoryPanel
+            key={`organizations-${selectedTenant}`}
+            {...panelProps}
+            resource="organizations"
+            title="组织"
+          />
         )}
-        {activeTab === "departments" && <DepartmentsPanel {...panelProps} />}
-        {activeTab === "users" && <UsersPanel {...panelProps} />}
-        {activeTab === "roles" && <RolesPanel {...panelProps} />}
+        {activeTab === "departments" && <DepartmentsPanel key={selectedTenant} {...panelProps} />}
+        {activeTab === "users" && <UsersPanel key={selectedTenant} {...panelProps} />}
+        {activeTab === "roles" && <RolesPanel key={selectedTenant} {...panelProps} />}
         {activeTab === "permissions" && (
-          <PermissionsPanel key="permissions" {...panelProps} initialRoleId={permissionRoleId} />
+          <PermissionsPanel key={selectedTenant} {...panelProps} initialRoleId={permissionRoleId} />
         )}
         {activeTab === "usage" && (
           <UsagePanel onExpired={onExpired} users={data.users} agents={data.agents} />
@@ -595,7 +617,16 @@ function Console() {
   const [session, setSession] = useState<AdminSession | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const [activeTab, setActiveTab] = useState<TabKey>("models");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = searchParams.get("tab");
+  const activeTab: TabKey = tab && Object.hasOwn(TAB_META, tab) ? (tab as TabKey) : "models";
+  function setActiveTab(next: TabKey) {
+    setSearchParams((previous) => {
+      const params = new URLSearchParams(previous);
+      params.set("tab", next);
+      return params;
+    });
+  }
   const [immersiveKnowledge, setImmersiveKnowledge] = useState(false);
   const [catalogSnap, setCatalogSnap] = useState<Catalog | null>(null);
 
@@ -995,7 +1026,7 @@ function Console() {
             </Typography.Title>
           </div>
         )}
-        <div style={{ padding: session?.username ? 0 : 24 }}>
+        <div className="eap-app-content" style={{ padding: session?.username ? 0 : 24 }}>
           {error && <Alert title={error} type="error" showIcon style={{ marginBottom: 16 }} />}
           {session?.username ? (
             <Resources

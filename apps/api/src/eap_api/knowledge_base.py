@@ -9,6 +9,7 @@ from typing import Annotated, Literal, cast
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Form, Query, Response, UploadFile
+from psycopg import sql
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from pydantic import (
@@ -37,6 +38,7 @@ from eap_api.knowledge_parser import (
     validate_document_type,
 )
 from eap_api.knowledge_storage import KnowledgeStorage
+from eap_api.pagination import CatalogQueryDep, PageView, catalog_list
 from eap_api.store import ChatStore
 
 KnowledgeName = Annotated[
@@ -159,14 +161,33 @@ async def recover_document_uploads(store: ChatStore) -> None:
 
 
 @router.get("")
-async def list_knowledge_bases(db: ControlDB) -> list[KnowledgeBaseView]:
+async def list_knowledge_bases(
+    db: ControlDB,
+    query: CatalogQueryDep,
+    indexing_technique: IndexingTechnique | None = None,
+) -> list[KnowledgeBaseView] | PageView[KnowledgeBaseView]:
     async with db.pool.connection() as conn:
-        rows = await fetch_all(
+        return await catalog_list(
             conn,
-            "SELECT * FROM knowledge_bases WHERE tenant_id=%s ORDER BY updated_at DESC,id",
-            (tenant_id(),),
+            KnowledgeBaseView,
+            query,
+            select=sql.SQL(
+                "SELECT * FROM knowledge_bases WHERE tenant_id=%s "
+                "AND (%s::text IS NULL OR concat_ws(' ',name,description,id) ILIKE '%%'||%s::text||'%%') "
+                "AND (%s::boolean IS NULL OR enabled=%s::boolean) "
+                "AND (%s::text IS NULL OR indexing_technique=%s::text)"
+            ),
+            params=(
+                tenant_id(),
+                query.keyword,
+                query.keyword,
+                query.enabled,
+                query.enabled,
+                indexing_technique,
+                indexing_technique,
+            ),
+            order=sql.SQL(" ORDER BY updated_at DESC,id"),
         )
-    return [KnowledgeBaseView.model_validate(row) for row in rows]
 
 
 @router.post("", status_code=201)

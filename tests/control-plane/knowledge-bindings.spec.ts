@@ -91,9 +91,8 @@ test("知识库自动关联工具并通过 Agent 使用", async ({ page }, testI
   await page.reload();
   await page.getByRole("tab", { name: "Agents", exact: true }).click();
   await page
-    .getByRole("row")
-    .filter({ hasText: "知识库自动关联助手" })
-    .getByRole("button", { name: "编排工作台", exact: true })
+    .getByRole("article", { name: "知识库自动关联助手", exact: true })
+    .getByRole("button", { name: "打开 知识库自动关联助手", exact: true })
     .click();
   await expect(page.getByRole("button", { name: "移除 知识检索", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "保存草稿", exact: true }).click();

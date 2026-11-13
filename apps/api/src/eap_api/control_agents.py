@@ -1,9 +1,11 @@
 """Publishing is an append, never an edit to a version used by a Run."""
 
 from datetime import datetime
+from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Response
+from psycopg import sql
 from psycopg.errors import ForeignKeyViolation
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -19,6 +21,7 @@ from eap_api.control_tools import VersionRef, active_tool, tool_row
 from eap_api.control_ui_components import active_component
 from eap_api.knowledge_contract import KNOWLEDGE_TOOL_ID
 from eap_api.knowledge_permissions import validate_knowledge_bindings
+from eap_api.pagination import CatalogQueryDep, PageView, catalog_list
 
 router = APIRouter(
     prefix=f"{ADMIN_PATH}/agents", dependencies=[Depends(require_admin)], tags=["admin-agents"]
@@ -54,6 +57,12 @@ class AgentWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
     draft: AgentDraft
     enabled: bool = True
+
+
+class AgentMetadataWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: Label
+    description: str = Field(default="", max_length=500)
 
 
 class AgentView(AgentWrite):
@@ -154,10 +163,25 @@ async def pinned_agent(conn: Conn, agent_id: str, version: int) -> AgentVersion:
 
 
 @router.get("")
-async def list_agents(db: ControlDB) -> list[AgentView]:
+async def list_agents(
+    db: ControlDB,
+    query: CatalogQueryDep,
+    status: Literal["published", "draft"] | None = None,
+) -> list[AgentView] | PageView[AgentView]:
     async with db.pool.connection() as conn:
-        rows = await fetch_all(conn, "SELECT * FROM control_agents ORDER BY updated_at DESC,id")
-    return [AgentView.model_validate(row) for row in rows]
+        return await catalog_list(
+            conn,
+            AgentView,
+            query,
+            select=sql.SQL(
+                "SELECT * FROM control_agents WHERE "
+                "(%s::text IS NULL OR concat_ws(' ',draft->>'name',draft->>'description',id) ILIKE '%%'||%s::text||'%%') "
+                "AND (%s::boolean IS NULL OR enabled=%s::boolean) "
+                "AND (%s::text IS NULL OR (CASE WHEN published_version IS NULL THEN 'draft' ELSE 'published' END)=%s::text)"
+            ),
+            params=(query.keyword, query.keyword, query.enabled, query.enabled, status, status),
+            order=sql.SQL(" ORDER BY updated_at DESC,id"),
+        )
 
 
 @router.get("/{agent_id}")
@@ -201,6 +225,19 @@ async def update_agent(agent_id: str, payload: AgentWrite, db: ControlDB) -> Age
             )
     except ForeignKeyViolation:
         raise ControlError(422, "invalid_model_binding", "请选择已注册的模型。") from None
+    if row is None:
+        raise unknown_agent()
+    return AgentView.model_validate(row)
+
+
+@router.patch("/{agent_id}/metadata")
+async def update_metadata(agent_id: str, payload: AgentMetadataWrite, db: ControlDB) -> AgentView:
+    async with db.pool.connection() as conn:
+        row = await fetch_one(
+            conn,
+            "UPDATE control_agents SET draft=draft || %s,updated_at=now() WHERE id=%s RETURNING *",
+            (Jsonb(payload.model_dump()), agent_id),
+        )
     if row is None:
         raise unknown_agent()
     return AgentView.model_validate(row)

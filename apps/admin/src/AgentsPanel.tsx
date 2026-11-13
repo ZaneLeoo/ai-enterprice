@@ -7,14 +7,18 @@ import {
   Descriptions,
   Divider,
   Drawer,
+  Dropdown,
+  Empty,
   Flex,
   Form,
   Input,
   InputNumber,
+  Modal,
   Popconfirm,
   Row,
   Segmented,
   Space,
+  Spin,
   Switch,
   Table,
   Tooltip,
@@ -30,6 +34,9 @@ import {
   History,
   KeyRound,
   Layers,
+  MoreHorizontal,
+  Pencil,
+  Trash2,
   Package,
   Plus,
   SlidersHorizontal,
@@ -37,6 +44,9 @@ import {
   Wrench,
 } from "lucide-react";
 import { adminApi } from "./api";
+import { DateText } from "./IdentityManagement";
+import { useAdminPage, useResourceQuery } from "./pagination";
+import { ResourcePager } from "./ResourceListParts";
 import { readRefs, refValue } from "./catalog";
 import type { Agent, AgentDraft, AgentVersion, PanelProps } from "./catalog";
 import { SEARCH_METHOD_META, resolveDefaultModelId } from "./knowledgeConfig";
@@ -119,10 +129,27 @@ export function AgentsPanel({
     ? (data.agents.find((agent) => agent.id === initialEditingId) ?? null)
     : null;
   const [editing, setEditing] = useState<Agent | "new" | null>(initialEditing);
-  const [presetDraft, setPresetDraft] = useState<Partial<DraftFields> | null>(null);
   const [studioSubTab, setStudioSubTab] = useState<"configure" | "access">("configure");
-  const [statusFilter, setStatusFilter] = useState<"all" | "published" | "draft">("all");
-  const [searchText, setSearchText] = useState("");
+  const query = useResourceQuery("agents");
+  const statusFilter = ["published", "draft"].includes(query.read("status"))
+    ? query.read("status")
+    : "all";
+  const {
+    result: agentPage,
+    loading: pageLoading,
+    error: pageError,
+  } = useAdminPage<Agent>(
+    "/agents",
+    {
+      page: query.page,
+      page_size: query.pageSize,
+      keyword: query.keyword,
+      status: statusFilter === "all" ? undefined : statusFilter,
+    },
+    data,
+  );
+  const [metadataAgent, setMetadataAgent] = useState<Agent | null>(null);
+  const [metadataForm] = Form.useForm<{ name: string; description: string }>();
   const [history, setHistory] = useState<{ agent: Agent; versions: AgentVersion[] } | null>(null);
   const [sysModelModalOpen, setSysModelModalOpen] = useState(false);
   const [form] = Form.useForm<DraftFields>();
@@ -169,9 +196,8 @@ export function AgentsPanel({
     targetForm.setFieldValue("ui_components", Array.from(nextUi));
   }
 
-  function open(agent: Agent | "new", templatePreset?: Partial<DraftFields>) {
+  function open(agent: Agent | "new") {
     form.resetFields();
-    setPresetDraft(templatePreset ?? null);
     if (agent !== "new") {
       form.setFieldsValue({
         ...agent.draft,
@@ -183,7 +209,6 @@ export function AgentsPanel({
       const defaultLlmId = resolveDefaultModelId(data.models, "LLM");
       form.setFieldsValue({
         ...(defaultLlmId ? { model_id: defaultLlmId } : {}),
-        ...templatePreset,
       });
     }
     syncDependencies({}, form);
@@ -193,7 +218,6 @@ export function AgentsPanel({
 
   function closeStudio() {
     setEditing(null);
-    setPresetDraft(null);
     form.resetFields();
   }
 
@@ -274,24 +298,9 @@ export function AgentsPanel({
   const publishedCount = data.agents.filter((a) => a.published_version !== null).length;
   const draftOnlyCount = data.agents.length - publishedCount;
 
-  const filteredAgents = data.agents.filter((agent) => {
-    if (statusFilter === "published" && agent.published_version === null) return false;
-    if (statusFilter === "draft" && agent.published_version !== null) return false;
-    if (searchText.trim()) {
-      const q = searchText.trim().toLowerCase();
-      return (
-        agent.draft.name.toLowerCase().includes(q) ||
-        agent.draft.description.toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
-
   const toolNameMap = new Map(data.tools.map((t) => [t.id, t.display_name]));
   const serverNameMap = new Map(data.mcp.map((s) => [s.id, s.display_name]));
   const skillNameMap = new Map(data.skills.map((s) => [s.id, s.name]));
-  const kbNameMap = new Map(data.knowledge.map((k) => [k.id, k.name]));
-  const uiNameMap = new Map(data.uiComponents.map((u) => [u.id, u.display_name]));
   const activeStudioAgent =
     editing && editing !== "new"
       ? (data.agents.find((item) => item.id === editing.id) ?? editing)
@@ -583,6 +592,19 @@ export function AgentsPanel({
                       { label: "访问授权", value: "access" },
                     ]}
                   />
+                  <Switch
+                    checked={activeStudioAgent.enabled}
+                    disabled={!!busy}
+                    aria-label={`启用 ${activeStudioAgent.draft.name}`}
+                    onChange={(enabled) =>
+                      void action(`agent-${activeStudioAgent.id}`, () =>
+                        adminApi(`/agents/${activeStudioAgent.id}`, {
+                          method: "PUT",
+                          body: JSON.stringify({ draft: activeStudioAgent.draft, enabled }),
+                        }),
+                      )
+                    }
+                  />
                   <Button
                     size="small"
                     icon={<History size={13} />}
@@ -615,7 +637,7 @@ export function AgentsPanel({
             <div className="eap-configure-split">
               <div className="eap-configure-left">
                 <Form<DraftFields>
-                  key={editing === "new" ? `new-${presetDraft?.name ?? "blank"}` : editing.id}
+                  key={editing === "new" ? "new" : editing.id}
                   name="agent-editor"
                   form={form}
                   layout="vertical"
@@ -641,7 +663,7 @@ export function AgentsPanel({
                             timeout_seconds: 60,
                             max_output_tokens: 2048,
                           },
-                          ...presetDraft,
+                          model_id: resolveDefaultModelId(data.models, "LLM"),
                         }
                   }
                 >
@@ -931,261 +953,191 @@ export function AgentsPanel({
           )}
         </div>
       ) : (
-        <Flex vertical gap="middle">
-          <Flex justify="space-between" align="center" wrap="wrap" gap={12}>
-            <Space wrap>
-              <Segmented
-                value={statusFilter}
-                onChange={(val) => setStatusFilter(val as "all" | "published" | "draft")}
-                options={[
-                  { label: `全部 ${data.agents.length}`, value: "all" },
-                  { label: `已发布 ${publishedCount}`, value: "published" },
-                  { label: `草稿 ${draftOnlyCount}`, value: "draft" },
-                ]}
-              />
-              <Input.Search
-                allowClear
-                placeholder="按名称搜索 Agent..."
-                style={{ width: 240 }}
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-              />
-            </Space>
-            <Button type="primary" icon={<Plus size={14} />} onClick={() => open("new")}>
+        <div className="eap-resource-list">
+          <div className="eap-resource-toolbar">
+            <Segmented
+              value={statusFilter}
+              onChange={(value) =>
+                query.update({ status: value === "all" ? undefined : String(value) }, true)
+              }
+              options={[
+                { label: `全部 ${data.agents.length}`, value: "all" },
+                { label: `已发布 ${publishedCount}`, value: "published" },
+                { label: `草稿 ${draftOnlyCount}`, value: "draft" },
+              ]}
+            />
+            <Input.Search
+              key={query.keyword}
+              defaultValue={query.keyword}
+              maxLength={200}
+              allowClear
+              aria-label="搜索 Agent"
+              placeholder="按名称搜索 Agent..."
+              onSearch={(value) => query.update({ q: value.trim() }, true)}
+            />
+            <Button
+              className="eap-resource-create"
+              type="primary"
+              icon={<Plus size={14} />}
+              onClick={() => open("new")}
+            >
               新建 Agent
             </Button>
-          </Flex>
-
-          <Row gutter={[16, 16]}>
-            <Col xs={24} sm={12} lg={8}>
-              <div className="eap-dify-create-card" onClick={() => open("new")}>
-                <div>
-                  <Space size={10} align="center">
-                    <span
-                      className="eap-agent-avatar"
-                      style={{ background: "#eff4ff", color: "#155eef" }}
-                    >
-                      <Plus size={18} />
-                    </span>
-                    <div>
-                      <Typography.Text strong style={{ fontSize: 14, display: "block" }}>
-                        新建空白 Agent
-                      </Typography.Text>
-                      <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
-                        进入 Studio 编排提示词、工具与知识库
-                      </Typography.Text>
-                    </div>
-                  </Space>
-                </div>
-                <Space
-                  wrap
-                  size={[6, 6]}
-                  style={{ paddingTop: 10, borderTop: "1px dashed #e4e7ec" }}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
-                    快捷模板：
-                  </Typography.Text>
-                  <span
-                    className="eap-meta-pill"
-                    onClick={() =>
-                      open("new", {
-                        name: "数据分析助手",
-                        description: "查询数据并调用 Generative UI 绘制图表",
-                        prompt:
-                          "你是企业数据分析助手，请结合工具与 present 组件为用户输出直观的图表与结论。",
-                      })
-                    }
-                  >
-                    <Sparkles size={11} /> 数据图表助手
-                  </span>
-                  <span
-                    className="eap-meta-pill"
-                    onClick={() =>
-                      open("new", {
-                        name: "知识库问答助手",
-                        description: "基于企业知识库文档提供带引用的专业解答",
-                        prompt:
-                          "你是企业知识库顾问，请优先调用知识检索工具并严格依据命中的文档片段回答问题。",
-                      })
-                    }
-                  >
-                    <BookOpen size={11} /> 知识问答助手
-                  </span>
-                </Space>
-              </div>
-            </Col>
-            {filteredAgents.map((agent) => {
-              const avatar = pickAvatar(agent.id);
-              const modelLabel =
-                data.models.find((m) => m.id === agent.draft.model_id)?.display_name ??
-                agent.draft.model_id;
-              const authorizedRoles = data.roles.filter((r) => r.agent_ids.includes(agent.id));
-              const boundNames = [
-                ...agent.draft.tools.map(
-                  (ref) => `${toolNameMap.get(ref.id) ?? ref.id} · v${ref.version}`,
-                ),
-                ...agent.draft.skills.map(
-                  (ref) => `${skillNameMap.get(ref.id) ?? ref.id} · v${ref.version}`,
-                ),
-                ...agent.draft.knowledge_bases.map((kid) => kbNameMap.get(kid) ?? kid),
-                ...agent.draft.ui_components.map(
-                  (ref) => `${uiNameMap.get(ref.id) ?? ref.id} · v${ref.version}`,
-                ),
-              ];
-              return (
-                <Col key={agent.id} xs={24} sm={12} lg={8}>
-                  <div role="row" className="eap-dify-card">
-                    <div>
-                      <Flex justify="space-between" align="flex-start" gap={12}>
-                        <Space align="start" size={10}>
-                          <span
-                            className="eap-agent-avatar"
-                            style={{ background: avatar.bg, color: avatar.color }}
-                          >
-                            <AvatarGlyph kind={avatar.kind} size={18} />
-                          </span>
-                          <div>
-                            <Typography.Text strong style={{ fontSize: 14.5, display: "block" }}>
-                              {agent.draft.name}
-                            </Typography.Text>
-                            <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
-                              {modelLabel}
-                            </Typography.Text>
-                          </div>
-                        </Space>
-                        <Space size={6} align="center">
-                          {agent.published_version === null ? (
-                            <span className="eap-corner-badge">
-                              <span className="eap-status-dot is-gray" />
-                              草稿
-                            </span>
-                          ) : (
-                            <span className="eap-corner-badge is-published">
-                              <span className="eap-status-dot is-green" />v{agent.published_version}
-                            </span>
-                          )}
-                          <Switch
-                            size="small"
-                            checked={agent.enabled}
-                            disabled={!!busy}
-                            aria-label={`启用 ${agent.draft.name}`}
-                            onChange={(enabled) =>
-                              void action(`agent-${agent.id}`, () =>
-                                adminApi(`/agents/${agent.id}`, {
-                                  method: "PUT",
-                                  body: JSON.stringify({ draft: agent.draft, enabled }),
-                                }),
-                              )
-                            }
-                          />
-                        </Space>
-                      </Flex>
-                      <Typography.Paragraph
-                        type="secondary"
-                        ellipsis={{ rows: 1 }}
-                        style={{ marginTop: 10, marginBottom: 10, fontSize: 12.5 }}
-                      >
-                        {agent.draft.description || agent.draft.prompt}
-                      </Typography.Paragraph>
-                      <Tooltip
-                        title={
-                          boundNames.length > 0
-                            ? `已挂载：${boundNames.join("、")}`
-                            : "未挂载额外工具或知识库"
-                        }
-                      >
-                        <Space wrap size={[6, 6]} style={{ marginBottom: 12 }}>
-                          <span className="eap-meta-pill">
-                            <Wrench size={11} /> {agent.draft.tools.length}
-                          </span>
-                          <span className="eap-meta-pill">
-                            <Package size={11} /> {agent.draft.skills.length}
-                          </span>
-                          <span className="eap-meta-pill">
-                            <BookOpen size={11} /> {agent.draft.knowledge_bases.length}
-                          </span>
-                          <span className="eap-meta-pill">
-                            <Sparkles size={11} /> {agent.draft.ui_components.length}
-                          </span>
-                          {authorizedRoles.length === 0 && agent.published_version !== null && (
-                            <span className="eap-corner-badge is-warning">
-                              <span className="eap-status-dot is-amber" />
-                              待授权
-                            </span>
-                          )}
-                        </Space>
-                      </Tooltip>
-                    </div>
-                    <Flex
-                      justify="space-between"
-                      align="center"
-                      wrap="wrap"
-                      gap={6}
-                      style={{
-                        paddingTop: 10,
-                        borderTop: "1px solid #f2f4f7",
-                      }}
-                    >
-                      <Button
-                        type="link"
-                        size="small"
-                        style={{ paddingLeft: 0 }}
+          </div>
+          {pageError && <Alert type="error" showIcon title={pageError} />}
+          <Spin spinning={pageLoading}>
+            <Row gutter={[16, 16]}>
+              {agentPage.items.map((agent) => {
+                const avatar = pickAvatar(agent.id);
+                return (
+                  <Col key={agent.id} xs={24} sm={12} lg={8}>
+                    <Card role="article" aria-label={agent.draft.name} className="eap-agent-card">
+                      <button
+                        type="button"
+                        className="eap-agent-card-open"
+                        aria-label={`打开 ${agent.draft.name}`}
                         onClick={() => open(agent)}
-                      >
-                        编排工作台
-                      </Button>
-                      <Space size={4} wrap>
-                        <Button size="small" onClick={() => open(agent)}>
-                          编辑草稿
-                        </Button>
-                        <Popconfirm
-                          title="发布当前草稿？"
-                          description="正在执行的 Run 保持原版本；下一次 Run 使用发布版本。"
-                          onConfirm={() =>
-                            action(
-                              `agent-publish-${agent.id}`,
-                              () => adminApi(`/agents/${agent.id}/publish`, { method: "POST" }),
-                              "Agent 已发布",
-                            )
-                          }
+                      />
+                      {agent.published_version === null && (
+                        <span className="eap-agent-draft">草稿</span>
+                      )}
+                      <div className="eap-agent-card-main">
+                        <span
+                          className="eap-agent-card-avatar"
+                          style={{ background: avatar.bg, color: avatar.color }}
                         >
-                          <Button size="small" disabled={!!busy}>
-                            发布草稿
-                          </Button>
-                        </Popconfirm>
-                        <Button
-                          size="small"
-                          disabled={!!busy}
-                          onClick={() => void showHistory(agent)}
-                        >
-                          版本历史
-                        </Button>
-                        {agent.published_version === null && (
-                          <Popconfirm
-                            title="删除未发布的 Agent？"
-                            onConfirm={() =>
-                              action(
-                                `agent-delete-${agent.id}`,
-                                () => adminApi(`/agents/${agent.id}`, { method: "DELETE" }),
-                                "Agent 已删除",
-                              )
-                            }
+                          {agent.draft.name.slice(0, 1)}
+                        </span>
+                        <div className="eap-agent-card-info">
+                          <Typography.Text strong ellipsis={{ tooltip: agent.draft.name }}>
+                            {agent.draft.name}
+                          </Typography.Text>
+                          <Typography.Text
+                            type="secondary"
+                            ellipsis={{ tooltip: agent.draft.description || agent.draft.prompt }}
                           >
-                            <Button size="small" danger disabled={!!busy}>
-                              删除
-                            </Button>
-                          </Popconfirm>
-                        )}
-                      </Space>
-                    </Flex>
-                  </div>
-                </Col>
-              );
-            })}
-          </Row>
-        </Flex>
+                            {agent.draft.description || agent.draft.prompt}
+                          </Typography.Text>
+                        </div>
+                        <Dropdown
+                          trigger={["click"]}
+                          menu={{
+                            items: [
+                              { key: "edit", label: "编辑信息", icon: <Pencil size={14} /> },
+                              { type: "divider" },
+                              {
+                                key: "delete",
+                                label:
+                                  agent.published_version === null
+                                    ? "删除"
+                                    : "已发布，请在编排中停用",
+                                danger: true,
+                                disabled: agent.published_version !== null,
+                                icon: <Trash2 size={14} />,
+                              },
+                            ],
+                            onClick: ({ key }) => {
+                              if (key === "edit") {
+                                setMetadataAgent(agent);
+                                return;
+                              }
+                              Modal.confirm({
+                                title: `删除“${agent.draft.name}”？`,
+                                content: "删除后无法恢复。",
+                                okText: "删除",
+                                cancelText: "取消",
+                                okButtonProps: { danger: true },
+                                onOk: async () => {
+                                  await action(
+                                    `agent-delete-${agent.id}`,
+                                    () => adminApi(`/agents/${agent.id}`, { method: "DELETE" }),
+                                    "Agent 已删除",
+                                  );
+                                },
+                              });
+                            },
+                          }}
+                        >
+                          <Button
+                            className="eap-agent-more"
+                            type="text"
+                            size="small"
+                            aria-label={`${agent.draft.name} 更多操作`}
+                            disabled={!!busy}
+                            icon={<MoreHorizontal size={16} />}
+                          />
+                        </Dropdown>
+                      </div>
+                      <div className="eap-agent-card-bottom">
+                        <span title="已配置工具数">
+                          <Wrench size={13} /> {agent.draft.tools.length}
+                        </span>
+                        {!agent.enabled && <span>已停用</span>}
+                        <span className="eap-agent-card-time">
+                          <DateText value={agent.updated_at} />
+                        </span>
+                      </div>
+                    </Card>
+                  </Col>
+                );
+              })}
+            </Row>
+            {!agentPage.items.length && !pageLoading && !pageError && (
+              <Empty description="没有匹配的 Agent" />
+            )}
+          </Spin>
+          <ResourcePager
+            result={agentPage}
+            label="Agent"
+            onChange={(page, size) =>
+              query.update({ page: size === query.pageSize ? page : 1, size })
+            }
+          />
+        </div>
       )}
+      <Modal
+        title="编辑信息"
+        open={metadataAgent !== null}
+        destroyOnHidden
+        okText="保存"
+        cancelText="取消"
+        onCancel={() => setMetadataAgent(null)}
+        onOk={() => metadataForm.submit()}
+        confirmLoading={busy === "agent-metadata"}
+      >
+        {metadataAgent && (
+          <Form
+            preserve={false}
+            key={metadataAgent.id}
+            form={metadataForm}
+            layout="vertical"
+            initialValues={{
+              name: metadataAgent.draft.name,
+              description: metadataAgent.draft.description,
+            }}
+            onFinish={(values) =>
+              void action(
+                "agent-metadata",
+                async () => {
+                  await adminApi(`/agents/${metadataAgent.id}/metadata`, {
+                    method: "PATCH",
+                    body: JSON.stringify(values),
+                  });
+                  setMetadataAgent(null);
+                },
+                "Agent 信息已保存到草稿",
+              )
+            }
+          >
+            <Form.Item name="name" label="名称" rules={[{ required: true, whitespace: true }]}>
+              <Input maxLength={100} />
+            </Form.Item>
+            <Form.Item name="description" label="简介">
+              <Input.TextArea rows={4} maxLength={500} showCount />
+            </Form.Item>
+          </Form>
+        )}
+      </Modal>
       <Drawer
         title={`${history?.agent.draft.name ?? ""} · 发布历史`}
         open={!!history}
