@@ -44,6 +44,7 @@ import { hostOf } from "../utils/href";
 import { Button } from "../../ui/button";
 import { Textarea } from "../../ui/textarea";
 import type { KnowledgeSource, WebSource } from "../../../api";
+import { formatElapsedZh } from "../utils/task";
 
 const ANIMATION_DURATION = 200;
 
@@ -110,14 +111,6 @@ const statusIconMap: Record<ToolStatus, React.ElementType> = {
   complete: CheckIcon,
   incomplete: XCircleIcon,
   "requires-action": AlertCircleIcon,
-};
-
-const formatToolDuration = (ms: number) => {
-  if (ms < 1000) return `${Math.max(1, Math.round(ms))}ms`;
-  const seconds = ms / 1000;
-  if (seconds < 10) return `${(Math.floor(seconds * 10) / 10).toFixed(1)}s`;
-  if (seconds < 60) return `${Math.floor(seconds)}s`;
-  return `${Math.floor(seconds / 60)}m ${Math.floor(seconds % 60)}s`;
 };
 
 function parseJsonObject(value: unknown): Record<string, unknown> | null {
@@ -215,7 +208,7 @@ function ToolFallbackDuration({
       )}
       {...props}
     >
-      {formatToolDuration(resolved)}
+      {formatElapsedZh(resolved)}
     </span>
   );
 }

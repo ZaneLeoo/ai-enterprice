@@ -13,6 +13,7 @@ import { useIsomorphicLayoutEffect } from "../utils/useIsomorphicLayoutEffect";
 import { cva, type VariantProps } from "class-variance-authority";
 import { BrainIcon, ChevronDownIcon } from "lucide-react";
 import { cn } from "../../../lib/utils";
+import { formatElapsedZh } from "../utils/task";
 import {
   CollapsibleRoot as Collapsible,
   CollapsibleContent,
@@ -172,7 +173,7 @@ function ReasoningTrigger({
   active?: boolean;
   duration?: number | undefined;
 }) {
-  const durationText = duration ? ` (${duration}s)` : "";
+  const durationText = duration ? ` (${formatElapsedZh(duration * 1000)})` : "";
 
   return (
     <CollapsibleTrigger

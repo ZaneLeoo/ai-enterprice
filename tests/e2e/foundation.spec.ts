@@ -7,7 +7,7 @@ for (const target of [
     title: "EAP 管理后台",
     heading: "企业 Agent 平台",
   },
-  { name: "chat", url: "http://127.0.0.1:5174", title: "EAP 工作助手", heading: "工作助手" },
+  { name: "chat", url: "http://127.0.0.1:5174", title: "EAP 工作助手", heading: "登录工作助手" },
 ]) {
   test(`${target.name} 页面可渲染且无横向溢出`, async ({ page }, testInfo) => {
     const errors: string[] = [];

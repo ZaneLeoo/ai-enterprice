@@ -47,6 +47,17 @@ from eap_api.session_routes import ensure_session_access
 from eap_api.store import ChatStore, Identity
 from eap_api.usage import record_model_usage
 
+_UNSAFE_FILENAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def artifact_filename(title: str, format: str) -> str:
+    """Readable download name: safe characters, no stray space before the suffix."""
+    name = re.sub(r"\s+", " ", _UNSAFE_FILENAME.sub("_", title)).strip(". ")
+    if name.lower().endswith("." + format):
+        name = name[: -(len(format) + 1)].rstrip(". ")
+    return name or "文件"
+
+
 RESOURCE_ROOT = Path(__file__).parent / "resources" / "office_skills"
 TERMINAL_JOBS = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
 LIVE_JOBS = ("queued", "generating", "executing", "validating", "cancelling")
@@ -691,9 +702,7 @@ class ArtifactService:
                     )
                     assert latest is not None
                     version = latest["version"]
-                filename = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", job["title"]).strip(". ") or "文件"
-                if filename.lower().endswith("." + job["format"]):
-                    filename = filename[: -(len(job["format"]) + 1)]
+                filename = artifact_filename(job["title"], job["format"])
                 data = files["result." + job["format"]]
                 await conn.execute(
                     "INSERT INTO artifacts(id,job_id,tenant_id,user_id,session_id,group_id,version,parent_id,format,filename,mime_type,bytes,storage_bytes,sha256,checks,expires_at) "

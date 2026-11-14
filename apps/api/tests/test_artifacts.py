@@ -21,7 +21,12 @@ from pypdf.generic import ArrayObject, DictionaryObject, NameObject, TextStringO
 
 from eap_api.agent_runtime import AllowedToolsMiddleware
 from eap_api.artifact_contract import OfficeInput, artifact_call_id, job_receipt, office_tools
-from eap_api.artifact_service import RESOURCE_ROOT, ArtifactService, extract_code
+from eap_api.artifact_service import (
+    RESOURCE_ROOT,
+    ArtifactService,
+    artifact_filename,
+    extract_code,
+)
 from eap_api.artifact_storage import ArtifactStorage, validate_office, validate_outputs
 from eap_api.config import Settings
 from eap_api.control_errors import ControlError
@@ -54,6 +59,20 @@ def test_builtin_creation_has_object_schema() -> None:
         assert "tenant_id" not in spec.input_schema["properties"]
         assert "code" not in spec.input_schema["properties"]
         assert "image" not in spec.input_schema["properties"]
+
+
+@pytest.mark.parametrize(
+    ("title", "format", "expected"),
+    [
+        ("通知（通用草稿） .docx", "docx", "通知（通用草稿）"),
+        ("草稿 .DOCX", "docx", "草稿"),
+        ("季度报告  汇总", "xlsx", "季度报告 汇总"),
+        ("report<1>:final", "pdf", "report_1__final"),
+        (" . ", "pptx", "文件"),
+    ],
+)
+def test_artifact_filename_keeps_names_readable(title: str, format: str, expected: str) -> None:
+    assert artifact_filename(title, format) == expected
 
 
 def test_file_key_defaults_to_one_delivery_and_supports_explicit_multiple_files() -> None:

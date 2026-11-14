@@ -159,8 +159,10 @@ function AgentSelector() {
   );
 }
 
+const DEFAULT_TENANT_CODE = import.meta.env.VITE_TENANT_CODE ?? "";
+
 function ChatLoginCard({ onLoggedIn }: { onLoggedIn: (session: UserSession) => void }) {
-  const [tenantCode, setTenantCode] = useState("demo-enterprise");
+  const [tenantCode, setTenantCode] = useState(DEFAULT_TENANT_CODE);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);

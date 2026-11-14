@@ -13,6 +13,7 @@ import { MessageSources } from "./knowledge-sources";
 import { WebSourceIcon } from "./web-search";
 import { webSourceFromPart } from "../../../webSources";
 import { hostOf } from "../utils/href";
+import { formatElapsedZh } from "../utils/task";
 import { isRenderablePresentToolCall } from "./present-schema";
 import { isRenderableWorkOrderToolCall } from "./work-order-schema";
 import { officeJobId } from "./office-tool.aui";
@@ -966,13 +967,6 @@ const ActivityAssistantPartsView: FC<{
       (part.artifact as { eapToolEvent?: string } | undefined)?.eapToolEvent !== "tool.cancelled",
   ).length;
 
-  if (
-    !entries.length &&
-    !parts.some((part) => part.attention) &&
-    (status !== "running" || hasAnswerText)
-  )
-    return <>{parts.map((part) => part.content)}</>;
-
   const latestJobEnd = Math.max(
     0,
     ...jobRecords.map((record) =>
@@ -995,7 +989,7 @@ const ActivityAssistantPartsView: FC<{
   const duration =
     timing?.completedAt === undefined
       ? undefined
-      : `· ${Math.max(0, Math.round((timing.completedAt - timing.startedAt) / 1000))} 秒`;
+      : `· ${formatElapsedZh(timing.completedAt - timing.startedAt)}`;
 
   return (
     <div ref={activityRef}>
@@ -1035,13 +1029,17 @@ const ActivityAssistantPartsView: FC<{
             </div>
           ))}
       >
-        {parts
-          .filter(
-            (part) =>
-              (part.kind === "answer" || part.kind === "pending" || part.presentContent != null) &&
-              !part.attention,
-          )
-          .map((part) => part.presentContent ?? part.content)}
+        <div className="flex min-w-0 flex-col gap-3 ps-[22px]">
+          {parts
+            .filter(
+              (part) =>
+                (part.kind === "answer" ||
+                  part.kind === "pending" ||
+                  part.presentContent != null) &&
+                !part.attention,
+            )
+            .map((part) => part.presentContent ?? part.content)}
+        </div>
       </RunActivity>
     </div>
   );
@@ -1066,7 +1064,7 @@ const AssistantMessage: FC = () => {
     >
       <div
         data-slot="aui_assistant-message-content"
-        className="text-foreground px-2 leading-relaxed wrap-break-word"
+        className="text-foreground pe-2 leading-relaxed wrap-break-word"
       >
         <ActivityAssistantParts
           ToolFallbackComponent={ToolFallbackComponent}
@@ -1074,8 +1072,10 @@ const AssistantMessage: FC = () => {
           ReasoningGroup={ReasoningGroup}
           TaskGroupComponent={TaskGroupComponent}
         />
-        <MessageError />
-        <MessageSources />
+        <div className="ps-[22px]">
+          <MessageError />
+          <MessageSources />
+        </div>
       </div>
 
       <div
@@ -1146,7 +1146,7 @@ const AssistantActionBar: FC = () => {
           <ActionBarPrimitive.ExportMarkdown asChild>
             <ActionBarMorePrimitive.Item className="aui-action-bar-more-item hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none select-none">
               <DownloadIcon className="size-4" />
-              Export as Markdown
+              导出为 Markdown
             </ActionBarMorePrimitive.Item>
           </ActionBarPrimitive.ExportMarkdown>
         </ActionBarMorePrimitive.Content>

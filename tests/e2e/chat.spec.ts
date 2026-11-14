@@ -37,6 +37,8 @@ async function loginIfRequired(page: Page) {
   await expect(loginHeading).toBeVisible();
   await page.getByRole("textbox", { name: "用户名" }).fill(TEST_USER.username);
   await page.getByLabel("密码").fill(TEST_USER.password);
+  const tenant = page.getByRole("textbox", { name: "租户编码" });
+  if (!(await tenant.inputValue())) await tenant.fill("demo-enterprise");
   await page.getByRole("button", { name: "登录", exact: true }).click();
   const input = page.getByRole("textbox", { name: "发送给工作助手" });
   await expect(input).toBeVisible();

@@ -122,7 +122,7 @@ export function ThreadListSidebar({
             )}
           </div>
         ) : (
-          <p className="text-muted-foreground text-xs">EAP · DeepAgents Runtime</p>
+          <p className="text-muted-foreground text-xs">未登录 · 请使用企业账号登录</p>
         )}
       </SidebarFooter>
     </Sidebar>

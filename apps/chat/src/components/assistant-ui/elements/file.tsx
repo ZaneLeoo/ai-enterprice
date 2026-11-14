@@ -17,6 +17,7 @@ import {
 import type { FileMessagePartComponent } from "@assistant-ui/react";
 import { cn } from "../../../lib/utils";
 import { AudioPlayer, VideoPlayer } from "./media-player";
+import { displayFileName } from "../../../lib/filename";
 
 const fileVariants = cva(
   "aui-file-root inline-flex items-center gap-3 rounded-lg transition-colors",
@@ -336,7 +337,7 @@ const FileImpl: FileMessagePartComponent = ({ filename, data, mimeType, sourceTy
     <FileRoot>
       <FileIconDisplay mimeType={mimeType} />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <FileName>{filename || getFileLabel(mimeType)}</FileName>
+        <FileName>{filename ? displayFileName(filename) : getFileLabel(mimeType)}</FileName>
         {showSize && (
           <FileSize
             bytes={kind === "data-uri" ? getDataUrlSize(data) : getBase64Size(data)}

@@ -62,7 +62,7 @@ export function RunActivity({
 }: RunActivityProps) {
   const liveElapsedMs = useTaskElapsed(timing, status === "running");
   const renderTimelineEntries = (prefix: string) => (
-    <ol className="border-border/60 ms-2 mt-2 flex min-w-0 flex-col gap-1 border-s ps-3 pt-1 pb-1 text-sm wrap-anywhere">
+    <ol className="border-border/60 ms-2 mt-2 flex min-w-0 flex-col gap-1 border-s ps-[13px] pt-1 pb-1 text-sm wrap-anywhere">
       {entries.map((entry) => (
         <li
           key={`${prefix}:${entry.id}`}
@@ -82,7 +82,7 @@ export function RunActivity({
             )}
           />
           {entry.kind === "commentary" ? (
-            <div className="text-muted-foreground flex items-start gap-2 px-2 py-1.5 text-[13px] leading-relaxed">
+            <div className="text-muted-foreground flex items-start gap-2 py-1.5 pe-2 text-[13px] leading-relaxed">
               {entry.subkind === "reasoning" && (
                 <BrainIcon aria-hidden="true" className="mt-1 size-3 shrink-0" />
               )}

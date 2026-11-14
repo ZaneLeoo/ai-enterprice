@@ -26,6 +26,7 @@ import { KnowledgeSourceContent } from "./knowledge-sources";
 import { WebSourceIcon } from "./web-search";
 import { WebPreview } from "./web-preview";
 import { useReferenceSidebar, type WorkspaceCategory } from "./workspace-context";
+import { displayFileName } from "../../../lib/filename";
 
 export function ReferenceSidebarHeaderToggle() {
   const sidebar = useReferenceSidebar();
@@ -174,6 +175,8 @@ function WorkspaceContent() {
   const sidebar = useReferenceSidebar()!;
   const knowledge = sidebar.sources.filter((source) => !source.web);
   const web = sidebar.sources.filter((source) => source.web);
+  const activeTab =
+    sidebar.category === "knowledge" && !knowledge.length ? "files" : sidebar.category;
   const selected = sidebar.sources.find((source) => source.href === sidebar.activeHref);
   return (
     <CanvasSplitDocument data-slot="reference-sidebar" className="min-h-0">
@@ -199,7 +202,7 @@ function WorkspaceContent() {
         </div>
       </div>
       <Tabs
-        value={sidebar.category}
+        value={activeTab}
         onValueChange={(value) => sidebar.showList(value as WorkspaceCategory)}
         className="min-h-0 flex-1 gap-0"
       >
@@ -212,10 +215,12 @@ function WorkspaceContent() {
             <GlobeIcon />
             网页 {web.length}
           </TabsTrigger>
-          <TabsTrigger value="knowledge">
-            <BookOpenTextIcon />
-            引用 {knowledge.length}
-          </TabsTrigger>
+          {knowledge.length > 0 && (
+            <TabsTrigger value="knowledge">
+              <BookOpenTextIcon />
+              引用 {knowledge.length}
+            </TabsTrigger>
+          )}
         </TabsList>
         <TabsContent value="files" className="flex min-h-0 flex-col data-[state=inactive]:hidden">
           {sidebar.artifact ? (
@@ -247,7 +252,9 @@ function WorkspaceContent() {
                     className="size-10 [&_svg]:size-5"
                   />
                   <span className="min-w-0 flex-1">
-                    <File.Name className="block whitespace-normal">{item.filename}</File.Name>
+                    <File.Name className="block whitespace-normal">
+                      {displayFileName(item.filename)}
+                    </File.Name>
                     <span className="text-muted-foreground mt-1 block text-xs">
                       已生成 · v{item.version} · {formatFileSize(item.bytes)}
                     </span>
