@@ -67,6 +67,11 @@ export type Agent = {
   ui_components?: UiComponentRef[];
   web_search_available?: boolean;
 };
+export type TenantChoice = {
+  code: string;
+  name: string;
+};
+
 export type UserSession = {
   authenticated: boolean;
   tenant_id?: string | null;

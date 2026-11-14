@@ -672,3 +672,15 @@ Agent 状态原先空闲也传 `done`，显示绿色对勾。现在区分 `idle`
 “新增对话”从软蓝填充改为白色描边按钮（`border` + `bg-card`，蓝色 `PlusIcon`），使侧栏内只有当前会话一处蓝色块；会话项高度 32px→36px、圆角 `rounded-md`→`rounded-lg`；搜索框由带边框输入框改为静音行（透明底，悬停/聚焦才出现浅灰底，13px 文案）；时间戳降到 `text-muted-foreground/70`。
 
 验证：悬停第 4 条时 `visibleMoreAfterHover = 1`（修复前为全部 26 条）；滚动条容器 `offsetWidth - clientWidth = 0`（无预留轨道）；当前会话实测 `data-active="true"`、底色 `oklch(0.932 0.032 255.585)`、文字 `oklch(0.488 0.243 264.376)`，其余行三点 `opacity: 0`；`pnpm check` 全绿（前端 59 项、后端 392 项）；桌面 e2e 46 项通过、唯一失败仍是缺少工单 Agent 数据的 `tests/e2e/chat.spec.ts:47`。提交通过 `git log -1 --oneline -- apps/chat/public/brand-mark.png` 查询。
+
+## IMP-071 独立登录页与租户自动识别
+
+发现日期为 2026-11-14，基线 `35e4133`。负责人指出 Chat 登录界面“嵌在中间、写得很潦草”，随后提出一组体验问题：主张文案过长、三个能力点权重相同、租户编码对普通员工是负担、缺“忘记密码”入口与登录 loading、移动端边距与卡片层次不足，并追问能否按账号反查所属租户做成下拉选择。
+
+登录页因此从工作区外壳里拆出来：`apps/chat/src/components/login-screen.tsx` 新增 `LoginScreen`，`App` 在未登录时直接返回该页面，不再先渲染 `SidebarProvider`、侧栏和顶栏。左栏放品牌锁定、主张与三条能力卡（`bg-card/80` 白卡 + 图标塔），底部一行 10.5px 部署说明；右栏为 `bg-muted/40` 背景上的白色表单卡（`max-w-[26rem]`、`rounded-2xl`、双层阴影），小屏时卡内顶部补紧凑字标。主张拆成两行并压到 32px，副标题改为“使用企业账号，开启智能工作。”，同意条款收敛成 11px 一行，密码框下只保留一行“忘记密码请联系租户管理员”。
+
+租户编码不再作为表单项出现：卡片标题行右侧是租户位置（`data-slot="tenant-chip"`），账号与密码都填好后自动调用 `POST /api/v1/auth/tenants` 反查，唯一命中时显示一间企业的名称（灰色只读胶囊，`title="由账号自动识别"`），命中多间时变成可点胶囊“选择租户”，点开后弹出候选列表勾选，未选择就提交会提示“该账号属于多个租户，请在右上角选择所属租户。”并直接展开下拉。`POST /api/v1/auth/login` 的 `tenant_code` 缺省时先走 `find_user_tenants`，唯一匹配直接登录，多租户返回 `409 tenant_required`，前端捕获后用同一提示与下拉兜底。反查接口只返回“用户名与密码都对得上”的租户，候选上限 `TENANT_CANDIDATE_LIMIT = 8` 并用 `asyncio.gather` 并发校验，未命中时额外跑一次占位哈希以抹平时序差异，避免被当作账号或租户归属的枚举接口。登录成功后仍把租户编码写入 `eap.recent_tenants`（最多 5 条），多租户时用来预选上次登录的企业。
+
+验证中发现一个真实缺陷：`login` 处理函数里若把请求体中的租户码赋给局部变量 `tenant_code`，就会遮蔽同模块的 `tenant_code(conn, tenant_id)` 辅助函数，导致登录在写会话之后调用它时抛 `TypeError`，被中间件兜成 `500 internal_error`（且该中间件按设计不记录异常内容，日志里只有一条 500）。改为 `requested_tenant` 后恢复。本地用 `docker compose run --rm -T --entrypoint /app/.venv/bin/python api /dev/stdin` 直接调用存储层函数定位。
+
+验证：`tests/test_identity.py` 13 项通过（新增租户反查的参数校验、只返回匹配租户、密码错误时不泄露归属 3 项），前端 63 项通过（新增 `tenants.test.ts` 4 项覆盖空存储、损坏数据、去重顺序与上限）；浏览器实测：单租户时右上角出现只读胶囊“本地企业”、页面无任何租户输入框、凭据直连登录成功；临时在另一租户插入同名用户后胶囊变为“选择租户”，点开列出“12 / 本地企业”，未选择直接提交会看到内联提示并自动展开下拉，选中后登录成功；390px 视口无横向溢出、胶囊仍在卡片右上角，页面无控制台错误。提交通过 `git log -1 --oneline -- apps/chat/src/components/login-screen.tsx` 查询。

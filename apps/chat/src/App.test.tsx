@@ -11,11 +11,13 @@ import {
 } from "./components/assistant-ui/elements/present-schema";
 import { toThreadMessages } from "./transcript";
 
-it("渲染工作助手和工具入口", () => {
+it("未登录时渲染独立登录页而不是工作区", () => {
   const html = renderToStaticMarkup(<App />);
-  expect(html).toContain("工作助手");
-  expect(html).toContain("查看工单进度");
-  expect(html).toContain("新建对话");
+  expect(html).toContain("登录 E-AI");
+  expect(html).toContain("用户名");
+  expect(html).not.toContain("租户编码");
+  expect(html).toContain("企业知识");
+  expect(html).not.toContain('data-slot="sidebar"');
 });
 
 it("将工具调用直接映射为执行和完成状态", () => {

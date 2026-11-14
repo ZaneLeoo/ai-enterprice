@@ -1,6 +1,7 @@
 """Persistent local user sessions and the authenticated principal dependency."""
 
 import asyncio
+import functools
 import secrets
 from typing import Annotated
 
@@ -10,13 +11,15 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 from eap_api.admin_auth import password_matches, token_digest
 from eap_api.config import get_settings
 from eap_api.control_errors import ControlError
-from eap_api.data_access import Conn, fetch_one
-from eap_api.identity import Principal, resolve_principal
+from eap_api.data_access import Conn, fetch_all, fetch_one
+from eap_api.identity import Principal, hash_password, resolve_principal
 from eap_api.store import ChatStore, Identity, StoreError
 
 USER_COOKIE = "eap_user_session"
 USER_SESSION_SECONDS = 8 * 3600
 AUTH_PATH = "/api/v1/auth"
+# Bound the tenant scan so a single lookup cannot turn into an unbounded password check.
+TENANT_CANDIDATE_LIMIT = 8
 
 
 class UserLogin(BaseModel):
@@ -26,6 +29,21 @@ class UserLogin(BaseModel):
     ] = None
     username: str = Field(min_length=1, max_length=80)
     password: SecretStr = Field(min_length=1, max_length=512)
+
+
+class TenantLookup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    username: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    password: SecretStr = Field(min_length=1, max_length=512)
+
+
+class TenantChoice(BaseModel):
+    code: str
+    name: str
+
+
+class TenantChoices(BaseModel):
+    tenants: list[TenantChoice]
 
 
 class UserSession(BaseModel):
@@ -155,14 +173,66 @@ async def session(request: Request) -> UserSession:
     )
 
 
+@functools.lru_cache(maxsize=1)
+def timing_placeholder_hash() -> str:
+    """A throwaway hash used to keep failed lookups as slow as successful ones."""
+    return hash_password("timing-placeholder-not-a-real-password")
+
+
+async def find_user_tenants(store: ChatStore, username: str, password: str) -> list[TenantChoice]:
+    async with store.pool.connection() as conn:
+        rows = await fetch_all(
+            conn,
+            "SELECT u.password_hash,t.code,t.name FROM identity_users u "
+            "JOIN identity_tenants t ON t.id=u.tenant_id "
+            "WHERE u.username=%s AND u.enabled AND t.enabled AND u.password_hash IS NOT NULL "
+            "ORDER BY t.code LIMIT %s",
+            (username, TENANT_CANDIDATE_LIMIT),
+        )
+    matches = await asyncio.gather(
+        *(asyncio.to_thread(password_matches, password, row["password_hash"]) for row in rows)
+    )
+    found = [
+        TenantChoice(code=row["code"], name=row["name"])
+        for row, matched in zip(rows, matches, strict=True)
+        if matched
+    ]
+    if not found:
+        await asyncio.to_thread(password_matches, password, timing_placeholder_hash())
+        raise ControlError(401, "invalid_credentials", "账号或密码不正确。")
+    return found
+
+
+@router.post("/tenants", response_model=TenantChoices)
+async def lookup_tenants(payload: TenantLookup, request: Request) -> TenantChoices:
+    """List the tenants where these credentials are valid.
+
+    Tenant codes are only revealed after the password matches an enabled account,
+    so this cannot be used to enumerate usernames or tenant membership.
+    """
+    store = get_identity_store(request)
+    tenants = await find_user_tenants(store, payload.username, payload.password.get_secret_value())
+    return TenantChoices(tenants=tenants)
+
+
 @router.post("/login", response_model=UserSession)
 async def login(payload: UserLogin, request: Request, response: Response) -> UserSession:
     store = get_identity_store(request)
+    password = payload.password.get_secret_value()
+    # A local name here would shadow the tenant_code() helper used below.
+    requested_tenant = payload.tenant_code
+    if not requested_tenant:
+        # Without a tenant code the password decides: a username may exist in several
+        # tenants, so only an unambiguous match may continue.
+        matches = await find_user_tenants(store, payload.username, password)
+        if len(matches) > 1:
+            raise ControlError(409, "tenant_required", "该账号属于多个租户，请选择租户后登录。")
+        requested_tenant = matches[0].code
     token, principal = await create_user_session(
         store,
         payload.username,
-        payload.password.get_secret_value(),
-        tenant_code=payload.tenant_code,
+        password,
+        tenant_code=requested_tenant,
     )
     await revoke_user_session(store, request.cookies.get(USER_COOKIE))
     response.set_cookie(

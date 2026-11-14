@@ -524,8 +524,6 @@ test("仅归档会话也能搜索并按日期分组，退出与重新登录清�
   await expect(page.getByRole("button", { name: "打开资料面板" })).toHaveCount(0);
   await page.getByRole("textbox", { name: "用户名", exact: true }).fill("another-local-test-user");
   await page.getByLabel("密码", { exact: true }).fill("local-test-password");
-  const tenant = page.getByRole("textbox", { name: "租户编码", exact: true });
-  if (!(await tenant.inputValue())) await tenant.fill("demo-enterprise");
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "发送给工作助手" })).toBeVisible();
   await expect(page.locator('[data-slot="knowledge-sources"]')).toHaveCount(0);

@@ -1,5 +1,9 @@
 """Domain contracts; database constraints are verified by verify-identity.py."""
 
+import asyncio
+from types import SimpleNamespace
+from typing import Any, cast
+
 import pytest
 from pydantic import ValidationError
 
@@ -7,7 +11,7 @@ from eap_api.admin_auth import password_matches
 from eap_api.control_errors import ControlError
 from eap_api.identity import Principal, RoleInput, UserInput, UserView, hash_password
 from eap_api.identity_admin import OrganizationInput, UserProfileInput
-from eap_api.identity_auth import UserLogin
+from eap_api.identity_auth import TenantChoice, TenantLookup, UserLogin, find_user_tenants
 from eap_api.store import Identity
 
 
@@ -97,3 +101,76 @@ def test_login_accepts_tenant_selection_and_legacy_request() -> None:
     )
     with pytest.raises(ValidationError):
         UserLogin.model_validate({**payload, "tenant_code": ""})
+
+
+def test_tenant_lookup_validates_credentials_payload() -> None:
+    lookup = TenantLookup.model_validate({"username": "operator", "password": "secret-value"})
+    assert lookup.username == "operator"
+    with pytest.raises(ValidationError):
+        TenantLookup.model_validate({"username": " ", "password": "secret-value"})
+    with pytest.raises(ValidationError):
+        TenantLookup.model_validate({"username": "operator", "password": ""})
+    with pytest.raises(ValidationError):
+        TenantLookup.model_validate(
+            {"username": "operator", "password": "secret-value", "tenant_code": "other"}
+        )
+
+
+class _Result:
+    def __init__(self, rows: list[dict[str, object]]) -> None:
+        self._rows = rows
+
+    async def fetchall(self) -> list[dict[str, object]]:
+        return self._rows
+
+
+class _Connection:
+    def __init__(self, rows: list[dict[str, object]]) -> None:
+        self.rows = rows
+        self.queries: list[str] = []
+
+    async def execute(self, query: str, params: tuple[object, ...] = ()) -> _Result:
+        self.queries.append(query)
+        return _Result(self.rows)
+
+
+class _Pool:
+    def __init__(self, connection: _Connection) -> None:
+        self.connection_handle = connection
+
+    def connection(self) -> "_Context":
+        return _Context(self.connection_handle)
+
+
+class _Context:
+    def __init__(self, connection: _Connection) -> None:
+        self.connection_handle = connection
+
+    async def __aenter__(self) -> _Connection:
+        return self.connection_handle
+
+    async def __aexit__(self, *_: object) -> None:
+        return None
+
+
+def test_find_user_tenants_returns_only_matching_tenants() -> None:
+    password = "identity-test-only-password"
+    rows: list[dict[str, object]] = [
+        {"password_hash": hash_password(password), "code": "acme", "name": "Acme"},
+        {"password_hash": hash_password("another-tenant-password"), "code": "beta", "name": "Beta"},
+    ]
+    connection = _Connection(rows)
+    store = SimpleNamespace(pool=_Pool(connection))
+
+    found = asyncio.run(find_user_tenants(cast(Any, store), "operator", password))
+
+    assert found == [TenantChoice(code="acme", name="Acme")]
+    assert "u.enabled AND t.enabled" in connection.queries[0]
+
+
+def test_find_user_tenants_hides_membership_without_a_valid_password() -> None:
+    connection = _Connection([])
+    store = SimpleNamespace(pool=_Pool(connection))
+
+    with pytest.raises(ControlError, match="invalid_credentials"):
+        asyncio.run(find_user_tenants(cast(Any, store), "operator", "wrong-password"))

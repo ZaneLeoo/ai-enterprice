@@ -6,7 +6,6 @@ import {
   useMemo,
   useState,
   type FC,
-  type FormEvent,
   type ReactNode,
 } from "react";
 import {
@@ -15,7 +14,7 @@ import {
   useExternalStoreRuntime,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
-import { GlobeIcon, LockKeyholeIcon } from "lucide-react";
+import { GlobeIcon } from "lucide-react";
 import { AgentStatus } from "./components/assistant-ui/elements/agent-status";
 import { ConnectionState } from "./components/assistant-ui/elements/connection-state";
 import { ErrorState } from "./components/assistant-ui/elements/error-state";
@@ -32,12 +31,11 @@ import {
   QuestionToolUI,
 } from "./components/assistant-ui/elements/question-tool.aui";
 import { TodoToolUI } from "./components/assistant-ui/elements/todo-tool.aui";
-import { paper } from "./components/assistant-ui/elements/surfaces";
 import { Thread } from "./components/assistant-ui/elements/thread.aui";
+import { LoginScreen } from "./components/login-screen";
 import { ThreadListSidebar } from "./components/assistant-ui/elements/threadlist-sidebar.aui";
 import { WorkOrderCardToolUI } from "./components/assistant-ui/elements/work-order-card.aui";
 import { Button } from "./components/ui/button";
-import { Input } from "./components/ui/input";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "./components/ui/sidebar";
 import {
   ApiError,
@@ -52,7 +50,6 @@ import {
 import { createThreadMessageConverter } from "./transcript";
 import { useConversation } from "./useConversation";
 import { MessageFallback, RunOutcome } from "./RunDetails";
-import { cn } from "./lib/utils";
 import {
   ModelSelectorContent,
   ModelSelectorRoot,
@@ -159,109 +156,6 @@ function AgentSelector() {
   );
 }
 
-const DEFAULT_TENANT_CODE = import.meta.env.VITE_TENANT_CODE ?? "";
-
-function ChatLoginCard({ onLoggedIn }: { onLoggedIn: (session: UserSession) => void }) {
-  const [tenantCode, setTenantCode] = useState(DEFAULT_TENANT_CODE);
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [loginError, setLoginError] = useState("");
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!username.trim() || !password || submitting) return;
-    setSubmitting(true);
-    setLoginError("");
-    try {
-      const session = await api<UserSession>("/auth/login", {
-        method: "POST",
-        body: JSON.stringify({
-          tenant_code: tenantCode.trim(),
-          username: username.trim(),
-          password,
-        }),
-      });
-      setPassword("");
-      onLoggedIn(session);
-    } catch (failure) {
-      setLoginError(errorText(failure));
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  return (
-    <div className="flex flex-1 items-center justify-center px-4 py-8">
-      <form
-        onSubmit={(event) => void handleSubmit(event)}
-        className={cn(paper, "flex w-full max-w-sm flex-col gap-4 rounded-3xl p-6 shadow-xs")}
-      >
-        <div className="flex items-center gap-3">
-          <span className="bg-foreground/[0.06] text-foreground flex size-10 shrink-0 items-center justify-center rounded-2xl">
-            <LockKeyholeIcon className="size-4" />
-          </span>
-          <div className="flex flex-col gap-0.5">
-            <h2 className="text-base font-semibold tracking-tight">登录工作助手</h2>
-            <p className="text-muted-foreground text-xs">使用企业账号访问已授权的 Agent</p>
-          </div>
-        </div>
-        {loginError && (
-          <p role="alert" className="text-destructive text-xs">
-            {loginError}
-          </p>
-        )}
-        <div className="flex flex-col gap-2.5">
-          <label className="flex flex-col gap-1 text-xs font-medium">
-            <span>租户编码</span>
-            <Input
-              name="tenant_code"
-              autoComplete="organization"
-              value={tenantCode}
-              onChange={(event) => setTenantCode(event.target.value)}
-              placeholder="如 demo-enterprise"
-              aria-label="租户编码"
-              required
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-xs font-medium">
-            <span>用户名</span>
-            <Input
-              name="username"
-              autoComplete="username"
-              value={username}
-              onChange={(event) => setUsername(event.target.value)}
-              placeholder="请输入用户名"
-              aria-label="用户名"
-              required
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-xs font-medium">
-            <span>密码</span>
-            <Input
-              type="password"
-              name="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              placeholder="请输入密码"
-              aria-label="密码"
-              required
-            />
-          </label>
-        </div>
-        <Button
-          type="submit"
-          disabled={submitting || !tenantCode.trim() || !username.trim() || !password}
-          className="mt-1 w-full rounded-full"
-        >
-          {submitting ? "正在登录…" : "登录"}
-        </Button>
-      </form>
-    </div>
-  );
-}
-
 function Workspace({
   sessionId,
   select,
@@ -277,7 +171,6 @@ function Workspace({
   user,
   usage,
   authRequired,
-  onLoggedIn,
   onLogout,
   onAuthRequired,
 }: {
@@ -295,7 +188,6 @@ function Workspace({
   user: UserSession | null;
   usage: UserUsage | null;
   authRequired: boolean;
-  onLoggedIn: (session: UserSession) => void;
   onLogout: () => void;
   onAuthRequired: () => void;
 }) {
@@ -470,9 +362,7 @@ function Workspace({
       }}
     >
       <AssistantRuntimeProvider runtime={runtime}>
-        <ReferenceSidebarProvider
-          key={authRequired ? "locked" : `${user?.tenant_id ?? ""}:${user?.user_id ?? ""}`}
-        >
+        <ReferenceSidebarProvider key={`${user?.tenant_id ?? ""}:${user?.user_id ?? ""}`}>
           <WorkOrderCardToolUI />
           <PresentToolUI />
           <OfficeToolUIs />
@@ -493,27 +383,25 @@ function Workspace({
                     </h1>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    {!authRequired && (
-                      <AgentStatus
-                        state={
-                          running
-                            ? "working"
-                            : waitingInput
-                              ? "waiting"
-                              : chat.run?.status === "failed"
-                                ? "failed"
-                                : "idle"
-                        }
-                        label={
-                          waitingInput
-                            ? `${activeAgentName} · 等待回答`
-                            : running
-                              ? `${activeAgentName} · 执行中`
-                              : activeAgentName
-                        }
-                      />
-                    )}
-                    {!authRequired && <ReferenceSidebarHeaderToggle />}
+                    <AgentStatus
+                      state={
+                        running
+                          ? "working"
+                          : waitingInput
+                            ? "waiting"
+                            : chat.run?.status === "failed"
+                              ? "failed"
+                              : "idle"
+                      }
+                      label={
+                        waitingInput
+                          ? `${activeAgentName} · 等待回答`
+                          : running
+                            ? `${activeAgentName} · 执行中`
+                            : activeAgentName
+                      }
+                    />
+                    <ReferenceSidebarHeaderToggle />
                   </div>
                 </header>
                 {sidebarError && (
@@ -521,54 +409,43 @@ function Workspace({
                     {sidebarError}
                   </p>
                 )}
-                {authRequired ? (
-                  <ChatLoginCard onLoggedIn={onLoggedIn} />
-                ) : (
-                  <>
-                    <div className="min-h-0 flex-1">
-                      <MessageFallback
-                        text={messages
-                          .map((message) =>
-                            typeof message.content === "string"
-                              ? message.content
-                              : message.content
-                                  .filter((part) => part.type === "text")
-                                  .map((part) => part.text)
-                                  .join("\n"),
-                          )
-                          .join("\n\n")}
-                      >
-                        <QuestionToolProvider
-                          activeRunId={chat.run?.id ?? null}
-                          messages={messages}
-                          waiting={waitingInput}
-                          enabled={
-                            !authRequired &&
-                            !chat.loading &&
-                            running &&
-                            chat.run?.status !== "cancelling"
-                          }
-                          onAnswer={chat.respondToQuestion}
-                          onStop={chat.cancel}
-                          onReload={chat.reload}
-                        >
-                          <RunNoticeContext.Provider value={runNotice}>
-                            <Thread
-                              autoFocus={false}
-                              components={{
-                                ComposerExtra: ComposerOptions,
-                                ComposerPanel: QuestionComposer,
-                                ThreadNotice: ThreadNoticeSlot,
-                              }}
-                            />
-                          </RunNoticeContext.Provider>
-                        </QuestionToolProvider>
-                      </MessageFallback>
-                    </div>
-                  </>
-                )}
+                <div className="min-h-0 flex-1">
+                  <MessageFallback
+                    text={messages
+                      .map((message) =>
+                        typeof message.content === "string"
+                          ? message.content
+                          : message.content
+                              .filter((part) => part.type === "text")
+                              .map((part) => part.text)
+                              .join("\n"),
+                      )
+                      .join("\n\n")}
+                  >
+                    <QuestionToolProvider
+                      activeRunId={chat.run?.id ?? null}
+                      messages={messages}
+                      waiting={waitingInput}
+                      enabled={!chat.loading && running && chat.run?.status !== "cancelling"}
+                      onAnswer={chat.respondToQuestion}
+                      onStop={chat.cancel}
+                      onReload={chat.reload}
+                    >
+                      <RunNoticeContext.Provider value={runNotice}>
+                        <Thread
+                          autoFocus={false}
+                          components={{
+                            ComposerExtra: ComposerOptions,
+                            ComposerPanel: QuestionComposer,
+                            ThreadNotice: ThreadNoticeSlot,
+                          }}
+                        />
+                      </RunNoticeContext.Provider>
+                    </QuestionToolProvider>
+                  </MessageFallback>
+                </div>
               </div>
-              {!authRequired && <ReferenceInspectorSidebar />}
+              <ReferenceInspectorSidebar />
             </SidebarInset>
           </SidebarProvider>
         </ReferenceSidebarProvider>
@@ -582,8 +459,8 @@ export function App() {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
   const [user, setUser] = useState<UserSession | null>(null);
-  const [usage, setUsage] = useState<UserUsage | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
+  const [usage, setUsage] = useState<UserUsage | null>(null);
   const [selected, setSelected] = useState<string | null>(() =>
     typeof window === "undefined"
       ? null
@@ -679,6 +556,11 @@ export function App() {
     },
     [handleAuthFailure],
   );
+  const handleAuthRequired = useCallback(() => {
+    setAuthRequired(true);
+    setUser(null);
+    setUsage(null);
+  }, []);
   const handleLoggedIn = useCallback(
     (session: UserSession) => {
       setSelected(null);
@@ -691,11 +573,6 @@ export function App() {
     },
     [loadCatalogAndSessions],
   );
-  const handleAuthRequired = useCallback(() => {
-    setAuthRequired(true);
-    setUser(null);
-    setUsage(null);
-  }, []);
   useEffect(() => {
     refresh();
   }, [refresh]);
@@ -719,6 +596,9 @@ export function App() {
     setWorkspaceKey(`new-${Date.now()}`);
     window.history.replaceState(null, "", window.location.pathname);
   }
+  if (!user) {
+    return <LoginScreen onLoggedIn={handleLoggedIn} />;
+  }
   return (
     <Workspace
       key={workspaceKey}
@@ -736,7 +616,6 @@ export function App() {
       user={user}
       usage={usage}
       authRequired={authRequired}
-      onLoggedIn={handleLoggedIn}
       onLogout={() => void logout()}
       onAuthRequired={handleAuthRequired}
     />
