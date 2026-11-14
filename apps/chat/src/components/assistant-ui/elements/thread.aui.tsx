@@ -178,6 +178,8 @@ export type ThreadComponents = {
   TaskGroup?: ComponentType<{ group: ThreadGroupPart }> | undefined;
   ComposerExtra?: ComponentType | undefined;
   ComposerPanel?: ComponentType<PropsWithChildren> | undefined;
+  /** Run-level notice rendered inside the viewport footer, above the composer. */
+  ThreadNotice?: ComponentType | undefined;
 };
 
 const messageGroupBy = groupPartByType({
@@ -256,8 +258,11 @@ export const Thread: FC<ThreadProps> = ({ components = EMPTY_COMPONENTS, autoFoc
 };
 
 const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, autoFocus }) => {
-  const { Welcome = ThreadWelcome, ComposerPanel = DefaultComposerPanel } =
-    useContext(ThreadComponentsContext);
+  const {
+    Welcome = ThreadWelcome,
+    ComposerPanel = DefaultComposerPanel,
+    ThreadNotice,
+  } = useContext(ThreadComponentsContext);
 
   return (
     <ThreadPrimitive.Root
@@ -300,6 +305,7 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
             )}
           >
             <ThreadScrollToBottom />
+            {ThreadNotice && <ThreadNotice />}
             <ComposerPanel>
               <ThreadFollowupSuggestions />
               <Composer autoFocus={autoFocus} />
@@ -502,11 +508,11 @@ const ThreadScrollToBottom: FC = () => {
 const ThreadWelcome: FC = () => {
   return (
     <div className="aui-thread-welcome-root mb-6 flex flex-col gap-1.5 px-2">
-      <p className="aui-thread-welcome-message-inner fade-in slide-in-from-bottom-1 animate-in fill-mode-both text-2xl font-semibold tracking-tight duration-200">
-        今天想做什么？
-      </p>
+      <h2 className="aui-thread-welcome-message-inner fade-in slide-in-from-bottom-1 animate-in fill-mode-both text-2xl font-semibold tracking-tight duration-200">
+        今天要处理哪件事？
+      </h2>
       <p className="text-muted-foreground fade-in slide-in-from-bottom-1 animate-in fill-mode-both text-sm duration-300">
-        选择下方快捷指令，或直接输入工单查询、计算与业务问题
+        描述你手上的业务问题，或从下面的常用任务开始。
       </p>
     </div>
   );
@@ -548,6 +554,8 @@ const ThreadSuggestionItem: FC = () => {
 };
 
 const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
+  const hasConversation = useAuiState((s) => s.thread.messages.length > 0);
+
   return (
     <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col">
       <ComposerPrimitive.AttachmentDropzone asChild>
@@ -557,7 +565,7 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
         >
           <ComposerAttachments />
           <ComposerPrimitive.Input
-            placeholder="输入你的问题，或继续追问…"
+            placeholder={hasConversation ? "继续追问…" : "输入你的问题…"}
             className="aui-composer-input caret-primary placeholder:text-muted-foreground/60 max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-base leading-6 outline-none"
             rows={1}
             maxLength={16000}

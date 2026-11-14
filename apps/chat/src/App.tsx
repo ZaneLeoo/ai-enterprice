@@ -5,7 +5,9 @@ import {
   useEffect,
   useMemo,
   useState,
+  type FC,
   type FormEvent,
+  type ReactNode,
 } from "react";
 import {
   AssistantRuntimeProvider,
@@ -60,20 +62,25 @@ import {
 const suggestions = [
   {
     title: "查看工单进度",
-    label: "模拟 MES · 工单实时进度",
+    label: "MES · 工序、负责人与预计完成时间",
     prompt: "查询工单 WO-20261106-001 的进度。",
   },
   {
     title: "快速计算",
-    label: "计算器 · 精确算术运算",
+    label: "计算器 · 逐步展示运算过程",
     prompt: "请用计算器计算 (125+75)*3/2。",
   },
   {
     title: "查询当前时间",
-    label: "时间查询 · 上海标准时间",
+    label: "时间查询 · 按上海时区返回",
     prompt: "请查询当前上海时间。",
   },
 ];
+
+/** Run-level notices (request errors, reconnecting, stopped/failed runs) live in
+ * the conversation flow above the composer, not in a separate bar below it. */
+const RunNoticeContext = createContext<ReactNode>(null);
+const ThreadNoticeSlot: FC = () => <>{useContext(RunNoticeContext)}</>;
 
 const asThreadMessage = (message: ThreadMessageLike) => message;
 
@@ -313,6 +320,8 @@ function Workspace({
   const activeAgentName = activeAgentId
     ? (agents.find((a) => a.id === activeAgentId)?.name ?? "已绑定 Agent")
     : "选择 Agent";
+  const activeSessionTitle =
+    (sessionId ? (sessions.find((s) => s.id === sessionId)?.title ?? "") : "").trim() || "新对话";
   const webSearchEnabled =
     webSearchAgent === activeAgentId &&
     agents.some((agent) => agent.id === activeAgentId && agent.web_search_available);
@@ -404,6 +413,45 @@ function Workspace({
     },
     onCancel: chat.cancel,
   });
+  const hasRunNotice = Boolean(chat.error) || (!chat.connected && running) || showRunOutcome;
+  const runNotice = hasRunNotice ? (
+    <div
+      data-slot="run-notice"
+      role="status"
+      className="fade-in animate-in mx-auto flex max-h-[40dvh] w-full max-w-[44rem] flex-col gap-1.5 px-4 pb-1 text-sm duration-200 motion-reduce:animate-none"
+    >
+      {chat.error && (
+        <ErrorState
+          title="请求异常"
+          detail={
+            <span className="flex flex-col gap-1">
+              <span>{chat.error}</span>
+              {(chat.requestId || chat.traceId) && (
+                <details className="group/detail">
+                  <summary className="cursor-pointer text-xs select-none">技术详情</summary>
+                  <span className="mt-1 flex flex-col gap-0.5 font-mono text-[11px] wrap-anywhere">
+                    {chat.requestId && <span>请求 ID：{chat.requestId}</span>}
+                    {chat.traceId && <span>Trace ID：{chat.traceId}</span>}
+                  </span>
+                </details>
+              )}
+            </span>
+          }
+          retryLabel="重试请求"
+          onRetry={() => void chat.resend()}
+        />
+      )}
+      {!chat.connected && running && <ConnectionState phase="reconnecting" />}
+      <RunOutcome
+        run={chat.run}
+        events={chat.events}
+        onRetry={() => {
+          if (chat.run) void chat.send(chat.run.input, chat.run.id, webSearchEnabled);
+        }}
+        disabled={chat.sending}
+      />
+    </div>
+  ) : null;
   return (
     <AgentSelection.Provider
       value={{
@@ -433,24 +481,36 @@ function Workspace({
             <SidebarInset className="min-h-0 min-w-0 flex-row overflow-hidden">
               <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                 <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b px-5">
-                  <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
                     <SidebarTrigger />
-                    <h1 className="text-sm font-semibold">工作助手</h1>
+                    <h1
+                      className="min-w-0 max-w-[42ch] truncate text-sm font-semibold"
+                      title={activeSessionTitle}
+                    >
+                      {activeSessionTitle}
+                    </h1>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <AgentStatus
-                      aria-hidden="true"
-                      state={
-                        running ? "working" : chat.run?.status === "failed" ? "failed" : "done"
-                      }
-                      label={
-                        waitingInput
-                          ? `${activeAgentName} · 等待回答`
-                          : running
-                            ? `${activeAgentName} · 执行中`
-                            : activeAgentName
-                      }
-                    />
+                  <div className="flex shrink-0 items-center gap-2">
+                    {!authRequired && (
+                      <AgentStatus
+                        state={
+                          running
+                            ? "working"
+                            : waitingInput
+                              ? "waiting"
+                              : chat.run?.status === "failed"
+                                ? "failed"
+                                : "idle"
+                        }
+                        label={
+                          waitingInput
+                            ? `${activeAgentName} · 等待回答`
+                            : running
+                              ? `${activeAgentName} · 执行中`
+                              : activeAgentName
+                        }
+                      />
+                    )}
                     {!authRequired && <ReferenceSidebarHeaderToggle />}
                   </div>
                 </header>
@@ -490,44 +550,19 @@ function Workspace({
                           onStop={chat.cancel}
                           onReload={chat.reload}
                         >
-                          <Thread
-                            autoFocus={false}
-                            components={{
-                              ComposerExtra: ComposerOptions,
-                              ComposerPanel: QuestionComposer,
-                            }}
-                          />
+                          <RunNoticeContext.Provider value={runNotice}>
+                            <Thread
+                              autoFocus={false}
+                              components={{
+                                ComposerExtra: ComposerOptions,
+                                ComposerPanel: QuestionComposer,
+                                ThreadNotice: ThreadNoticeSlot,
+                              }}
+                            />
+                          </RunNoticeContext.Provider>
                         </QuestionToolProvider>
                       </MessageFallback>
                     </div>
-                    {(chat.error || (!chat.connected && running) || showRunOutcome) && (
-                      <div className="mx-auto flex max-h-[25dvh] w-full max-w-[44rem] shrink-0 flex-col gap-1.5 overflow-auto px-4 pb-2 text-sm">
-                        {chat.error && (
-                          <ErrorState
-                            title="请求异常"
-                            detail={
-                              <span className="flex flex-wrap items-center gap-2">
-                                <span>{chat.error}</span>
-                                {chat.requestId && <small>请求 ID：{chat.requestId}</small>}
-                                {chat.traceId && <small>Trace ID：{chat.traceId}</small>}
-                              </span>
-                            }
-                            retryLabel="重试请求"
-                            onRetry={() => void chat.resend()}
-                          />
-                        )}
-                        {!chat.connected && running && <ConnectionState phase="reconnecting" />}
-                        <RunOutcome
-                          run={chat.run}
-                          events={chat.events}
-                          onRetry={() => {
-                            if (chat.run)
-                              void chat.send(chat.run.input, chat.run.id, webSearchEnabled);
-                          }}
-                          disabled={chat.sending}
-                        />
-                      </div>
-                    )}
                   </>
                 )}
               </div>

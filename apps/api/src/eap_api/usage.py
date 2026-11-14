@@ -1,7 +1,7 @@
 """Usage metering, versioned prices, reservations and internal credits."""
 
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Any
 from uuid import uuid4
 
@@ -17,6 +17,12 @@ from eap_api.identity_auth import PrincipalDep, get_identity_store
 from eap_api.store import ChatStore, Identity
 
 public_router = APIRouter(prefix="/api/v1/usage", tags=["usage"])
+
+
+def format_credits(amount: Decimal) -> str:
+    """Display whole credits with thousands separators, keeping cents for small balances."""
+    quantum = Decimal(1) if abs(amount) >= 10 else Decimal("0.01")
+    return f"{amount.quantize(quantum, rounding=ROUND_HALF_UP):,}"
 
 
 @public_router.get("/me")
@@ -37,7 +43,7 @@ async def my_usage(request: Request, principal: PrincipalDep) -> dict[str, Any]:
         "consumed": str(account["consumed"]),
         "period_start": str(account["period_start"]),
         "status": status,
-        "display_balance": f"{available:.2f}",
+        "display_balance": format_credits(available),
     }
 
 

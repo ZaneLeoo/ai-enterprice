@@ -58,9 +58,14 @@ export function RunOutcome({
       </div>
       <p className="text-muted-foreground text-[13px] leading-relaxed">{outcomeMessage}</p>
       {run.trace_id && (
-        <p className={cn(mono, "text-muted-foreground text-xs wrap-anywhere")}>
-          Trace ID：{run.trace_id}
-        </p>
+        <details className="group/run-detail">
+          <summary className="text-muted-foreground hover:text-foreground cursor-pointer text-xs select-none">
+            技术详情
+          </summary>
+          <p className={cn(mono, "text-muted-foreground mt-1 text-[11px] wrap-anywhere")}>
+            Trace ID：{run.trace_id}
+          </p>
+        </details>
       )}
       <div className="flex flex-wrap items-center gap-2 pt-0.5">
         <Button
