@@ -114,7 +114,7 @@ function ComposerOptions() {
           type="button"
           variant="outline"
           size="sm"
-          className="text-muted-foreground aria-pressed:border-blue-400 aria-pressed:bg-blue-100 aria-pressed:text-blue-700 aria-pressed:hover:bg-blue-200 dark:aria-pressed:border-blue-600 dark:aria-pressed:bg-blue-950 dark:aria-pressed:text-blue-300 dark:aria-pressed:hover:bg-blue-900 rounded-full bg-transparent shadow-none"
+          className="text-muted-foreground aria-pressed:border-primary/40 aria-pressed:bg-primary-soft aria-pressed:text-primary-soft-foreground aria-pressed:hover:bg-primary-soft-hover rounded-full bg-transparent shadow-none"
           aria-label="联网搜索"
           aria-pressed={webSearchEnabled}
           title={webSearchEnabled ? "联网搜索已开启，点击关闭" : "联网搜索已关闭，点击开启"}

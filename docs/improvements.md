@@ -638,3 +638,13 @@ Agent 状态原先空闲也传 `done`，显示绿色对勾。现在区分 `idle`
 资料面板在无知识库引用时不再渲染“引用 0”标签，当前分类为引用时回退到文件页；`ActionBarMore` 菜单实际含导出项，仅将 `Export as Markdown` 本地化为“导出为 Markdown”。登录页租户码改读 `VITE_TENANT_CODE`，缺省留空并以占位提示示例值，避免生产预填演示租户；未登录侧栏文案改为“未登录 · 请使用企业账号登录”。
 
 验证为完整 `pnpm check`：前端 56 项、后端 392 项，ESLint、Prettier、TypeScript、Ruff、Pyright 全部通过，新增 `artifact_filename` 5 项参数化单测。桌面浏览器回归 46 项通过，`foundation` 的 chat 页标题断言与 `web-sources` 的 `250ms` 断言随本轮改口（前者是 IMP-066 顶栏改会话标题后的遗留失败），两项登录用例确认空租户码可补填登录。`chat.spec.ts` 的工单用例仍因部署账号目录缺少工单卡片 Agent 停在数据前置检查，与界面改动无关。提交通过 `git log -1 --oneline -- apps/chat/src/lib/filename.ts` 查询。
+
+## IMP-068 Chat 品牌强调色
+
+发现日期为 2026-11-14，基线 `f6a635c`。负责人提出黑白灰界面缺少亮色，发送按钮与联网搜索按钮的视觉语言不一致。核对 assistant-ui 现状：当前注册表体系没有独立主题包，颜色全部来自 shadcn token（`--background`、`--primary`、`--ring` 等），官方默认刻意保持黑白灰，强调依靠字重与填充比例而非色相；换主题等同于覆盖这些 token，也可以用 shadcn 的 `registry:theme` 或第三方预设整体替换。
+
+本轮只引入一个强调色，不整体换主题：`--primary` 由 `oklch(0.205 0 0)` 改为蓝 `oklch(0.546 0.245 262.881)`，`--ring` 改为 `oklch(0.707 0.165 254.624)`，`--sidebar-primary` 与 `--sidebar-ring` 跟随。新增 `--primary-soft`、`--primary-soft-hover`、`--primary-soft-foreground` 三档浅色，并同时映射到 shadcn 变量与 `@theme` 颜色，深色模式另给一组值。发送、停止、恢复与登录按钮沿用 `variant="default"` 自动变色，Markdown 链接与焦点环随之统一，侧栏品牌标记一并变蓝。
+
+联网搜索按钮去掉硬编码的 `blue-100/400/700` 与深色变体，改用 `primary/40` 描边、`primary-soft` 底、`primary-soft-foreground` 字与 `primary-soft-hover` 悬停；运行中状态点由 `bg-blue-500` 改为 `bg-primary`。状态色（成功绿、警告琥珀、失败红）保持原样，仍只表达语义。
+
+验证为完整 `pnpm check` 通过（前端 56 项、后端 392 项，静态检查全绿）与联网开关 2 项桌面回归通过。浏览器实测：登录按钮、发送按钮计算色为 `oklch(0.546 0.245 262.881)`，白字对比度约 5.2:1；联网关闭为透明底灰字，开启为浅蓝底蓝字蓝描边，页面无控制台错误。更换色相只需改 `--color-primary`、`--color-ring` 与三档 soft 值。提交通过 `git log -1 --oneline -- apps/chat/src/styles.css` 查询。

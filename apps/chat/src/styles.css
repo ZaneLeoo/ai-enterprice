@@ -4,12 +4,15 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Neutral light theme, following the assistant-ui / shadcn registry defaults. */
+/* Light theme: assistant-ui / shadcn registry defaults, with a single brand accent for actions. */
 @theme {
   --color-background: oklch(1 0 0);
   --color-foreground: oklch(0.145 0 0);
-  --color-primary: oklch(0.205 0 0);
+  --color-primary: oklch(0.546 0.245 262.881);
   --color-primary-foreground: oklch(0.985 0 0);
+  --color-primary-soft: oklch(0.932 0.032 255.585);
+  --color-primary-soft-hover: oklch(0.882 0.059 254.128);
+  --color-primary-soft-foreground: oklch(0.488 0.243 264.376);
   --color-secondary: oklch(0.97 0 0);
   --color-secondary-foreground: oklch(0.205 0 0);
   --color-muted: oklch(0.97 0 0);
@@ -18,7 +21,7 @@
   --color-accent-foreground: oklch(0.205 0 0);
   --color-border: oklch(0.922 0 0);
   --color-input: oklch(0.922 0 0);
-  --color-ring: oklch(0.708 0 0);
+  --color-ring: oklch(0.707 0.165 254.624);
   --color-destructive: oklch(0.577 0.245 27.325);
   --color-popover: oklch(1 0 0);
   --color-popover-foreground: oklch(0.145 0 0);
@@ -80,6 +83,9 @@
   --foreground: var(--color-foreground);
   --primary: var(--color-primary);
   --primary-foreground: var(--color-primary-foreground);
+  --primary-soft: var(--color-primary-soft);
+  --primary-soft-hover: var(--color-primary-soft-hover);
+  --primary-soft-foreground: var(--color-primary-soft-foreground);
   --secondary: var(--color-secondary);
   --secondary-foreground: var(--color-secondary-foreground);
   --muted: var(--color-muted);
@@ -105,15 +111,23 @@
   --chart-5: oklch(0.62 0.2 25);
   --sidebar: hsl(0 0% 98%);
   --sidebar-foreground: hsl(240 5.3% 26.1%);
-  --sidebar-primary: hsl(240 5.9% 10%);
-  --sidebar-primary-foreground: hsl(0 0% 98%);
+  --sidebar-primary: var(--color-primary);
+  --sidebar-primary-foreground: var(--color-primary-foreground);
   --sidebar-accent: hsl(240 4.8% 95.9%);
   --sidebar-accent-foreground: hsl(240 5.9% 10%);
   --sidebar-border: hsl(220 13% 91%);
-  --sidebar-ring: hsl(217.2 91.2% 59.8%);
+  --sidebar-ring: var(--color-ring);
 }
 
 .dark {
+  --color-primary: oklch(0.623 0.214 259.815);
+  --color-primary-soft: oklch(0.282 0.091 267.935);
+  --color-primary-soft-hover: oklch(0.379 0.146 265.522);
+  --color-primary-soft-foreground: oklch(0.809 0.105 251.813);
+  --primary: var(--color-primary);
+  --primary-soft: var(--color-primary-soft);
+  --primary-soft-hover: var(--color-primary-soft-hover);
+  --primary-soft-foreground: var(--color-primary-soft-foreground);
   --aui-success: oklch(0.72 0.17 149);
   --aui-warning: oklch(0.8 0.17 75);
   --aui-panel: color-mix(in oklab, var(--foreground) 6%, transparent);
