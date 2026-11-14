@@ -1013,7 +1013,7 @@ export function AgentsPanel({
               {agentPage.items.map((agent) => {
                 const avatar = pickAvatar(agent.id);
                 return (
-                  <Col key={agent.id} xs={24} sm={12} lg={8}>
+                  <Col key={agent.id} xs={24} lg={12} xl={8} xxl={6}>
                     <Card role="article" aria-label={agent.draft.name} className="eap-agent-card">
                       <button
                         type="button"
@@ -1095,7 +1095,10 @@ export function AgentsPanel({
                         <span title="已配置工具数">
                           <Wrench size={13} /> {agent.draft.tools.length}
                         </span>
-                        {!agent.enabled && <span>已停用</span>}
+                        {agent.published_version !== null && agent.published_version > 1 && (
+                          <span>v{agent.published_version}</span>
+                        )}
+                        {!agent.enabled && <span className="eap-agent-off">已停用</span>}
                         <span className="eap-agent-card-time">
                           <DateText value={agent.updated_at} />
                         </span>

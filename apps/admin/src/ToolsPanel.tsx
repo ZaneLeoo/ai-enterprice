@@ -68,7 +68,7 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
 
   return (
     <>
-      <div className="eap-resource-list">
+      <div className="eap-resource-list eap-tool-registry">
         <div className="eap-resource-toolbar">
           <Segmented
             value={sourceFilter}
@@ -113,16 +113,16 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
                 const version = pending
                   ? tool.observed_version === null
                     ? "远端已移除"
-                    : `待确认 v${tool.observed_version}`
+                    : `v${tool.observed_version} 待确认`
                   : tool.current_version! > 1
                     ? `v${tool.current_version}`
                     : "";
                 return (
-                  <Col key={tool.id} xs={24} sm={12} lg={8}>
+                  <Col key={tool.id} xs={24} lg={12} xl={8} xxl={6}>
                     <Card
                       role="article"
                       aria-label={tool.display_name}
-                      className="eap-resource-card"
+                      className="eap-resource-card eap-compact-card"
                     >
                       <div className="eap-resource-card-head">
                         <span
@@ -134,17 +134,27 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
                           <Typography.Text strong ellipsis={{ tooltip: tool.display_name }}>
                             {tool.display_name}
                           </Typography.Text>
-                          {tool.name !== tool.display_name && (
-                            <Typography.Text
-                              className="eap-resource-call"
-                              ellipsis={{ tooltip: tool.name }}
-                            >
-                              {tool.name}
-                            </Typography.Text>
+                          {(tool.name !== tool.display_name || version) && (
+                            <div className="eap-tool-sub">
+                              {tool.name !== tool.display_name && (
+                                <Typography.Text
+                                  className="eap-resource-call"
+                                  ellipsis={{ tooltip: tool.name }}
+                                >
+                                  {tool.name}
+                                </Typography.Text>
+                              )}
+                              {version && (
+                                <span
+                                  className={`eap-tool-version ${pending ? "is-pending" : ""}`}
+                                  title={pending ? "远端版本与当前版本不一致，待确认" : "当前版本"}
+                                >
+                                  {version}
+                                </span>
+                              )}
+                            </div>
                           )}
                         </div>
-                      </div>
-                      <div className="eap-resource-meta">
                         <ResourceStatus
                           enabled={tool.enabled}
                           name={tool.display_name}
@@ -152,20 +162,17 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
                           loading={busy === `tool-${tool.id}`}
                           onChange={(enabled) => void update(tool, { enabled })}
                         />
-                        {version && (
-                          <Typography.Text
-                            className={`eap-resource-version ${pending ? "is-pending" : ""}`}
-                          >
-                            {version}
-                          </Typography.Text>
-                        )}
                       </div>
                       <div className="eap-resource-card-foot">
                         <Typography.Text
-                          className="eap-resource-id"
+                          className="eap-resource-source"
                           ellipsis={{ tooltip: tool.id }}
                         >
-                          {tool.id}
+                          {tool.source === "builtin"
+                            ? "内置工具"
+                            : tool.source === "mcp"
+                              ? `MCP 工具${tool.server_id ? ` · ${tool.server_id}` : ""}`
+                              : tool.source}
                         </Typography.Text>
                         <Space size={4}>
                           <Button size="small" type="text" onClick={() => setEditing(tool)}>

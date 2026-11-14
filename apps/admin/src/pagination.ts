@@ -5,6 +5,10 @@ import type { Key } from "react";
 import { useSearchParams } from "react-router-dom";
 import { adminApi, describeError } from "./api";
 
+/** 资源卡片列表默认每页 20 条，可切换为 50 或 100 条。 */
+export const PAGE_SIZE_OPTIONS = [20, 50, 100];
+export const DEFAULT_PAGE_SIZE = 20;
+
 export type PageResult<T> = { items: T[]; total: number; page: number; page_size: number };
 
 export function queryString(values: Record<string, string | number | boolean | undefined>) {
@@ -46,7 +50,12 @@ export function useAdminPage<T>(
           setState({
             key,
             refreshKey,
-            result: { items: [], total: 0, page: 1, page_size: Number(filters.page_size) || 10 },
+            result: {
+              items: [],
+              total: 0,
+              page: 1,
+              page_size: Number(filters.page_size) || DEFAULT_PAGE_SIZE,
+            },
             error: describeError(cause),
           });
         }
@@ -59,7 +68,7 @@ export function useAdminPage<T>(
     items: [],
     total: 0,
     page: 1,
-    page_size: Number(filters.page_size) || 10,
+    page_size: Number(filters.page_size) || DEFAULT_PAGE_SIZE,
   };
   return { result, loading, error: state?.error ?? "", reload };
 }
@@ -70,7 +79,7 @@ export function useResourceQuery(scope: string) {
   const rawPage = Number(read("page"));
   const rawSize = Number(read("size"));
   const page = Number.isInteger(rawPage) && rawPage > 0 && rawPage <= 1000000 ? rawPage : 1;
-  const pageSize = [9, 18, 27].includes(rawSize) ? rawSize : 9;
+  const pageSize = PAGE_SIZE_OPTIONS.includes(rawSize) ? rawSize : DEFAULT_PAGE_SIZE;
   const update = (patch: Record<string, string | number | undefined>, resetPage = false) => {
     setParams((previous) => {
       const next = new URLSearchParams(previous);

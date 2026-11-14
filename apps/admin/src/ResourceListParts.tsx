@@ -1,5 +1,5 @@
 import { Button, Flex, Pagination, Typography } from "antd";
-import type { PageResult } from "./pagination";
+import { PAGE_SIZE_OPTIONS, type PageResult } from "./pagination";
 
 export function ResourcePager<T>({
   result,
@@ -23,7 +23,7 @@ export function ResourcePager<T>({
         pageSize={result.page_size}
         total={result.total}
         showSizeChanger
-        pageSizeOptions={[9, 18, 27]}
+        pageSizeOptions={PAGE_SIZE_OPTIONS}
         disabled={!!loading}
         locale={{ items_per_page: "个/页" }}
         onChange={onChange}

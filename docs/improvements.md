@@ -565,4 +565,16 @@ API 与 Admin 镜像构建完成，更新本地 Admin、API、Worker 和两个 M
 
 完整 `pnpm check` 通过，前端45项、后端380项及全部静态检查通过。`./scripts/verify-control-browser.ps1` 的12项浏览器回归通过，包含独立新列与详情数据、角色查询/重置、分页草稿保留、知识库整卡/键盘进入、状态独立操作、详情设置保存、新建与文档向导。已有真实模型工单和图表流程通过。
 
-Admin镜像构建并更新本地8080，`./scripts/verify-compose.ps1 -Environment dev` 通过，九服务健康、三端HTTP200与PG/Redis正常。实际8080资源包含新卡片和单行查询样式，已复核取消滚动条预留。Admin主包约2.13MB，构建存在既有分块体积提示。提交通过 `git log -1 --oneline -- apps/admin/src/KnowledgePanel.tsx` 查询。
+Admin镜像构建并更新本地8080，`./scripts/verify-compose.ps1 -Environment dev` 通过，九服务健康、三端HTTP200与PG/Redis正常。实际8080资源包含新卡片和单行查询样式，已复核取消滚动条预留。Admin主包约2.13MB，构建存在既有分块体积提示。提交为 `ea98dd5`。
+
+## IMP-063 紧凑资源卡片与分页收尾
+
+复核与补充日期为 2026-11-14，接续 `7bcf23b`。负责人要求确认工作区修改是否完成并提交。本项收尾已有的五类资源卡片和分页调整，并补齐发现的默认值、可点击尺寸与文档差异。
+
+Agent、工具、MCP、Skill 和知识库使用紧凑卡片，在 1366 与 1440 宽度显示三列，在 1920 宽度显示四列。Agent 卡片显示工具数、发布版本与停用状态。其他资源状态并入标题行，工具显示可读来源，MCP 显示工具数、最近同步时间及待确认数量，业务操作继续使用现有 Ant Design 组件与 Lucide 图标。
+
+资源卡片默认每页 20 条，可选 20/50/100 条，分页参数通过 URL 保存并显式传给接口。复核时修正请求失败仍回退到 10 条的问题，统一使用默认页大小。状态按钮高度调整到 24px，接口说明同步 Admin 分页选项。后端分页契约继续由调用方显式指定页大小。
+
+完整 `pnpm check` 通过，前端45项、后端380项及 ESLint、Prettier、TypeScript、Ruff、Pyright 全部通过。`./scripts/verify-control-browser.ps1 -Spec admin-lists.spec.ts` 的3项回归通过，覆盖身份表格与角色授权草稿、资源分页和 Agent 编辑、知识库点击及键盘进入详情。补充验证 50/100/20 条切换与刷新恢复、首屏三列和四列布局、页面无横向溢出及状态按钮最小尺寸。五类资源截图已人工核对。
+
+`pnpm --filter admin build` 通过，Admin 主包约2.13MB，存在既有分块体积提示。本次交付包含本地生产构建和隔离浏览器验收。工作区原有的 `sources.tsx`、`run2.json` 和 `sse-probe2.txt` 作为草稿及调试文件保留。提交通过 `git log -1 --oneline -- apps/admin/src/ResourceListParts.tsx` 查询。

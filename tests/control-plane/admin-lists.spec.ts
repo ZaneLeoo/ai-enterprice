@@ -169,7 +169,7 @@ test("资源卡片真实分页、URL 恢复和 Agent 菜单独立操作", async 
   expect(modelResponse.status()).toBe(201);
   const model = (await modelResponse.json()) as { id: string };
   let lastAgent = "";
-  for (let index = 0; index < 11; index++) {
+  for (let index = 0; index < 21; index++) {
     const response = await page.request.post(`${api}/agents`, {
       data: {
         draft: {
@@ -181,10 +181,12 @@ test("资源卡片真实分页、URL 恢复和 Agent 菜单独立操作", async 
       },
     });
     expect(response.status()).toBe(201);
-    lastAgent = ((await response.json()) as { id: string }).id;
+    const created = ((await response.json()) as { id: string }).id;
+    if (index === 10) lastAgent = created;
   }
   await page.getByRole("tab", { name: "Agents", exact: true }).click();
-  await expect(page.getByRole("article")).toHaveCount(9);
+  // 默认每页 20 条：21 个 Agent 拆成两页
+  await expect(page.getByRole("article")).toHaveCount(20);
   await expect(page.locator(".eap-dify-create-card")).toHaveCount(0);
   const card = page.getByRole("article", { name: "卡片验收 Agent 10", exact: true });
   await card.getByRole("button", { name: "卡片验收 Agent 10 更多操作", exact: true }).click();
@@ -229,17 +231,57 @@ test("资源卡片真实分页、URL 恢复和 Agent 菜单独立操作", async 
   await page.getByRole("button", { name: /^取\s*消$/ }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.locator('.eap-resource-pager [title="2"]').click();
-  await expect(page.getByRole("article")).toHaveCount(2);
+  await expect(page.getByRole("article")).toHaveCount(1);
   await expect(page).toHaveURL(/agents.page=2/);
   await page.reload();
-  await expect(page.getByRole("article")).toHaveCount(2);
+  await expect(page.getByRole("article")).toHaveCount(1);
   await expect(page.getByRole("tab", { name: "Agents", exact: true })).toHaveAttribute(
     "aria-selected",
     "true",
   );
   await page.goBack();
-  await expect(page.getByRole("article")).toHaveCount(9);
+  await expect(page.getByRole("article")).toHaveCount(20);
   await page.screenshot({ path: testInfo.outputPath("agents.png"), animations: "disabled" });
+  for (const size of [50, 100, 20]) {
+    await page.locator(".eap-resource-pager .ant-select").click();
+    await page
+      .locator(".ant-select-dropdown:visible")
+      .getByText(`${size} 个/页`, { exact: true })
+      .click();
+    await expect(page.getByRole("article")).toHaveCount(size === 20 ? 20 : 21);
+    await expect(page).toHaveURL(new RegExp(`agents.size=${size}`));
+    await expect(page.locator('.eap-resource-pager [title="1"]')).toHaveClass(
+      /ant-pagination-item-active/,
+    );
+    await page.reload();
+    await expect(page.getByRole("article")).toHaveCount(size === 20 ? 20 : 21);
+  }
+  for (const viewport of [
+    { width: 1366, height: 768, columns: 3 },
+    { width: 1440, height: 900, columns: 3 },
+    { width: 1920, height: 1080, columns: 4 },
+  ]) {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    await expect
+      .poll(() =>
+        page.getByRole("article").evaluateAll((cards) => {
+          const firstTop = cards[0]!.getBoundingClientRect().top;
+          return cards.filter((card) => Math.abs(card.getBoundingClientRect().top - firstTop) < 2)
+            .length;
+        }),
+      )
+      .toBe(viewport.columns);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
+      ),
+    ).toBe(true);
+    await page.screenshot({
+      path: testInfo.outputPath(`agents-${viewport.width}.png`),
+      animations: "disabled",
+    });
+  }
+  await page.setViewportSize({ width: 1440, height: 960 });
 
   const knowledgeResponse = await page.request.post(`${api}/knowledge-bases`, {
     data: {
@@ -270,6 +312,12 @@ test("资源卡片真实分页、URL 恢复和 Agent 菜单独立操作", async 
     await expect(page.locator(".eap-resource-pager")).toBeVisible();
     await expect(page.locator(".eap-dify-create-card")).toHaveCount(0);
     await expect(page.locator(".eap-resource-list .ant-spin-spinning")).toHaveCount(0);
+    const switches = await page.getByRole("article").getByRole("switch").all();
+    for (const status of switches) {
+      const bounds = await status.boundingBox();
+      expect(bounds?.width).toBeGreaterThanOrEqual(24);
+      expect(bounds?.height).toBeGreaterThanOrEqual(24);
+    }
     await page.screenshot({
       path: testInfo.outputPath(`${tab.replaceAll(" ", "-")}.png`),
       animations: "disabled",
@@ -308,7 +356,7 @@ test("资源卡片真实分页、URL 恢复和 Agent 菜单独立操作", async 
     await page.getByRole("button", { name: "返回知识库列表", exact: true }).click();
   }
   await page.getByRole("tab", { name: "Tool Registry", exact: true }).click();
-  await expect(page.getByRole("article")).toHaveCount(9);
+  await expect(page.getByRole("article")).toHaveCount(13);
   await page.getByLabel("搜索工具", { exact: true }).fill("calculator");
   await page.getByLabel("搜索工具", { exact: true }).press("Enter");
   await expect(page.getByRole("article")).toHaveCount(1);

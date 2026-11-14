@@ -45,7 +45,7 @@ Agent、工具、MCP、Skill 和知识库列表接受 `page`、`page_size`、`ke
 
 额外筛选包括 Agent 的 `status=published|draft`、工具的 `source=builtin|mcp`，以及知识库的 `indexing_technique=high_quality|economical`。关键字最多 200 字符，根据名称、说明或资源标识查询。MCP 响应仅含 `has_token`，分页查询同样经过公开响应模型过滤。
 
-Admin 资源卡片提供 9、18、27 条页大小，搜索和筛选从第 1 页开始。当前页面与资源列表条件保存在 URL，支持刷新和浏览器前进后退。身份列表分页和批量删除见 [身份与权限模型](identity-and-permissions.md)。
+Admin 资源卡片默认每页 20 条，提供 20、50、100 条页大小，显式向接口传入 `page_size`。搜索、筛选和切换页大小从第 1 页开始。当前页面与资源列表条件保存在 URL，支持刷新和浏览器前进后退。身份列表分页和批量删除见 [身份与权限模型](identity-and-permissions.md)。
 
 Skill 上传为 multipart：`file` ZIP、`tools` JSON 数组。仅接受 SKILL.md 与 UTF-8 参考资料，拒绝脚本、链接、目录越界和超限包；文本保存到数据库，不解压到宿主目录。新版本保持相同 name。旧版本文档保留，运行时通过官方 SkillsMiddleware 按需读取，只开放该 Run 绑定版本的具体路径。
 

@@ -277,9 +277,14 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
               const pendingCount = rowTools.filter(
                 (tool) => tool.current_version !== tool.observed_version,
               ).length;
+              const shortUrl = maskServerUrl(row.url).replace(/^https?:\/\//, "");
               return (
-                <Col key={row.id} xs={24} sm={12} lg={8}>
-                  <Card role="article" aria-label={row.display_name} className="eap-resource-card">
+                <Col key={row.id} xs={24} lg={12} xl={8} xxl={6}>
+                  <Card
+                    role="article"
+                    aria-label={row.display_name}
+                    className="eap-resource-card eap-mcp-card"
+                  >
                     <div className="eap-resource-card-head">
                       <span className="eap-resource-icon is-purple">
                         <McpLogo size={20} />
@@ -295,8 +300,6 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
                           {row.id}
                         </Typography.Text>
                       </div>
-                    </div>
-                    <div className="eap-resource-meta">
                       <ResourceStatus
                         enabled={row.enabled}
                         name={row.display_name}
@@ -314,22 +317,20 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
                           )
                         }
                       />
-                      <Typography.Text type="secondary">{rowTools.length} 个工具</Typography.Text>
+                    </div>
+                    <div className="eap-mcp-meta">
+                      <span>{rowTools.length} 个工具</span>
+                      <span>{formatRelativeUpdate(row.last_sync_at)}</span>
                       {pendingCount > 0 && (
-                        <Typography.Text className="eap-resource-version is-pending">
-                          {pendingCount} 项待确认
-                        </Typography.Text>
+                        <span className="is-pending">{pendingCount} 项待确认</span>
                       )}
                     </div>
-                    <Typography.Text type="secondary" className="eap-resource-sync">
-                      {formatRelativeUpdate(row.last_sync_at)}
-                    </Typography.Text>
                     <div className="eap-resource-card-foot">
                       <Typography.Text
                         className="eap-resource-id"
                         ellipsis={{ tooltip: maskServerUrl(row.url) }}
                       >
-                        {maskServerUrl(row.url)}
+                        {shortUrl}
                       </Typography.Text>
                       <Space size={2}>
                         <Button

@@ -164,8 +164,12 @@ export function SkillsPanel({ data, busy, action, read }: PanelProps) {
         <Spin spinning={pageLoading}>
           <Row gutter={[16, 16]}>
             {result.items.map((row) => (
-              <Col key={row.id} xs={24} sm={12} lg={8}>
-                <Card role="article" aria-label={row.name} className="eap-resource-card">
+              <Col key={row.id} xs={24} lg={12} xl={8} xxl={6}>
+                <Card
+                  role="article"
+                  aria-label={row.name}
+                  className="eap-resource-card eap-compact-card"
+                >
                   <div className="eap-resource-card-head">
                     <span className="eap-resource-icon is-green">
                       <Package size={18} />
@@ -176,13 +180,12 @@ export function SkillsPanel({ data, busy, action, read }: PanelProps) {
                       </Typography.Text>
                       <Typography.Paragraph
                         type="secondary"
+                        className="eap-card-desc"
                         ellipsis={{ rows: 2, tooltip: row.description }}
                       >
                         {row.description || "暂无说明"}
                       </Typography.Paragraph>
                     </div>
-                  </div>
-                  <div className="eap-resource-meta">
                     <ResourceStatus
                       enabled={row.enabled}
                       name={row.name}
@@ -196,16 +199,19 @@ export function SkillsPanel({ data, busy, action, read }: PanelProps) {
                         )
                       }
                     />
-                    {row.current_version > 1 && (
-                      <Typography.Text className="eap-resource-version">
-                        v{row.current_version}
-                      </Typography.Text>
-                    )}
                   </div>
                   <div className="eap-resource-card-foot">
-                    <Typography.Text className="eap-resource-id" ellipsis={{ tooltip: row.id }}>
-                      {row.id}
-                    </Typography.Text>
+                    <span className="eap-compact-sub">
+                      <Typography.Text
+                        className="eap-resource-source"
+                        ellipsis={{ tooltip: row.id }}
+                      >
+                        {row.id}
+                      </Typography.Text>
+                      {row.current_version > 1 && (
+                        <span className="eap-tool-version">v{row.current_version}</span>
+                      )}
+                    </span>
                     <Space size={4}>
                       <Button
                         size="small"

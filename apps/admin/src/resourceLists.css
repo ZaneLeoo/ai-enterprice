@@ -340,7 +340,7 @@
 .eap-agent-card {
   position: relative;
   width: 100%;
-  min-height: 142px;
+  min-height: 104px;
   border-color: #f2f3f5;
   border-radius: 12px;
   box-shadow:
@@ -360,9 +360,9 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 28px;
+  gap: 10px;
   height: 100%;
-  padding: 16px 18px;
+  padding: 14px 16px 12px;
 }
 
 /* 覆盖层 1 / 卡内交互控件 2：两者都显式定位，避免依赖 DOM 顺序 */
@@ -410,6 +410,7 @@
 
 .eap-agent-card-info > .ant-typography {
   display: block;
+  font-size: 14px;
   line-height: 22px;
 }
 
@@ -446,10 +447,20 @@
 .eap-agent-card-bottom {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   color: var(--dify-text-muted);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
   pointer-events: none;
+}
+
+.eap-agent-off {
+  padding: 0 7px;
+  border: 1px solid #eaecf0;
+  border-radius: 6px;
+  color: var(--dify-text-secondary);
+  background: #f9fafb;
+  line-height: 20px;
 }
 
 .eap-agent-card-bottom > span {
@@ -542,4 +553,210 @@
   .eap-agent-card {
     transition: none;
   }
+}
+
+/* 紧凑卡片（Tool Registry / 知识库 / Skills）：状态并入标题行、版本随名称、字号收敛到 11–14 四档 */
+.eap-tool-registry {
+  font-variant-numeric: tabular-nums;
+}
+
+.eap-compact-card > .ant-card-body {
+  gap: 10px;
+  padding: 14px 16px 12px;
+}
+
+.eap-compact-card .eap-resource-card-head {
+  align-items: center;
+  gap: 12px;
+}
+
+.eap-compact-card .eap-resource-title > .ant-typography:first-child {
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.eap-tool-sub {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 2px;
+}
+
+.eap-tool-sub .eap-resource-call {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--dify-text-muted);
+  font-size: 12px;
+}
+
+.eap-tool-version {
+  flex: none;
+  margin-left: 2px;
+  color: var(--dify-text-muted);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.eap-tool-version.is-pending {
+  color: #b54708;
+}
+
+.eap-compact-card .eap-resource-status.ant-btn {
+  height: 24px;
+  padding: 0 7px;
+  font-size: 11.5px;
+}
+
+.eap-compact-card .eap-card-desc.ant-typography {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 2px 0 0;
+  color: var(--dify-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.eap-compact-sub {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.eap-compact-card .eap-resource-card-foot {
+  gap: 6px;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.eap-compact-card .ant-btn-sm {
+  font-size: 12px;
+}
+
+.eap-compact-card .eap-resource-source {
+  flex: 1;
+  min-width: 0;
+  color: var(--dify-text-muted);
+  font-size: 12px;
+}
+
+/* 默认状态（已启用）不喊，只有例外（已停用 / 待确认）才给框 */
+.eap-compact-card .eap-resource-status.is-on {
+  padding: 0 4px;
+  border-color: transparent;
+  color: var(--dify-text-muted);
+  background: transparent;
+}
+
+.eap-compact-card .eap-resource-status.is-on:hover {
+  border-color: #f0f0f0;
+  color: var(--dify-text-secondary);
+  background: #fafafa;
+}
+
+.eap-compact-card .eap-resource-status:not(.is-on) {
+  border-color: #eaecf0;
+  color: var(--dify-text-secondary);
+  background: #f9fafb;
+}
+
+/* 卡片里的次级动作：默认灰，悬停才亮，避免和工具名抢注意力 */
+.eap-compact-card .ant-btn-text {
+  color: var(--dify-text-secondary);
+}
+
+.eap-compact-card .ant-btn-text:hover {
+  color: var(--dify-text-primary);
+  background: #f5f6f8;
+}
+
+/* MCP Server 卡片：与 Tool Registry 共用一套字号、状态与动作表达 */
+.eap-mcp-card > .ant-card-body {
+  gap: 10px;
+  padding: 14px 16px 12px;
+}
+
+.eap-mcp-card .eap-resource-card-head {
+  align-items: center;
+}
+
+.eap-mcp-card .eap-resource-title > .ant-typography:first-child {
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.eap-mcp-card .eap-resource-call {
+  display: block;
+  margin-top: 2px;
+  color: var(--dify-text-muted);
+  font-size: 12px;
+}
+
+.eap-mcp-card .eap-resource-status.ant-btn {
+  height: 24px;
+  padding: 0 7px;
+  font-size: 11.5px;
+}
+
+.eap-mcp-card .eap-resource-status.is-on {
+  padding: 0 4px;
+  border-color: transparent;
+  color: var(--dify-text-muted);
+  background: transparent;
+}
+
+.eap-mcp-card .eap-resource-status.is-on:hover {
+  border-color: #f0f0f0;
+  color: var(--dify-text-secondary);
+  background: #fafafa;
+}
+
+.eap-mcp-card .eap-resource-status:not(.is-on) {
+  border-color: #eaecf0;
+  color: var(--dify-text-secondary);
+  background: #f9fafb;
+}
+
+.eap-mcp-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--dify-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.eap-mcp-meta > span + span::before {
+  margin-right: 10px;
+  color: #d0d5dd;
+  content: "·";
+}
+
+.eap-mcp-meta > .is-pending {
+  color: #b54708;
+}
+
+.eap-mcp-card .eap-resource-card-foot {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.eap-mcp-card .eap-resource-id {
+  font-size: 11.5px;
+}
+
+.eap-mcp-card .ant-btn-text {
+  color: var(--dify-text-secondary);
+}
+
+.eap-mcp-card .ant-btn-text:hover {
+  color: var(--dify-text-primary);
+  background: #f5f6f8;
 }

@@ -1322,11 +1322,11 @@ export function KnowledgePanel({
           <Spin spinning={basesLoading}>
             <Row gutter={[16, 16]}>
               {basePage.items.map((item) => (
-                <Col key={item.id} xs={24} sm={12} lg={8}>
+                <Col key={item.id} xs={24} lg={12} xl={8} xxl={6}>
                   <Card
                     role="article"
                     aria-label={item.name}
-                    className="eap-resource-card eap-knowledge-card"
+                    className="eap-resource-card eap-compact-card"
                   >
                     <button
                       type="button"
@@ -1345,13 +1345,12 @@ export function KnowledgePanel({
                         </Typography.Text>
                         <Typography.Paragraph
                           type="secondary"
+                          className="eap-card-desc"
                           ellipsis={{ rows: 2, tooltip: item.description || "暂无说明" }}
                         >
                           {item.description || "暂无说明"}
                         </Typography.Paragraph>
                       </div>
-                    </div>
-                    <div className="eap-resource-meta">
                       <ResourceStatus
                         enabled={item.enabled}
                         name={item.name}
@@ -1369,6 +1368,8 @@ export function KnowledgePanel({
                           )
                         }
                       />
+                    </div>
+                    <div className="eap-resource-meta">
                       <Typography.Text type="secondary">
                         {item.indexing_technique === "economical" ? "经济索引" : "高质量"} ·{" "}
                         {normalizeChunking(item.chunking_config).mode === "parent_child"
