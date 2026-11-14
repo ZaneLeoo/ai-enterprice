@@ -64,10 +64,10 @@ export const ThreadListSearch = forwardRef<
   }
 >(({ className, value, onValueChange, ...props }, ref) => {
   return (
-    <div data-slot="aui_thread-list-search" className="relative px-0.5 py-1">
+    <div data-slot="aui_thread-list-search" className="relative px-0.5 pt-1.5">
       <SearchIcon
         data-slot="aui_thread-list-search-icon"
-        className="text-muted-foreground pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2"
+        className="text-muted-foreground pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2"
       />
       <Input
         ref={ref}
@@ -76,7 +76,10 @@ export const ThreadListSearch = forwardRef<
         onChange={(event) => onValueChange(event.target.value)}
         aria-label="搜索会话"
         placeholder="搜索会话"
-        className={cn("h-8 ps-8 text-sm", className)}
+        className={cn(
+          "hover:bg-muted focus-visible:bg-muted/70 h-8 rounded-lg border-0 ps-8 text-[13px] shadow-none",
+          className,
+        )}
         {...props}
       />
     </div>
@@ -244,7 +247,7 @@ const ThreadListItemGroups: FC<{ archived?: boolean; searchQuery?: string }> = (
     <Fragment key={group.label}>
       <div
         data-slot="aui_thread-list-group-label"
-        className="text-muted-foreground px-2.5 pt-3 pb-1 text-xs font-medium"
+        className="text-muted-foreground px-2.5 pt-3.5 pb-1 text-[11px] font-medium tracking-wide"
       >
         {group.label}
       </div>
@@ -271,14 +274,17 @@ export const ThreadListNew = forwardRef<
         variant="ghost"
         data-slot="aui_thread-list-new"
         className={cn(
-          "bg-primary-soft text-primary-soft-foreground hover:bg-primary-soft-hover hover:text-primary-soft-foreground data-active:bg-primary-soft-hover h-8 justify-start gap-2 rounded-md px-2.5 text-sm font-medium",
+          "border-border bg-card hover:bg-muted hover:text-foreground h-9 justify-start gap-2 rounded-lg border text-sm font-medium shadow-none",
           className,
         )}
         {...props}
       >
         {children ?? (
           <>
-            <PlusIcon data-slot="aui_thread-list-new-icon" className="size-4 shrink-0" />
+            <PlusIcon
+              data-slot="aui_thread-list-new-icon"
+              className="text-primary size-4 shrink-0"
+            />
             <span
               data-slot="aui_thread-list-new-label"
               className={cn("whitespace-nowrap", labelClassName)}
@@ -328,7 +334,7 @@ export const ThreadListItem: FC = () => {
   return (
     <ThreadListItemPrimitive.Root
       data-slot="aui_thread-list-item"
-      className="group hover:bg-muted focus-visible:bg-muted data-active:bg-primary-soft data-active:text-primary-soft-foreground has-focus-visible:bg-muted has-data-[state=open]:bg-muted relative flex h-8 items-center rounded-md transition-colors focus-visible:outline-none"
+      className="group/item hover:bg-muted data-active:bg-primary-soft data-active:text-primary-soft-foreground has-focus-visible:bg-muted has-data-[state=open]:bg-muted relative flex h-9 items-center rounded-lg transition-colors"
     >
       {isRenaming ? (
         <ThreadListItemRename
@@ -341,7 +347,7 @@ export const ThreadListItem: FC = () => {
         <ThreadListItemPrimitive.Trigger
           ref={triggerRef}
           data-slot="aui_thread-list-item-trigger"
-          className="focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center rounded-md px-2.5 text-start text-sm outline-none group-hover:pe-9 group-has-focus-visible:pe-9 group-has-data-[state=open]:pe-9 group-data-active:pe-9 focus-visible:ring-1"
+          className="focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center rounded-lg px-2.5 text-start text-sm outline-none group-hover/item:pe-9 group-has-focus-visible/item:pe-9 group-has-data-[state=open]/item:pe-9 group-data-active/item:pe-9 focus-visible:ring-1"
         >
           {isRunning && (
             <Loader2Icon
@@ -357,7 +363,7 @@ export const ThreadListItem: FC = () => {
             <span
               data-slot="aui_thread-list-item-time"
               aria-hidden="true"
-              className="text-muted-foreground group-data-active:text-primary-soft-foreground/70 ms-2 shrink-0 text-[11px] tabular-nums group-hover:hidden group-has-focus-visible:hidden group-data-active:hidden"
+              className="text-muted-foreground/70 group-data-active/item:text-primary-soft-foreground/70 ms-2 shrink-0 text-[11px] tabular-nums group-hover/item:hidden group-has-focus-visible/item:hidden group-data-active/item:hidden"
             >
               {formatSessionTime(lastMessageAt)}
             </span>
@@ -446,7 +452,7 @@ const ThreadListItemMore: FC<{
           variant="ghost"
           size="icon"
           data-slot="aui_thread-list-item-more"
-          className="data-[state=open]:bg-accent absolute end-1.5 top-1/2 size-6 -translate-y-1/2 p-0 opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100 group-data-active:opacity-100 data-[state=open]:opacity-100"
+          className="data-[state=open]:bg-accent absolute end-1.5 top-1/2 size-6 -translate-y-1/2 p-0 opacity-0 group-hover/item:opacity-100 group-has-focus-visible/item:opacity-100 group-data-active/item:opacity-100 data-[state=open]:opacity-100"
         >
           <MoreHorizontalIcon className="size-3.5" />
           <span className="sr-only">更多操作</span>

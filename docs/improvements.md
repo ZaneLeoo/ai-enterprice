@@ -658,3 +658,17 @@ Agent 状态原先空闲也传 `done`，显示绿色对勾。现在区分 `idle`
 品牌块原本是 `<a href="/">`，点击会整页重载（实测点击后页面级变量丢失）；现改为静态品牌行。图形换成自绘 `BrandMark`（`apps/chat/src/components/brand-mark.tsx`：气泡 + 两行文字，单一几何路径），替换语义泛化的 `MessagesSquare`，并新增 `apps/chat/public/favicon.svg` 与 `index.html` 的 `link[rel=icon]`、`theme-color` 改为品牌蓝。`新建对话` 由 ghost 文本行改为 `primary-soft` 软底主操作；页脚积分去边框压成一行 meta，仅在 `low`/`exhausted` 时加琥珀或红色描边底；用户头像由通用图标改为姓名首字。
 
 验证：新增 `apps/chat/src/lib/relative-time.test.ts` 6 例通过；浏览器实测当前会话底色 `oklch(0.932 0.032 255.585)`、文字 `oklch(0.488 0.243 264.376)`，列表显示 `17:38` 等时间，点击品牌块不再重载，头像显示“本”，积分行 `border-width: 0px`，页面无控制台错误；`pnpm check` 与桌面 e2e 见进度记录。提交通过 `git log -1 --oneline -- apps/chat/src/components/brand-mark.tsx` 查询。
+
+## IMP-070 侧栏第二版：品牌锁定、悬停泄漏与静音滚动条
+
+发现日期为 2026-11-14，基线 `e6d0db4`。负责人对照 DeepSeek 与 Grok 的侧栏后指出三处问题：侧栏与“新增对话”的形态仍不理想、品牌图形与副标题不可用、悬停一条历史记录时所有行同时露出“更多操作”，另有历史列表滚动条常显且过粗过黑。
+
+悬停泄漏的根因不是样式写错，而是 `group` 命名冲突：会话项根节点用了匿名 `group`，而 shadcn `Sidebar` 外层容器也是匿名 `group`（`apps/chat/src/components/ui/sidebar.tsx` 的 `group peer hidden ... md:block`），`group-hover:opacity-100` 因此命中“整个侧栏被悬停”这一条件，26 条记录的三点按钮同时显形。现已改为命名组 `group/item` 与 `group-hover/item:`、`group-has-focus-visible/item:`、`group-data-active/item:`，逐项作用域生效。
+
+滚动条原本落在 `SidebarContent` 的 `overflow-auto` 上，没有任何样式约束，Windows 下呈现系统滚动条。新增 `.aui-quiet-scroll`（`apps/chat/src/styles.css`）：`scrollbar-width: thin`、默认 `scrollbar-color: transparent`，仅在容器悬停或聚焦时显示 26% 前景色拇指，WebKit 侧用 8px 轨道 + 内缩 2px 的圆角拇指，`overscroll-behavior: contain` 避免滚动外溢。
+
+品牌走负责人提供的吉祥物：`apps/chat/public/brand-mark.png`（由 `C:/Dylan/AI/logo-bird.png` 抠白底、按内容裁切、补 6% 留白后输出 256px）与 `public/favicon.png`（同源 64px），`apps/chat/index.html` 的图标改为 PNG 并删除旧 `favicon.svg`；`apps/chat/src/components/brand-mark.tsx` 改为装饰性 `<img>`，锁定文字改为 **E-AI**（17px，semibold，tracking-tight），副标题“智能工作助手”按负责人意见移除。品牌行右侧补官方 `SidebarTrigger`（`aria-label="收起侧栏"`），与两个参考产品“把侧栏开关放在侧栏里”的做法一致。
+
+“新增对话”从软蓝填充改为白色描边按钮（`border` + `bg-card`，蓝色 `PlusIcon`），使侧栏内只有当前会话一处蓝色块；会话项高度 32px→36px、圆角 `rounded-md`→`rounded-lg`；搜索框由带边框输入框改为静音行（透明底，悬停/聚焦才出现浅灰底，13px 文案）；时间戳降到 `text-muted-foreground/70`。
+
+验证：悬停第 4 条时 `visibleMoreAfterHover = 1`（修复前为全部 26 条）；滚动条容器 `offsetWidth - clientWidth = 0`（无预留轨道）；当前会话实测 `data-active="true"`、底色 `oklch(0.932 0.032 255.585)`、文字 `oklch(0.488 0.243 264.376)`，其余行三点 `opacity: 0`；`pnpm check` 全绿（前端 59 项、后端 392 项）；桌面 e2e 46 项通过、唯一失败仍是缺少工单 Agent 数据的 `tests/e2e/chat.spec.ts:47`。提交通过 `git log -1 --oneline -- apps/chat/public/brand-mark.png` 查询。

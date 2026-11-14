@@ -6,6 +6,7 @@ import {
   SidebarFooter,
   SidebarHeader,
   SidebarRail,
+  SidebarTrigger,
 } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
 import { BrandMark } from "@/components/brand-mark";
@@ -43,22 +44,22 @@ export function ThreadListSidebar({
 
   return (
     <Sidebar {...props}>
-      <SidebarHeader className="aui-sidebar-header mb-2 border-b">
-        <div className="aui-sidebar-header-content flex items-center justify-between gap-2 p-2">
-          <div className="aui-sidebar-header-brand flex min-w-0 items-center gap-2">
-            <div className="aui-sidebar-header-icon-wrapper bg-primary text-primary-foreground flex aspect-square size-8 shrink-0 items-center justify-center rounded-lg">
-              <BrandMark className="size-[19px]" />
-            </div>
-            <div className="aui-sidebar-header-heading flex min-w-0 flex-col gap-0.5 leading-none">
-              <span className="aui-sidebar-header-title truncate font-semibold">
-                EAP 企业工作台
-              </span>
-              <span className="text-muted-foreground truncate text-[11px]">智能工作助手</span>
-            </div>
+      <SidebarHeader className="aui-sidebar-header px-1 pt-3.5 pb-2">
+        <div className="aui-sidebar-header-brand flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <BrandMark className="aui-sidebar-header-mark size-8 shrink-0 object-contain" />
+            <span className="aui-sidebar-header-title min-w-0 truncate text-[17px] leading-none font-semibold tracking-tight">
+              E-AI
+            </span>
           </div>
+          <SidebarTrigger
+            aria-label="收起侧栏"
+            title="收起侧栏"
+            className="text-muted-foreground hover:text-foreground size-7 shrink-0"
+          />
         </div>
       </SidebarHeader>
-      <SidebarContent className="aui-sidebar-content px-2">
+      <SidebarContent className="aui-sidebar-content aui-quiet-scroll px-2 pb-2">
         <ThreadList />
       </SidebarContent>
       {props.collapsible !== "none" && <SidebarRail />}
