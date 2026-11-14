@@ -696,3 +696,15 @@ Agent 状态原先空闲也传 `done`，显示绿色对勾。现在区分 `idle`
 验证中发现一个真实缺陷：`login` 处理函数里若把请求体中的租户码赋给局部变量 `tenant_code`，就会遮蔽同模块的 `tenant_code(conn, tenant_id)` 辅助函数，导致登录在写会话之后调用它时抛 `TypeError`，被中间件兜成 `500 internal_error`（且该中间件按设计不记录异常内容，日志里只有一条 500）。改为 `requested_tenant` 后恢复。本地用 `docker compose run --rm -T --entrypoint /app/.venv/bin/python api /dev/stdin` 直接调用存储层函数定位。
 
 验证：`tests/test_identity.py` 13 项通过（新增租户反查的参数校验、只返回匹配租户、密码错误时不泄露归属 3 项），前端 63 项通过（新增 `tenants.test.ts` 4 项覆盖空存储、损坏数据、去重顺序与上限）；浏览器实测：单租户时右上角出现只读胶囊“本地企业”、页面无任何租户输入框、凭据直连登录成功；临时在另一租户插入同名用户后胶囊变为“选择租户”，点开列出“12 / 本地企业”，未选择直接提交会看到内联提示并自动展开下拉，选中后登录成功；390px 视口无横向溢出、胶囊仍在卡片右上角，页面无控制台错误。提交通过 `git log -1 --oneline -- apps/chat/src/components/login-screen.tsx` 查询。
+
+## IMP-073 登录记住密码与空闲状态收敛
+
+发现日期为 2026-11-14，基线 `6f26b05`。负责人先要求两个登录页都提供“记住密码”（明确说明是记住、不是忘记），随后指出 Chat 顶部与输入框里出现了两处“选择 Agent”。
+
+记住密码只在凭据验证通过后写入，未勾选时清除：`apps/chat/src/lib/saved-login.ts` 用 `eap.saved_login` 保存 `{username, password}`，`apps/admin/src/savedLogin.ts` 用 `eap.saved_admin_login` 保存同样的结构，读写都包在 `try/catch` 里以兼容隐私模式；两个登录页的初值都取存档，勾选态由“是否存在存档”决定。Chat 登录页在密码框下方左侧加“记住密码”复选框，右侧保留“忘记密码请联系租户管理员”；管理后台把复选框与“忘记密码”合并成表单底部一行，删除原先重复的底部提示。实现时踩到一个真实缺陷：管理后台首版把 `onFinish` 的整个 `values` 交给 `onLogin`，`remember` 混进请求体，后端 `extra="forbid"` 直接返回 `422 请求参数不符合接口要求`，登录静默失败；改成只传 `username` 与 `password` 后恢复。
+
+Chat 顶部的重复来自 `AgentStatus` 的标签回退：未选择 Agent 时 `activeAgentName` 是“选择 Agent”，于是顶栏与输入框的选择器各显示一次。现在顶栏只在运行中、等待回答、执行失败三种状态下渲染状态器（标签相应为“{Agent} · 执行中／等待回答／执行失败”），空闲时完全隐藏，Agent 名交给输入框里的官方 `ModelSelector` 承担。
+
+顺带完成一次本地数据整理（仅本地 dev 库，不入库）：清空会话、运行、消息、事件、产物、知识库、用量、检查点与 Agent 数据，重建组织“本地测试组织001”、部门“研发部门”、角色“研发”（`chat.use` + `agent.use`）以及 `pengo`、`dylan` 两个成员账号，管理后台账号改为 `admin` 并删除 Chat 侧同名普通账号；旧数据备份在 `.local/identity-backup-20261114-185730.sql`。
+
+验证：`pnpm check` 全绿（前端 10 个文件 66 项、后端 395 项、Pyright 0 errors）；Chat 登录后 `localStorage` 出现 `eap.saved_login`，退出登录回到登录页时用户名、密码与勾选态全部回填；管理后台刷新后回填 `admin` 与 14 位密码；Chat 顶栏文本只剩“新对话 / 文件与资料”，全页“选择 Agent”出现次数为 0，页面无控制台错误。提交通过 `git log -1 --oneline -- apps/chat/src/lib/saved-login.ts` 查询。

@@ -383,24 +383,19 @@ function Workspace({
                     </h1>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    <AgentStatus
-                      state={
-                        running
-                          ? "working"
-                          : waitingInput
-                            ? "waiting"
-                            : chat.run?.status === "failed"
-                              ? "failed"
-                              : "idle"
-                      }
-                      label={
-                        waitingInput
-                          ? `${activeAgentName} · 等待回答`
-                          : running
-                            ? `${activeAgentName} · 执行中`
-                            : activeAgentName
-                      }
-                    />
+                    {/* 空闲时不再重复“选择 Agent”：Agent 名由输入框里的选择器承担。 */}
+                    {(running || waitingInput || chat.run?.status === "failed") && (
+                      <AgentStatus
+                        state={running ? "working" : waitingInput ? "waiting" : "failed"}
+                        label={
+                          waitingInput
+                            ? `${activeAgentName} · 等待回答`
+                            : running
+                              ? `${activeAgentName} · 执行中`
+                              : `${activeAgentName} · 执行失败`
+                        }
+                      />
+                    )}
                     <ReferenceSidebarHeaderToggle />
                   </div>
                 </header>
