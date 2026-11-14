@@ -13,7 +13,7 @@ import {
   useExternalStoreRuntime,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
-import { LockKeyholeIcon } from "lucide-react";
+import { GlobeIcon, LockKeyholeIcon } from "lucide-react";
 import { AgentStatus } from "./components/assistant-ui/elements/agent-status";
 import { ConnectionState } from "./components/assistant-ui/elements/connection-state";
 import { ErrorState } from "./components/assistant-ui/elements/error-state";
@@ -47,7 +47,7 @@ import {
   type UserSession,
   type UserUsage,
 } from "./api";
-import { toThreadMessages } from "./transcript";
+import { createThreadMessageConverter } from "./transcript";
 import { useConversation } from "./useConversation";
 import { MessageFallback, RunOutcome } from "./RunDetails";
 import { cn } from "./lib/utils";
@@ -75,12 +75,52 @@ const suggestions = [
   },
 ];
 
+const asThreadMessage = (message: ThreadMessageLike) => message;
+
 const AgentSelection = createContext<{
   agents: Agent[];
   value: string | null;
   disabled: boolean;
   onChange: (value: string | null) => void;
-}>({ agents: [], value: null, disabled: false, onChange: () => {} });
+  webSearchEnabled: boolean;
+  webSearchDisabled: boolean;
+  onWebSearchChange: (enabled: boolean) => void;
+}>({
+  agents: [],
+  value: null,
+  disabled: false,
+  onChange: () => {},
+  webSearchEnabled: false,
+  webSearchDisabled: true,
+  onWebSearchChange: () => {},
+});
+
+function ComposerOptions() {
+  const { agents, value, webSearchEnabled, webSearchDisabled, onWebSearchChange } =
+    useContext(AgentSelection);
+  const available = agents.some((agent) => agent.id === value && agent.web_search_available);
+  return (
+    <>
+      <AgentSelector />
+      {available && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="text-muted-foreground aria-pressed:border-blue-400 aria-pressed:bg-blue-100 aria-pressed:text-blue-700 aria-pressed:hover:bg-blue-200 dark:aria-pressed:border-blue-600 dark:aria-pressed:bg-blue-950 dark:aria-pressed:text-blue-300 dark:aria-pressed:hover:bg-blue-900 rounded-full bg-transparent shadow-none"
+          aria-label="联网搜索"
+          aria-pressed={webSearchEnabled}
+          title={webSearchEnabled ? "联网搜索已开启，点击关闭" : "联网搜索已关闭，点击开启"}
+          disabled={webSearchDisabled}
+          onClick={() => onWebSearchChange(!webSearchEnabled)}
+        >
+          <GlobeIcon aria-hidden="true" className="size-4" />
+          联网搜索
+        </Button>
+      )}
+    </>
+  );
+}
 
 function AgentSelector() {
   const { agents, value, disabled, onChange } = useContext(AgentSelection);
@@ -259,11 +299,13 @@ function Workspace({
     authRequired,
   );
   const running = isActive(chat.run);
+  const [webSearchAgent, setWebSearchAgent] = useState<string | null>(null);
   const showRunOutcome = chat.run != null && !running && chat.run.status !== "succeeded";
   const waitingInput = chat.run?.status === "waiting_input";
+  const convertMessages = useMemo(() => createThreadMessageConverter(), []);
   const messages = useMemo(
-    () => toThreadMessages(chat.messages, chat.runs, chat.run, chat.events),
-    [chat.messages, chat.runs, chat.run, chat.events],
+    () => convertMessages(chat.messages, chat.runs, chat.run, chat.events),
+    [convertMessages, chat.messages, chat.runs, chat.run, chat.events],
   );
   const activeAgentId = sessionId
     ? (chat.sessionAgent ?? sessions.find((s) => s.id === sessionId)?.agent_id ?? null)
@@ -271,6 +313,9 @@ function Workspace({
   const activeAgentName = activeAgentId
     ? (agents.find((a) => a.id === activeAgentId)?.name ?? "已绑定 Agent")
     : "选择 Agent";
+  const webSearchEnabled =
+    webSearchAgent === activeAgentId &&
+    agents.some((agent) => agent.id === activeAgentId && agent.web_search_available);
   const threadList: ExternalStoreThreadListAdapter = {
     threadId: sessionId ?? undefined,
     threads: sessions
@@ -346,7 +391,7 @@ function Workspace({
     adapters: {
       threadList,
     },
-    convertMessage: (message) => message,
+    convertMessage: asThreadMessage,
     isRunning: running,
     isLoading: chat.loading,
     isSendDisabled: chat.loading || chat.sending || !activeAgentId,
@@ -355,7 +400,7 @@ function Workspace({
         .filter((part) => part.type === "text")
         .map((part) => part.text)
         .join("\n");
-      if (text.trim()) await chat.send(text);
+      if (text.trim()) await chat.send(text, undefined, webSearchEnabled);
     },
     onCancel: chat.cancel,
   });
@@ -365,7 +410,13 @@ function Workspace({
         agents,
         value: activeAgentId,
         disabled: !!sessionId || chat.sending,
-        onChange: setSelectedAgent,
+        onChange: (value) => {
+          setWebSearchAgent(null);
+          setSelectedAgent(value);
+        },
+        webSearchEnabled,
+        webSearchDisabled: chat.loading || chat.sending || running,
+        onWebSearchChange: (enabled) => setWebSearchAgent(enabled ? activeAgentId : null),
       }}
     >
       <AssistantRuntimeProvider runtime={runtime}>
@@ -442,7 +493,7 @@ function Workspace({
                           <Thread
                             autoFocus={false}
                             components={{
-                              ComposerExtra: AgentSelector,
+                              ComposerExtra: ComposerOptions,
                               ComposerPanel: QuestionComposer,
                             }}
                           />
@@ -470,7 +521,8 @@ function Workspace({
                           run={chat.run}
                           events={chat.events}
                           onRetry={() => {
-                            if (chat.run) void chat.send(chat.run.input, chat.run.id);
+                            if (chat.run)
+                              void chat.send(chat.run.input, chat.run.id, webSearchEnabled);
                           }}
                           disabled={chat.sending}
                         />

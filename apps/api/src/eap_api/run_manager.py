@@ -36,6 +36,7 @@ from eap_api.runtime_bindings import bound_tools, tool_refs_for_ui
 from eap_api.secret_vault import unseal
 from eap_api.store import ChatStore, Identity, StoreError
 from eap_api.usage import reserve_start_on_conn
+from eap_api.web_contract import WEB_TOOL_IDS
 
 
 class RunManager:
@@ -79,6 +80,8 @@ class RunManager:
         message: str,
         key: str,
         retry_of: str | None,
+        *,
+        web_search_enabled: bool = False,
     ) -> dict[str, Any]:
         reservation_key = hashlib.sha256(f"{session_id}:{key}".encode()).hexdigest()
 
@@ -94,6 +97,8 @@ class RunManager:
             refs = selected["tool_refs"]
             ui_components = selected["config"].get("ui_components", [])
             refs = tool_refs_for_ui(refs, ui_components)
+            if not web_search_enabled:
+                refs = [ref for ref in refs if ref.id not in WEB_TOOL_IDS]
             policies = await admit_run(conn, principal.identity, selected["id"])
             await self.rate_limiter.check(principal.identity.tenant_id, policies)
             await reserve_start_on_conn(conn, principal.identity, reservation_key)
@@ -126,7 +131,13 @@ class RunManager:
             }
 
         run, _created = await self.runs.create(
-            session_id, principal.identity, message, key, retry_of, snapshot
+            session_id,
+            principal.identity,
+            message,
+            key,
+            retry_of,
+            snapshot,
+            web_search_enabled=web_search_enabled,
         )
         return await self.runs.get(run["id"], principal.identity)
 

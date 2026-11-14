@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { isActive, type QuestionRequest, type Run, type RunEvent, type UserQuestion } from "./api";
 import { ElicitationForm } from "./components/assistant-ui/elements/question-elicitation";
 import { QuestionFlow } from "./components/assistant-ui/elements/question-flow";
-import { mergeEvents, toThreadMessages } from "./transcript";
+import { createThreadMessageConverter, mergeEvents, toThreadMessages } from "./transcript";
 import { webPreviews } from "./webSources";
 
 const run: Run = {
@@ -60,6 +60,74 @@ function toolParts(events: RunEvent[], current = run, runs = [current]) {
 function question(events: RunEvent[], current = run, runs = [current]) {
   return (toolParts(events, current, runs)[0]!.artifact as { question: QuestionRequest }).question;
 }
+
+describe("流式历史消息复用", () => {
+  it("新正文复用已完成轮次和未变来源，去重回放保持事件引用", () => {
+    const convert = createThreadMessageConverter();
+    const history = { ...run, id: "history", status: "succeeded", output: "历史回答" };
+    const runs = [history, run];
+    const source = {
+      source_type: "url" as const,
+      citation_id: "WEB:0123456789abcdef01234567",
+      url: "https://docs.example.com/guide",
+      title: "来源",
+    };
+    const events = [
+      { ...event(1, "message.completed", { text: history.output }), run_id: history.id },
+      event(1, "tool.completed", { tool_call_id: "search", name: "web_search", sources: [source] }),
+    ];
+    const before = convert([], runs, run, events);
+    const incoming = event(2, "message.delta", { part_id: "answer", text: "新回答" });
+    const merged = mergeEvents(events, [incoming]);
+    const after = convert([], runs, { ...run, seq: 2, output: "新回答" }, merged);
+    expect(after.find((message) => message.id === "run-history")).toBe(
+      before.find((message) => message.id === "run-history"),
+    );
+    const sourceOf = (items: typeof before) => {
+      const content = items.find((message) => message.id === `run-${run.id}`)!.content;
+      return typeof content === "string"
+        ? undefined
+        : content.find((part) => part.type === "source");
+    };
+    expect(sourceOf(after)).toBe(sourceOf(before));
+    expect(
+      mergeEvents(
+        merged,
+        merged.map((item) => ({ ...item })),
+      ),
+    ).toBe(merged);
+    const removed = convert(
+      [],
+      [run],
+      run,
+      events.filter((item) => item.run_id === run.id),
+    );
+    expect(removed.some((message) => message.id === "run-history")).toBe(false);
+  });
+
+  it("历史补取与新运行使旧提问失效，独立工作区不复用另一会话缓存", () => {
+    const convert = createThreadMessageConverter();
+    const before = convert([], [run], run, required);
+    const next = { ...run, id: "next", status: "running" };
+    const after = convert([], [run, next], next, required);
+    const prior = after.find((message) => message.id === `run-${run.id}`)!;
+    expect(prior).not.toBe(before.find((message) => message.id === prior.id));
+    expect(prior).toEqual(
+      toThreadMessages([], [run, next], next, required).find((message) => message.id === prior.id),
+    );
+    const refreshed = convert([], [run], run, [
+      ...required,
+      event(3, "question.completed", { question_id: questionId, answers: { format: "文档" } }),
+    ]);
+    expect(refreshed).toEqual(
+      toThreadMessages([], [run], run, [
+        ...required,
+        event(3, "question.completed", { question_id: questionId, answers: { format: "文档" } }),
+      ]),
+    );
+    expect(createThreadMessageConverter()([], [run], run, required)[0]).not.toBe(before[0]);
+  });
+});
 
 describe("结构化提问实时映射和历史回放", () => {
   it("等待输入保持活动状态，并通过独立提问呈现 requires-action", () => {

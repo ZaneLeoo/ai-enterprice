@@ -100,7 +100,7 @@ async def verify():
         exposed = {tool["function"]["name"] for tool in payload.get("tools", [])}
         assert exposed & WEB_TOOL_NAMES == set(state["expected"])
         after = any(message["role"] == "tool" for message in payload["messages"])
-        if after:
+        if after or state["tool"] is None:
             delta, reason = {"content": "已按实际工具结果完成回答。"}, "stop"
         else:
             if state["pause"]:
@@ -216,10 +216,14 @@ async def verify():
                 full_agent = await request(admin, "POST", "/admin/agents", 201, json={"draft": {
                     "name": "完整联网助手", "model_id": model["id"], "tools": refs}})
                 await request(admin, "POST", f"/admin/agents/{full_agent['id']}/publish", 201)
+                offline_agent = await request(admin, "POST", "/admin/agents", 201, json={"draft": {
+                    "name": "普通助手", "model_id": model["id"], "tools": [
+                        {"id": "builtin:calculator", "version": 1}]}})
+                await request(admin, "POST", f"/admin/agents/{offline_agent['id']}/publish", 201)
                 role_payload = {
                     "name": "隔离搜索角色",
                     "permissions": ["chat.use", "agent.use"],
-                    "agent_ids": [agent["id"], full_agent["id"]],
+                    "agent_ids": [agent["id"], full_agent["id"], offline_agent["id"]],
                 }
                 role = await request(admin, "POST", "/admin/identity/roles", 201, json=role_payload)
                 users = []
@@ -250,7 +254,12 @@ async def verify():
                         json={"username": name, "password": PASSWORD},
                     )
 
-                async def start(agent_id=None):
+                catalog = await request(owner, "GET", "/agents")
+                available = {item["id"]: item["web_search_available"] for item in catalog}
+                assert available == {
+                    agent["id"]: True, full_agent["id"]: True, offline_agent["id"]: False}
+
+                async def start(agent_id=None, *, web_search_enabled=True):
                     session = await request(
                         owner, "POST", "/sessions", 201, json={"agent_id": agent_id or full_agent["id"]}
                     )
@@ -260,14 +269,19 @@ async def verify():
                         f"/sessions/{session['id']}/runs",
                         202,
                         headers={"Idempotency-Key": uuid4().hex},
-                        json={"message": "请查询公开互联网资料。"},
+                        json={
+                            "message": "请查询公开互联网资料。",
+                            **({"web_search_enabled": web_search_enabled}
+                               if web_search_enabled is not None else {}),
+                        },
                     )
                     return session, run
 
-                async def check_run(agent_id=None, expected=True):
-                    session, run = await start(agent_id)
+                async def check_run(agent_id=None, expected=True, *, web_search_enabled=True):
+                    session, run = await start(agent_id, web_search_enabled=web_search_enabled)
                     done = await finished(owner, run["id"])
                     assert done["status"] == "succeeded", done.get("error_code")
+                    assert done["snapshot"]["web_search_enabled"] is bool(web_search_enabled)
                     events = await request(
                         owner, "GET", f"/sessions/{session['id']}/transcript-events"
                     )
@@ -300,6 +314,33 @@ async def verify():
                         )
                     return session, done
 
+                state.update(tool=None, expected=set())
+                before = len(external_calls)
+                off_session, off_run = await check_run(expected=False, web_search_enabled=None)
+                assert not any(
+                    ref["id"] in {"builtin:web_search", "builtin:web_fetch"}
+                    for ref in off_run["snapshot"]["tool_refs"])
+                replay = await request(owner, "POST", f"/sessions/{off_session['id']}/runs", 202,
+                    headers={"Idempotency-Key": off_run["idempotency_key"]},
+                    json={"message": off_run["input"], "web_search_enabled": False})
+                assert replay["id"] == off_run["id"]
+                conflict = await request(owner, "POST", f"/sessions/{off_session['id']}/runs", 409,
+                    headers={"Idempotency-Key": off_run["idempotency_key"]},
+                    json={"message": off_run["input"], "web_search_enabled": True})
+                assert conflict["error"]["code"] == "idempotency_conflict"
+                await request(owner, "POST", f"/sessions/{off_session['id']}/runs", 422,
+                    headers={"Idempotency-Key": uuid4().hex},
+                    json={"message": "非法选项", "web_search_enabled": "false"})
+                await check_run(expected=False, web_search_enabled=False)
+                _, ordinary = await check_run(offline_agent["id"], expected=False)
+                assert [ref["id"] for ref in ordinary["snapshot"]["tool_refs"]] == ["builtin:calculator"]
+                for tool_name in WEB_TOOL_NAMES:
+                    state["tool"] = tool_name
+                    await check_run(expected=False, web_search_enabled=False)
+                assert len(external_calls) == before
+                print("PASS: default-off search/fetch, persisted Run option, idempotent replay/conflict, Agent capability boundary")
+
+                state.update(tool="web_search", expected=WEB_TOOL_NAMES)
                 await check_run()
                 state["tool"] = "web_fetch"
                 await check_run()

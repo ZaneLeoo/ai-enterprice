@@ -139,6 +139,8 @@ class RunStore:
         key: str,
         retry_of: str | None,
         snapshot: dict[str, Any] | SnapshotFactory,
+        *,
+        web_search_enabled: bool = False,
     ) -> tuple[dict[str, Any], bool]:
         fingerprint = hashlib.sha256(
             json.dumps([message, retry_of], ensure_ascii=False).encode()
@@ -157,7 +159,10 @@ class RunStore:
             )
             existing = await cur.fetchone()
             if existing:
-                if existing["fingerprint"] != fingerprint:
+                if (
+                    existing["fingerprint"] != fingerprint
+                    or existing["snapshot"].get("web_search_enabled", False) != web_search_enabled
+                ):
                     raise StoreError("idempotency_conflict")
                 return existing, False
             cur = await conn.execute(
@@ -182,6 +187,7 @@ class RunStore:
             # Resolve only a NEW Run, under the session lock. Replays must keep
             # working even after an administrator changes or disables resources.
             resolved = await snapshot(conn, session) if callable(snapshot) else snapshot
+            resolved = {**resolved, "web_search_enabled": web_search_enabled}
             run_id = str(uuid4())
             if not retry_of:
                 await conn.execute(

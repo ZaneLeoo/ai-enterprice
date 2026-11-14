@@ -35,6 +35,7 @@ class RunInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message: str = Field(min_length=1, max_length=16000)
     retry_of: str | None = None
+    web_search_enabled: bool = Field(default=False, strict=True)
 
     @field_validator("message")
     @classmethod
@@ -84,7 +85,12 @@ async def create_run(
 ) -> dict[str, Any]:
     await ensure_session_access(manager.store, principal, session_id)
     return await manager.submit(
-        session_id, principal, payload.message, idempotency_key, payload.retry_of
+        session_id,
+        principal,
+        payload.message,
+        idempotency_key,
+        payload.retry_of,
+        web_search_enabled=payload.web_search_enabled,
     )
 
 

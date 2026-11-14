@@ -234,7 +234,7 @@ pnpm exec playwright test tests/e2e/interaction-tools.spec.ts tests/e2e/artifact
 
 2026-11-11 新增办公文件生成：采用模型代码、随内置工具发布的格式Skill和一次性Docker任务容器；完整启动/授权/API/验证见 [内置办公文件](office-artifacts.md)。PowerShell初始化入口为 `pwsh -NoProfile -File scripts/init-artifacts.ps1`，会启用私有Runner和API，不自动扩大既有角色/Agent授权。Chat和后台需按通常流程重新构建；不在后台上传这三个内部Skill，也不启用通用execute。
 
-2026-11-11 新增内置网络搜索/网页读取，复用工具资源授权与 Run 事件。可使用 `EAP_WEB_API_KEY` 独立配置，留空时仅复用 DeepSeek 官方模型 Key；设置后重建 API 即可，Chat 无需凭据。接口和一次性数据库/真实 Search/Fetch 验证命令见 [网络工具](web-tools.md)。本次不包含 Chat 网页搜索 UI 接入。
+2026-11-11 新增内置网络搜索/网页读取，按 Agent 绑定加载并复用 Run 事件。可使用 `EAP_WEB_API_KEY` 独立配置，留空时仅复用 DeepSeek 官方模型 Key。2026-11-14 起，输入框左侧的联网按钮默认关闭，通过 Run 选项控制实际工具加载。修改后重建 Chat、API 和 Worker。接口和一次性数据库/真实 Search/Fetch 验证命令见 [网络工具](web-tools.md)，按钮与重试回归运行 `pnpm exec playwright test tests/e2e/web-search-toggle.spec.ts tests/e2e/chat-experience.spec.ts --project=desktop`。
 
 2026-11-09 工作台补充：知识库现在保存分段和检索策略，分段规则变更需重建索引；全文检索不调用外部 Embedding。可选精排使用服务端 `EAP_RERANK_BASE_URL`、`EAP_RERANK_MODEL` 和 `EAP_RERANK_API_KEY`，Compose 同时注入 API 与 mcp-knowledge，未配置时返回明确的基础排序降级原因。完整参数与 Gemini 接入说明见 [知识库工作台接口](knowledge-workbench-api.md)。隔离合同验收：
 

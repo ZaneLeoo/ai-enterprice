@@ -65,6 +65,7 @@ export type Agent = {
   description: string;
   published_version: number;
   ui_components?: UiComponentRef[];
+  web_search_available?: boolean;
 };
 export type UserSession = {
   authenticated: boolean;
@@ -103,6 +104,7 @@ export type Run = {
   seq: number;
   trace_id?: string | null;
   execution_ms?: number;
+  snapshot?: { web_search_enabled?: boolean };
   created_at: string;
   finished_at: string | null;
 };

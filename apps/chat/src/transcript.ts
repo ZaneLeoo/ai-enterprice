@@ -30,8 +30,11 @@ export type ActivityPresentation = {
 
 export function mergeEvents(current: RunEvent[], incoming: RunEvent[]) {
   const events = new Map(current.map((event) => [`${event.run_id}:${event.seq}`, event]));
-  for (const event of incoming) events.set(`${event.run_id}:${event.seq}`, event);
-  return [...events.values()];
+  for (const event of incoming) {
+    const key = `${event.run_id}:${event.seq}`;
+    if (!events.has(key)) events.set(key, event);
+  }
+  return events.size === current.length ? current : [...events.values()];
 }
 
 function toolActivityLabel(data: RunEvent["data"]) {
@@ -297,48 +300,93 @@ function assistantParts(
   };
 }
 
-export function toThreadMessages(
-  messages: ChatMessage[],
-  runs: Run[],
-  active: Run | null,
-  events: RunEvent[],
-): ThreadMessageLike[] {
-  const byId = new Map(runs.map((run) => [run.id, run]));
-  if (active) byId.set(active.id, active);
-  const byRun = new Map<string, RunEvent[]>();
-  for (const event of events) {
-    const items = byRun.get(event.run_id) ?? [];
-    items.push(event);
-    byRun.set(event.run_id, items);
-  }
-  const assistant = new Map(
-    messages.filter((m) => m.role === "assistant" && m.run_id).map((m) => [m.run_id, m]),
-  );
-  const emitted = new Set<string>();
-  const items: { message: ThreadMessageLike; time?: string | undefined }[] = [];
-  function addRun(run: Run) {
-    if (emitted.has(run.id)) return;
-    emitted.add(run.id);
-    const { parts, presentation } = assistantParts(
-      run,
-      byRun.get(run.id) ?? [],
-      assistant.get(run.id)?.content,
-      active?.id ?? runs.at(-1)?.id,
+type CachedRunMessage = {
+  run: Run;
+  events: RunEvent[];
+  canonical: ChatMessage | undefined;
+  current: boolean;
+  message: ThreadMessageLike | null;
+};
+
+/** Each workspace owns its cache so completed turns keep their runtime identity. */
+export function createThreadMessageConverter() {
+  const cache = new Map<string, CachedRunMessage>();
+  const plainMessages = new WeakMap<ChatMessage, ThreadMessageLike>();
+  return function convert(
+    messages: ChatMessage[],
+    runs: Run[],
+    active: Run | null,
+    events: RunEvent[],
+  ): ThreadMessageLike[] {
+    const byId = new Map(runs.map((run) => [run.id, run]));
+    if (active) byId.set(active.id, active);
+    for (const id of cache.keys()) if (!byId.has(id)) cache.delete(id);
+    const byRun = new Map<string, RunEvent[]>();
+    for (const event of events) {
+      const items = byRun.get(event.run_id) ?? [];
+      items.push(event);
+      byRun.set(event.run_id, items);
+    }
+    const assistant = new Map(
+      messages.filter((m) => m.role === "assistant" && m.run_id).map((m) => [m.run_id, m]),
     );
-    if (!parts.length && !isActive(run)) return;
-    const hasPendingQuestion = parts.some(
-      (part) =>
-        part.type === "tool-call" &&
-        (part.artifact as { question?: QuestionRequest } | undefined)?.question?.status ===
-          "pending",
-    );
-    items.push({
-      time: assistant.get(run.id)?.created_at ?? run.finished_at ?? run.created_at,
-      message: {
+    const emitted = new Set<string>();
+    const items: { message: ThreadMessageLike; time?: string | undefined }[] = [];
+    function addRun(run: Run) {
+      if (emitted.has(run.id)) return;
+      emitted.add(run.id);
+      const runEvents = byRun.get(run.id) ?? [];
+      const canonical = assistant.get(run.id);
+      const current = run.id === (active?.id ?? runs.at(-1)?.id);
+      const time = canonical?.created_at ?? run.finished_at ?? run.created_at;
+      const previous = cache.get(run.id);
+      if (
+        previous?.run === run &&
+        previous.canonical === canonical &&
+        previous.current === current &&
+        previous.events.length === runEvents.length &&
+        previous.events.every((event, index) => event === runEvents[index])
+      ) {
+        if (previous.message) items.push({ time, message: previous.message });
+        return;
+      }
+      const { parts, presentation } = assistantParts(
+        run,
+        runEvents,
+        canonical?.content,
+        active?.id ?? runs.at(-1)?.id,
+      );
+      const cached = { run, events: runEvents, canonical, current };
+      if (!parts.length && !isActive(run)) {
+        cache.set(run.id, { ...cached, message: null });
+        return;
+      }
+      // Text deltas do not change citations. Stable source objects also let the
+      // sidebar and citation links avoid recalculating metadata on every frame.
+      const previousContent = previous?.message?.content;
+      const previousSources = new Map(
+        typeof previousContent === "string"
+          ? []
+          : previousContent
+              ?.filter((part) => part.type === "source")
+              .map((part) => [part.id, part]),
+      );
+      const content = parts.map((part) => {
+        if (part.type !== "source") return part;
+        const source = previousSources.get(part.id);
+        return source && JSON.stringify(source) === JSON.stringify(part) ? source : part;
+      });
+      const hasPendingQuestion = parts.some(
+        (part) =>
+          part.type === "tool-call" &&
+          (part.artifact as { question?: QuestionRequest } | undefined)?.question?.status ===
+            "pending",
+      );
+      const message: ThreadMessageLike = {
         id: `run-${run.id}`,
         role: "assistant",
         createdAt: new Date(run.created_at),
-        content: parts,
+        content,
         status: isActive(run)
           ? run.status === "waiting_input" || hasPendingQuestion
             ? { type: "requires-action", reason: "interrupt" }
@@ -358,37 +406,54 @@ export function toThreadMessages(
           runId: run.id,
           custom: { activityPresentation: presentation },
         },
-      },
-    });
-  }
-  for (const message of messages) {
-    const run = message.run_id ? byId.get(message.run_id) : undefined;
-    if (message.role === "assistant" && run) addRun(run);
-    else
-      items.push({
-        time: message.created_at,
-        message: { id: message.id, role: message.role, content: message.content },
-      });
-  }
-  for (const run of byId.values()) {
-    if (
-      !emitted.has(run.id) &&
-      run.user_message_id &&
-      !messages.some((m) => m.id === run.user_message_id)
-    )
-      items.push({
-        time: run.created_at,
-        message: { id: run.user_message_id, role: "user", content: run.input },
-      });
-    addRun(run);
-  }
-  // A cancelled turn can have only tool/reasoning events, without a canonical
-  // assistant row. Keep it at the original turn when later replies are loaded.
-  return items
-    .sort((a, b) => {
-      if (!a.time) return b.time ? -1 : 0;
-      if (!b.time) return 1;
-      return a.time.localeCompare(b.time);
-    })
-    .map((item) => item.message);
+      };
+      cache.set(run.id, { ...cached, message });
+      items.push({ time, message });
+    }
+    for (const message of messages) {
+      const run = message.run_id ? byId.get(message.run_id) : undefined;
+      if (message.role === "assistant" && run) addRun(run);
+      else {
+        let plain = plainMessages.get(message);
+        if (!plain) {
+          plain = { id: message.id, role: message.role, content: message.content };
+          plainMessages.set(message, plain);
+        }
+        items.push({
+          time: message.created_at,
+          message: plain,
+        });
+      }
+    }
+    for (const run of byId.values()) {
+      if (
+        !emitted.has(run.id) &&
+        run.user_message_id &&
+        !messages.some((m) => m.id === run.user_message_id)
+      )
+        items.push({
+          time: run.created_at,
+          message: { id: run.user_message_id, role: "user", content: run.input },
+        });
+      addRun(run);
+    }
+    // A cancelled turn can have only tool/reasoning events, without a canonical
+    // assistant row. Keep it at the original turn when later replies are loaded.
+    return items
+      .sort((a, b) => {
+        if (!a.time) return b.time ? -1 : 0;
+        if (!b.time) return 1;
+        return a.time.localeCompare(b.time);
+      })
+      .map((item) => item.message);
+  };
+}
+
+export function toThreadMessages(
+  messages: ChatMessage[],
+  runs: Run[],
+  active: Run | null,
+  events: RunEvent[],
+): ThreadMessageLike[] {
+  return createThreadMessageConverter()(messages, runs, active, events);
 }

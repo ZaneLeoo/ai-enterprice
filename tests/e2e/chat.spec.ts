@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
+import type { Agent } from "../../apps/chat/src/api";
 
 const TEST_USER = {
   username: "local-user",
@@ -50,6 +51,17 @@ test("真实工单查询、流式完成、刷新和追问", async ({ page }, tes
   await page.getByRole("button", { name: "新建对话", exact: true }).click();
   await expect(page).not.toHaveURL(/session=/);
   await expect(page.getByText("正在恢复对话…")).toHaveCount(0);
+  const catalog = await page.request.get("http://127.0.0.1:5174/api/v1/agents");
+  expect(catalog.ok()).toBeTruthy();
+  const workOrderAgent = ((await catalog.json()) as Agent[]).find((agent) =>
+    agent.ui_components?.some((component) => component.id === "eap:work-order-card"),
+  );
+  expect(workOrderAgent, "验收账号需要可用的工单卡片 Agent").toBeDefined();
+  const selector = page.getByRole("combobox", { name: "选择 Agent", exact: true });
+  await expect(selector).toBeEnabled();
+  await selector.click();
+  await page.getByRole("option").filter({ hasText: workOrderAgent!.name }).click();
+  await expect(selector).toContainText(workOrderAgent!.name);
   const input = page.getByRole("textbox", { name: "发送给工作助手" });
   await expect(input).toBeEnabled();
   await input.fill("请查询工单 WO-20261106-001 的进度。");

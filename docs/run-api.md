@@ -2,21 +2,21 @@
 
 仅限本地/测试环境。聊天接口使用本地账号登录，服务端从 HttpOnly `eap_user_session` Cookie 解析 `tenant_id`、`user_id` 和当前角色；客户端不能传入身份或审批角色。所有会话/Run 查询和操作均检查归属及当前资源授权，越权会隐藏为 404；缺少登录或 `chat.use` 返回 401/403。当前 `prod` 环境不注册聊天接口。
 
-| 方法与路径（前缀 /api/v1）    | 行为                                                       |
-| ----------------------------- | ---------------------------------------------------------- |
-| POST /sessions                | 必填 agent_id，可选 title，创建持久化会话，201             |
-| GET /sessions                 | 列出当前用户最近 200 个会话                                |
-| GET /sessions/{id}            | 会话信息及规范消息                                         |
-| PATCH /sessions/{id}          | 重命名会话，归属检查后返回更新结果                         |
-| POST /sessions/{id}/archive   | 归档会话；活动 Run 存在时返回 session_busy                 |
-| POST /sessions/{id}/unarchive | 恢复归档会话                                               |
-| DELETE /sessions/{id}         | 删除会话、消息、Run、事件和对应 Checkpoint                 |
-| POST /sessions/{id}/runs      | 必填 message、Idempotency-Key 请求头，可选 retry_of，202   |
-| GET /sessions/{id}/runs       | 此会话的运行记录                                           |
-| GET /runs/{id}                | 状态、已产生文本、错误码、事件序号及不含凭据的配置快照     |
-| GET /runs/{id}/events         | SSE 重放/订阅，after 或 Last-Event-ID 为最后消费的整数序号 |
-| POST /runs/{id}/cancel        | 幂等停止请求；终态保持不变                                 |
-| POST /agent/invoke            | 仅未启用数据库聊天时注册的独立开发入口                     |
+| 方法与路径（前缀 /api/v1）    | 行为                                                                         |
+| ----------------------------- | ---------------------------------------------------------------------------- |
+| POST /sessions                | 必填 agent_id，可选 title，创建持久化会话，201                               |
+| GET /sessions                 | 列出当前用户最近 200 个会话                                                  |
+| GET /sessions/{id}            | 会话信息及规范消息                                                           |
+| PATCH /sessions/{id}          | 重命名会话，归属检查后返回更新结果                                           |
+| POST /sessions/{id}/archive   | 归档会话；活动 Run 存在时返回 session_busy                                   |
+| POST /sessions/{id}/unarchive | 恢复归档会话                                                                 |
+| DELETE /sessions/{id}         | 删除会话、消息、Run、事件和对应 Checkpoint                                   |
+| POST /sessions/{id}/runs      | 必填 message、Idempotency-Key 请求头，可选 retry_of、web_search_enabled，202 |
+| GET /sessions/{id}/runs       | 此会话的运行记录                                                             |
+| GET /runs/{id}                | 状态、已产生文本、错误码、事件序号及不含凭据的配置快照                       |
+| GET /runs/{id}/events         | SSE 重放/订阅，after 或 Last-Event-ID 为最后消费的整数序号                   |
+| POST /runs/{id}/cancel        | 幂等停止请求；终态保持不变                                                   |
+| POST /agent/invoke            | 仅未启用数据库聊天时注册的独立开发入口                                       |
 
 创建 Run 的请求示例：
 
@@ -25,8 +25,10 @@ POST /api/v1/sessions/{id}/runs
 Content-Type: application/json
 Idempotency-Key: 94d9ca5b-0d56-455a-a034-92ae7ed497d8
 
-{"message":"查询工单 WO-20261106-001","retry_of":null}
+{"message":"查询工单 WO-20261106-001","retry_of":null,"web_search_enabled":false}
 ```
+
+2026-11-14 起，`web_search_enabled` 为严格布尔值，默认 false。开启时可使用当前 Agent 已绑定的内置联网工具，关闭时从本轮工具列表移除 `builtin:web_search` 和 `builtin:web_fetch`。选项保存于 `snapshot.web_search_enabled`，实际工具列表保存于 `snapshot.tool_refs`，Worker 与提问恢复使用同一快照。相同幂等键的联网选项必须一致，否则返回 `idempotency_conflict`。Chat 同一请求重发固定原参数，失败运行的重试创建新 Run，并采用按钮的当前联网选择。公开 Agent 目录提供 `web_search_available`，表示该 Agent 是否绑定了内置联网工具。
 
 同一会话、同一键、同一请求重复提交返回同一 Run。相同键不同参数为 409 `idempotency_conflict`。
 另一个键试图在活动 Run 期间发起请求为 409 `session_busy`。幂等键与业务写工具幂等是不同机制；工具使用自身业务幂等契约。

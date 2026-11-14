@@ -10,6 +10,7 @@ from eap_api.control_tools import VersionRef, active_tool
 from eap_api.control_ui_components import active_component
 from eap_api.identity import Principal
 from eap_api.knowledge_permissions import validate_knowledge_bindings
+from eap_api.web_contract import WEB_TOOL_IDS
 
 
 def forbidden(resource_type: str, resource_id: str) -> ControlError:
@@ -135,6 +136,9 @@ async def public_agents(conn: Conn, principal: Principal) -> list[dict[str, Any]
             {
                 **dict(row),
                 "ui_components": selected["config"].get("ui_components", []),
+                "web_search_available": any(
+                    ref.id in WEB_TOOL_IDS for ref in selected["tool_refs"]
+                ),
             }
         )
     return visible

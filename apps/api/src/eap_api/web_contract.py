@@ -9,6 +9,7 @@ from urllib.parse import parse_qsl, urlsplit
 from eap_api.redaction import SECRET_KEY, SECRET_TEXT
 
 WEB_TOOL_NAMES = frozenset({"web_search", "web_fetch"})
+WEB_TOOL_IDS = frozenset(f"builtin:{name}" for name in WEB_TOOL_NAMES)
 MAX_URL_CHARS = 8192
 MAX_SOURCE_BYTES = 48 * 1024
 WEB_GUIDANCE = (

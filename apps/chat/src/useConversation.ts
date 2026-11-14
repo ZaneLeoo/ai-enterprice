@@ -12,6 +12,7 @@ import {
 } from "./api";
 
 import { mergeEvents } from "./transcript";
+import { applyRunEvents, createRunEventBuffer } from "./runEventStream";
 
 export function useConversation(
   sessionId: string | null,
@@ -37,6 +38,7 @@ export function useConversation(
     key: string;
     sessionId: string;
     retryOf?: string | undefined;
+    webSearchEnabled: boolean;
   } | null>(null);
   const questionKeys = useRef(new Map<string, string>());
   const questionSubmissions = useRef(new Set<string>());
@@ -66,12 +68,17 @@ export function useConversation(
             ? api<RunEvent[]>(`/sessions/${sessionId}/transcript-events`)
             : Promise.resolve([]),
         ]);
+        const latest = list.at(-1);
+        // A poll can observe completion before the SSE terminal event arrives.
+        const history =
+          !withTranscript && latest && !isActive(latest)
+            ? await api<RunEvent[]>(`/sessions/${sessionId}/transcript-events`)
+            : transcript;
         if (!mounted.current) return;
         setMessages(session.messages);
         setSessionAgent(session.agent_id);
         setRuns(list);
-        if (transcript.length) setEvents((old) => mergeEvents(old, transcript));
-        const latest = list.at(-1);
+        if (history.length) setEvents((old) => mergeEvents(old, history));
         setRun((previous) =>
           previous && latest?.id === previous.id && previous.seq > latest.seq
             ? previous
@@ -109,8 +116,17 @@ export function useConversation(
   useEffect(() => {
     if (!runId || runId === "optimistic-run" || !runActive || authBlocked) return;
     const source = new EventSource(`/api/v1/runs/${runId}/events`);
+    const buffer = createRunEventBuffer((items) => {
+      setEvents((old) => mergeEvents(old, items));
+      setRun((old) => applyRunEvents(old, runId, items));
+    });
+    const onVisibilityChange = () => buffer.flush();
+    document.addEventListener("visibilitychange", onVisibilityChange);
     source.onopen = () => setConnected(true);
-    source.onerror = () => setConnected(false);
+    source.onerror = () => {
+      buffer.flush();
+      setConnected(false);
+    };
     source.addEventListener("run_event", (event: MessageEvent<string>) => {
       let item: RunEvent;
       try {
@@ -119,31 +135,7 @@ export function useConversation(
         return;
       }
       if (item.run_id !== runId) return;
-      setEvents((old) =>
-        old.some((entry) => entry.run_id === item.run_id && entry.seq === item.seq)
-          ? old
-          : [...old, item],
-      );
-      setRun((old) =>
-        !old || old.id !== runId || old.seq >= item.seq
-          ? old
-          : {
-              ...old,
-              seq: item.seq,
-              output:
-                item.kind === "message.completed"
-                  ? (item.data.text ?? old.output)
-                  : old.output + (item.kind === "message.delta" ? (item.data.text ?? "") : ""),
-              status:
-                item.kind === "question.required"
-                  ? "waiting_input"
-                  : (item.kind === "question.completed" || item.kind === "question.cancelled") &&
-                      old.status === "waiting_input"
-                    ? "running"
-                    : (item.data.status ?? old.status),
-              error_code: item.data.error_code ?? old.error_code,
-            },
-      );
+      buffer.push(item);
       if (item.kind === "run.finished") {
         source.close();
         setConnected(true);
@@ -151,9 +143,13 @@ export function useConversation(
         onChangedRef.current();
       }
     });
-    return () => source.close();
+    return () => {
+      source.close();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      buffer.dispose();
+    };
   }, [authBlocked, runId, runActive, load]);
-  async function send(message: string, retryOf?: string) {
+  async function send(message: string, retryOf?: string, webSearchEnabled = false) {
     if (sendLock.current || isActive(run)) return;
     if ((!sessionId && !agentId) || (sessionId && sessionAgent === null)) {
       setError("请先选择一个可用的 Agent 并新建对话。");
@@ -191,14 +187,20 @@ export function useConversation(
           })
         ).id;
       const key =
-        pending.current?.message === message && pending.current.retryOf === retryOf
+        pending.current?.message === message &&
+        pending.current.retryOf === retryOf &&
+        pending.current.webSearchEnabled === webSearchEnabled
           ? pending.current.key
           : crypto.randomUUID();
-      pending.current = { sessionId: id, message, key, retryOf };
+      pending.current = { sessionId: id, message, key, retryOf, webSearchEnabled };
       const created = await api<Run>(`/sessions/${id}/runs`, {
         method: "POST",
         headers: { "Idempotency-Key": key },
-        body: JSON.stringify({ message, retry_of: retryOf ?? null }),
+        body: JSON.stringify({
+          message,
+          retry_of: retryOf ?? null,
+          web_search_enabled: webSearchEnabled,
+        }),
       });
       pending.current = null;
       if (mounted.current) {
@@ -372,6 +374,8 @@ export function useConversation(
     respondToQuestion,
     reload: load,
     resend: () =>
-      pending.current ? send(pending.current.message, pending.current.retryOf) : load(),
+      pending.current
+        ? send(pending.current.message, pending.current.retryOf, pending.current.webSearchEnabled)
+        : load(),
   };
 }
