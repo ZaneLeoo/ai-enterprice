@@ -1,17 +1,14 @@
 import { useEffect, useState } from "react";
+import { AdminLoginScreen, type AdminLoginFields } from "./AdminLoginScreen";
 import {
   Alert,
   Button,
-  Card,
   Col,
   Flex,
-  Form,
-  Input,
   Result,
   Row,
   Skeleton,
   Space,
-  Spin,
   Tooltip,
   Typography,
   message,
@@ -77,7 +74,7 @@ import type {
 } from "./catalog";
 
 type AdminSession = { configured: boolean; username: string | null };
-type LoginFields = { username: string; password: string };
+type LoginFields = AdminLoginFields;
 type TabKey =
   | "home"
   | "models"
@@ -725,6 +722,18 @@ function Console() {
     session?.username && activeTab === "knowledge" && immersiveKnowledge,
   );
 
+  if (!session?.username) {
+    return (
+      <AdminLoginScreen
+        configured={session?.configured !== false}
+        loading={!session && !error}
+        error={error}
+        pending={pending}
+        onLogin={(values: AdminLoginFields) => void login(values)}
+      />
+    );
+  }
+
   return (
     <div className="eap-studio-shell">
       {session?.username && !hideGlobalSidebar && (
@@ -1072,57 +1081,16 @@ function Console() {
       )}
 
       <main className="eap-main-canvas">
-        {!session?.username && (
-          <div style={{ padding: "16px 24px", borderBottom: "1px solid #eaecf0" }}>
-            <Typography.Title level={1} style={{ fontSize: 18, margin: 0 }}>
-              企业 Agent 平台
-            </Typography.Title>
-          </div>
-        )}
-        <div className="eap-app-content" style={{ padding: session?.username ? 0 : 24 }}>
+        <div className="eap-app-content" style={{ padding: 0 }}>
           {error && <Alert title={error} type="error" showIcon style={{ marginBottom: 16 }} />}
-          {session?.username ? (
-            <Resources
-              onExpired={expired}
-              activeTab={activeTab}
-              onTabChange={switchTab}
-              onCatalogLoaded={setCatalogSnap}
-              immersiveKnowledge={immersiveKnowledge}
-              onImmersiveKnowledgeChange={setImmersiveKnowledge}
-            />
-          ) : (
-            <Flex justify="center" style={{ paddingTop: 48 }}>
-              <Card title="管理后台" style={{ width: "100%", maxWidth: 416, borderRadius: 16 }}>
-                {session?.configured === false ? (
-                  <Alert
-                    title="尚未初始化管理员"
-                    description="请在本机执行 scripts/init-admin.ps1，并重新创建 API 容器。"
-                    showIcon
-                    type="info"
-                  />
-                ) : (
-                  <Spin spinning={!session && !error}>
-                    <Form<LoginFields>
-                      layout="vertical"
-                      onFinish={(values) => void login(values)}
-                      initialValues={{ username: "admin" }}
-                      requiredMark={false}
-                    >
-                      <Form.Item label="管理员账号" name="username" rules={[{ required: true }]}>
-                        <Input autoComplete="username" />
-                      </Form.Item>
-                      <Form.Item label="密码" name="password" rules={[{ required: true }]}>
-                        <Input.Password autoComplete="current-password" />
-                      </Form.Item>
-                      <Button type="primary" htmlType="submit" loading={pending} block>
-                        登录
-                      </Button>
-                    </Form>
-                  </Spin>
-                )}
-              </Card>
-            </Flex>
-          )}
+          <Resources
+            onExpired={expired}
+            activeTab={activeTab}
+            onTabChange={switchTab}
+            onCatalogLoaded={setCatalogSnap}
+            immersiveKnowledge={immersiveKnowledge}
+            onImmersiveKnowledgeChange={setImmersiveKnowledge}
+          />
         </div>
       </main>
     </div>

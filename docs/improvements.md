@@ -673,6 +673,18 @@ Agent 状态原先空闲也传 `done`，显示绿色对勾。现在区分 `idle`
 
 验证：悬停第 4 条时 `visibleMoreAfterHover = 1`（修复前为全部 26 条）；滚动条容器 `offsetWidth - clientWidth = 0`（无预留轨道）；当前会话实测 `data-active="true"`、底色 `oklch(0.932 0.032 255.585)`、文字 `oklch(0.488 0.243 264.376)`，其余行三点 `opacity: 0`；`pnpm check` 全绿（前端 59 项、后端 392 项）；桌面 e2e 46 项通过、唯一失败仍是缺少工单 Agent 数据的 `tests/e2e/chat.spec.ts:47`。提交通过 `git log -1 --oneline -- apps/chat/public/brand-mark.png` 查询。
 
+## IMP-072 管理后台登录页重构
+
+发现日期为 2026-11-14，基线 `3539448`。负责人看过 Chat 登录页后要求把管理后台的登录入口一并重做。
+
+改造前的问题：登录表单是一张 `Card` 直接塞在 `eap-main-canvas` 里，上方还留着一行只给未登录态用的“企业 Agent 平台”标题栏；页面上没有任何品牌信息，右侧大片留白；主题没有配置 `colorPrimary`，Ant Design 默认蓝 `#1677ff` 与侧栏品牌蓝 `#155eef` 不一致；表单只是“管理员账号 + 密码 + 登录”，没有说明这是管理员入口，也没有未初始化时的引导文案。
+
+现在 `apps/admin/src/AdminLoginScreen.tsx` 提供独立全屏登录页：左栏是品牌锁定（`brand-mark.png` + `E-AI` + “管理控制台”）、`h1` “企业 Agent 平台”、一行说明与四张能力卡（模型与供应商 / Agent 目录 / 知识库 / 权限与审计），底部一行部署说明；右栏是白色表单卡（`max-w-[400px]`、16px 圆角、双层阴影），标题“登录管理后台”、副标题“仅限企业管理员使用。”，表单下方给出忘记密码时联系运维的提示。`Console` 在未登录时直接返回该页面，删除了原来的标题栏与 `Card` 分支以及随之无用的 `Card`/`Form`/`Input`/`Spin` 导入。登录页用局部 `ConfigProvider` 把 `colorPrimary` 收成 `#155eef`、`borderRadius` 收成 8，避免改到控制台内其它页面。
+
+兼容性处理：`h1` 仍保留“企业 Agent 平台”以满足 `tests/e2e/foundation.spec.ts` 的 heading 断言与 `App.test.tsx` 的静态渲染断言；表单标签仍为“管理员账号”“密码”，按钮文案仍为“登录”，`tests/control-plane/*` 的登录辅助无需改动。品牌资源复制到 `apps/admin/public/brand-mark.png`、`favicon.png`，`index.html` 增加 favicon 并把 `theme-color` 改为 `#155eef`。样式集中在 `apps/admin/src/admin.css` 末尾的 `.eap-login*` 区块，窄屏隐藏左栏、卡片内补紧凑品牌锁定。
+
+验证：`pnpm check` 全绿（后端 395 项、Pyright 0 errors）；`tests/e2e/foundation.spec.ts` 3 项通过；`scripts/verify-control-browser.ps1 -Spec tests/control-plane/admin-lists.spec.ts` 3 项通过（真实登录 → 列表 → 分页，确认新登录页可正常进入控制台）；浏览器实测 1440×900 与 390×844 无横向溢出、错误密码时卡片内出现“管理员账号或密码不正确。”、登录按钮计算色为 `rgb(21, 94, 239)`；`docker compose build admin` 后在 `127.0.0.1:8080` 复验通过。提交通过 `git log -1 --oneline -- apps/admin/src/AdminLoginScreen.tsx` 查询。
+
 ## IMP-071 独立登录页与租户自动识别
 
 发现日期为 2026-11-14，基线 `35e4133`。负责人指出 Chat 登录界面“嵌在中间、写得很潦草”，随后提出一组体验问题：主张文案过长、三个能力点权重相同、租户编码对普通员工是负担、缺“忘记密码”入口与登录 loading、移动端边距与卡片层次不足，并追问能否按账号反查所属租户做成下拉选择。
