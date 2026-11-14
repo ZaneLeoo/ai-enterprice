@@ -648,3 +648,13 @@ Agent 状态原先空闲也传 `done`，显示绿色对勾。现在区分 `idle`
 联网搜索按钮去掉硬编码的 `blue-100/400/700` 与深色变体，改用 `primary/40` 描边、`primary-soft` 底、`primary-soft-foreground` 字与 `primary-soft-hover` 悬停；运行中状态点由 `bg-blue-500` 改为 `bg-primary`。状态色（成功绿、警告琥珀、失败红）保持原样，仍只表达语义。
 
 验证为完整 `pnpm check` 通过（前端 56 项、后端 392 项，静态检查全绿）与联网开关 2 项桌面回归通过。浏览器实测：登录按钮、发送按钮计算色为 `oklch(0.546 0.245 262.881)`，白字对比度约 5.2:1；联网关闭为透明底灰字，开启为浅蓝底蓝字蓝描边，页面无控制台错误。更换色相只需改 `--color-primary`、`--color-ring` 与三档 soft 值。提交通过 `git log -1 --oneline -- apps/chat/src/styles.css` 查询。
+
+## IMP-069 侧栏信息层级与品牌标记
+
+发现日期为 2026-11-14，基线 `7d2a6fe`。按 oil-ui 的存量润色清单复核 Chat 侧栏，骨架沿用官方 Chat Starter（offcanvas、256px、32px 行高、今天/昨天/更早分组）不做重排，只修具体问题。
+
+当前会话与鼠标悬停共用 `bg-muted`（实测两者计算色同为 `oklch(0.97 0 0)`），无法分辨所在会话；现改为 `data-active:bg-primary-soft` 配 `data-active:text-primary-soft-foreground`，悬停仍是中性灰。会话行补相对时间（`apps/chat/src/lib/relative-time.ts` 的 `formatSessionTime`：当天显示 `HH:MM`，昨天、`N 天前`，超过一周显示 `M 月 D 日`，跨年显示 `YYYY/M/D`），读取 assistant-ui 已有的 `threadListItem.lastMessageAt`（App 的 threadList 适配器本来就传了 `session.updated_at`），悬停、聚焦与当前会话时让位给“更多操作”。同名会话因此可区分。
+
+品牌块原本是 `<a href="/">`，点击会整页重载（实测点击后页面级变量丢失）；现改为静态品牌行。图形换成自绘 `BrandMark`（`apps/chat/src/components/brand-mark.tsx`：气泡 + 两行文字，单一几何路径），替换语义泛化的 `MessagesSquare`，并新增 `apps/chat/public/favicon.svg` 与 `index.html` 的 `link[rel=icon]`、`theme-color` 改为品牌蓝。`新建对话` 由 ghost 文本行改为 `primary-soft` 软底主操作；页脚积分去边框压成一行 meta，仅在 `low`/`exhausted` 时加琥珀或红色描边底；用户头像由通用图标改为姓名首字。
+
+验证：新增 `apps/chat/src/lib/relative-time.test.ts` 6 例通过；浏览器实测当前会话底色 `oklch(0.932 0.032 255.585)`、文字 `oklch(0.488 0.243 264.376)`，列表显示 `17:38` 等时间，点击品牌块不再重载，头像显示“本”，积分行 `border-width: 0px`，页面无控制台错误；`pnpm check` 与桌面 e2e 见进度记录。提交通过 `git log -1 --oneline -- apps/chat/src/components/brand-mark.tsx` 查询。

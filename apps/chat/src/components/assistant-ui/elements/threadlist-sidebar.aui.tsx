@@ -1,16 +1,14 @@
 import type * as React from "react";
-import { LogOutIcon, MessagesSquare, UserIcon } from "lucide-react";
+import { LogOutIcon } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
   SidebarHeader,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
   SidebarRail,
 } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
+import { BrandMark } from "@/components/brand-mark";
 import { ThreadList } from "@/components/assistant-ui/elements/thread-list.aui";
 import { cn } from "@/lib/utils";
 import type { UserSession, UserUsage } from "@/api";
@@ -40,25 +38,24 @@ export function ThreadListSidebar({
   usage?: UserUsage | null | undefined;
   onLogout?: (() => void) | undefined;
 }) {
+  const displayName = user?.display_name || user?.username;
+  const userInitial = (displayName || "·").trim().slice(0, 1).toUpperCase();
+
   return (
     <Sidebar {...props}>
       <SidebarHeader className="aui-sidebar-header mb-2 border-b">
-        <div className="aui-sidebar-header-content flex items-center justify-between">
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton size="lg" asChild>
-                <a href="/">
-                  <div className="aui-sidebar-header-icon-wrapper bg-sidebar-primary text-sidebar-primary-foreground flex aspect-square size-8 items-center justify-center rounded-lg">
-                    <MessagesSquare className="aui-sidebar-header-icon size-4" />
-                  </div>
-                  <div className="aui-sidebar-header-heading me-6 flex flex-col gap-0.5 leading-none">
-                    <span className="aui-sidebar-header-title font-semibold">EAP 企业工作台</span>
-                    <span className="text-muted-foreground text-[11px]">智能工作助手</span>
-                  </div>
-                </a>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
+        <div className="aui-sidebar-header-content flex items-center justify-between gap-2 p-2">
+          <div className="aui-sidebar-header-brand flex min-w-0 items-center gap-2">
+            <div className="aui-sidebar-header-icon-wrapper bg-primary text-primary-foreground flex aspect-square size-8 shrink-0 items-center justify-center rounded-lg">
+              <BrandMark className="size-[19px]" />
+            </div>
+            <div className="aui-sidebar-header-heading flex min-w-0 flex-col gap-0.5 leading-none">
+              <span className="aui-sidebar-header-title truncate font-semibold">
+                EAP 企业工作台
+              </span>
+              <span className="text-muted-foreground truncate text-[11px]">智能工作助手</span>
+            </div>
+          </div>
         </div>
       </SidebarHeader>
       <SidebarContent className="aui-sidebar-content px-2">
@@ -69,11 +66,16 @@ export function ThreadListSidebar({
         {usage && (
           <div
             data-slot="user-usage-summary"
-            className="bg-foreground/[0.03] border-border/60 mb-2 flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2"
+            className={cn(
+              "mb-2 flex items-center justify-between gap-2 text-[11px]",
+              usage.status === "ok" ? "text-muted-foreground px-1" : "rounded-lg border px-2 py-1",
+              usage.status === "low" && "border-amber-500/40 bg-amber-500/5",
+              usage.status === "exhausted" && "border-destructive/40 bg-destructive/5",
+            )}
           >
-            <span className="text-muted-foreground truncate text-[11px]">可用积分</span>
+            <span className="truncate">可用积分</span>
             <div className="flex shrink-0 items-center gap-1.5">
-              <span className="font-mono text-xs font-semibold tabular-nums">
+              <span className="text-foreground/80 font-mono text-xs font-semibold tabular-nums">
                 {usage.display_balance}
               </span>
               {usage.status !== "ok" && (
@@ -93,8 +95,8 @@ export function ThreadListSidebar({
         {user?.authenticated && (user.display_name || user.username) ? (
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
-              <span className="bg-foreground/[0.06] text-foreground/80 flex size-7 shrink-0 items-center justify-center rounded-full">
-                <UserIcon className="size-3.5" />
+              <span className="bg-primary-soft text-primary-soft-foreground flex size-7 shrink-0 items-center justify-center rounded-full text-[11px] font-medium">
+                {userInitial}
               </span>
               <div className="flex min-w-0 flex-col">
                 <span className="truncate text-xs font-medium">
