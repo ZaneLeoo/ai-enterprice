@@ -1,9 +1,11 @@
-import { Alert, Button, Card, ConfigProvider, Form, Input, Spin, Typography } from "antd";
+import { Alert, Button, Card, Checkbox, ConfigProvider, Form, Input, Spin, Typography } from "antd";
 import { Bot, Cpu, Database, KeyRound, LockKeyhole, ShieldCheck, UserRound } from "lucide-react";
+
+import { clearSavedAdminLogin, readSavedAdminLogin, saveAdminLogin } from "./savedLogin";
 
 const { Paragraph, Text, Title } = Typography;
 
-export type AdminLoginFields = { username: string; password: string };
+export type AdminLoginFields = { username: string; password: string; remember?: boolean };
 
 const capabilities = [
   { icon: Cpu, title: "模型与供应商", detail: "接入、版本与连通性探测" },
@@ -26,6 +28,10 @@ export function AdminLoginScreen({
   pending: boolean;
   onLogin: (values: AdminLoginFields) => void;
 }) {
+  const saved = readSavedAdminLogin();
+  const initialUsername = saved?.username ?? "admin";
+  const initialPassword = saved?.password ?? "";
+
   return (
     // 登录页单独收紧主色，与控制台侧栏的品牌蓝保持一致。
     <ConfigProvider theme={{ token: { colorPrimary: "#155eef", borderRadius: 8 } }}>
@@ -100,8 +106,20 @@ export function AdminLoginScreen({
                 )}
                 <Form<AdminLoginFields>
                   layout="vertical"
-                  onFinish={onLogin}
-                  initialValues={{ username: "admin" }}
+                  onFinish={(values) => {
+                    if (values.remember) {
+                      saveAdminLogin({ username: values.username, password: values.password });
+                    } else {
+                      clearSavedAdminLogin();
+                    }
+                    // 记住密码只留在浏览器里，不随登录请求发送。
+                    onLogin({ username: values.username, password: values.password });
+                  }}
+                  initialValues={{
+                    username: initialUsername,
+                    password: initialPassword,
+                    remember: saved !== null,
+                  }}
                   requiredMark={false}
                   className="eap-login-form"
                 >
@@ -127,6 +145,12 @@ export function AdminLoginScreen({
                       prefix={<KeyRound size={15} color="#667085" />}
                     />
                   </Form.Item>
+                  <div className="eap-login-remember">
+                    <Form.Item name="remember" valuePropName="checked" noStyle>
+                      <Checkbox>记住密码</Checkbox>
+                    </Form.Item>
+                    <span className="eap-login-forgot">忘记密码请联系部署运维</span>
+                  </div>
                   <Button
                     type="primary"
                     htmlType="submit"
@@ -140,8 +164,6 @@ export function AdminLoginScreen({
                 </Form>
               </Spin>
             )}
-
-            <p className="eap-login-hint">忘记密码请联系部署运维，由运维重置管理员凭据。</p>
           </Card>
         </main>
       </div>
