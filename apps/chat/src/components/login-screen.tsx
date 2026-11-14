@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { ApiError, api, errorText, type TenantChoice, type UserSession } from "../api";
 import { cn } from "../lib/utils";
+import { clearSavedLogin, readSavedLogin, saveLogin } from "../lib/saved-login";
 import { readRecentTenants, rememberTenant } from "../lib/tenants";
 import { BrandMark } from "./brand-mark";
 import { Button } from "./ui/button";
@@ -59,8 +60,11 @@ function BrandLockup({ compact = false }: { compact?: boolean }) {
  * 租户由账号自动识别，命中多个时在卡片右上角选择。
  */
 export function LoginScreen({ onLoggedIn }: { onLoggedIn: (session: UserSession) => void }) {
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
+  // 勾选“记住密码”时，下一次打开直接用上次的账号与密码填充。
+  const [saved] = useState(readSavedLogin);
+  const [username, setUsername] = useState(saved?.username ?? "");
+  const [password, setPassword] = useState(saved?.password ?? "");
+  const [remember, setRemember] = useState(saved !== null);
   const [revealPassword, setRevealPassword] = useState(false);
   const [tenantChoices, setTenantChoices] = useState<TenantChoice[]>([]);
   const [tenantCode, setTenantCode] = useState(DEFAULT_TENANT_CODE);
@@ -130,7 +134,12 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: (session: UserSession)
           ...(tenantCode ? { tenant_code: tenantCode } : {}),
         }),
       });
-      setPassword("");
+      if (remember) {
+        saveLogin({ username: username.trim(), password });
+      } else {
+        clearSavedLogin();
+      }
+      setPassword(remember ? password : "");
       rememberTenant(session.tenant_code ?? tenantCode);
       onLoggedIn(session);
     } catch (failure) {
@@ -325,6 +334,19 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: (session: UserSession)
             </label>
 
             <div className="flex items-center justify-between gap-3">
+              <label className="text-muted-foreground flex cursor-pointer items-center gap-1.5 text-[11.5px]">
+                <input
+                  type="checkbox"
+                  checked={remember}
+                  onChange={(event) => {
+                    setRemember(event.target.checked);
+                    if (!event.target.checked) clearSavedLogin();
+                  }}
+                  className="accent-primary size-3.5 cursor-pointer rounded"
+                  aria-label="记住密码"
+                />
+                记住密码
+              </label>
               <span className="text-muted-foreground/80 text-[11px] leading-4">
                 忘记密码请联系租户管理员
               </span>
