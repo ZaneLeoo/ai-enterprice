@@ -728,3 +728,26 @@ Run 创建与查询响应为任意 object，历史回放为任意 object 数组�
 在 [架构审查](architecture-review-2026-11-12.md) 增加首批契约范围和生成方向。后端 Pydantic 为来源，HTTP 经 OpenAPI、事件经 JSON Schema 导出共享 TypeScript，SSE 与历史回放使用统一事件定义，并补充运行时校验与生成一致性门禁。按接口区分管理 Agent 和公开 Agent 视图，将线上传输类型与前端聚合、表单及派生状态分别建模。实施验收需覆盖现行事件、历史数据、Run/seq、重连和幂等语义。
 
 当前交付为核对与范围界定。验证包括六个代表接口的实际 OpenAPI 查询、源码/PRD 比对、文档格式和提交门禁。当前记录的提交可通过 `git log -1 --oneline -- docs/architecture-review-2026-11-12.md` 查询。
+
+## IMP-076 共享 API 与 Run/SSE 契约实施
+
+实施日期为 2026-11-16，基线 `1f5dd6b`，接续 IMP-075。负责人批准按已核对的聊天核心范围改造，模型目录与能力声明继续暂缓。
+
+新增服务端 `chat_contract.py`，明确 Session、消息、Run、公开 Agent 和回答回执的响应字段。事件采用按 `kind` 区分的具名联合，覆盖18类实际事件。持久化边界、SSE 与历史回放复用该定义。SSE OpenAPI 声明媒体类型并关联事件 Schema。Run 当前公开列保留，Worker 归属和租约字段通过明确 DTO 隐藏。会话归档状态在各响应入口统一推导。
+
+新增 `@eap/contracts`，通过 OpenAPI 生成 API TypeScript，通过事件与错误 JSON Schema 生成提前编译的 Ajv 校验器。生成脚本使用固定测试配置并离线运行，Windows 下显式使用 UTF-8，格式遵循仓库 Prettier 配置。Chat 使用生成的核心类型，实时与回放入口校验未知 JSON，格式异常有可见提示。Admin 接入版本引用、Agent/模型配置与标准错误，表单和界面派生状态保留本地视图。
+
+生成一致性检查加入 `pnpm check`。两端测试共享事件样例，补充缺失调用 ID、非法终态、错误字段类型、游标和时间格式等回归。既有浏览器桩数据补齐参数和事件时间，提问历史回执保留按问题 ID 关联的读取行为。
+
+最终验证已完成。
+
+- `pnpm check` 全绿，包含生成一致性、ESLint、Prettier、TypeScript、前端 101 项测试，以及 Ruff、Pyright 与后端 430 项测试。
+- `pnpm build` 通过。事件与错误校验器分别生成，Admin 主包约 2.14 MB、Chat 主包约 1.50 MB，构建仍报告既有分块体积提示。
+- `interaction-tools.spec.ts` 与 `web-sources.spec.ts` 的 17 项桌面浏览器回归通过，覆盖破损事件提示、提问、停止、重放、登录失效、实时搜索与混合来源。
+- 真实部署库中 1239 条事件、5 个 Run、3 个会话通过新定义的只读校验。
+- 新 API 镜像在隔离 PostgreSQL 中通过 HTTP、Deep Agents interrupt 与恢复、幂等回答、租户/所有者隔离、撤权、完整任务清单和迁移往返。额外验证非法工具事件和正文事件会回滚序号及输出，后续合法事件序号连续。
+- 故意修改生成文件的一致性检查返回失败，恢复后门禁通过。
+
+本次接入聊天主链路与部分管理 DTO。知识库详情、Artifact 进度和其余管理目录仍有手写类型，将按模块接入。类型生成器 `openapi-typescript` 的 peer 声明仍限定 TypeScript 5，仓库继续使用 TypeScript 6，实际类型检查与构建作为兼容性验收依据。
+
+本次使用离线模型响应完成 Runtime 验收。提交通过 `git log -1 --oneline -- apps/api/src/eap_api/chat_contract.py` 查询。

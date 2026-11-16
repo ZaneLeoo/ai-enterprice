@@ -1,46 +1,25 @@
-export type VersionRef = { id: string; version: number };
-export type ModelConfig = {
-  base_url: string;
-  provider: "auto" | "openai-compatible" | "deepseek";
-  model_name: string;
-  thinking: boolean;
-  credential_name?: string | null;
-  vision?: boolean | null;
-  context_window?: number | null;
-  timeout_seconds: number;
-  probe_max_tokens: number;
-  temperature: number | null;
-};
-export type Model = {
-  id: string;
-  display_name: string;
-  enabled: boolean;
-  current_version: number;
+import type { components } from "@eap/contracts";
+export type { VersionRef } from "@eap/contracts";
+import type { VersionRef } from "@eap/contracts";
+// Forms materialize server defaults. View-only catalog aggregation stays local.
+type ModelConfigSchema = components["schemas"]["ModelConfig"];
+export type ModelConfig = Required<
+  Omit<ModelConfigSchema, "credential_name" | "vision" | "context_window">
+> &
+  Pick<ModelConfigSchema, "credential_name" | "vision" | "context_window">;
+export type Model = Pick<
+  components["schemas"]["ModelView"],
+  "id" | "display_name" | "enabled" | "current_version"
+> & {
   has_key: boolean;
   config: ModelConfig;
 };
-export type AgentDraft = {
-  name: string;
-  description: string;
-  prompt: string;
-  model_id: string;
-  limits: {
-    max_model_calls: number;
-    max_graph_steps: number;
-    timeout_seconds: number;
-    max_output_tokens: number;
-  };
-  tools: VersionRef[];
-  skills: VersionRef[];
-  knowledge_bases: string[];
-  ui_components: VersionRef[];
-};
-export type Agent = {
-  id: string;
-  updated_at: string;
+export type AgentDraft = Required<
+  Omit<components["schemas"]["AgentDraft"], "limits" | "knowledge_tenant_id">
+> & { limits: Required<components["schemas"]["AgentSettings"]> };
+export type Agent = Omit<components["schemas"]["AgentView"], "draft" | "enabled"> & {
   draft: AgentDraft;
   enabled: boolean;
-  published_version: number | null;
 };
 export type AgentVersion = {
   version: number;

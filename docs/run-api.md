@@ -1,5 +1,27 @@
 # Phase 1 会话与 Run 接口契约
 
+## 共享契约与生成流程（2026-11-16）
+
+`apps/api/src/eap_api/chat_contract.py` 定义 Session、Run、公开 Agent、提问回执和18类持久化事件。HTTP 路由声明明确的 `response_model`，返回现有公开字段并隐藏 Worker 领取与租约字段。所有会话响应根据 `archived_at` 推导 `status`。Run 快照保留版本引用及其他服务端扩展配置。
+
+SSE 使用 `text/event-stream`，帧名为 `run_event`，`id` 为该 Run 单调递增的 `seq`，JSON `data` 为具名 `RunEvent` 联合。OpenAPI 操作的 `x-eap-event-schema` 指向对应 Schema。事件包络包含 `run_id/seq/kind/data/created_at`，`kind` 决定正文、工具、提问、配额、用量与生命周期 payload 的字段。工具事件必填 `tool_call_id` 和 `name`，开始事件同时要求参数对象。
+
+事件在持久化事务中校验，SSE 和历史回放引用同一套定义。实时流继续返回全部事件，`transcript-events` 继续只选择正文、工具和提问事件。历史未分段正文允许省略 `part_id`，历史提问处理回执可按 `question_id` 关联原提问。工具结果、metadata、组件版本和快照按原有用途保留扩展位置，具体内容继续交给工具或组件契约校验。
+
+`packages/contracts/src/generated` 保存从后端导出的 TypeScript API 定义、事件 JSON Schema 和提前编译的运行时校验器。Chat 与 Admin 从 `@eap/contracts` 导入，前端乐观记录与表单状态从生成类型派生。SSE 和历史事件接收入口校验 JSON 结构，格式错误显示可见提示。Chat 与 Admin 复用标准错误结构。
+
+安装依赖后，在仓库根目录执行以下命令。
+
+```powershell
+. ./scripts/activate-tools.ps1
+pnpm contracts:generate
+pnpm contracts:check
+```
+
+生成使用固定测试配置，离线导出路由 Schema。`pnpm check` 首先执行生成一致性检查，修改服务端后需重新生成并提交产物。新增事件应在服务端联合中声明，再更新消费者。管理端其他目录、知识详情与 Artifact 进度的 DTO 继续按模块接入共享定义。
+
+## 接口与身份
+
 仅限本地/测试环境。聊天接口使用本地账号登录，服务端从 HttpOnly `eap_user_session` Cookie 解析 `tenant_id`、`user_id` 和当前角色；客户端不能传入身份或审批角色。所有会话/Run 查询和操作均检查归属及当前资源授权，越权会隐藏为 404；缺少登录或 `chat.use` 返回 401/403。当前 `prod` 环境不注册聊天接口。
 
 | 方法与路径（前缀 /api/v1）    | 行为                                                                         |

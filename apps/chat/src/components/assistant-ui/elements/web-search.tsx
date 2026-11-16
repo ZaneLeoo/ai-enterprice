@@ -17,7 +17,7 @@ export interface WebSearchResult {
 }
 
 export function WebSourceIcon({ source }: { source: WebSource }) {
-  const icon = source.site_icon;
+  const icon = source.site_icon ?? undefined;
   return <Sources.Icon url={source.url} faviconUrl={() => icon} />;
 }
 

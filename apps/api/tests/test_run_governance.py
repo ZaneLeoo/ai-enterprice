@@ -44,8 +44,11 @@ def test_open_sse_stream_rechecks_permissions_before_next_batch(
             batches += 1
             return [
                 {
+                    "run_id": "run",
                     "seq": batches,
+                    "kind": "message.delta",
                     "data": {"text": "visible" if batches == 1 else "private-after-revocation"},
+                    "created_at": "2026-11-16T00:00:00Z",
                 }
             ]
 

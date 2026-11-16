@@ -47,6 +47,8 @@ uv run --project apps/api uvicorn eap_api.main:create_app --factory --host 127.0
 
 ## 检查入口
 
+前后端共享契约的服务端来源和消费方式见 [Run 契约](run-api.md)。修改 Pydantic 响应模型或事件定义后，运行 `pnpm contracts:generate` 更新 `packages/contracts/src/generated` 并一起提交。生成在安装依赖后离线执行，使用固定测试配置导出 Schema。`pnpm contracts:check` 校验生成文件与服务端是否一致，已纳入统一门禁。
+
 ```powershell
 pnpm check
 pwsh -NoProfile -File scripts/ci-check.ps1

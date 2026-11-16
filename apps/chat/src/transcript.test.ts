@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
+import { parseRunEvent } from "@eap/contracts";
 import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import { isActive, type QuestionRequest, type Run, type RunEvent, type UserQuestion } from "./api";
@@ -30,8 +31,10 @@ const questions: UserQuestion[] = [
     ],
   },
 ];
-function event(seq: number, kind: string, data: RunEvent["data"]): RunEvent {
-  return { run_id: run.id, seq, kind, data, created_at: run.created_at };
+function event(seq: number, kind: RunEvent["kind"], data: Record<string, unknown>): RunEvent {
+  return parseRunEvent(
+    JSON.stringify({ run_id: run.id, seq, kind, data, created_at: run.created_at }),
+  );
 }
 const required = [
   event(1, "tool.started", {
@@ -64,7 +67,7 @@ function question(events: RunEvent[], current = run, runs = [current]) {
 describe("流式历史消息复用", () => {
   it("新正文复用已完成轮次和未变来源，去重回放保持事件引用", () => {
     const convert = createThreadMessageConverter();
-    const history = { ...run, id: "history", status: "succeeded", output: "历史回答" };
+    const history: Run = { ...run, id: "history", status: "succeeded", output: "历史回答" };
     const runs = [history, run];
     const source = {
       source_type: "url" as const,
@@ -108,7 +111,7 @@ describe("流式历史消息复用", () => {
   it("历史补取与新运行使旧提问失效，独立工作区不复用另一会话缓存", () => {
     const convert = createThreadMessageConverter();
     const before = convert([], [run], run, required);
-    const next = { ...run, id: "next", status: "running" };
+    const next: Run = { ...run, id: "next", status: "running" };
     const after = convert([], [run, next], next, required);
     const prior = after.find((message) => message.id === `run-${run.id}`)!;
     expect(prior).not.toBe(before.find((message) => message.id === prior.id));
@@ -132,7 +135,7 @@ describe("流式历史消息复用", () => {
 describe("结构化提问实时映射和历史回放", () => {
   it("等待输入保持活动状态，并通过独立提问呈现 requires-action", () => {
     expect(isActive(run)).toBe(true);
-    const beforeStatusUpdate = { ...run, status: "running" };
+    const beforeStatusUpdate: Run = { ...run, status: "running" };
     expect(assistant(required, beforeStatusUpdate).status).toEqual({
       type: "requires-action",
       reason: "interrupt",
@@ -159,6 +162,7 @@ describe("结构化提问实时映射和历史回放", () => {
       event(4, "tool.started", {
         tool_call_id: "ask-1",
         name: "ask_user_question",
+        args: {},
         meta: { resumed: true },
       }),
       event(5, "tool.completed", {
@@ -168,7 +172,12 @@ describe("结构化提问实时映射和历史回放", () => {
         meta: { answered: true },
       }),
     ];
-    const completed = { ...run, status: "succeeded", seq: 5, finished_at: "2026-11-12T00:01:00Z" };
+    const completed: Run = {
+      ...run,
+      status: "succeeded",
+      seq: 5,
+      finished_at: "2026-11-12T00:01:00Z",
+    };
     expect(question(events, completed)).toMatchObject({ status: "answered", answers });
     expect(toolParts(events, completed)).toHaveLength(1);
     expect(toolParts(events, completed)[0]!.artifact).toMatchObject({
@@ -180,7 +189,7 @@ describe("结构化提问实时映射和历史回放", () => {
     expect(assistant(events, { ...run, status: "running" }).status).toEqual({ type: "running" });
   });
 
-  it.each(["succeeded", "failed", "cancelled", "interrupted", "cancelling"])(
+  it.each(["succeeded", "failed", "cancelled", "interrupted", "cancelling"] as const)(
     "%s 后使旧提问失效且不产生代答",
     (status) => {
       const state = question(required, { ...run, status });
@@ -190,7 +199,7 @@ describe("结构化提问实时映射和历史回放", () => {
   );
 
   it("后续运行存在时，历史上仍标记等待中的提问失效", () => {
-    const next = { ...run, id: "next-run", status: "running" };
+    const next: Run = { ...run, id: "next-run", status: "running" };
     expect(question(required, next, [run, next]).status).toBe("inactive");
   });
 
@@ -344,7 +353,7 @@ describe("网页预览仅接收本次工具结果", () => {
 
   it.each(["web_search", "web_fetch"])("成功 %s 保留 webPreviews 和已有 metadata", (name) => {
     const events = [
-      event(1, "tool.started", { tool_call_id: "web-1", name, meta: { origin: "web" } }),
+      event(1, "tool.started", { tool_call_id: "web-1", name, args: {}, meta: { origin: "web" } }),
       event(2, "tool.completed", {
         tool_call_id: "web-1",
         name,
@@ -356,22 +365,26 @@ describe("网页预览仅接收本次工具结果", () => {
     expect(part.artifact).toMatchObject({ webPreviews: [preview], meta: { origin: "web" } });
   });
 
-  it.each(["tool.started", "tool.failed", "tool.cancelled"])("%s 不接受网页预览", (kind) => {
-    const part = toolParts([
-      event(1, kind, {
-        tool_call_id: "web-1",
-        name: "web_fetch",
-        sources: [source],
-        web_previews: [preview],
-      }),
-    ])[0]!;
-    expect(part.artifact).not.toHaveProperty("webPreviews");
-  });
+  it.each(["tool.started", "tool.failed", "tool.cancelled"] as const)(
+    "%s 不接受网页预览",
+    (kind) => {
+      const part = toolParts([
+        event(1, kind, {
+          tool_call_id: "web-1",
+          name: "web_fetch",
+          args: {},
+          sources: [source],
+          web_previews: [preview],
+        }),
+      ])[0]!;
+      expect(part.artifact).not.toHaveProperty("webPreviews");
+    },
+  );
 
   it("其他工具不接受预览，不从上次工具调用的 sources 借用 URL", () => {
     for (const name of ["calculator", "web_fetch"]) {
       const events = [
-        event(1, "tool.started", { tool_call_id: "web-1", name, sources: [source] }),
+        event(1, "tool.started", { tool_call_id: "web-1", name, args: {}, sources: [source] }),
         event(2, "tool.completed", { tool_call_id: "web-1", name, web_previews: [preview] }),
       ];
       expect(toolParts(events)[0]!.artifact).not.toHaveProperty("webPreviews");

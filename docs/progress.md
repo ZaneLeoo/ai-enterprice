@@ -1,8 +1,10 @@
 # EAP 开发进度
 
-更新日期：2026-11-14（Asia/Shanghai）。本文件随任务推进更新，是当前状态入口；历史阶段证据另存验收文档。
+更新日期：2026-11-16（Asia/Shanghai）。本文件随任务推进更新，是当前状态入口；历史阶段证据另存验收文档。
 
 ## 当前状态
+
+- 共享 API 与 Run/SSE 契约首轮已完成（2026-11-16，IMP-076，基线 `1f5dd6b`）。新增服务端 `chat_contract.py` 和 `@eap/contracts`，Session、Run、公开 Agent 与提问回执使用明确响应模型，18 类事件按 `kind` 区分，HTTP 通过 OpenAPI、事件通过 JSON Schema 离线导出。Chat 与 Admin 复用生成类型和标准错误结构，SSE 与历史事件入口执行同源校验，保留按帧提交、seq 去重、轮询补取和提问恢复。`pnpm check` 增加生成一致性检查。完整门禁通过，前端 101 项、后端 430 项，生产构建及 17 项桌面浏览器回归通过。真实库 1239 条事件、5 个 Run、3 个会话读取校验通过，隔离库覆盖 HTTP、Deep Agents 暂停恢复、幂等回答、撤权和迁移，并验证非法事件回滚正文与序号。生成漂移故障注入能正确拒绝陈旧文件。事件与错误校验器独立生成，Admin 主包约 2.14 MB，Chat 主包约 1.50 MB，仍有既有分块体积提示。部分管理目录、知识详情和 Artifact DTO 按模块接续。接口使用与边界见 [Run 契约](run-api.md)，提交通过 `git log -1 --oneline -- apps/api/src/eap_api/chat_contract.py` 查询。
 
 - 共享 API 与 Run/SSE 契约已完成首轮核对（2026-11-16，IMP-075，基线 `5d312c4`）。负责人暂缓模型目录与能力声明，改为优先查看共享契约。核对源码与本地 OpenAPI，确认 Run/Session 响应主要为任意字典，SSE 实际流式响应缺少明确的文档与 payload Schema，Chat 事件使用字符串及大量可选字段并在入口直接断言类型。部分管理与认证接口已有 Pydantic 响应模型，可纳入生成链。首批建议补齐公开 Agent、Session、Run、错误、版本引用和事件，使用后端定义导出 OpenAPI/JSON Schema，生成共享 TypeScript 类型并增加 SSE 入口校验与生成一致性门禁。当前交付为核对与实施范围界定，详见 [架构审查](architecture-review-2026-11-12.md)。验证为源码/PRD、本地六个代表接口的 OpenAPI 查询、文档格式与提交门禁。
 

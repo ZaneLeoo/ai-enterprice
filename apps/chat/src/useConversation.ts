@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  parseRunEvent,
+  parseTranscriptEvents,
+  type SessionDetail,
+  type SessionInput,
+  type RunView,
+  type RunInput,
+  type QuestionAnswer,
+} from "@eap/contracts";
+import {
   api,
   errorText,
   ApiError,
@@ -62,17 +71,17 @@ export function useConversation(
       if (!sessionId || authBlocked) return;
       try {
         const [session, list, transcript] = await Promise.all([
-          api<Session & { messages: ChatMessage[] }>(`/sessions/${sessionId}`),
-          api<Run[]>(`/sessions/${sessionId}/runs`),
+          api<SessionDetail>(`/sessions/${sessionId}`),
+          api<RunView[]>(`/sessions/${sessionId}/runs`),
           withTranscript
-            ? api<RunEvent[]>(`/sessions/${sessionId}/transcript-events`)
+            ? api<unknown>(`/sessions/${sessionId}/transcript-events`).then(parseTranscriptEvents)
             : Promise.resolve([]),
         ]);
         const latest = list.at(-1);
         // A poll can observe completion before the SSE terminal event arrives.
         const history =
           !withTranscript && latest && !isActive(latest)
-            ? await api<RunEvent[]>(`/sessions/${sessionId}/transcript-events`)
+            ? parseTranscriptEvents(await api<unknown>(`/sessions/${sessionId}/transcript-events`))
             : transcript;
         if (!mounted.current) return;
         setMessages(session.messages);
@@ -130,8 +139,12 @@ export function useConversation(
     source.addEventListener("run_event", (event: MessageEvent<string>) => {
       let item: RunEvent;
       try {
-        item = JSON.parse(event.data) as RunEvent;
+        item = parseRunEvent(event.data);
       } catch {
+        buffer.flush();
+        source.close();
+        setConnected(false);
+        setError("收到的运行数据格式不正确，请刷新重试。");
         return;
       }
       if (item.run_id !== runId) return;
@@ -183,7 +196,7 @@ export function useConversation(
         (
           await api<Session>("/sessions", {
             method: "POST",
-            body: JSON.stringify({ agent_id: agentId }),
+            body: JSON.stringify({ agent_id: agentId! } satisfies SessionInput),
           })
         ).id;
       const key =
@@ -193,14 +206,14 @@ export function useConversation(
           ? pending.current.key
           : crypto.randomUUID();
       pending.current = { sessionId: id, message, key, retryOf, webSearchEnabled };
-      const created = await api<Run>(`/sessions/${id}/runs`, {
+      const created = await api<RunView>(`/sessions/${id}/runs`, {
         method: "POST",
         headers: { "Idempotency-Key": key },
         body: JSON.stringify({
           message,
           retry_of: retryOf ?? null,
           web_search_enabled: webSearchEnabled,
-        }),
+        } satisfies RunInput),
       });
       pending.current = null;
       if (mounted.current) {
@@ -264,7 +277,7 @@ export function useConversation(
     const resolved = events.some(
       (event) =>
         event.run_id === run?.id &&
-        ["question.completed", "question.cancelled"].includes(event.kind) &&
+        (event.kind === "question.completed" || event.kind === "question.cancelled") &&
         event.data.question_id === questionId,
     );
     if (
@@ -275,6 +288,7 @@ export function useConversation(
       !isActive(run) ||
       run.status === "cancelling" ||
       !required ||
+      required.kind !== "question.required" ||
       resolved
     )
       throw new Error("此提问已处理或运行已结束，请刷新查看结果。");
@@ -298,7 +312,7 @@ export function useConversation(
     const body = {
       answers: cancelled ? {} : cleanAnswers,
       ...(cancelled ? { cancelled: true } : {}),
-    };
+    } satisfies QuestionAnswer;
     const signature = JSON.stringify([
       questionId,
       cancelled,

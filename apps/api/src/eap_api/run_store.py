@@ -3,6 +3,7 @@
 import hashlib
 import json
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -12,6 +13,7 @@ from psycopg.types.json import Jsonb
 
 from eap_api.artifact_contract import FORMATS, job_receipt
 from eap_api.audit import audit_run_event
+from eap_api.chat_contract import run_event_adapter
 from eap_api.generative_ui import has_component, presentation_result
 from eap_api.interaction_contract import INTERACTION_NAMES, TodoListInput, interaction_result
 from eap_api.knowledge_contract import KNOWLEDGE_TOOL_NAME, source_cards
@@ -34,6 +36,15 @@ async def record(
     )
     row = await cursor.fetchone()
     assert row is not None
+    run_event_adapter.validate_python(
+        {
+            "run_id": run_id,
+            "seq": row["seq"],
+            "kind": kind,
+            "data": data,
+            "created_at": datetime.now(UTC),
+        }
+    )
     await conn.execute(
         "INSERT INTO chat_run_events(run_id,seq,kind,data) VALUES(%s,%s,%s,%s)",
         (run_id, row["seq"], kind, Jsonb(data)),

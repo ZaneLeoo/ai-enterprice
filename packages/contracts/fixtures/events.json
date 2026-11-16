@@ -1,0 +1,131 @@
+[
+  { "kind": "run.queued", "data": { "status": "queued" } },
+  { "kind": "run.queued", "data": { "status": "queued", "resume": true } },
+  { "kind": "run.started", "data": { "status": "running", "worker_id": "worker" } },
+  { "kind": "run.resumed", "data": { "status": "running" } },
+  { "kind": "run.waiting_input", "data": { "status": "waiting_input" } },
+  { "kind": "run.cancelling", "data": { "status": "cancelling" } },
+  { "kind": "run.finished", "data": { "status": "failed", "error_code": "model_unavailable" } },
+  { "kind": "message.delta", "data": { "text": "早期未分段消息" } },
+  {
+    "kind": "message.segment.completed",
+    "data": {
+      "part_id": "part:process",
+      "text": "分析请求",
+      "purpose": "commentary",
+      "source": "reasoning_summary",
+      "stage": "before_tool"
+    }
+  },
+  {
+    "kind": "message.completed",
+    "data": { "part_id": "answer", "text": "结果", "redacted_tool_errors": 1 }
+  },
+  {
+    "kind": "tool.started",
+    "data": { "tool_call_id": "call", "name": "calculator", "args": { "expression": "1+1" } }
+  },
+  {
+    "kind": "tool.completed",
+    "data": {
+      "tool_call_id": "call",
+      "name": "present",
+      "result": { "component": "custom", "version": 2, "payload": { "items": [1, 2, 3] } },
+      "ui_components": [{ "id": "custom", "version": 2 }],
+      "future_metadata": { "enabled": true }
+    }
+  },
+  {
+    "kind": "tool.completed",
+    "data": {
+      "tool_call_id": "search",
+      "name": "web_search",
+      "sources": [
+        {
+          "source_type": "url",
+          "citation_id": "WEB:1",
+          "url": "https://example.com",
+          "title": "来源"
+        }
+      ],
+      "web_previews": [
+        {
+          "url": "https://example.com",
+          "title": "来源",
+          "content": "正文",
+          "truncated": false,
+          "kind": "content"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "tool.completed",
+    "data": {
+      "tool_call_id": "knowledge",
+      "name": "knowledge_search",
+      "sources": [
+        {
+          "citation_id": "KB:1",
+          "url": "/api/v1/knowledge-bases/kb/sources/doc/1",
+          "document_title": "企业制度"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "tool.completed",
+    "data": {
+      "tool_call_id": "office",
+      "name": "generate_docx",
+      "artifact_job": { "job_id": "job", "status": "queued" }
+    }
+  },
+  {
+    "kind": "tool.failed",
+    "data": { "tool_call_id": "call", "name": "calculator", "summary": "失败", "duration_ms": 10 }
+  },
+  { "kind": "tool.cancelled", "data": { "tool_call_id": "call", "name": "calculator" } },
+  {
+    "kind": "question.required",
+    "data": {
+      "question_id": "q",
+      "run_id": "run",
+      "tool_call_id": "ask",
+      "questions": [
+        {
+          "id": "format",
+          "header": "格式",
+          "question": "请选择格式",
+          "options": [
+            { "label": "文档", "description": "便于阅读" },
+            { "label": "表格", "description": "便于计算" }
+          ]
+        }
+      ]
+    }
+  },
+  { "kind": "question.completed", "data": { "question_id": "q", "answers": { "format": "文档" } } },
+  { "kind": "question.cancelled", "data": { "question_id": "q", "reason": "expired" } },
+  {
+    "kind": "quota.exceeded",
+    "data": {
+      "error_code": "quota_exceeded",
+      "quota_scope": "user",
+      "quota_metric": "tokens_per_day"
+    }
+  },
+  {
+    "kind": "model.usage",
+    "data": {
+      "model_call_id": "model-call",
+      "provider": "openai-compatible",
+      "model": "example-model",
+      "input_tokens": 1,
+      "cached_input_tokens": 0,
+      "reasoning_tokens": 0,
+      "output_tokens": 2,
+      "is_estimated": false
+    }
+  }
+]

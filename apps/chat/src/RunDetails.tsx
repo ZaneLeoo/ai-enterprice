@@ -39,11 +39,15 @@ export function RunOutcome({
 }) {
   if (!run || isActive(run) || run.status === "succeeded") return null;
   const quotaEvent = events
-    ?.filter((event) => event.run_id === run.id && event.kind === "quota.exceeded")
+    ?.filter((event) => event.run_id === run.id)
+    .filter((event) => event.kind === "quota.exceeded")
     .at(-1);
   const outcomeMessage =
     run.error_code === "quota_exceeded"
-      ? formatQuotaError(quotaEvent?.data.quota_scope, quotaEvent?.data.quota_metric)
+      ? formatQuotaError(
+          quotaEvent?.data.quota_scope ?? undefined,
+          quotaEvent?.data.quota_metric ?? undefined,
+        )
       : (errors[run.error_code ?? ""] ?? "本次运行已停止。已产生的内容和工具结果已保留。");
   return (
     <div

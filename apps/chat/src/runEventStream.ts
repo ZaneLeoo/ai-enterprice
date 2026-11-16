@@ -53,8 +53,20 @@ export function applyRunEvents(run: Run | null, runId: string, events: RunEvent[
           : (event.kind === "question.completed" || event.kind === "question.cancelled") &&
               current.status === "waiting_input"
             ? "running"
-            : (event.data.status ?? current.status),
-      error_code: event.data.error_code ?? current.error_code,
+            : event.kind === "run.queued" ||
+                event.kind === "run.started" ||
+                event.kind === "run.resumed" ||
+                event.kind === "run.waiting_input" ||
+                event.kind === "run.cancelling" ||
+                event.kind === "run.finished"
+              ? event.data.status
+              : current.status,
+      error_code:
+        event.kind === "run.finished" ||
+        event.kind === "tool.failed" ||
+        event.kind === "quota.exceeded"
+          ? (event.data.error_code ?? current.error_code)
+          : current.error_code,
       finished_at:
         event.kind === "run.finished"
           ? (event.created_at ?? current.finished_at)

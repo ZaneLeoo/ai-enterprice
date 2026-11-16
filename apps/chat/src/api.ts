@@ -1,19 +1,37 @@
-export type Session = {
-  id: string;
-  title: string;
-  updated_at: string;
-  agent_id: string | null;
-  status?: "regular" | "archived";
-};
-export type UiComponentRef = { id: string; version: number };
-export type KnowledgeSource = {
-  citation_id: string;
-  url: string;
-  document_title: string;
-  original_filename?: string;
-  document_version?: number;
-  ordinal?: number;
-};
+import { ContractError, isErrorResponse } from "@eap/contracts";
+import type { ChatMessageView, Question, RunView, SessionView } from "@eap/contracts";
+
+export type {
+  KnowledgeSource,
+  PublicAgentView as Agent,
+  Question as UserQuestion,
+  QuestionAnswerResponse,
+  RunEvent,
+  TenantChoice,
+  UserSession,
+  VersionRef as UiComponentRef,
+  WebPreviewContent,
+  WebSource,
+} from "@eap/contracts";
+
+// UI projections also represent optimistic records before the server assigns metadata.
+export type Session = Pick<SessionView, "id" | "title" | "updated_at" | "agent_id" | "status">;
+export type ChatMessage = Pick<ChatMessageView, "id" | "role" | "content" | "status" | "run_id"> &
+  Partial<Pick<ChatMessageView, "created_at">>;
+export type Run = Pick<
+  RunView,
+  | "id"
+  | "session_id"
+  | "input"
+  | "output"
+  | "status"
+  | "error_code"
+  | "seq"
+  | "created_at"
+  | "finished_at"
+> &
+  Partial<Pick<RunView, "user_message_id" | "trace_id" | "execution_ms" | "snapshot">>;
+
 export type KnowledgeSourceDetail = {
   document_id: string;
   document_title: string;
@@ -24,61 +42,13 @@ export type KnowledgeSourceDetail = {
   end_char: number;
   content: string;
 };
-export type WebSource = {
-  source_type: "url";
-  citation_id: string;
-  url: string;
-  title: string;
-  site_name?: string;
-  site_icon?: string;
-  published_at?: string;
-};
-export type WebPreviewContent = {
-  url: string;
-  title: string;
-  content: string;
-  truncated: boolean;
-  kind: "snippet" | "content";
-};
-export type UserQuestion = {
-  id: string;
-  header: string;
-  question: string;
-  options: { label: string; description: string }[];
-};
 export type QuestionRequest = {
   question_id: string;
   run_id: string;
   tool_call_id: string;
-  questions: UserQuestion[];
+  questions: Question[];
   status: "pending" | "answered" | "cancelled" | "inactive";
   answers?: Record<string, string> | undefined;
-};
-export type QuestionAnswerResponse = {
-  question_id: string;
-  run_id: string;
-  status: "answered" | "cancelled";
-};
-export type Agent = {
-  id: string;
-  name: string;
-  description: string;
-  published_version: number;
-  ui_components?: UiComponentRef[];
-  web_search_available?: boolean;
-};
-export type TenantChoice = {
-  code: string;
-  name: string;
-};
-
-export type UserSession = {
-  authenticated: boolean;
-  tenant_id?: string | null;
-  tenant_code?: string | null;
-  user_id?: string | null;
-  username?: string | null;
-  display_name?: string | null;
 };
 export type UserUsage = {
   balance: string;
@@ -89,68 +59,6 @@ export type UserUsage = {
   period_start: string;
   status: "ok" | "low" | "exhausted";
   display_balance: string;
-};
-export type ChatMessage = {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  status: string;
-  run_id: string | null;
-  created_at?: string;
-};
-export type Run = {
-  id: string;
-  session_id: string;
-  user_message_id?: string;
-  input: string;
-  output: string;
-  status: string;
-  error_code: string | null;
-  seq: number;
-  trace_id?: string | null;
-  execution_ms?: number;
-  snapshot?: { web_search_enabled?: boolean };
-  created_at: string;
-  finished_at: string | null;
-};
-export type RunEvent = {
-  run_id: string;
-  seq: number;
-  kind: string;
-  data: {
-    text?: string;
-    part_id?: string;
-    purpose?: "commentary";
-    source?: "model_commentary" | "reasoning_summary";
-    stage?: "before_tool";
-    redacted_tool_errors?: number;
-    args?: Record<string, unknown>;
-    meta?: Record<string, unknown>;
-    status?: string;
-    error_code?: string;
-    name?: string;
-    category?: "tool" | "skill";
-    display_name?: string;
-    skill_path?: string;
-    tool_call_id?: string;
-    summary?: string;
-    result?: unknown;
-    artifact_job?: { job_id: string; status: "queued" };
-    duration_ms?: number;
-    ui_components?: UiComponentRef[];
-    sources?: (KnowledgeSource | WebSource)[];
-    web_previews?: WebPreviewContent[];
-    question_id?: string;
-    run_id?: string;
-    questions?: UserQuestion[];
-    answers?: Record<string, string>;
-    reason?: string;
-    expires_at?: string;
-    quota_scope?: string;
-    quota_metric?: string;
-    retry_after_seconds?: number;
-  };
-  created_at: string;
 };
 export type GeneratedArtifact = {
   id: string;
@@ -221,17 +129,8 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     headers: { "Content-Type": "application/json", ...init?.headers },
   });
   if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as {
-      error?: {
-        code?: string;
-        message?: string;
-        request_id?: string;
-        trace_id?: string;
-        quota_scope?: string;
-        quota_metric?: string;
-        retry_after_seconds?: number;
-      };
-    } | null;
+    const raw: unknown = await response.json().catch(() => null);
+    const body = isErrorResponse(raw) ? raw : null;
     const retryHeader = Number(response.headers.get("Retry-After"));
     const retryAfterSeconds =
       typeof body?.error?.retry_after_seconds === "number"
@@ -245,8 +144,8 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
       {
         message: body?.error?.message,
         traceId: body?.error?.trace_id ?? null,
-        quotaScope: body?.error?.quota_scope,
-        quotaMetric: body?.error?.quota_metric,
+        quotaScope: body?.error?.quota_scope ?? undefined,
+        quotaMetric: body?.error?.quota_metric ?? undefined,
         retryAfterSeconds,
       },
     );
@@ -306,6 +205,7 @@ export const controlErrors: Record<string, string> = {
 };
 
 export function errorText(error: unknown): string {
+  if (error instanceof ContractError) return "运行数据格式不正确，请刷新或联系管理员。";
   if (!(error instanceof ApiError)) return "连接暂时中断，请检查网络后重试。";
   if (error.code === "quota_exceeded") {
     return formatQuotaError(error.quotaScope, error.quotaMetric);

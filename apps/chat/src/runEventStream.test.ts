@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parseRunEvent } from "@eap/contracts";
 import type { Run, RunEvent } from "./api";
 import { applyRunEvents, createRunEventBuffer } from "./runEventStream";
 
@@ -13,17 +14,39 @@ const run: Run = {
   created_at: "2026-11-14T00:00:00Z",
   finished_at: null,
 };
+const questions = [
+  {
+    id: "format",
+    header: "格式",
+    question: "请选择格式",
+    options: [
+      { label: "文档", description: "文本" },
+      { label: "表格", description: "数据" },
+    ],
+  },
+];
 const event = (
   seq: number,
-  kind = "message.delta",
-  data: RunEvent["data"] = { text: `${seq}` },
-): RunEvent => ({
-  run_id: run.id,
-  seq,
-  kind,
-  data,
-  created_at: "2026-11-14T00:00:01Z",
-});
+  kind: RunEvent["kind"] = "message.delta",
+  data?: Record<string, unknown>,
+): RunEvent => {
+  const defaults: Partial<Record<RunEvent["kind"], Record<string, unknown>>> = {
+    "message.delta": { text: `${seq}` },
+    "message.completed": { text: "答案" },
+    "tool.started": { tool_call_id: "call", name: "tool", args: {} },
+    "question.required": { question_id: "q", run_id: run.id, tool_call_id: "call", questions },
+    "run.finished": { status: "succeeded" },
+  };
+  return parseRunEvent(
+    JSON.stringify({
+      run_id: run.id,
+      seq,
+      kind,
+      data: data ?? defaults[kind],
+      created_at: "2026-11-14T00:00:01Z",
+    }),
+  );
+};
 
 describe("流式事件按帧提交", () => {
   let nextFrame = 0;
@@ -58,7 +81,7 @@ describe("流式事件按帧提交", () => {
     expect(publish).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["tool.started", "message.completed", "question.required", "run.finished"])(
+  it.each(["tool.started", "message.completed", "question.required", "run.finished"] as const)(
     "%s 立即连同排队正文提交，晚到帧不会重复提交",
     (kind) => {
       const publish = vi.fn();
@@ -125,13 +148,12 @@ describe("运行快照与流式正文一致", () => {
   });
 
   it("排队正文先于提问及回答状态生效", () => {
-    const waiting = applyRunEvents(run, run.id, [
-      event(1),
-      event(2, "question.required", { question_id: "q" }),
-    ]);
+    const waiting = applyRunEvents(run, run.id, [event(1), event(2, "question.required")]);
     expect(waiting).toMatchObject({ output: "1", status: "waiting_input", seq: 2 });
     expect(
-      applyRunEvents(waiting, run.id, [event(3, "question.completed", { question_id: "q" })]),
+      applyRunEvents(waiting, run.id, [
+        event(3, "question.completed", { question_id: "q", answers: { format: "文档" } }),
+      ]),
     ).toMatchObject({ output: "1", status: "running", seq: 3 });
   });
 });

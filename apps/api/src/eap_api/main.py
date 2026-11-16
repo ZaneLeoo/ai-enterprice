@@ -22,7 +22,7 @@ from eap_api.agent_runtime import AgentRunError, AgentRuntime
 from eap_api.artifact_routes import router as artifact_router
 from eap_api.audit import append_audit
 from eap_api.audit import router as audit_router
-from eap_api.config import get_settings
+from eap_api.config import Settings, get_settings
 from eap_api.control_agents import router as agents_router
 from eap_api.control_errors import ControlError
 from eap_api.control_mcp import router as mcp_router
@@ -75,8 +75,8 @@ def error_response(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status, content=payload.model_dump())
 
 
-def create_app() -> FastAPI:
-    settings = get_settings()
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
@@ -124,9 +124,15 @@ def create_app() -> FastAPI:
         redoc_url=None,
         openapi_url="/openapi.json" if settings.environment != "prod" else None,
         responses={
+            400: {"model": ErrorResponse},
+            401: {"model": ErrorResponse},
+            403: {"model": ErrorResponse},
             404: {"model": ErrorResponse},
+            409: {"model": ErrorResponse},
             422: {"model": ErrorResponse},
+            429: {"model": ErrorResponse},
             500: {"model": ErrorResponse},
+            503: {"model": ErrorResponse},
         },
     )
     app.state.admin_auth = AdminAuth(settings)

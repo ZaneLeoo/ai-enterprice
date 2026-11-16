@@ -1,0 +1,261 @@
+"""Public chat DTOs and durable events shared by HTTP, SSE and transcript replay."""
+
+from datetime import datetime
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+
+from eap_api.control_tools import VersionRef
+from eap_api.interaction_contract import Question
+
+RunStatus = Literal[
+    "queued",
+    "running",
+    "waiting_input",
+    "cancelling",
+    "succeeded",
+    "failed",
+    "cancelled",
+    "interrupted",
+]
+TerminalStatus = Literal["succeeded", "failed", "cancelled", "interrupted"]
+
+
+class SessionView(BaseModel):
+    id: str
+    tenant_id: str
+    user_id: str
+    thread_id: str
+    title: str
+    agent_id: str | None
+    created_at: datetime
+    updated_at: datetime
+    archived_at: datetime | None = None
+    status: Literal["regular", "archived"] = "regular"
+
+    @model_validator(mode="after")
+    def archive_status(self) -> "SessionView":
+        self.status = "archived" if self.archived_at is not None else "regular"
+        return self
+
+
+class ChatMessageView(BaseModel):
+    id: str
+    session_id: str
+    run_id: str | None
+    role: Literal["user", "assistant"]
+    content: str
+    status: str
+    created_at: datetime
+
+
+class SessionDetail(SessionView):
+    messages: list[ChatMessageView]
+
+
+class RunSnapshot(BaseModel):
+    """Versioned Agent configuration remains an extensible server-owned snapshot."""
+
+    model_config = ConfigDict(extra="allow")
+    web_search_enabled: bool = False
+
+
+class RunView(BaseModel):
+    id: str
+    session_id: str
+    idempotency_key: str
+    fingerprint: str
+    input: str
+    user_message_id: str
+    retry_of: str | None
+    runtime_thread_id: str
+    status: RunStatus
+    output: str
+    error_code: str | None
+    snapshot: RunSnapshot
+    seq: int = Field(ge=0)
+    trace_id: str
+    execution_ms: int = Field(ge=0)
+    created_at: datetime
+    finished_at: datetime | None
+
+
+class PublicAgentView(BaseModel):
+    id: str
+    name: str
+    description: str
+    published_version: int
+    ui_components: list[VersionRef] = Field(default_factory=list[VersionRef])
+    web_search_available: bool = False
+
+
+class QuestionAnswerResponse(BaseModel):
+    question_id: str
+    run_id: str
+    status: Literal["answered", "cancelled"]
+
+
+class KnowledgeCitation(BaseModel):
+    citation_id: str
+    url: str
+    document_title: str
+    original_filename: str | None = None
+    document_version: int | None = None
+    ordinal: int | None = None
+
+
+class WebSource(BaseModel):
+    source_type: Literal["url"]
+    citation_id: str
+    url: str
+    title: str
+    site_name: str | None = None
+    site_icon: str | None = None
+    published_at: str | None = None
+
+
+class WebPreviewContent(BaseModel):
+    url: str
+    title: str
+    content: str
+    truncated: bool
+    kind: Literal["snippet", "content"]
+
+
+class EventData(BaseModel):
+    # Additive metadata and dynamic tool/UI results are explicit extension points.
+    model_config = ConfigDict(extra="allow")
+
+
+class QueuedData(EventData):
+    status: Literal["queued"]
+    resume: bool = False
+
+
+class RunningData(EventData):
+    status: Literal["running"]
+    worker_id: str | None = None
+
+
+class WaitingData(EventData):
+    status: Literal["waiting_input"]
+
+
+class CancellingData(EventData):
+    status: Literal["cancelling"]
+
+
+class FinishedData(EventData):
+    status: TerminalStatus
+    error_code: str | None = None
+
+
+class MessageData(EventData):
+    text: str
+    # Early persisted text events predate segmented messages.
+    part_id: str | None = None
+    redacted_tool_errors: int | None = None
+
+
+class MessageSegmentData(MessageData):
+    purpose: Literal["commentary"]
+    source: Literal["model_commentary", "reasoning_summary"]
+    stage: Literal["before_tool"] = "before_tool"
+
+
+class ArtifactJobReceipt(BaseModel):
+    job_id: str
+    status: Literal["queued"]
+
+
+class ToolData(EventData):
+    tool_call_id: str
+    name: str
+    category: Literal["tool", "skill"] | None = None
+    display_name: str | None = None
+    skill_path: str | None = None
+    meta: dict[str, Any] | None = None
+    args: dict[str, Any] = Field(default_factory=dict)
+    duration_ms: int | None = None
+    summary: str | None = None
+    error_code: str | None = None
+    # Tool-specific result schemas and versioned UI components validate contents.
+    result: Any = None
+    artifact_job: ArtifactJobReceipt | None = None
+    ui_components: list[VersionRef] | None = None
+    sources: list[KnowledgeCitation | WebSource] | None = None
+    web_previews: list[WebPreviewContent] | None = None
+
+
+class ToolStartedData(ToolData):
+    args: dict[str, Any] = Field(...)
+
+
+class QuestionData(EventData):
+    question_id: str
+
+
+class QuestionResolutionData(QuestionData):
+    # Resolution events can find the original tool through question_id on replay.
+    run_id: str | None = None
+    tool_call_id: str | None = None
+
+
+class QuestionRequiredData(QuestionData):
+    run_id: str
+    tool_call_id: str
+    questions: list[Question] = Field(min_length=1, max_length=3)
+
+
+class QuestionCompletedData(QuestionResolutionData):
+    answers: dict[str, str]
+
+
+class QuestionCancelledData(QuestionResolutionData):
+    reason: str | None = None
+
+
+class QuotaExceededData(EventData):
+    error_code: Literal["quota_exceeded"]
+    quota_scope: str | None = None
+    quota_metric: str | None = None
+    retry_after_seconds: int | None = None
+
+
+class ModelUsageData(EventData):
+    model_call_id: str
+    provider: str
+    model: str
+    input_tokens: int = Field(ge=0)
+    cached_input_tokens: int = Field(ge=0)
+    reasoning_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+    is_estimated: bool
+
+
+class EventEnvelope[KindT, DataT](BaseModel):
+    run_id: str
+    seq: int = Field(ge=1, strict=True)
+    kind: KindT
+    data: DataT
+    created_at: datetime
+
+
+type RunEvent = Annotated[
+    EventEnvelope[Literal["run.queued"], QueuedData]
+    | EventEnvelope[Literal["run.started", "run.resumed"], RunningData]
+    | EventEnvelope[Literal["run.waiting_input"], WaitingData]
+    | EventEnvelope[Literal["run.cancelling"], CancellingData]
+    | EventEnvelope[Literal["run.finished"], FinishedData]
+    | EventEnvelope[Literal["message.delta", "message.completed"], MessageData]
+    | EventEnvelope[Literal["message.segment.completed"], MessageSegmentData]
+    | EventEnvelope[Literal["tool.started"], ToolStartedData]
+    | EventEnvelope[Literal["tool.completed", "tool.failed", "tool.cancelled"], ToolData]
+    | EventEnvelope[Literal["question.required"], QuestionRequiredData]
+    | EventEnvelope[Literal["question.completed"], QuestionCompletedData]
+    | EventEnvelope[Literal["question.cancelled"], QuestionCancelledData]
+    | EventEnvelope[Literal["quota.exceeded"], QuotaExceededData]
+    | EventEnvelope[Literal["model.usage"], ModelUsageData],
+    Field(discriminator="kind"),
+]
+run_event_adapter = TypeAdapter(RunEvent)

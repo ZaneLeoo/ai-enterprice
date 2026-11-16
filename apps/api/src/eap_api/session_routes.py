@@ -6,6 +6,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
 from eap_api.agent_catalog import resolve_agent_for_principal
+from eap_api.chat_contract import SessionDetail, SessionView
 from eap_api.control_errors import ControlError
 from eap_api.identity import Principal
 from eap_api.identity_auth import PrincipalDep, require_permission
@@ -28,7 +29,7 @@ class SessionTitle(BaseModel):
     title: str = Field(min_length=1, max_length=100)
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, response_model=SessionView)
 async def create_session(
     payload: SessionInput, store: StoreDep, principal: PrincipalDep
 ) -> dict[str, Any]:
@@ -38,7 +39,7 @@ async def create_session(
     return await store.create_session(principal.identity, payload.title, payload.agent_id)
 
 
-@router.get("")
+@router.get("", response_model=list[SessionView])
 async def list_sessions(store: StoreDep, principal: PrincipalDep) -> list[dict[str, Any]]:
     require_permission(principal, "chat.use")
     sessions = await store.list_sessions(principal.identity)
@@ -71,7 +72,7 @@ async def ensure_session_access(
     return current
 
 
-@router.get("/{session_id}")
+@router.get("/{session_id}", response_model=SessionDetail)
 async def session_detail(
     session_id: str, store: StoreDep, principal: PrincipalDep
 ) -> dict[str, Any]:
@@ -79,7 +80,7 @@ async def session_detail(
     return {**session, "messages": await store.messages(session_id, principal.identity)}
 
 
-@router.patch("/{session_id}")
+@router.patch("/{session_id}", response_model=SessionView)
 async def rename_session(
     session_id: str, payload: SessionTitle, store: StoreDep, principal: PrincipalDep
 ) -> dict[str, Any]:
@@ -87,7 +88,7 @@ async def rename_session(
     return await store.rename_session(session_id, principal.identity, payload.title)
 
 
-@router.post("/{session_id}/archive")
+@router.post("/{session_id}/archive", response_model=SessionView)
 async def archive_session(
     session_id: str, store: StoreDep, principal: PrincipalDep
 ) -> dict[str, Any]:
@@ -95,7 +96,7 @@ async def archive_session(
     return await store.archive_session(session_id, principal.identity)
 
 
-@router.post("/{session_id}/unarchive")
+@router.post("/{session_id}/unarchive", response_model=SessionView)
 async def unarchive_session(
     session_id: str, store: StoreDep, principal: PrincipalDep
 ) -> dict[str, Any]:

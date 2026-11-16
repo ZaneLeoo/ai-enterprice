@@ -1,3 +1,4 @@
+import { parseRunEvent } from "@eap/contracts";
 import { expect, test, type Page } from "@playwright/test";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -73,14 +74,16 @@ async function interactionHarness(page: Page, waiting = true, questions = defaul
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
-  function emit(kind: string, data: RunEvent["data"]) {
-    const event: RunEvent = {
-      run_id: run.id,
-      seq: ++run.seq,
-      kind,
-      data,
-      created_at: run.created_at,
-    };
+  function emit(kind: RunEvent["kind"], data: Record<string, unknown>) {
+    const event = parseRunEvent(
+      JSON.stringify({
+        run_id: run.id,
+        seq: ++run.seq,
+        kind,
+        data,
+        created_at: run.created_at,
+      }),
+    );
     events.push(event);
     for (const client of clients)
       client.write(`id: ${event.seq}\nevent: run_event\ndata: ${JSON.stringify(event)}\n\n`);
@@ -96,7 +99,7 @@ async function interactionHarness(page: Page, waiting = true, questions = defaul
     });
     emit("run.waiting_input", { status: "waiting_input" });
   }
-  function finish(status = "succeeded") {
+  function finish(status: Run["status"] = "succeeded") {
     run.status = status;
     run.finished_at = "2026-11-12T00:01:00Z";
     emit("run.finished", { status });
@@ -104,6 +107,7 @@ async function interactionHarness(page: Page, waiting = true, questions = defaul
   emit("tool.started", {
     tool_call_id: "todos-1",
     name: "write_todos",
+    args: {},
     display_name: "更新任务清单",
     meta: { effect: "state_update" },
   });
@@ -260,6 +264,9 @@ async function interactionHarness(page: Page, waiting = true, questions = defaul
       for (const client of clients)
         client.write(`id: ${event.seq}\nevent: run_event\ndata: ${JSON.stringify(event)}\n\n`);
     },
+    sendFrame(json: string) {
+      for (const client of clients) client.write(`event: run_event\ndata: ${json}\n\n`);
+    },
     async close() {
       controls.release?.();
       server.closeAllConnections();
@@ -272,6 +279,55 @@ test.describe("结构化提问与任务清单", () => {
   test.beforeEach(async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop", "桌面业务范围");
     await page.emulateMedia({ reducedMotion: "reduce" });
+  });
+
+  test("破损 SSE 事件给出格式错误并保留已显示内容", async ({ page }) => {
+    const harness = await interactionHarness(page);
+    try {
+      await page.goto(`${chatUrl}/?session=${harness.run.session_id}`);
+      await expect(page.locator('[data-slot="todo-list"]')).toBeVisible();
+      await expect.poll(harness.connected).toBe(true);
+      harness.sendFrame(
+        JSON.stringify({
+          run_id: harness.run.id,
+          seq: harness.run.seq + 1,
+          kind: "tool.completed",
+          data: { name: "calculator" },
+          created_at: harness.run.created_at,
+        }),
+      );
+      await expect(
+        page.getByText("收到的运行数据格式不正确，请刷新重试。", { exact: true }),
+      ).toBeVisible();
+      await expect(page.locator('[data-slot="todo-list"]')).toBeVisible();
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test("破损历史事件通过共享校验报告格式错误", async ({ page }) => {
+    const harness = await interactionHarness(page);
+    try {
+      await page.route("**/transcript-events", (route) =>
+        route.fulfill({
+          json: [
+            {
+              run_id: harness.run.id,
+              seq: 1,
+              kind: "message.delta",
+              data: {},
+              created_at: harness.run.created_at,
+            },
+          ],
+        }),
+      );
+      await page.goto(`${chatUrl}/?session=${harness.run.session_id}`);
+      await expect(
+        page.getByText("运行数据格式不正确，请刷新或联系管理员。", { exact: true }),
+      ).toBeVisible();
+    } finally {
+      await harness.close();
+    }
   });
 
   test("底部单卡逐题确认、返回保留草稿、统一提交并恢复输入区", async ({ page }, testInfo) => {

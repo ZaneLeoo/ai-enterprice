@@ -12,6 +12,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.responses import StreamingResponse
 
 from eap_api.admin_auth import check_origin
+from eap_api.chat_contract import (
+    QuestionAnswerResponse,
+    RunEvent,
+    RunView,
+    run_event_adapter,
+)
 from eap_api.control_errors import ControlError
 from eap_api.identity_auth import PrincipalDep, get_principal
 from eap_api.interaction_contract import QuestionAnswer
@@ -45,7 +51,7 @@ class RunInput(BaseModel):
         return value
 
 
-@router.post("/questions/{question_id}/answer")
+@router.post("/questions/{question_id}/answer", response_model=QuestionAnswerResponse)
 async def question_answer(
     question_id: UUID,
     payload: QuestionAnswer,
@@ -73,7 +79,7 @@ async def question_answer(
     return await manager.answer(principal.identity, str(question_id), payload, idempotency_key)
 
 
-@router.post("/sessions/{session_id}/runs", status_code=202)
+@router.post("/sessions/{session_id}/runs", status_code=202, response_model=RunView)
 async def create_run(
     session_id: str,
     payload: RunInput,
@@ -94,7 +100,7 @@ async def create_run(
     )
 
 
-@router.get("/sessions/{session_id}/runs")
+@router.get("/sessions/{session_id}/runs", response_model=list[RunView])
 async def list_runs(
     session_id: str, manager: ManagerDep, principal: PrincipalDep
 ) -> list[dict[str, Any]]:
@@ -102,7 +108,7 @@ async def list_runs(
     return await manager.runs.list_runs(session_id, principal.identity)
 
 
-@router.get("/runs/{run_id}")
+@router.get("/runs/{run_id}", response_model=RunView)
 async def get_run(run_id: str, manager: ManagerDep, principal: PrincipalDep) -> dict[str, Any]:
     run = await manager.runs.get(run_id, principal.identity)
     trace_id_context.set(run["trace_id"])
@@ -110,7 +116,11 @@ async def get_run(run_id: str, manager: ManagerDep, principal: PrincipalDep) -> 
     return run
 
 
-@router.get("/sessions/{session_id}/transcript-events")
+@router.get(
+    "/sessions/{session_id}/transcript-events",
+    response_model=list[RunEvent],
+    response_model_exclude_unset=True,
+)
 async def transcript_events(
     session_id: str, manager: ManagerDep, principal: PrincipalDep
 ) -> list[dict[str, Any]]:
@@ -118,14 +128,27 @@ async def transcript_events(
     return await manager.runs.transcript_events(session_id, principal.identity)
 
 
-@router.post("/runs/{run_id}/cancel")
+@router.post("/runs/{run_id}/cancel", response_model=RunView)
 async def cancel_run(run_id: str, manager: ManagerDep, principal: PrincipalDep) -> dict[str, Any]:
     run = await manager.runs.get(run_id, principal.identity)
     await ensure_session_access(manager.store, principal, run["session_id"])
     return await manager.cancel(run_id, principal.identity)
 
 
-@router.get("/runs/{run_id}/events")
+@router.get(
+    "/runs/{run_id}/events",
+    response_class=StreamingResponse,
+    openapi_extra={
+        "x-eap-event-name": "run_event",
+        "x-eap-event-schema": {"$ref": "#/components/schemas/RunEvent"},
+    },
+    responses={
+        200: {
+            "description": "SSE run_event frames. id is the durable seq. data is a RunEvent JSON envelope.",
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+        }
+    },
+)
 async def events(
     run_id: str,
     request: Request,
@@ -158,7 +181,10 @@ async def events(
                     return
             for event in batch:
                 current = event["seq"]
-                payload = json.dumps(jsonable_encoder(event), ensure_ascii=False)
+                checked = run_event_adapter.validate_python(event)
+                payload = json.dumps(
+                    jsonable_encoder(checked.model_dump(exclude_unset=True)), ensure_ascii=False
+                )
                 yield f"id: {current}\nevent: run_event\ndata: {payload}\n\n"
             state = await manager.runs.get(run_id, principal.identity)
             if state["status"] in TERMINAL and current >= state["seq"]:

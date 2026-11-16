@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { parseRunEvent, parseTranscriptEvents, type RunEvent } from "@eap/contracts";
 
 const web = {
   source_type: "url",
@@ -54,7 +55,7 @@ test("网页搜索实时状态、图标、混合来源侧栏和历史回放一�
     created_at: new Date().toISOString(),
     finished_at: null as string | null,
   };
-  const events: { run_id: string; seq: number; kind: string; data: object }[] = [];
+  const events: RunEvent[] = [];
   let client: ServerResponse | undefined;
   let detailReads = 0;
   let iconReads = 0;
@@ -85,8 +86,16 @@ test("网页搜索实时状态、图标、混合来源侧栏和历史回放一�
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
-  function emit(kind: string, data: object) {
-    const event = { run_id: run.id, seq: ++run.seq, kind, data };
+  function emit(kind: RunEvent["kind"], data: object) {
+    const event = parseRunEvent(
+      JSON.stringify({
+        run_id: run.id,
+        seq: ++run.seq,
+        kind,
+        data,
+        created_at: run.created_at,
+      }),
+    );
     events.push(event);
     client!.write(`id: ${event.seq}\nevent: run_event\ndata: ${JSON.stringify(event)}\n\n`);
   }
@@ -342,58 +351,64 @@ test("无结果、失败和取消分别展示，不从错误或摘要伪造网�
     created_at: "2026-11-11T00:00:00Z",
     finished_at: "2026-11-11T00:00:01Z",
   };
-  const events = [
-    {
-      kind: "tool.completed",
-      data: {
-        tool_call_id: "empty",
-        name: "web_search",
-        display_name: "空搜索",
-        args: { query: "没有匹配项" },
-        summary: '{"results":[],"sources":[],"no_results":true}',
-        sources: [],
+  const events = parseTranscriptEvents(
+    [
+      {
+        kind: "tool.completed",
+        data: {
+          tool_call_id: "empty",
+          name: "web_search",
+          display_name: "空搜索",
+          args: { query: "没有匹配项" },
+          summary: '{"results":[],"sources":[],"no_results":true}',
+          sources: [],
+        },
       },
-    },
-    {
-      kind: "tool.failed",
-      data: {
-        tool_call_id: "failed",
-        name: "web_search",
-        display_name: "失败搜索",
-        args: { query: "失败" },
-        summary: '{"error":"web_timeout"}',
-        sources: [web],
+      {
+        kind: "tool.failed",
+        data: {
+          tool_call_id: "failed",
+          name: "web_search",
+          display_name: "失败搜索",
+          args: { query: "失败" },
+          summary: '{"error":"web_timeout"}',
+          sources: [web],
+        },
       },
-    },
-    {
-      kind: "tool.cancelled",
-      data: {
-        tool_call_id: "cancelled",
-        name: "web_search",
-        display_name: "取消搜索",
-        args: { query: "已停止" },
-        sources: [web],
+      {
+        kind: "tool.cancelled",
+        data: {
+          tool_call_id: "cancelled",
+          name: "web_search",
+          display_name: "取消搜索",
+          args: { query: "已停止" },
+          sources: [web],
+        },
       },
-    },
-    {
-      kind: "tool.started",
-      data: {
-        tool_call_id: "interrupted",
-        name: "web_search",
-        display_name: "中断搜索",
-        args: { query: "未完成" },
+      {
+        kind: "tool.started",
+        data: {
+          tool_call_id: "interrupted",
+          name: "web_search",
+          display_name: "中断搜索",
+          args: { query: "未完成" },
+        },
       },
-    },
-    { kind: "message.completed", data: { part_id: "model", text: run.output } },
-  ].map((event, index) => ({
-    ...event,
-    run_id: run.id,
-    seq: index + 1,
-    created_at: run.created_at,
-  }));
+      { kind: "message.completed", data: { part_id: "model", text: run.output } },
+    ].map((event, index) => ({
+      ...event,
+      run_id: run.id,
+      seq: index + 1,
+      created_at: run.created_at,
+    })),
+  );
   await page.route("**/api/v1/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
-    if (path.endsWith("/transcript-events")) await route.fulfill({ json: events });
+    if (path.endsWith("/auth/session"))
+      await route.fulfill({
+        json: { authenticated: true, user_id: "tester", tenant_id: "tenant" },
+      });
+    else if (path.endsWith("/transcript-events")) await route.fulfill({ json: events });
     else if (path.endsWith("/runs")) await route.fulfill({ json: [run] });
     else if (path.endsWith("/outcomes"))
       await route.fulfill({ json: { id: "outcomes", title: "结果", messages: [] } });
@@ -489,12 +504,14 @@ test("仅归档会话也能搜索并按日期分组，退出与重新登录清�
           {
             run_id: run.id,
             seq: 1,
+            created_at: run.created_at,
             kind: "tool.completed",
             data: { tool_call_id: "kb", name: "knowledge_search", sources: [kb] },
           },
           {
             run_id: run.id,
             seq: 2,
+            created_at: run.created_at,
             kind: "message.completed",
             data: { part_id: "answer", text: run.output },
           },

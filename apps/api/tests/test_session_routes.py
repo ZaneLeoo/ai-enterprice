@@ -21,6 +21,12 @@ class FakeStore:
                 "title": "原始标题",
                 "status": "regular",
                 "archived_at": None,
+                "tenant_id": "demo-enterprise",
+                "user_id": "demo-user",
+                "thread_id": "thread-1",
+                "agent_id": None,
+                "created_at": "2026-11-16T00:00:00Z",
+                "updated_at": "2026-11-16T00:00:00Z",
             }
         }
     )
@@ -39,10 +45,12 @@ class FakeStore:
 
     async def archive_session(self, session_id: str, identity: Identity) -> dict[str, Any]:
         self.sessions[session_id]["status"] = "archived"
+        self.sessions[session_id]["archived_at"] = "2026-11-16T00:01:00Z"
         return self.sessions[session_id]
 
     async def unarchive_session(self, session_id: str, identity: Identity) -> dict[str, Any]:
         self.sessions[session_id]["status"] = "regular"
+        self.sessions[session_id]["archived_at"] = None
         return self.sessions[session_id]
 
     async def delete_session(self, session_id: str, identity: Identity) -> None:

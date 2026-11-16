@@ -1,3 +1,4 @@
+import { isErrorResponse } from "@eap/contracts";
 export class AdminApiError extends Error {
   constructor(
     readonly status: number,
@@ -17,9 +18,8 @@ export async function adminApi<T>(path: string, init?: RequestInit): Promise<T> 
     credentials: "same-origin",
   });
   if (!response.ok) {
-    const payload = (await response.json().catch(() => null)) as {
-      error?: { code?: string; message?: string };
-    } | null;
+    const raw: unknown = await response.json().catch(() => null);
+    const payload = isErrorResponse(raw) ? raw : null;
     throw new AdminApiError(
       response.status,
       payload?.error?.code ?? "request_failed",

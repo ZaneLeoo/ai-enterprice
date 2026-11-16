@@ -1,3 +1,4 @@
+import { parseRunEvent } from "@eap/contracts";
 import { expect, it } from "vitest";
 import { toThreadMessages } from "./transcript";
 import { knowledgeSourceOrdinal, knowledgeSourcePath, knowledgeSources } from "./knowledgeSources";
@@ -45,13 +46,16 @@ it("知识来源映射为官方 source part，重复检索去重且正文保持�
     created_at: "2026-11-11T00:00:00Z",
     finished_at: null,
   };
-  const event = (seq: number, kind: string, data: RunEvent["data"]): RunEvent => ({
-    seq,
-    kind,
-    data,
-    run_id: run.id,
-    created_at: run.created_at,
-  });
+  const event = (seq: number, kind: RunEvent["kind"], data: Record<string, unknown>): RunEvent =>
+    parseRunEvent(
+      JSON.stringify({
+        seq,
+        kind,
+        data,
+        run_id: run.id,
+        created_at: run.created_at,
+      }),
+    );
   const events = [
     event(1, "message.segment.completed", {
       part_id: "model:process",

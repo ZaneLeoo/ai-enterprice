@@ -1,0 +1,715 @@
+{
+  "$defs": {
+    "ArtifactJobReceipt": {
+      "properties": {
+        "job_id": { "title": "Job Id", "type": "string" },
+        "status": { "const": "queued", "title": "Status", "type": "string" }
+      },
+      "required": ["job_id", "status"],
+      "title": "ArtifactJobReceipt",
+      "type": "object"
+    },
+    "CancellingData": {
+      "additionalProperties": true,
+      "properties": { "status": { "const": "cancelling", "title": "Status", "type": "string" } },
+      "required": ["status"],
+      "title": "CancellingData",
+      "type": "object"
+    },
+    "EventEnvelope_Literal_cancelled___QuestionCancelledData_": {
+      "properties": {
+        "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
+        "data": { "$ref": "#/$defs/QuestionCancelledData" },
+        "kind": { "const": "question.cancelled", "title": "Kind", "type": "string" },
+        "run_id": { "title": "Run Id", "type": "string" },
+        "seq": { "minimum": 1, "title": "Seq", "type": "integer" }
+      },
+      "required": ["run_id", "seq", "kind", "data", "created_at"],
+      "title": "EventEnvelope[Literal['question.cancelled'], QuestionCancelledData]",
+      "type": "object"
+    },
+    "EventEnvelope_Literal_cancelling___CancellingData_": {
+      "properties": {
+        "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
+        "data": { "$ref": "#/$defs/CancellingData" },
+        "kind": { "const": "run.cancelling", "title": "Kind", "type": "string" },
+        "run_id": { "title": "Run Id", "type": "string" },
+        "seq": { "minimum": 1, "title": "Seq", "type": "integer" }
+      },
+      "required": ["run_id", "seq", "kind", "data", "created_at"],
+      "title": "EventEnvelope[Literal['run.cancelling'], CancellingData]",
+      "type": "object"
+    },
+    "EventEnvelope_Literal_completed___MessageSegmentData_": {
+      "properties": {
+        "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
+        "data": { "$ref": "#/$defs/MessageSegmentData" },
+        "kind": { "const": "message.segment.completed", "title": "Kind", "type": "string" },
+        "run_id": { "title": "Run Id", "type": "string" },
+        "seq": { "minimum": 1, "title": "Seq", "type": "integer" }
+      },
+      "required": ["run_id", "seq", "kind", "data", "created_at"],
+      "title": "EventEnvelope[Literal['message.segment.completed'], MessageSegmentData]",
+      "type": "object"
+    },
+    "EventEnvelope_Literal_completed___QuestionCompletedData_": {
+      "properties": {
+        "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
+        "data": { "$ref": "#/$defs/QuestionCompletedData" },
+        "kind": { "const": "question.completed", "title": "Kind", "type": "string" },
+        "run_id": { "title": "Run Id", "type": "string" },
+        "seq": { "minimum": 1, "title": "Seq", "type": "integer" }
+      },
+      "required": ["run_id", "seq", "kind", "data", "created_at"],
+      "title": "EventEnvelope[Literal['question.completed'], QuestionCompletedData]",
+      "type": "object"
+    },
+    "EventEnvelope_Literal_completed__failed__cancelled___ToolData_": {
+      "properties": {
+        "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
+        "data": { "$ref": "#/$defs/ToolData" },
+        "kind": {
+          "enum": ["tool.completed", "tool.failed", "tool.cancelled"],
+          "title": "Kind",
+          "type": "string"
+        },
+        "run_id": { "title": "Run Id", "type": "string" },
+        "seq": { "minimum": 1, "title": "Seq", "type": "integer" }
+      },
+      "required": ["run_id", "seq", "kind", "data", "created_at"],
+      "title": "EventEnvelope[Literal['tool.completed', 'tool.failed', 'tool.cancelled'], ToolData]",
+      "type": "object"
+    },
+    "EventEnvelope_Literal_delta__completed___MessageData_": {
+      "properties": {
+        "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
+        "data": { "$ref": "#/$defs/MessageData" },
+        "kind": {
+          "enum": ["message.delta", "message.completed"],
+          "title": "Kind",
+          "type": "string"
+        },
+        "run_id": { "title": "Run Id", "type": "string" },
+        "seq": { "minimum": 1, "title": "Seq", "type": "integer" }
+      },
+      "required": ["run_id", "seq", "kind", "data", "created_at"],
+      "title": "EventEnvelope[Literal['message.delta', 'message.completed'], MessageData]",
+      "type": "object"
+    },
+    "EventEnvelope_Literal_exceeded___QuotaExceededData_": {
+      "properties": {
+        "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
+        "data": { "$ref": "#/$defs/QuotaExceededData" },
+        "kind": { "const": "quota.exceeded", "title": "Kind", "type": "string" },
+        "run_id": { "title": "Run Id", "type": "string" },
+        "seq": { "minimum": 1, "title": "Seq", "type": "integer" }
+      },
+      "required": ["run_id", "seq", "kind", "data", "created_at"],
+      "title": "EventEnvelope[Literal['quota.exceeded'], QuotaExceededData]",
+      "type": "object"
+    },
+    "EventEnvelope_Literal_finished___FinishedData_": {
+      "properties": {
+        "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
+        "data": { "$ref": "#/$defs/FinishedData" },
+        "kind": { "const": "run.finished", "title": "Kind", "type": "string" },
+        "run_id": { "title": "Run Id", "type": "string" },
+        "seq": { "minimum": 1, "title": "Seq", "type": "integer" }
+      },
+      "required": ["run_id", "seq", "kind", "data", "created_at"],
+      "title": "EventEnvelope[Literal['run.finished'], FinishedData]",
+      "type": "object"
+    },
+    "EventEnvelope_Literal_queued___QueuedData_": {
+      "properties": {
+        "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
+        "data": { "$ref": "#/$defs/QueuedData" },
+        "kind": { "const": "run.queued", "title": "Kind", "type": "string" },
+        "run_id": { "title": "Run Id", "type": "string" },
+        "seq": { "minimum": 1, "title": "Seq", "type": "integer" }
+      },
+      "required": ["run_id", "seq", "kind", "data", "created_at"],
+      "title": "EventEnvelope[Literal['run.queued'], QueuedData]",
+      "type": "object"
+    },
+    "EventEnvelope_Literal_required___QuestionRequiredData_": {
+      "properties": {
+        "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
+        "data": { "$ref": "#/$defs/QuestionRequiredData" },
+        "kind": { "const": "question.required", "title": "Kind", "type": "string" },
+        "run_id": { "title": "Run Id", "type": "string" },
+        "seq": { "minimum": 1, "title": "Seq", "type": "integer" }
+      },
+      "required": ["run_id", "seq", "kind", "data", "created_at"],
+      "title": "EventEnvelope[Literal['question.required'], QuestionRequiredData]",
+      "type": "object"
+    },
+    "EventEnvelope_Literal_started___ToolStartedData_": {
+      "properties": {
+        "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
+        "data": { "$ref": "#/$defs/ToolStartedData" },
+        "kind": { "const": "tool.started", "title": "Kind", "type": "string" },
+        "run_id": { "title": "Run Id", "type": "string" },
+        "seq": { "minimum": 1, "title": "Seq", "type": "integer" }
+      },
+      "required": ["run_id", "seq", "kind", "data", "created_at"],
+      "title": "EventEnvelope[Literal['tool.started'], ToolStartedData]",
+      "type": "object"
+    },
+    "EventEnvelope_Literal_started__resumed___RunningData_": {
+      "properties": {
+        "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
+        "data": { "$ref": "#/$defs/RunningData" },
+        "kind": { "enum": ["run.started", "run.resumed"], "title": "Kind", "type": "string" },
+        "run_id": { "title": "Run Id", "type": "string" },
+        "seq": { "minimum": 1, "title": "Seq", "type": "integer" }
+      },
+      "required": ["run_id", "seq", "kind", "data", "created_at"],
+      "title": "EventEnvelope[Literal['run.started', 'run.resumed'], RunningData]",
+      "type": "object"
+    },
+    "EventEnvelope_Literal_usage___ModelUsageData_": {
+      "properties": {
+        "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
+        "data": { "$ref": "#/$defs/ModelUsageData" },
+        "kind": { "const": "model.usage", "title": "Kind", "type": "string" },
+        "run_id": { "title": "Run Id", "type": "string" },
+        "seq": { "minimum": 1, "title": "Seq", "type": "integer" }
+      },
+      "required": ["run_id", "seq", "kind", "data", "created_at"],
+      "title": "EventEnvelope[Literal['model.usage'], ModelUsageData]",
+      "type": "object"
+    },
+    "EventEnvelope_Literal_waiting_input___WaitingData_": {
+      "properties": {
+        "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
+        "data": { "$ref": "#/$defs/WaitingData" },
+        "kind": { "const": "run.waiting_input", "title": "Kind", "type": "string" },
+        "run_id": { "title": "Run Id", "type": "string" },
+        "seq": { "minimum": 1, "title": "Seq", "type": "integer" }
+      },
+      "required": ["run_id", "seq", "kind", "data", "created_at"],
+      "title": "EventEnvelope[Literal['run.waiting_input'], WaitingData]",
+      "type": "object"
+    },
+    "FinishedData": {
+      "additionalProperties": true,
+      "properties": {
+        "error_code": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Error Code"
+        },
+        "status": {
+          "enum": ["succeeded", "failed", "cancelled", "interrupted"],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": ["status"],
+      "title": "FinishedData",
+      "type": "object"
+    },
+    "KnowledgeCitation": {
+      "properties": {
+        "citation_id": { "title": "Citation Id", "type": "string" },
+        "document_title": { "title": "Document Title", "type": "string" },
+        "document_version": {
+          "anyOf": [{ "type": "integer" }, { "type": "null" }],
+          "default": null,
+          "title": "Document Version"
+        },
+        "ordinal": {
+          "anyOf": [{ "type": "integer" }, { "type": "null" }],
+          "default": null,
+          "title": "Ordinal"
+        },
+        "original_filename": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Original Filename"
+        },
+        "url": { "title": "Url", "type": "string" }
+      },
+      "required": ["citation_id", "url", "document_title"],
+      "title": "KnowledgeCitation",
+      "type": "object"
+    },
+    "MessageData": {
+      "additionalProperties": true,
+      "properties": {
+        "part_id": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Part Id"
+        },
+        "redacted_tool_errors": {
+          "anyOf": [{ "type": "integer" }, { "type": "null" }],
+          "default": null,
+          "title": "Redacted Tool Errors"
+        },
+        "text": { "title": "Text", "type": "string" }
+      },
+      "required": ["text"],
+      "title": "MessageData",
+      "type": "object"
+    },
+    "MessageSegmentData": {
+      "additionalProperties": true,
+      "properties": {
+        "part_id": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Part Id"
+        },
+        "purpose": { "const": "commentary", "title": "Purpose", "type": "string" },
+        "redacted_tool_errors": {
+          "anyOf": [{ "type": "integer" }, { "type": "null" }],
+          "default": null,
+          "title": "Redacted Tool Errors"
+        },
+        "source": {
+          "enum": ["model_commentary", "reasoning_summary"],
+          "title": "Source",
+          "type": "string"
+        },
+        "stage": {
+          "const": "before_tool",
+          "default": "before_tool",
+          "title": "Stage",
+          "type": "string"
+        },
+        "text": { "title": "Text", "type": "string" }
+      },
+      "required": ["text", "purpose", "source"],
+      "title": "MessageSegmentData",
+      "type": "object"
+    },
+    "ModelUsageData": {
+      "additionalProperties": true,
+      "properties": {
+        "cached_input_tokens": { "minimum": 0, "title": "Cached Input Tokens", "type": "integer" },
+        "input_tokens": { "minimum": 0, "title": "Input Tokens", "type": "integer" },
+        "is_estimated": { "title": "Is Estimated", "type": "boolean" },
+        "model": { "title": "Model", "type": "string" },
+        "model_call_id": { "title": "Model Call Id", "type": "string" },
+        "output_tokens": { "minimum": 0, "title": "Output Tokens", "type": "integer" },
+        "provider": { "title": "Provider", "type": "string" },
+        "reasoning_tokens": { "minimum": 0, "title": "Reasoning Tokens", "type": "integer" }
+      },
+      "required": [
+        "model_call_id",
+        "provider",
+        "model",
+        "input_tokens",
+        "cached_input_tokens",
+        "reasoning_tokens",
+        "output_tokens",
+        "is_estimated"
+      ],
+      "title": "ModelUsageData",
+      "type": "object"
+    },
+    "Question": {
+      "additionalProperties": false,
+      "properties": {
+        "header": { "maxLength": 80, "minLength": 1, "title": "Header", "type": "string" },
+        "id": { "pattern": "^[A-Za-z0-9_-]{1,64}$", "title": "Id", "type": "string" },
+        "options": {
+          "items": { "$ref": "#/$defs/QuestionOption" },
+          "maxItems": 5,
+          "minItems": 2,
+          "title": "Options",
+          "type": "array"
+        },
+        "question": { "maxLength": 1000, "minLength": 1, "title": "Question", "type": "string" }
+      },
+      "required": ["id", "header", "question", "options"],
+      "title": "Question",
+      "type": "object"
+    },
+    "QuestionCancelledData": {
+      "additionalProperties": true,
+      "properties": {
+        "question_id": { "title": "Question Id", "type": "string" },
+        "reason": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Reason"
+        },
+        "run_id": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Run Id"
+        },
+        "tool_call_id": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Tool Call Id"
+        }
+      },
+      "required": ["question_id"],
+      "title": "QuestionCancelledData",
+      "type": "object"
+    },
+    "QuestionCompletedData": {
+      "additionalProperties": true,
+      "properties": {
+        "answers": {
+          "additionalProperties": { "type": "string" },
+          "title": "Answers",
+          "type": "object"
+        },
+        "question_id": { "title": "Question Id", "type": "string" },
+        "run_id": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Run Id"
+        },
+        "tool_call_id": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Tool Call Id"
+        }
+      },
+      "required": ["question_id", "answers"],
+      "title": "QuestionCompletedData",
+      "type": "object"
+    },
+    "QuestionOption": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "label": { "maxLength": 100, "minLength": 1, "title": "Label", "type": "string" }
+      },
+      "required": ["label", "description"],
+      "title": "QuestionOption",
+      "type": "object"
+    },
+    "QuestionRequiredData": {
+      "additionalProperties": true,
+      "properties": {
+        "question_id": { "title": "Question Id", "type": "string" },
+        "questions": {
+          "items": { "$ref": "#/$defs/Question" },
+          "maxItems": 3,
+          "minItems": 1,
+          "title": "Questions",
+          "type": "array"
+        },
+        "run_id": { "title": "Run Id", "type": "string" },
+        "tool_call_id": { "title": "Tool Call Id", "type": "string" }
+      },
+      "required": ["question_id", "run_id", "tool_call_id", "questions"],
+      "title": "QuestionRequiredData",
+      "type": "object"
+    },
+    "QueuedData": {
+      "additionalProperties": true,
+      "properties": {
+        "resume": { "default": false, "title": "Resume", "type": "boolean" },
+        "status": { "const": "queued", "title": "Status", "type": "string" }
+      },
+      "required": ["status"],
+      "title": "QueuedData",
+      "type": "object"
+    },
+    "QuotaExceededData": {
+      "additionalProperties": true,
+      "properties": {
+        "error_code": { "const": "quota_exceeded", "title": "Error Code", "type": "string" },
+        "quota_metric": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Quota Metric"
+        },
+        "quota_scope": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Quota Scope"
+        },
+        "retry_after_seconds": {
+          "anyOf": [{ "type": "integer" }, { "type": "null" }],
+          "default": null,
+          "title": "Retry After Seconds"
+        }
+      },
+      "required": ["error_code"],
+      "title": "QuotaExceededData",
+      "type": "object"
+    },
+    "RunningData": {
+      "additionalProperties": true,
+      "properties": {
+        "status": { "const": "running", "title": "Status", "type": "string" },
+        "worker_id": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Worker Id"
+        }
+      },
+      "required": ["status"],
+      "title": "RunningData",
+      "type": "object"
+    },
+    "ToolData": {
+      "additionalProperties": true,
+      "properties": {
+        "args": { "additionalProperties": true, "title": "Args", "type": "object" },
+        "artifact_job": {
+          "anyOf": [{ "$ref": "#/$defs/ArtifactJobReceipt" }, { "type": "null" }],
+          "default": null
+        },
+        "category": {
+          "anyOf": [{ "enum": ["tool", "skill"], "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Category"
+        },
+        "display_name": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Display Name"
+        },
+        "duration_ms": {
+          "anyOf": [{ "type": "integer" }, { "type": "null" }],
+          "default": null,
+          "title": "Duration Ms"
+        },
+        "error_code": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Error Code"
+        },
+        "meta": {
+          "anyOf": [{ "additionalProperties": true, "type": "object" }, { "type": "null" }],
+          "default": null,
+          "title": "Meta"
+        },
+        "name": { "title": "Name", "type": "string" },
+        "result": { "default": null, "title": "Result" },
+        "skill_path": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Skill Path"
+        },
+        "sources": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [{ "$ref": "#/$defs/KnowledgeCitation" }, { "$ref": "#/$defs/WebSource" }]
+              },
+              "type": "array"
+            },
+            { "type": "null" }
+          ],
+          "default": null,
+          "title": "Sources"
+        },
+        "summary": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Summary"
+        },
+        "tool_call_id": { "title": "Tool Call Id", "type": "string" },
+        "ui_components": {
+          "anyOf": [
+            { "items": { "$ref": "#/$defs/VersionRef" }, "type": "array" },
+            { "type": "null" }
+          ],
+          "default": null,
+          "title": "Ui Components"
+        },
+        "web_previews": {
+          "anyOf": [
+            { "items": { "$ref": "#/$defs/WebPreviewContent" }, "type": "array" },
+            { "type": "null" }
+          ],
+          "default": null,
+          "title": "Web Previews"
+        }
+      },
+      "required": ["tool_call_id", "name"],
+      "title": "ToolData",
+      "type": "object"
+    },
+    "ToolStartedData": {
+      "additionalProperties": true,
+      "properties": {
+        "args": { "additionalProperties": true, "title": "Args", "type": "object" },
+        "artifact_job": {
+          "anyOf": [{ "$ref": "#/$defs/ArtifactJobReceipt" }, { "type": "null" }],
+          "default": null
+        },
+        "category": {
+          "anyOf": [{ "enum": ["tool", "skill"], "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Category"
+        },
+        "display_name": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Display Name"
+        },
+        "duration_ms": {
+          "anyOf": [{ "type": "integer" }, { "type": "null" }],
+          "default": null,
+          "title": "Duration Ms"
+        },
+        "error_code": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Error Code"
+        },
+        "meta": {
+          "anyOf": [{ "additionalProperties": true, "type": "object" }, { "type": "null" }],
+          "default": null,
+          "title": "Meta"
+        },
+        "name": { "title": "Name", "type": "string" },
+        "result": { "default": null, "title": "Result" },
+        "skill_path": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Skill Path"
+        },
+        "sources": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [{ "$ref": "#/$defs/KnowledgeCitation" }, { "$ref": "#/$defs/WebSource" }]
+              },
+              "type": "array"
+            },
+            { "type": "null" }
+          ],
+          "default": null,
+          "title": "Sources"
+        },
+        "summary": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Summary"
+        },
+        "tool_call_id": { "title": "Tool Call Id", "type": "string" },
+        "ui_components": {
+          "anyOf": [
+            { "items": { "$ref": "#/$defs/VersionRef" }, "type": "array" },
+            { "type": "null" }
+          ],
+          "default": null,
+          "title": "Ui Components"
+        },
+        "web_previews": {
+          "anyOf": [
+            { "items": { "$ref": "#/$defs/WebPreviewContent" }, "type": "array" },
+            { "type": "null" }
+          ],
+          "default": null,
+          "title": "Web Previews"
+        }
+      },
+      "required": ["tool_call_id", "name", "args"],
+      "title": "ToolStartedData",
+      "type": "object"
+    },
+    "VersionRef": {
+      "additionalProperties": false,
+      "properties": {
+        "id": { "maxLength": 220, "minLength": 1, "title": "Id", "type": "string" },
+        "version": { "minimum": 1, "title": "Version", "type": "integer" }
+      },
+      "required": ["id", "version"],
+      "title": "VersionRef",
+      "type": "object"
+    },
+    "WaitingData": {
+      "additionalProperties": true,
+      "properties": { "status": { "const": "waiting_input", "title": "Status", "type": "string" } },
+      "required": ["status"],
+      "title": "WaitingData",
+      "type": "object"
+    },
+    "WebPreviewContent": {
+      "properties": {
+        "content": { "title": "Content", "type": "string" },
+        "kind": { "enum": ["snippet", "content"], "title": "Kind", "type": "string" },
+        "title": { "title": "Title", "type": "string" },
+        "truncated": { "title": "Truncated", "type": "boolean" },
+        "url": { "title": "Url", "type": "string" }
+      },
+      "required": ["url", "title", "content", "truncated", "kind"],
+      "title": "WebPreviewContent",
+      "type": "object"
+    },
+    "WebSource": {
+      "properties": {
+        "citation_id": { "title": "Citation Id", "type": "string" },
+        "published_at": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Published At"
+        },
+        "site_icon": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Site Icon"
+        },
+        "site_name": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Site Name"
+        },
+        "source_type": { "const": "url", "title": "Source Type", "type": "string" },
+        "title": { "title": "Title", "type": "string" },
+        "url": { "title": "Url", "type": "string" }
+      },
+      "required": ["source_type", "citation_id", "url", "title"],
+      "title": "WebSource",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "message.completed": "#/$defs/EventEnvelope_Literal_delta__completed___MessageData_",
+      "message.delta": "#/$defs/EventEnvelope_Literal_delta__completed___MessageData_",
+      "message.segment.completed": "#/$defs/EventEnvelope_Literal_completed___MessageSegmentData_",
+      "model.usage": "#/$defs/EventEnvelope_Literal_usage___ModelUsageData_",
+      "question.cancelled": "#/$defs/EventEnvelope_Literal_cancelled___QuestionCancelledData_",
+      "question.completed": "#/$defs/EventEnvelope_Literal_completed___QuestionCompletedData_",
+      "question.required": "#/$defs/EventEnvelope_Literal_required___QuestionRequiredData_",
+      "quota.exceeded": "#/$defs/EventEnvelope_Literal_exceeded___QuotaExceededData_",
+      "run.cancelling": "#/$defs/EventEnvelope_Literal_cancelling___CancellingData_",
+      "run.finished": "#/$defs/EventEnvelope_Literal_finished___FinishedData_",
+      "run.queued": "#/$defs/EventEnvelope_Literal_queued___QueuedData_",
+      "run.resumed": "#/$defs/EventEnvelope_Literal_started__resumed___RunningData_",
+      "run.started": "#/$defs/EventEnvelope_Literal_started__resumed___RunningData_",
+      "run.waiting_input": "#/$defs/EventEnvelope_Literal_waiting_input___WaitingData_",
+      "tool.cancelled": "#/$defs/EventEnvelope_Literal_completed__failed__cancelled___ToolData_",
+      "tool.completed": "#/$defs/EventEnvelope_Literal_completed__failed__cancelled___ToolData_",
+      "tool.failed": "#/$defs/EventEnvelope_Literal_completed__failed__cancelled___ToolData_",
+      "tool.started": "#/$defs/EventEnvelope_Literal_started___ToolStartedData_"
+    },
+    "propertyName": "kind"
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/EventEnvelope_Literal_queued___QueuedData_" },
+    { "$ref": "#/$defs/EventEnvelope_Literal_started__resumed___RunningData_" },
+    { "$ref": "#/$defs/EventEnvelope_Literal_waiting_input___WaitingData_" },
+    { "$ref": "#/$defs/EventEnvelope_Literal_cancelling___CancellingData_" },
+    { "$ref": "#/$defs/EventEnvelope_Literal_finished___FinishedData_" },
+    { "$ref": "#/$defs/EventEnvelope_Literal_delta__completed___MessageData_" },
+    { "$ref": "#/$defs/EventEnvelope_Literal_completed___MessageSegmentData_" },
+    { "$ref": "#/$defs/EventEnvelope_Literal_started___ToolStartedData_" },
+    { "$ref": "#/$defs/EventEnvelope_Literal_completed__failed__cancelled___ToolData_" },
+    { "$ref": "#/$defs/EventEnvelope_Literal_required___QuestionRequiredData_" },
+    { "$ref": "#/$defs/EventEnvelope_Literal_completed___QuestionCompletedData_" },
+    { "$ref": "#/$defs/EventEnvelope_Literal_cancelled___QuestionCancelledData_" },
+    { "$ref": "#/$defs/EventEnvelope_Literal_exceeded___QuotaExceededData_" },
+    { "$ref": "#/$defs/EventEnvelope_Literal_usage___ModelUsageData_" }
+  ]
+}

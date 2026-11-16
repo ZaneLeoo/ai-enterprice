@@ -1,4 +1,5 @@
 import type { ThreadMessageLike } from "@assistant-ui/react";
+import type { ToolEventData } from "@eap/contracts";
 import {
   isActive,
   type ChatMessage,
@@ -37,7 +38,7 @@ export function mergeEvents(current: RunEvent[], incoming: RunEvent[]) {
   return events.size === current.length ? current : [...events.values()];
 }
 
-function toolActivityLabel(data: RunEvent["data"]) {
+function toolActivityLabel(data: ToolEventData) {
   const displayName = data.display_name ?? data.name ?? "工具";
   if (data.category === "skill") {
     return data.skill_path === "SKILL.md" || !data.skill_path
@@ -81,7 +82,9 @@ function assistantParts(
   }
   for (const { kind, data } of events.sort((a, b) => a.seq - b.seq)) {
     if (
-      ["message.delta", "message.segment.completed", "message.completed"].includes(kind) &&
+      (kind === "message.delta" ||
+        kind === "message.segment.completed" ||
+        kind === "message.completed") &&
       data.text
     ) {
       const partId = data.part_id ?? "answer";
@@ -106,7 +109,12 @@ function assistantParts(
           subkind: isReasoningSummary ? "reasoning" : "commentary",
         };
       } else entries[`text:${partId}`] ??= { kind: "pending", label: "正在生成" };
-    } else if (kind.startsWith("tool.") && data.tool_call_id) {
+    } else if (
+      kind === "tool.started" ||
+      kind === "tool.completed" ||
+      kind === "tool.failed" ||
+      kind === "tool.cancelled"
+    ) {
       if (kind === "tool.completed" && data.name === "knowledge_search") {
         for (const source of knowledgeSources(data.sources))
           sourceParts.set(source.url, {
@@ -221,7 +229,9 @@ function assistantParts(
         isError: ended ? failed : entries[`tool-call:${id}`]?.isError,
       };
     } else if (
-      ["question.required", "question.completed", "question.cancelled"].includes(kind) &&
+      (kind === "question.required" ||
+        kind === "question.completed" ||
+        kind === "question.cancelled") &&
       data.question_id
     ) {
       if (data.run_id && data.run_id !== run.id) continue;
@@ -237,7 +247,8 @@ function assistantParts(
           question_id: data.question_id!,
           run_id: run.id,
           tool_call_id: id,
-          questions: data.questions ?? previousQuestion?.questions ?? [],
+          questions:
+            kind === "question.required" ? data.questions : (previousQuestion?.questions ?? []),
           status:
             kind === "question.required"
               ? "pending"
@@ -246,7 +257,7 @@ function assistantParts(
                 : data.reason === "expired"
                   ? "inactive"
                   : "cancelled",
-          ...(data.answers
+          ...(kind === "question.completed"
             ? { answers: data.answers }
             : previousQuestion?.answers
               ? { answers: previousQuestion.answers }

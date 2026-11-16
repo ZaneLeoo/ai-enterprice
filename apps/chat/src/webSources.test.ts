@@ -1,3 +1,4 @@
+import { parseRunEvent } from "@eap/contracts";
 import { expect, it } from "vitest";
 import type { Run, RunEvent } from "./api";
 import { webSourceFromPart, webSourcePart, webSources, webUrl } from "./webSources";
@@ -63,13 +64,16 @@ it("实时与历史回放一致，网页引用独立于截断摘要且搜索/读
     created_at: "2026-11-11T00:00:00Z",
     finished_at: null,
   };
-  const event = (seq: number, kind: string, data: RunEvent["data"]): RunEvent => ({
-    run_id: run.id,
-    seq,
-    kind,
-    data,
-    created_at: run.created_at,
-  });
+  const event = (seq: number, kind: RunEvent["kind"], data: Record<string, unknown>): RunEvent =>
+    parseRunEvent(
+      JSON.stringify({
+        run_id: run.id,
+        seq,
+        kind,
+        data,
+        created_at: run.created_at,
+      }),
+    );
   const events = [
     event(1, "tool.started", {
       tool_call_id: "search",
@@ -122,9 +126,9 @@ it("实时与历史回放一致，网页引用独立于截断摘要且搜索/读
       }),
     ]),
   );
-  for (const kind of ["tool.started", "tool.failed", "tool.cancelled"]) {
+  for (const kind of ["tool.started", "tool.failed", "tool.cancelled"] as const) {
     const message = toThreadMessages([], [run], run, [
-      event(1, kind, { tool_call_id: "bad", name: "web_search", sources: [source] }),
+      event(1, kind, { tool_call_id: "bad", name: "web_search", args: {}, sources: [source] }),
     ]).find((item) => item.role === "assistant")!;
     expect(
       (message.content as readonly { type: string }[]).some((part) => part.type === "source"),
