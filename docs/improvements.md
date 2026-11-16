@@ -718,3 +718,13 @@ Chat 顶部的重复来自 `AgentStatus` 的标签回退：未选择 Agent 时 `
 源码核对确认模型配置仍同时保存端点、模型和凭据，前端仍有名称推断；三个预留共享包尚未承担 API/Event 契约生成；知识库、模型与 Agent 管理页面仍为千行级组件；生产环境的完整链路仍受环境判断控制。建议下一项优先整理模型目录与能力声明，再建设共享契约。同步修正 `progress.md` 决策区仍引用旧工具确认和仅环境变量模型配置的过时描述，采用现行 Agent 授权与后台版本化配置契约。
 
 验证为当前源码、目录和提交记录比对，文档格式检查及提交门禁。当前盘点记录的提交可通过 `git log -1 --oneline -- docs/architecture-review-2026-11-12.md` 查询。
+
+## IMP-075 共享 API 与 Run/SSE 契约核对
+
+核对日期为 2026-11-16，基线 `5d312c4`。负责人暂缓模型目录与能力声明，要求先查看前后端共享契约这一待办。结合 PRD、当前源码与本地 API 的 OpenAPI，核对类型定义、公开响应和事件消费入口。
+
+Run 创建与查询响应为任意 object，历史回放为任意 object 数组。SSE 路由实际发送流，但当前 OpenAPI 的 200 响应仍是 `application/json` 与空 schema。Chat 使用独立手写 Run/RunEvent 类型，事件名称、状态和 payload 之间缺少可静态检查的对应关系，SSE 消费入口直接进行 JSON 类型断言。管理与认证接口已有部分 Pydantic 响应模型，具备自动生成的基础。
+
+在 [架构审查](architecture-review-2026-11-12.md) 增加首批契约范围和生成方向。后端 Pydantic 为来源，HTTP 经 OpenAPI、事件经 JSON Schema 导出共享 TypeScript，SSE 与历史回放使用统一事件定义，并补充运行时校验与生成一致性门禁。按接口区分管理 Agent 和公开 Agent 视图，将线上传输类型与前端聚合、表单及派生状态分别建模。实施验收需覆盖现行事件、历史数据、Run/seq、重连和幂等语义。
+
+当前交付为核对与范围界定。验证包括六个代表接口的实际 OpenAPI 查询、源码/PRD 比对、文档格式和提交门禁。当前记录的提交可通过 `git log -1 --oneline -- docs/architecture-review-2026-11-12.md` 查询。
