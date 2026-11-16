@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { GeneratedArtifact } from "../../apps/chat/src/api";
 import { previewPdf } from "./fixtures/preview-pdf";
+import { parseTranscriptEvents } from "@eap/contracts";
 
 type UrlLog = { created: string[]; revoked: string[] };
 const files: GeneratedArtifact[] = [
@@ -64,31 +65,33 @@ async function setup(page: Page) {
     created_at: new Date().toISOString(),
     finished_at: new Date().toISOString(),
   };
-  const events = [
-    ...files.map((artifact, index) => ({
-      run_id: run.id,
-      seq: index + 1,
-      kind: "tool.completed",
-      data: {
-        tool_call_id: `call-${index}`,
-        name: index === 0 ? "create_document" : "create_presentation",
-        category: "tool",
-        artifact_job: { job_id: artifact.id, status: "queued" },
+  const events = parseTranscriptEvents(
+    [
+      ...files.map((artifact, index) => ({
+        run_id: run.id,
+        seq: index + 1,
+        kind: "tool.completed",
+        data: {
+          tool_call_id: `call-${index}`,
+          name: index === 0 ? "create_document" : "create_presentation",
+          category: "tool",
+          artifact_job: { job_id: artifact.id, status: "queued" },
+        },
+      })),
+      {
+        run_id: run.id,
+        seq: 3,
+        kind: "tool.completed",
+        data: {
+          tool_call_id: "source",
+          name: "knowledge_search",
+          category: "tool",
+          sources: [{ citation_id: "KB:doc:v1:c0", url: sourcePath, document_title: "周报规范" }],
+        },
       },
-    })),
-    {
-      run_id: run.id,
-      seq: 3,
-      kind: "tool.completed",
-      data: {
-        tool_call_id: "source",
-        name: "knowledge_search",
-        category: "tool",
-        sources: [{ citation_id: "KB:doc:v1:c0", url: sourcePath, document_title: "周报规范" }],
-      },
-    },
-    { run_id: run.id, seq: 4, kind: "message.completed", data: { text: run.output } },
-  ];
+      { run_id: run.id, seq: 4, kind: "message.completed", data: { text: run.output } },
+    ].map((event) => ({ ...event, created_at: run.created_at })),
+  );
   await page.route("**/api/v1/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     const artifact = files.find((file) => path.includes(file.id));

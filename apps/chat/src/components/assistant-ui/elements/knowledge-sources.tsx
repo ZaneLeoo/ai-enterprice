@@ -2,7 +2,13 @@
 
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { useAuiState } from "@assistant-ui/react";
-import { CheckIcon, CopyIcon, FileTextIcon, LoaderCircleIcon } from "lucide-react";
+import {
+  CheckIcon,
+  CopyIcon,
+  ExternalLinkIcon,
+  FileTextIcon,
+  LoaderCircleIcon,
+} from "lucide-react";
 import { Sources } from "./sources.aui";
 import { WebSourceIcon } from "./web-search";
 import { Badge } from "../../ui/badge";
@@ -89,7 +95,9 @@ export function KnowledgeSourceContent({
         </h2>
         <p className="text-muted-foreground text-xs break-words">
           {detail
-            ? `${detail.original_filename} · 版本 ${detail.document_version} · 分段 ${detail.ordinal + 1} · 字符 ${detail.start_char}–${detail.end_char}`
+            ? detail.original_url
+              ? `${detail.original_filename} · 原文件版本 ${detail.document_version} · 发布切片 ${detail.ordinal + 1}`
+              : `${detail.original_filename} · 版本 ${detail.document_version} · 分段 ${detail.ordinal + 1} · 字符 ${detail.start_char}–${detail.end_char}`
             : "查看当前账号可访问的原文片段。"}
         </p>
       </div>
@@ -114,9 +122,33 @@ export function KnowledgeSourceContent({
             <Badge variant="secondary">分段 #{detail.ordinal + 1}</Badge>
             <Button variant="outline" size="sm" onClick={() => copyToClipboard(detail.content)}>
               {isCopied ? <CheckIcon /> : <CopyIcon />}
-              {isCopied ? "已复制" : "复制原文"}
+              {isCopied ? "已复制" : detail.original_url ? "复制切片" : "复制原文"}
             </Button>
           </div>
+          {detail.pages?.length ? (
+            <p className="text-muted-foreground text-xs">原文第 {detail.pages.join("、")} 页</p>
+          ) : null}
+          {detail.original_url && (
+            <Button variant="outline" size="sm" asChild>
+              <a
+                href={`${detail.original_url}${detail.pages?.[0] ? `#page=${detail.pages[0]}` : ""}`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <ExternalLinkIcon aria-hidden="true" />
+                打开原文件
+              </a>
+            </Button>
+          )}
+          {detail.asset_urls?.map((url, index) => (
+            <img
+              key={url}
+              src={url}
+              alt={`${detail.document_title} · 来源图片 ${index + 1}`}
+              className="h-auto max-w-full rounded-md border"
+              loading="lazy"
+            />
+          ))}
           <pre
             data-slot="knowledge-source-content"
             className="font-sans text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere"

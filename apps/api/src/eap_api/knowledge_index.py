@@ -82,6 +82,14 @@ async def enqueue_index(
     )
     if document is None or document["status"] != "ready":
         raise ControlError(409, "document_not_ready", "请选择已解析完成且知识库启用的文档。")
+    if await fetch_one(
+        conn,
+        "SELECT 1 FROM knowledge_document_drafts WHERE tenant_id=%s AND document_id=%s",
+        (tenant, document_id),
+    ):
+        raise ControlError(
+            409, "knowledge_draft_publish_required", "请在文档工作台保存草稿并发布入库。"
+        )
     active = await fetch_one(
         conn,
         "SELECT * FROM knowledge_index_jobs WHERE tenant_id=%s AND document_id=%s "
@@ -147,16 +155,21 @@ async def enqueue_index(
 
 class IndexWorker:
     def __init__(self, store: ChatStore, settings: Settings) -> None:
+        from eap_api.knowledge_processing import KnowledgeProcessingWorker
+
         self.store = store
         self.settings = settings
+        self.processing = KnowledgeProcessingWorker(store, settings)
         self.task: asyncio.Task[None] | None = None
 
     async def open(self) -> None:
+        await self.processing.recover()
         # The local API owns this single index loop. Run Worker execution is locked separately.
         async with self.store.pool.connection() as conn, conn.transaction():
             await conn.execute(
                 "UPDATE knowledge_index_jobs SET status='failed',error_code='index_interrupted',"
-                "error_message='服务重启中断了索引任务，请重试。',finished_at=now() WHERE status='running'"
+                "error_message='服务重启中断了索引任务，请重试。',finished_at=now() "
+                "WHERE status='running' AND engine='legacy'"
             )
             await conn.execute(
                 "DELETE FROM knowledge_chunks c USING knowledge_index_jobs j "
@@ -179,6 +192,8 @@ class IndexWorker:
             await asyncio.sleep(2)
 
     async def run_next(self) -> bool:
+        if await self.processing.run_next():
+            return True
         try:
             if await self.cleanup_deleted():
                 return True
@@ -188,7 +203,7 @@ class IndexWorker:
         async with self.store.pool.connection() as conn, conn.transaction():
             job = await fetch_one(
                 conn,
-                "SELECT * FROM knowledge_index_jobs WHERE status='queued' "
+                "SELECT * FROM knowledge_index_jobs WHERE status='queued' AND engine='legacy' "
                 "ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1",
             )
             if job is None:
@@ -219,6 +234,7 @@ class IndexWorker:
             )
         if document is None:
             return False
+        await self.processing.cleanup_document(document)
         await KnowledgeStorage().remove_document(
             document["tenant_id"], document["knowledge_base_id"], document["id"]
         )
@@ -374,7 +390,7 @@ class IndexWorker:
                 (job["tenant_id"], job["id"]),
             )
             await conn.execute(
-                "UPDATE knowledge_documents SET active_index_job_id=%s,updated_at=now() "
+                "UPDATE knowledge_documents SET active_index_job_id=%s,published_version=current_version,updated_at=now() "
                 "WHERE tenant_id=%s AND id=%s",
                 (job["id"], job["tenant_id"], job["document_id"]),
             )

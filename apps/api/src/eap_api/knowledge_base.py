@@ -61,6 +61,8 @@ class KnowledgeBaseInput(BaseModel):
     embedding_model_id: str | None = Field(
         default=None, min_length=1, max_length=256, pattern=r"^[^\x00]+$"
     )
+    analysis_model_id: str | None = Field(default=None, min_length=1, max_length=256)
+    vision_model_id: str | None = Field(default=None, min_length=1, max_length=256)
 
     @model_validator(mode="after")
     def compatible_mode(self) -> "KnowledgeBaseInput":
@@ -109,6 +111,9 @@ class KnowledgeDocumentView(DocumentMetadata):
     index_chunk_count: int | None = None
     index_error: str | None = None
     cleanup_pending: bool = False
+    published_version: int | None = None
+    draft_status: str | None = None
+    draft_revision: int | None = None
 
 
 def document_storage_key(
@@ -150,7 +155,10 @@ async def recover_document_uploads(store: ChatStore) -> None:
     async with store.pool.connection() as conn, conn.transaction():
         await conn.execute(
             "UPDATE knowledge_document_versions SET status='failed',error_message=%s "
-            "WHERE status='processing'",
+            "WHERE status='processing' AND NOT EXISTS(SELECT 1 FROM knowledge_document_drafts q "
+            "WHERE q.tenant_id=knowledge_document_versions.tenant_id "
+            "AND q.document_id=knowledge_document_versions.document_id "
+            "AND q.document_version=knowledge_document_versions.version)",
             (message,),
         )
         await conn.execute(
@@ -199,8 +207,8 @@ async def create_knowledge_base(payload: KnowledgeBaseInput, db: ControlDB) -> K
             row = await fetch_one(
                 conn,
                 "INSERT INTO knowledge_bases(tenant_id,id,name,description,enabled,chunking_config,retrieval_config,"
-                "indexing_technique,keyword_number,embedding_model_id) "
-                "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
+                "indexing_technique,keyword_number,embedding_model_id,analysis_model_id,vision_model_id) "
+                "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
                 (
                     tenant_id(),
                     knowledge_base_id,
@@ -212,6 +220,8 @@ async def create_knowledge_base(payload: KnowledgeBaseInput, db: ControlDB) -> K
                     payload.indexing_technique,
                     payload.keyword_number,
                     payload.embedding_model_id,
+                    payload.analysis_model_id,
+                    payload.vision_model_id,
                 ),
             )
     except UniqueViolation:
@@ -255,6 +265,8 @@ async def update_knowledge_base(
                     "indexing_technique",
                     "keyword_number",
                     "embedding_model_id",
+                    "analysis_model_id",
+                    "vision_model_id",
                 )
             }
             merged.update(payload.model_dump(include=fields))
@@ -266,13 +278,18 @@ async def update_knowledge_base(
                     "knowledge_index_mode_invalid",
                     "父子分段不能使用经济索引，请同时调整分段或索引方式。",
                 ) from None
-            if "embedding_model_id" in fields or "retrieval_config" in fields:
+            if fields & {
+                "embedding_model_id",
+                "retrieval_config",
+                "analysis_model_id",
+                "vision_model_id",
+            }:
                 await normalize_models(conn, effective)
             row = await fetch_one(
                 conn,
                 "UPDATE knowledge_bases SET name=%s,description=%s,enabled=%s,"
                 "chunking_config=%s,retrieval_config=%s,indexing_technique=%s,keyword_number=%s,"
-                "embedding_model_id=%s,updated_at=now() "
+                "embedding_model_id=%s,analysis_model_id=%s,vision_model_id=%s,updated_at=now() "
                 "WHERE tenant_id=%s AND id=%s RETURNING *",
                 (
                     payload.name,
@@ -283,6 +300,8 @@ async def update_knowledge_base(
                     effective.indexing_technique,
                     effective.keyword_number,
                     effective.embedding_model_id,
+                    effective.analysis_model_id,
+                    effective.vision_model_id,
                     tenant_id(),
                     knowledge_base_id,
                 ),
@@ -296,6 +315,10 @@ async def update_knowledge_base(
 
 async def normalize_models(conn: Conn, payload: KnowledgeBaseInput) -> None:
     settings = get_settings()
+    from eap_api.knowledge_engine import chat_provider
+
+    await chat_provider(conn, settings, payload.analysis_model_id)
+    await chat_provider(conn, settings, payload.vision_model_id)
     if payload.embedding_model_id:
         model_id = await find_model(conn, payload.embedding_model_id)
         if not model_id:
@@ -384,7 +407,9 @@ class ChunkPage(BaseModel):
     job_id: str | None = None
     document_version: int | None = None
     chunking_config: ChunkingConfig | None = None
-    offset_basis: Literal["extracted_text", "preprocessed_text"] = "preprocessed_text"
+    offset_basis: Literal["extracted_text", "preprocessed_text", "published_chunks"] = (
+        "preprocessed_text"
+    )
     indexing_technique: IndexingTechnique = "high_quality"
     keyword_number: int = 10
     chunker: str | None = None
@@ -508,7 +533,8 @@ async def list_document_chunks(
         # Keep one published job selected throughout count+page; never show partial jobs.
         document = await fetch_one(
             conn,
-            "SELECT active_index_job_id,current_version FROM knowledge_documents "
+            "SELECT active_index_job_id,COALESCE(published_version,current_version) AS current_version "
+            "FROM knowledge_documents "
             "WHERE tenant_id=%s AND knowledge_base_id=%s AND id=%s AND status<>'deleted' FOR SHARE",
             (tenant_id(), knowledge_base_id, document_id),
         )
@@ -517,7 +543,7 @@ async def list_document_chunks(
         job_id = document["active_index_job_id"]
         job = await fetch_one(
             conn,
-            "SELECT chunker,chunking_config,indexing_technique,keyword_number FROM knowledge_index_jobs "
+            "SELECT chunker,chunking_config,indexing_technique,keyword_number,engine FROM knowledge_index_jobs "
             "WHERE tenant_id=%s AND id=%s AND status='succeeded'",
             (tenant_id(), job_id),
         )
@@ -555,7 +581,11 @@ async def list_document_chunks(
         chunking_config=ChunkingConfig.model_validate(job["chunking_config"])
         if job and job["chunking_config"]
         else None,
-        offset_basis="preprocessed_text" if job and job["chunking_config"] else "extracted_text",
+        offset_basis="published_chunks"
+        if job and job["engine"] == "lightrag"
+        else "preprocessed_text"
+        if job and job["chunking_config"]
+        else "extracted_text",
         indexing_technique=job["indexing_technique"] if job else "high_quality",
         keyword_number=job["keyword_number"] if job else 10,
         chunker=job["chunker"] if job else None,
@@ -570,9 +600,12 @@ async def list_documents(knowledge_base_id: str, db: ControlDB) -> list[Knowledg
             conn,
             "SELECT d.*,v.extracted_storage_key,v.extracted_char_count,v.page_count,"
             "j.id AS index_job_id,j.status AS index_status,j.completed_chunks AS index_completed_chunks,"
-            "j.chunk_count AS index_chunk_count,j.error_message AS index_error "
+            "j.chunk_count AS index_chunk_count,j.error_message AS index_error,"
+            "q.status AS draft_status,q.revision AS draft_revision "
             "FROM knowledge_documents d JOIN knowledge_document_versions v "
             "ON v.tenant_id=d.tenant_id AND v.document_id=d.id AND v.version=d.current_version "
+            "LEFT JOIN knowledge_document_drafts q ON q.tenant_id=d.tenant_id "
+            "AND q.document_id=d.id AND q.document_version=d.current_version "
             "LEFT JOIN LATERAL (SELECT * FROM knowledge_index_jobs j WHERE j.tenant_id=d.tenant_id "
             "AND j.document_id=d.id ORDER BY j.created_at DESC,j.id DESC LIMIT 1) j ON true "
             "WHERE d.tenant_id=%s AND d.knowledge_base_id=%s ORDER BY d.created_at DESC,d.id",
@@ -654,6 +687,13 @@ async def delete_document(knowledge_base_id: str, document_id: str, db: ControlD
             return Response(status_code=204)
         if document["status"] == "processing":
             raise ControlError(409, "document_processing", "文档正在解析，请稍后重试。")
+        if await fetch_one(
+            conn,
+            "SELECT 1 FROM knowledge_processing_jobs WHERE tenant_id=%s AND document_id=%s "
+            "AND status IN ('queued','running')",
+            (tenant_id(), document_id),
+        ):
+            raise ControlError(409, "document_processing", "文档正在处理，请稍后重试。")
         await invalidate_indexes(conn, document_id)
         await conn.execute(
             "UPDATE knowledge_documents SET status='deleted',deleted_at=now(),updated_at=now(),"
@@ -662,6 +702,10 @@ async def delete_document(knowledge_base_id: str, document_id: str, db: ControlD
         )
         await conn.execute(
             "UPDATE knowledge_document_versions SET status='deleted' WHERE tenant_id=%s AND document_id=%s",
+            (tenant_id(), document_id),
+        )
+        await conn.execute(
+            "UPDATE knowledge_document_drafts SET status='deleted' WHERE tenant_id=%s AND document_id=%s",
             (tenant_id(), document_id),
         )
     return Response(status_code=204)

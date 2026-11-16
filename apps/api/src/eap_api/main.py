@@ -41,6 +41,7 @@ from eap_api.knowledge_index import IndexWorker
 from eap_api.knowledge_index import router as knowledge_index_router
 from eap_api.knowledge_permissions import public_router as knowledge_public_router
 from eap_api.knowledge_retrieval import router as knowledge_retrieval_router
+from eap_api.knowledge_workflow import router as knowledge_workflow_router
 from eap_api.model_config import ModelConfigurationError
 from eap_api.quotas import router as quotas_router
 from eap_api.request_context import request_id_context, trace_id_context
@@ -259,6 +260,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(admin_router)
         app.include_router(identity_admin_router)
         app.include_router(knowledge_base_router)
+        app.include_router(knowledge_workflow_router)
         app.include_router(knowledge_index_router)
         app.include_router(knowledge_retrieval_router)
         app.include_router(models_router)

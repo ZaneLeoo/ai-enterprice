@@ -1,5 +1,5 @@
 import { ContractError, isErrorResponse } from "@eap/contracts";
-import type { ChatMessageView, Question, RunView, SessionView } from "@eap/contracts";
+import type { ChatMessageView, Question, RunView, SessionView, components } from "@eap/contracts";
 
 export type {
   KnowledgeSource,
@@ -32,16 +32,7 @@ export type Run = Pick<
 > &
   Partial<Pick<RunView, "user_message_id" | "trace_id" | "execution_ms" | "snapshot">>;
 
-export type KnowledgeSourceDetail = {
-  document_id: string;
-  document_title: string;
-  original_filename: string;
-  document_version: number;
-  ordinal: number;
-  start_char: number;
-  end_char: number;
-  content: string;
-};
+export type KnowledgeSourceDetail = components["schemas"]["KnowledgeSourceDetail"];
 export type QuestionRequest = {
   question_id: string;
   run_id: string;

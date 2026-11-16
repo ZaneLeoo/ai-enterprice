@@ -1,6 +1,33 @@
 # Phase 4 知识库工作台后端契约
 
-更新：2026-11-10。管理端与 MCP 共用下述后端能力；本轮按负责人追加授权完成 Admin 真实文件预览功能接入，沿用现有界面设计。
+更新日期为 2026-11-17。管理端与 MCP 共用下述后端能力。
+
+## 结构化文档工作流
+
+新上传入口采用 Docling 与 LightRAG。管理员依次完成上传、自动解析与切片、原文及解析预览、修改调整、发布入库和访问测试。支持 PDF、DOCX、UTF-8 TXT 与 Markdown，单文件上限 20 MiB。PDF 原文使用与 Chat 相同的 EmbedPDF 阅读器，TXT/Markdown 可内嵌查看，DOCX 可打开原文件并查看解析结果。
+
+解析器生成文本、表格、图片元素及物理页码、位置和资产关联。普通正文按结构与目标字符数合并，超长正文拆分，大表按行组拆分并重复表头。视觉模型为可选图片描述器，文字分析模型用于 LightRAG 图谱索引，Embedding 沿用 1024 维模型契约。各模型从后台模型库选取，密钥仅由服务端解析。
+
+以下路径均位于 `/api/v1/admin/knowledge-bases/{base_id}` 下。
+
+| 方法与路径                                                 | 行为                                                                                                                                      |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /document-drafts`                                    | multipart 上传 `file`、`title`，自动创建持久解析任务。可传 `document_id` 与 `expected_version` 更新文件，`max_chunk_chars` 为 200 至 4000 |
+| `GET /documents/{id}/draft`                                | 返回解析状态、revision、元素、资产及可编辑切片                                                                                            |
+| `PUT /documents/{id}/draft`                                | 提交 `expected_revision` 和完整 `chunks`，保存人工调整                                                                                    |
+| `POST /documents/{id}/prepare`                             | 提交 `expected_revision` 与 `max_chunk_chars`，重新解析与切片                                                                             |
+| `POST /documents/{id}/publish`                             | 提交 `expected_revision`，冻结启用切片和模型版本并排队发布                                                                                |
+| `GET /documents/{id}/versions/{version}/original`          | 读取对应版本原文件                                                                                                                        |
+| `GET /documents/{id}/versions/{version}/assets/{asset_id}` | 读取解析图片                                                                                                                              |
+| `POST /search`                                             | 复用知识库检索测试与规范来源                                                                                                              |
+
+`KnowledgeDraftView`、`DraftChunk` 和编辑请求由 Pydantic 导出到共享 API 契约。切片可编辑正文、拆分、合并和排除。服务端根据 `element_ids` 重新计算页码、图片和类型，校验标识唯一、至少一个启用切片及文档大小。revision 冲突返回 409，处理中再次提交返回 409。处理失败保留错误状态，可重新解析或重试发布。
+
+解析结果先保存为草稿。新文件和人工修改在发布成功后生效，发布前成员仍可使用上一版。发布按知识库增量复制 release 并替换该文档，完成后在数据库事务中切换有效指针。图片路径在发布任务中冻结，重新解析生成独立目录。发布切片的字符偏移以 `published_chunks` 为基准。
+
+LightRAG 的混合检索返回引擎排名，来源字段 `ranking="engine_rank"`、`score=1/(rank+1)`。该排名不应用相似度阈值。全文与关键词路径继续读取规范切片，可选外部 Rerank 保留原有行为。Agent 只接收经有效发布版本验证的原始证据，由 Deep Agents 生成最终回答。来源详情增加页码、原文和图片链接，访问时重新检查当前 Agent 绑定。
+
+迁移 `0032_structured_knowledge` 保存草稿、任务、发布版本、release、来源元数据和图片快照。已有文档继续通过原索引路径访问，可更新文件后进入结构化工作流。首版 LightRAG 采用单服务本地持久存储，部署及验收方式见 [开发说明](development.md)。
 
 ## Agent 自动检索依赖与资料范围
 

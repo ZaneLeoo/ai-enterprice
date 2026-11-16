@@ -85,6 +85,11 @@ class KnowledgeSource(BaseModel):
     search_method: SearchMethod = "semantic"
     keywords: list[str] = Field(default_factory=lambda: list[str]())
     child_hits: list[ChildHit] = Field(default_factory=lambda: list[ChildHit]())
+    pages: list[int] = Field(default_factory=lambda: list[int]())
+    kind: str = "text"
+    asset_urls: list[str] = Field(default_factory=list)
+    original_url: str | None = None
+    ranking: str = "similarity"
 
 
 class RetrievalDiagnostic(BaseModel):
@@ -124,13 +129,15 @@ async def visible_versions(
 ) -> list[VersionKey]:
     rows = await fetch_all(
         conn,
-        "SELECT d.id,d.active_index_job_id,d.current_version FROM knowledge_documents d JOIN knowledge_bases k "
+        "SELECT d.id,d.active_index_job_id,"
+        "COALESCE(d.published_version,d.current_version) AS current_version "
+        "FROM knowledge_documents d JOIN knowledge_bases k "
         "ON k.tenant_id=d.tenant_id AND k.id=d.knowledge_base_id "
         "JOIN knowledge_index_jobs j ON j.tenant_id=d.tenant_id AND j.id=d.active_index_job_id "
-        "AND j.document_id=d.id AND j.document_version=d.current_version "
+        "AND j.document_id=d.id AND j.document_version=COALESCE(d.published_version,d.current_version) "
         "WHERE d.tenant_id=%s AND d.knowledge_base_id=ANY(%s) AND k.enabled "
         "AND d.status='ready' AND j.status='succeeded' AND (%s OR j.profile=%s) "
-        "AND j.indexing_technique=k.indexing_technique",
+        "AND (j.engine='lightrag' OR j.indexing_technique=k.indexing_technique)",
         (
             scope.tenant_id,
             list(scope.knowledge_base_ids),
@@ -207,14 +214,18 @@ async def candidates(
         conn,
         "WITH terms AS (SELECT * FROM jsonb_to_recordset(%s::jsonb) AS t(term text,weight float8,pattern text)), "
         "scored AS MATERIALIZED (SELECT c.job_id,c.document_id,c.document_version,c.ordinal,"
-        "c.start_char,c.end_char,c.content,c.keywords,u.child_ordinal,u.content AS match_content,"
-        "d.knowledge_base_id,d.title AS document_title,d.original_filename, "
+        "c.start_char,c.end_char,c.content,c.keywords,c.source_metadata,u.child_ordinal,u.content AS match_content,"
+        "d.knowledge_base_id,d.title AS document_title,"
+        "COALESCE(v.original_filename,d.original_filename) AS original_filename, "
         + vector_sql
         + " AS vector_score, "
         "(SELECT COALESCE(sum(CASE WHEN " + match_sql + " THEN t.weight ELSE 0 END) "
         "/ NULLIF(sum(t.weight),0),0) FROM terms t)::float8 AS keyword_score "
         "FROM knowledge_chunks c JOIN knowledge_documents d ON d.tenant_id=c.tenant_id "
-        "AND d.id=c.document_id AND d.active_index_job_id=c.job_id AND d.current_version=c.document_version "
+        "AND d.id=c.document_id AND d.active_index_job_id=c.job_id "
+        "AND COALESCE(d.published_version,d.current_version)=c.document_version "
+        "JOIN knowledge_document_versions v ON v.tenant_id=c.tenant_id "
+        "AND v.document_id=c.document_id AND v.version=c.document_version "
         "LEFT JOIN knowledge_child_chunks h ON h.tenant_id=c.tenant_id AND h.job_id=c.job_id AND h.parent_ordinal=c.ordinal "
         "CROSS JOIN LATERAL (SELECT h.ordinal AS child_ordinal,COALESCE(h.content,c.content) AS content,"
         "CASE WHEN h.ordinal IS NULL THEN c.embedding ELSE h.embedding END AS embedding,"
@@ -306,14 +317,17 @@ async def search(
     configs: dict[str, RetrievalConfig] = {}
     base_models: dict[str, tuple[str | None, int | None, Settings]] = {}
     techniques: dict[str, IndexingTechnique] = {}
+    base_details: dict[str, dict[str, Any]] = {}
     async with store.pool.connection() as conn:
         bases = await fetch_all(
             conn,
-            "SELECT id,retrieval_config,indexing_technique,embedding_model_id FROM knowledge_bases "
+            "SELECT id,retrieval_config,indexing_technique,embedding_model_id,"
+            "analysis_model_id,vision_model_id,active_release_id,release_models FROM knowledge_bases "
             "WHERE tenant_id=%s AND id=ANY(%s) AND enabled ORDER BY id",
             (scope.tenant_id, list(scope.knowledge_base_ids)),
         )
         for base in bases:
+            base_details[base["id"]] = base
             config = effective_config(base["retrieval_config"], payload)
             techniques[base["id"]] = base["indexing_technique"]
             if base["indexing_technique"] == "economical":
@@ -344,8 +358,17 @@ async def search(
     if not any(before.values()):
         return search_result([], diagnostics)
     vectors: dict[str, list[float]] = {}
+    native_versions: set[VersionKey] = set()
+    async with store.pool.connection() as conn:
+        jobs = await fetch_all(
+            conn,
+            "SELECT document_id,id,document_version FROM knowledge_index_jobs "
+            "WHERE tenant_id=%s AND engine='lightrag' AND status='succeeded' AND id=ANY(%s)",
+            (scope.tenant_id, list({key[1] for values in before.values() for key in values})),
+        )
+        native_versions = {(job["document_id"], job["id"], job["document_version"]) for job in jobs}
     for base, config in configs.items():
-        if before[base] and config.search_method in {"semantic", "hybrid"}:
+        if before[base] - native_versions and config.search_method in {"semantic", "hybrid"}:
             selected = base_models[base][2]
             fingerprint = profile_id(selected)
             if fingerprint not in vectors:
@@ -360,18 +383,43 @@ async def search(
         if not versions:
             ranked[base] = []
             continue
+        legacy_versions = (
+            versions - native_versions
+            if config.search_method in {"semantic", "hybrid"}
+            else versions
+        )
         async with store.pool.connection() as conn:
             model_id, model_version, selected = base_models[base]
             if config.search_method in {"semantic", "hybrid"}:
                 await embedding_settings(conn, settings, model_id, model_version)
-            rows = await candidates(
-                conn,
-                scope.tenant_id,
-                base,
-                versions,
-                config,
-                payload.query,
-                vectors.get(profile_id(selected)),
+            rows = (
+                await candidates(
+                    conn,
+                    scope.tenant_id,
+                    base,
+                    legacy_versions,
+                    config,
+                    payload.query,
+                    vectors.get(profile_id(selected)),
+                )
+                if legacy_versions
+                else []
+            )
+        if versions & native_versions and config.search_method in {"semantic", "hybrid"}:
+            from eap_api.knowledge_engine_retrieval import native_candidates
+
+            rows.extend(
+                await native_candidates(
+                    store,
+                    settings,
+                    scope.tenant_id,
+                    base_details[base],
+                    versions & native_versions,
+                    payload.query,
+                    profile_id(selected),
+                    config.top_k * 3,
+                    config.search_method,
+                )
             )
         if config.reranking_enable and config.reranking_mode == "reranking_model" and rows:
             # Recheck before sending any document to an external reranker.
@@ -392,7 +440,7 @@ async def search(
                     async with store.pool.connection() as conn:
                         await rerank_settings(conn, settings, config)
                     rows = [
-                        {**rows[index], "score": score, "rerank_score": score}
+                        {**rows[index], "score": score, "rerank_score": score, "ranking": "rerank"}
                         for index, score in scores
                     ]
                     diagnostic.reranking_applied = True
@@ -403,7 +451,9 @@ async def search(
         ranked[base] = [
             row
             for row in group_parent_hits(rows)
-            if not config.score_threshold_enabled or row["score"] >= config.score_threshold
+            if row.get("ranking") == "engine_rank"
+            or not config.score_threshold_enabled
+            or row["score"] >= config.score_threshold
         ][: config.top_k]
     latest = await current_versions(store, settings, load_scope, scope.tenant_id)
     async with store.pool.connection() as conn:
@@ -420,8 +470,24 @@ async def search(
     for _, _, row in merged:
         if version_key(row) not in latest:
             continue
-        citation = f"KB:{row['document_id']}:v{row['document_version']}:c{row['ordinal']}"
+        metadata: dict[str, Any] = row.get("source_metadata") or {}
+        publication = f":i{row['job_id']}" if metadata else ""
+        citation = (
+            f"KB:{row['document_id']}:v{row['document_version']}{publication}:c{row['ordinal']}"
+        )
         url = f"/api/v1/knowledge-bases/{row['knowledge_base_id']}/sources/{row['job_id']}/{row['ordinal']}"
+        document_path = (
+            f"/api/v1/knowledge-bases/{row['knowledge_base_id']}/documents/"
+            f"{row['document_id']}/versions/{row['document_version']}"
+        )
+        row.update(
+            pages=metadata.get("pages", []),
+            kind=metadata.get("kind", "text"),
+            asset_urls=[
+                document_path + "/assets/" + asset for asset in metadata.get("asset_ids", [])
+            ],
+            original_url=document_path + "/original" if metadata else None,
+        )
         sources.append(KnowledgeSource.model_validate({**row, "citation_id": citation, "url": url}))
         if len(sources) == cap:
             break

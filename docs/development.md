@@ -293,3 +293,39 @@ pwsh -NoProfile -File scripts/verify-control-browser.ps1
 ```
 
 DeepSeek 暂不可用时，真实链路脚本可显式追加 `--siliconflow-chat`，浏览器脚本可加 `-SiliconFlowChat`，仅在一次性测试库中使用 Qwen/Qwen3-30B-A3B-Instruct-2507，不修改 `.env` 或项目默认模型。报告位于忽略的 `.local/phase-4-results/knowledge-live.json`。模拟企业样本的成功不能替代真实企业业务验收；详见阶段验收中的质量范围。
+
+## Docling 与 LightRAG 文档工作流
+
+2026-11-17 新增 `apps/rag` 与 Compose 的 `rag` 服务。API、知识 MCP 通过私有网络访问该服务，服务使用独立的 `EAP_KNOWLEDGE_RAG_TOKEN`。运行初始化脚本会为新旧 `.env` 补齐随机 Token，然后重新创建相关容器。
+
+```powershell
+pwsh -NoProfile -File scripts/init-env.ps1
+docker compose build api rag admin chat
+docker compose up -d
+```
+
+API 启动应用 `0032_structured_knowledge` 迁移。rag、API 使用相同 UID 10001 访问 knowledge-data，rag-data 保存 LightRAG release，rag-models 保存 CPU 解析模型缓存。首次 PDF 解析需要下载 Docling/OCR 模型，离线部署需预置缓存。卷需要随业务数据备份，RAG 镜像可重新构建。
+
+RAG 服务设置 2 CPU 和 4 GiB 内存上限，单文档 CPU 子进程解析后退出，图片描述、文字分析和 Embedding 使用后台配置的远程模型。首次交付采用单 API 知识任务循环、单 RAG 服务及本地 JSON/NanoVectorDB/NetworkX 存储。并发处理和高可用部署需另行验证。
+
+后台知识库点击“添加文件”或“导入文档创建”，选择文字分析模型、可选图片描述模型与 Embedding 后上传。自动处理完成可并排查看原文与解析元素，修改、拆分、合并或排除切片，保存后点击“发布入库”。“访问测试”查询已发布资料，Agent 通过整库绑定使用相同证据。DOCX 原文件使用打开/下载入口，解析内容支持预览。
+
+`pnpm check` 同时检查 API 与 RAG 的 Ruff、Pyright 和 pytest。真实模型浏览器验收使用一次性数据库，并复用本机模型目录中的加密凭据。先启动以下隔离服务，待 18000 端口就绪再运行测试。
+
+```powershell
+$structuredScripts = (Resolve-Path scripts).Path
+$structuredResults = Join-Path (Get-Location) '.local/structured-verification'
+New-Item -ItemType Directory -Path $structuredResults -Force | Out-Null
+docker compose run --rm -d --no-deps --name eap-structured-verification `
+  -p '127.0.0.1:18000:8000' -v "${structuredScripts}:/checks:ro" `
+  -v "${structuredResults}:/eap-e2e" api `
+  /app/.venv/bin/python /checks/structured-knowledge-server.py
+$env:EAP_API_PROXY = 'http://127.0.0.1:18000'
+$env:EAP_CONTROL_CREDENTIALS = Join-Path $structuredResults 'credentials.json'
+$env:EAP_STRUCTURED_CREDENTIALS = $env:EAP_CONTROL_CREDENTIALS
+$env:EAP_RAG_MANUAL = 'C:\Dylan\AI\RAG\framework-evaluation-2026-11-16\round-2\samples\AC37-maintenance-manual.pdf'
+pnpm exec playwright test --config playwright.control.config.ts tests/control-plane/structured-knowledge.spec.ts
+docker stop --timeout 20 eap-structured-verification
+```
+
+该专项会调用真实模型并重启本地 rag 服务，应在独立验收环境运行。模型名称和 15 页合成手册属于固定评测夹具，普通应用配置通过后台选取。隔离 API 停止后删除临时数据库与凭据，保留其知识库 ID 清单，用于核对并清理共享卷内的验收目录。

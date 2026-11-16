@@ -1,0 +1,352 @@
+"""Durable structured-document work on the API's existing single index loop."""
+
+import asyncio
+import hashlib
+from typing import Any
+
+from psycopg.types.json import Jsonb
+
+from eap_api.config import Settings
+from eap_api.control_db import fetch_one
+from eap_api.control_errors import ControlError
+from eap_api.knowledge_engine import call_engine, providers
+from eap_api.knowledge_keyword import extract_keywords
+from eap_api.knowledge_storage import KnowledgeStorage
+from eap_api.store import ChatStore
+
+
+class KnowledgeProcessingWorker:
+    def __init__(self, store: ChatStore, settings: Settings) -> None:
+        self.store, self.settings = store, settings
+
+    async def recover(self) -> None:
+        async with self.store.pool.connection() as conn, conn.transaction():
+            await conn.execute(
+                "UPDATE knowledge_processing_jobs SET status='queued',started_at=NULL "
+                "WHERE status='running'"
+            )
+            await conn.execute(
+                "UPDATE knowledge_index_jobs SET status='queued',started_at=NULL "
+                "WHERE engine='lightrag' AND status='running'"
+            )
+
+    async def run_next(self) -> bool:
+        async with self.store.pool.connection() as conn, conn.transaction():
+            job = await fetch_one(
+                conn,
+                "SELECT * FROM knowledge_processing_jobs WHERE status='queued' "
+                "ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1",
+            )
+            if job is None:
+                return False
+            await conn.execute(
+                "UPDATE knowledge_processing_jobs SET status='running',started_at=now() WHERE id=%s",
+                (job["id"],),
+            )
+        try:
+            async with asyncio.timeout(2400):
+                if job["kind"] == "prepare":
+                    await self.prepare(job)
+                else:
+                    await self.publish(job)
+        except asyncio.CancelledError:
+            # The service may finish its idempotent release while the API restarts.
+            # Recovery replays this durable request with the same release ID.
+            raise
+        except Exception as error:  # noqa: BLE001 -- persist safe errors and keep the durable queue alive.
+            message = (
+                error.message
+                if isinstance(error, ControlError)
+                else "文档处理失败，请检查模型配置与处理服务后重试。"
+            )
+            async with self.store.pool.connection() as conn, conn.transaction():
+                await conn.execute(
+                    "UPDATE knowledge_processing_jobs SET status='failed',error_message=%s,finished_at=now() "
+                    "WHERE id=%s AND status='running'",
+                    (message, job["id"]),
+                )
+                await conn.execute(
+                    "UPDATE knowledge_index_jobs SET status='failed',error_message=%s,finished_at=now() "
+                    "WHERE id=%s AND status IN ('queued','running')",
+                    (message, job["id"]),
+                )
+                await conn.execute(
+                    "UPDATE knowledge_document_drafts SET status='failed',error_message=%s,updated_at=now() "
+                    "WHERE tenant_id=%s AND document_id=%s AND document_version=%s AND status<>'deleted' "
+                    "AND EXISTS(SELECT 1 FROM knowledge_processing_jobs WHERE id=%s AND status='failed')",
+                    (
+                        message,
+                        job["tenant_id"],
+                        job["document_id"],
+                        job["document_version"],
+                        job["id"],
+                    ),
+                )
+        return True
+
+    async def context(self, job: dict[str, Any]) -> dict[str, Any]:
+        async with self.store.pool.connection() as conn:
+            row = await fetch_one(
+                conn,
+                "SELECT d.*,k.enabled AS base_enabled,k.analysis_model_id,k.vision_model_id,"
+                "k.embedding_model_id,k.active_release_id,v.storage_key AS version_storage_key,v.media_type,"
+                "COALESCE(v.original_filename,d.original_filename) AS original_filename "
+                "FROM knowledge_documents d JOIN knowledge_bases k "
+                "ON k.tenant_id=d.tenant_id AND k.id=d.knowledge_base_id "
+                "JOIN knowledge_document_versions v ON v.tenant_id=d.tenant_id AND v.document_id=d.id "
+                "AND v.version=%s WHERE d.tenant_id=%s AND d.id=%s",
+                (job["document_version"], job["tenant_id"], job["document_id"]),
+            )
+            if not row or not row["base_enabled"] or row["status"] == "deleted":
+                raise ControlError(
+                    409, "knowledge_processing_superseded", "文档已删除或知识库已停用。"
+                )
+            if row["current_version"] != job["document_version"]:
+                raise ControlError(409, "knowledge_processing_superseded", "文档版本已变化。")
+            row["providers"] = await providers(
+                conn,
+                self.settings,
+                job["payload"].get("models", row),
+                require_analysis=job["kind"] == "publish",
+            )
+        return row
+
+    async def prepare(self, job: dict[str, Any]) -> None:
+        document = await self.context(job)
+        output_key = (
+            document["version_storage_key"].removesuffix("/source") + "/parses/" + job["id"]
+        )
+        async with self.store.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE knowledge_document_drafts SET status='processing',error_message=NULL,updated_at=now() "
+                "WHERE tenant_id=%s AND document_id=%s AND document_version=%s",
+                (job["tenant_id"], job["document_id"], job["document_version"]),
+            )
+        result = await call_engine(
+            self.settings,
+            "/prepare",
+            {
+                "source_key": document["version_storage_key"],
+                "output_key": output_key,
+                "filename": document["original_filename"],
+                "media_type": document["media_type"],
+                "max_chars": job["payload"]["max_chunk_chars"],
+                "providers": document["providers"],
+            },
+        )
+        await self.context(job)
+        for asset in result["assets"]:
+            asset["storage_key"] = output_key + "/" + asset.pop("filename")
+        chunks = result.pop("chunks")
+        text = "\n\n".join(element["content"] for element in result["elements"])
+        extracted_key = output_key + "/extracted.txt"
+        await KnowledgeStorage().write(extracted_key, text.encode("utf-8"))
+        async with self.store.pool.connection() as conn, conn.transaction():
+            current = await fetch_one(
+                conn,
+                "SELECT status,current_version FROM knowledge_documents "
+                "WHERE tenant_id=%s AND id=%s FOR UPDATE",
+                (job["tenant_id"], job["document_id"]),
+            )
+            if (
+                not current
+                or current["status"] == "deleted"
+                or current["current_version"] != job["document_version"]
+            ):
+                raise ControlError(409, "knowledge_processing_superseded", "文档版本已变化。")
+            await conn.execute(
+                "UPDATE knowledge_document_drafts SET status='ready',parsed=%s,chunks=%s,"
+                "revision=revision+1,error_message=NULL,updated_at=now() "
+                "WHERE tenant_id=%s AND document_id=%s AND document_version=%s",
+                (
+                    Jsonb(result),
+                    Jsonb(chunks),
+                    job["tenant_id"],
+                    job["document_id"],
+                    job["document_version"],
+                ),
+            )
+            await conn.execute(
+                "UPDATE knowledge_document_versions SET status='ready',extracted_storage_key=%s,"
+                "extracted_char_count=%s,page_count=%s WHERE tenant_id=%s AND document_id=%s AND version=%s",
+                (
+                    extracted_key,
+                    len(text),
+                    result["page_count"],
+                    job["tenant_id"],
+                    job["document_id"],
+                    job["document_version"],
+                ),
+            )
+            await conn.execute(
+                "UPDATE knowledge_documents SET status='ready',last_error=NULL,updated_at=now() "
+                "WHERE tenant_id=%s AND id=%s",
+                (job["tenant_id"], job["document_id"]),
+            )
+            await conn.execute(
+                "UPDATE knowledge_processing_jobs SET status='succeeded',finished_at=now() WHERE id=%s",
+                (job["id"],),
+            )
+
+    async def publish(self, job: dict[str, Any]) -> None:
+        document = await self.context(job)
+        parent_release = document["active_release_id"]
+        async with self.store.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE knowledge_index_jobs SET status='running',started_at=now() WHERE id=%s",
+                (job["id"],),
+            )
+        await call_engine(
+            self.settings,
+            "/releases",
+            {
+                "tenant_id": job["tenant_id"],
+                "knowledge_base_id": document["knowledge_base_id"],
+                "release_id": job["id"],
+                "parent_release_id": parent_release,
+                "profile": job["payload"]["profile"],
+                "providers": document["providers"],
+                "document": {
+                    "document_id": document["id"],
+                    "job_id": job["id"],
+                    "title": document["title"],
+                    "chunks": job["payload"]["chunks"],
+                },
+            },
+        )
+        await self.context(job)
+        async with self.store.pool.connection() as conn, conn.transaction():
+            base = await fetch_one(
+                conn,
+                "SELECT active_release_id,enabled FROM knowledge_bases WHERE tenant_id=%s AND id=%s FOR UPDATE",
+                (job["tenant_id"], document["knowledge_base_id"]),
+            )
+            current = await fetch_one(
+                conn,
+                "SELECT status,current_version FROM knowledge_documents "
+                "WHERE tenant_id=%s AND id=%s FOR UPDATE",
+                (job["tenant_id"], document["id"]),
+            )
+            draft = await fetch_one(
+                conn,
+                "SELECT revision,status FROM knowledge_document_drafts "
+                "WHERE tenant_id=%s AND document_id=%s AND document_version=%s FOR UPDATE",
+                (job["tenant_id"], document["id"], job["document_version"]),
+            )
+            if (
+                not base
+                or not base["enabled"]
+                or base["active_release_id"] != parent_release
+                or not current
+                or current["status"] == "deleted"
+                or current["current_version"] != job["document_version"]
+                or not draft
+                or draft["revision"] != job["payload"]["revision"]
+                or draft["status"] != "publishing"
+            ):
+                raise ControlError(
+                    409, "knowledge_publish_superseded", "草稿或发布状态已变化，请重新发布。"
+                )
+            await conn.execute(
+                "DELETE FROM knowledge_chunks WHERE tenant_id=%s AND job_id=%s",
+                (job["tenant_id"], job["id"]),
+            )
+            offset = 0
+            keywords = extract_keywords([chunk["content"] for chunk in job["payload"]["chunks"]])
+            for ordinal, chunk in enumerate(job["payload"]["chunks"]):
+                content = chunk["content"]
+                await conn.execute(
+                    "INSERT INTO knowledge_chunks(tenant_id,job_id,document_id,document_version,"
+                    "ordinal,start_char,end_char,content,content_sha256,keywords,source_metadata) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (
+                        job["tenant_id"],
+                        job["id"],
+                        document["id"],
+                        job["document_version"],
+                        ordinal,
+                        offset,
+                        offset + len(content),
+                        content,
+                        hashlib.sha256(content.encode()).hexdigest(),
+                        keywords[ordinal],
+                        Jsonb({key: value for key, value in chunk.items() if key != "content"}),
+                    ),
+                )
+                offset += len(content) + 2
+            await conn.execute(
+                "UPDATE knowledge_index_jobs SET status='succeeded',completed_chunks=chunk_count,finished_at=now() "
+                "WHERE id=%s",
+                (job["id"],),
+            )
+            await conn.execute(
+                "UPDATE knowledge_documents SET active_index_job_id=%s,published_version=%s,status='ready',"
+                "updated_at=now() WHERE tenant_id=%s AND id=%s",
+                (job["id"], job["document_version"], job["tenant_id"], document["id"]),
+            )
+            await conn.execute(
+                "UPDATE knowledge_bases SET active_release_id=%s,release_profile=%s,release_models=%s "
+                "WHERE tenant_id=%s AND id=%s",
+                (
+                    job["id"],
+                    job["payload"]["profile"],
+                    Jsonb(job["payload"]["models"]),
+                    job["tenant_id"],
+                    document["knowledge_base_id"],
+                ),
+            )
+            await conn.execute(
+                "UPDATE knowledge_document_drafts SET status='published',updated_at=now() "
+                "WHERE tenant_id=%s AND document_id=%s AND document_version=%s",
+                (job["tenant_id"], document["id"], job["document_version"]),
+            )
+            await conn.execute(
+                "UPDATE knowledge_processing_jobs SET status='succeeded',finished_at=now() WHERE id=%s",
+                (job["id"],),
+            )
+
+    async def cleanup_document(self, document: dict[str, Any]) -> None:
+        async with self.store.pool.connection() as conn:
+            base = await fetch_one(
+                conn,
+                "SELECT * FROM knowledge_bases WHERE tenant_id=%s AND id=%s",
+                (document["tenant_id"], document["knowledge_base_id"]),
+            )
+            if not base or not base["active_release_id"]:
+                return
+            model_config = await providers(
+                conn, self.settings, base["release_models"], require_analysis=True
+            )
+        parent = base["active_release_id"]
+        release = (
+            "cleanup-" + hashlib.sha256(f"{document['id']}:{parent}".encode()).hexdigest()[:32]
+        )
+        await call_engine(
+            self.settings,
+            "/releases",
+            {
+                "tenant_id": document["tenant_id"],
+                "knowledge_base_id": document["knowledge_base_id"],
+                "release_id": release,
+                "parent_release_id": parent,
+                "profile": base["release_profile"],
+                "providers": model_config,
+                "remove_document_id": document["id"],
+            },
+        )
+        async with self.store.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE knowledge_bases SET active_release_id=%s "
+                "WHERE tenant_id=%s AND id=%s AND active_release_id=%s",
+                (release, document["tenant_id"], document["knowledge_base_id"], parent),
+            )
+        await call_engine(
+            self.settings,
+            "/purge-document",
+            {
+                "tenant_id": document["tenant_id"],
+                "knowledge_base_id": document["knowledge_base_id"],
+                "document_id": document["id"],
+                "active_release_id": release,
+            },
+        )

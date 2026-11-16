@@ -1,8 +1,16 @@
 # EAP 开发进度
 
-更新日期：2026-11-16（Asia/Shanghai）。本文件随任务推进更新，是当前状态入口；历史阶段证据另存验收文档。
+更新日期：2026-11-17（Asia/Shanghai）。本文件随任务推进更新，是当前状态入口；历史阶段证据另存验收文档。
 
 ## 当前状态
+
+- Docling + LightRAG 知识库工作流已完成本地交付（2026-11-17，IMP-080）。新增独立 RAG 服务、结构化草稿、版本化发布、原文和图片访问及 Admin 编辑工作台，打通上传、自动解析与切片、原文/解析预览、修改调整、发布入库和访问测试。切片使用结构与长度规则，大表分组重复表头，视觉模型描述图片，LightRAG 提供索引和证据，由 Deep Agents 完成回答。真实模型端到端验收通过，15 页手册包含 13 张表格、5 个图片区域、56 个切片，覆盖 OCR、人工编辑、发布换版、纯语义/混合检索、服务重启、角色到 Agent 授权、原文图片访问、撤权及删除清理。`pnpm check` 通过，前端 101 项、API 432 项、RAG 4 项，生产构建及 7 项 Chat 引用/阅读器回归通过。旧知识库真实 PostgreSQL 合同与迁移往返通过，补测 DOCX 表格与图片解析。迁移为 `0032_structured_knowledge`，本地十个容器健康。RAG 设置 2 CPU、4 GiB 上限，本轮解析峰值约 2.40 GiB，无 OOM。首版使用单 API 知识调度循环、单 RAG 进程和本地持久索引，DOCX 原文通过打开文件查看，复杂企业资料与生产联合负载继续评测。接口与部署见 [工作台契约](knowledge-workbench-api.md) 和 [开发说明](development.md)。提交通过 `git log -1 --oneline -- apps/rag/src/eap_rag/engine.py` 查询。
+
+- Docling + 新版 LightRAG 视觉补测已完成（2026-11-16，IMP-079）。沿用同一份 15 页 AC37 手册、32 题和三个模型，复用实际 Docling JSON 与原图，通过上游 IR/sidecar 和原生图片/表格分析入库。完成 32 条文字回答及六条检索资产回连后的视觉回答，两种路径均达到核心答案 32/32，图片题 6/6、扫描题 3/3，与原 RAG-Anything 在本题集持平。入库实测 190.586 秒，另计历史 CPU 解析 113.328 秒，122 次 Embedding 请求处理 967 条文本，原 RAG-Anything 为 653 次请求、702 条文本，请求量不能直接换算费用。发现照片误判冷水机、续表局部最低价扩展到全表、额外缺失声明和来源映射问题。docling-serve、REST 与生产数据库继续待验，详见 [补测结果](rag-complex-manual-evaluation-2026-11-16.md)。
+
+- 多模态 RAG 第二轮复杂手册评估已完成（2026-11-16，IMP-078）。生成 15 页 AC37 合成维修手册与独立 32 题，包含产品图、合并单元格、跨页续表和扫描记录。三组共 96 次真实生成回答，人工复核核心答案为 RAG-Anything 多模态 32/32、Docling + 新版 LightRAG 文字/图谱 28/32、EAP 实际解析/切片的内存语义对照 24/32。多模态另发现引用错页、额外资料缺失声明和部件身份推断。Linux 2 CPU、3 GiB 解析成功，约 175 秒、峰值约 2.88 GiB；默认与低内存配置的 2 GiB 均 OOM。识别 13 张表、5 个图片区域，七组合并关系保留六组。RAG-Anything 本次完整入库约 495 秒，653 次 Embedding，请求量与图谱收益需收敛。框架 SDK/文字对照与生产全链路范围分别记录，详见 [第二轮评估](rag-complex-manual-evaluation-2026-11-16.md)。
+
+- 多模态 RAG 框架首轮基础评估已完成（2026-11-16，IMP-077，基线 `f74990c`）。独立拉取 Docling、RAG-Anything 和 LightRAG，使用 CPU 解析中文表格、扫描页、上游图片 PDF 与现有 Markdown。Docling 保存表格结构、图片和来源位置，扫描件 OCR 通过。LightRAG 1.5.8 SDK 在真实 DeepSeek 和 Qwen 下各通过九项入库、证据检索、workspace 隔离、持久化重开与删除后向量检索检查。RAG-Anything 1.4.5 搭配 LightRAG 1.4.16 和 Docling，完成 PDF 自动处理、图谱索引及表格/图片问答，另发现重复记录状态、坐标映射、Windows 图片路径与模型回调复制等接入问题。解析 HTML 预览已导出并检查。当前为独立样本评估，完整服务、数据库存储、生产并发与 EAP 接入待验证，详见 [评估记录](rag-framework-evaluation-2026-11-16.md)。
 
 - 共享 API 与 Run/SSE 契约首轮已完成（2026-11-16，IMP-076，基线 `1f5dd6b`）。新增服务端 `chat_contract.py` 和 `@eap/contracts`，Session、Run、公开 Agent 与提问回执使用明确响应模型，18 类事件按 `kind` 区分，HTTP 通过 OpenAPI、事件通过 JSON Schema 离线导出。Chat 与 Admin 复用生成类型和标准错误结构，SSE 与历史事件入口执行同源校验，保留按帧提交、seq 去重、轮询补取和提问恢复。`pnpm check` 增加生成一致性检查。完整门禁通过，前端 101 项、后端 430 项，生产构建及 17 项桌面浏览器回归通过。真实库 1239 条事件、5 个 Run、3 个会话读取校验通过，隔离库覆盖 HTTP、Deep Agents 暂停恢复、幂等回答、撤权和迁移，并验证非法事件回滚正文与序号。生成漂移故障注入能正确拒绝陈旧文件。事件与错误校验器独立生成，Admin 主包约 2.14 MB，Chat 主包约 1.50 MB，仍有既有分块体积提示。部分管理目录、知识详情和 Artifact DTO 按模块接续。接口使用与边界见 [Run 契约](run-api.md)，提交通过 `git log -1 --oneline -- apps/api/src/eap_api/chat_contract.py` 查询。
 

@@ -1,13 +1,15 @@
 """Agent knowledge bindings and authenticated source access."""
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Response
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
 from eap_api.config import get_settings
 from eap_api.control_db import Conn, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
-from eap_api.identity import resolve_principal
+from eap_api.identity import Principal, resolve_principal
 from eap_api.identity_auth import PrincipalDep
 from eap_api.knowledge_retrieval import KnowledgeScope, visible_documents
 from eap_api.store import ChatStore
@@ -29,6 +31,22 @@ async def validate_knowledge_bindings(conn: Conn, tenant: str, base_ids: list[st
 
 
 public_router = APIRouter(prefix="/api/v1/knowledge-bases", tags=["knowledge"])
+
+
+class KnowledgeSourceDetail(BaseModel):
+    document_id: str
+    document_title: str
+    original_filename: str
+    document_version: int
+    ordinal: int
+    start_char: int
+    end_char: int
+    content: str
+    keywords: list[str] = Field(default_factory=lambda: list[str]())
+    pages: list[int] = Field(default_factory=lambda: list[int]())
+    kind: str = "text"
+    asset_urls: list[str] = Field(default_factory=lambda: list[str]())
+    original_url: str | None = None
 
 
 @public_router.get("")
@@ -55,7 +73,7 @@ async def get_source(
     response: Response,
     db: Annotated[ChatStore, Depends(get_store)],
     principal: PrincipalDep,
-) -> dict[str, object]:
+) -> KnowledgeSourceDetail:
     settings = get_settings()
     async with db.pool.connection() as conn:
         from eap_api.agent_catalog import current_agent_resources
@@ -71,13 +89,84 @@ async def get_source(
         docs = await visible_documents(conn, settings, scope)
         row = await fetch_one(
             conn,
-            "SELECT d.id AS document_id,d.title AS document_title,d.original_filename,c.document_version,c.ordinal,c.start_char,c.end_char,c.content,c.keywords "
+            "SELECT d.id AS document_id,d.title AS document_title,"
+            "COALESCE(v.original_filename,d.original_filename) AS original_filename,"
+            "c.document_version,c.ordinal,c.start_char,c.end_char,c.content,c.keywords,c.source_metadata "
             "FROM knowledge_chunks c JOIN knowledge_documents d ON d.tenant_id=c.tenant_id AND d.id=c.document_id "
-            "AND d.active_index_job_id=c.job_id AND d.current_version=c.document_version AND d.status='ready' "
+            "AND d.active_index_job_id=c.job_id AND COALESCE(d.published_version,d.current_version)=c.document_version AND d.status='ready' "
+            "JOIN knowledge_document_versions v ON v.tenant_id=c.tenant_id "
+            "AND v.document_id=c.document_id AND v.version=c.document_version "
             "WHERE c.tenant_id=%s AND d.knowledge_base_id=%s AND c.job_id=%s AND c.ordinal=%s AND d.id=ANY(%s)",
             (current.identity.tenant_id, knowledge_base_id, job_id, ordinal, docs),
         )
     if row is None:
         raise ControlError(404, "knowledge_source_not_found", "来源不可访问或已失效。")
     response.headers["Cache-Control"] = "no-store"
-    return row
+    metadata: dict[str, Any] = row.pop("source_metadata", {}) or {}
+    document_path = (
+        f"/api/v1/knowledge-bases/{knowledge_base_id}/documents/{row['document_id']}"
+        f"/versions/{row['document_version']}"
+    )
+    row.update(
+        pages=metadata.get("pages", []),
+        kind=metadata.get("kind", "text"),
+        asset_urls=[document_path + "/assets/" + asset for asset in metadata.get("asset_ids", [])],
+        original_url=document_path + "/original" if metadata else None,
+    )
+    return KnowledgeSourceDetail.model_validate(row)
+
+
+async def authorize_document(
+    conn: Conn, principal: Principal, base_id: str, document_id: str, version: int
+) -> str:
+    from eap_api.agent_catalog import current_agent_resources
+
+    current = await resolve_principal(conn, principal.identity)
+    reachable = await current_agent_resources(conn, current, "knowledge_base")
+    if base_id not in reachable:
+        raise ControlError(404, "knowledge_source_not_found", "来源不可访问或已失效。")
+    row = await fetch_one(
+        conn,
+        "SELECT d.id FROM knowledge_documents d JOIN knowledge_bases k "
+        "ON k.tenant_id=d.tenant_id AND k.id=d.knowledge_base_id "
+        "WHERE d.tenant_id=%s AND d.knowledge_base_id=%s AND d.id=%s "
+        "AND COALESCE(d.published_version,d.current_version)=%s AND d.status='ready' "
+        "AND d.active_index_job_id IS NOT NULL AND k.enabled",
+        (current.identity.tenant_id, base_id, document_id, version),
+    )
+    if row is None:
+        raise ControlError(404, "knowledge_source_not_found", "来源不可访问或已失效。")
+    return current.identity.tenant_id
+
+
+@public_router.get("/{base_id}/documents/{document_id}/versions/{version}/original")
+async def public_original(
+    base_id: str,
+    document_id: str,
+    version: int,
+    db: Annotated[ChatStore, Depends(get_store)],
+    principal: PrincipalDep,
+) -> FileResponse:
+    from eap_api.knowledge_workflow import original_response
+
+    async with db.pool.connection() as conn:
+        tenant = await authorize_document(conn, principal, base_id, document_id, version)
+        return await original_response(conn, tenant, base_id, document_id, version)
+
+
+@public_router.get("/{base_id}/documents/{document_id}/versions/{version}/assets/{asset_id}")
+async def public_asset(
+    base_id: str,
+    document_id: str,
+    version: int,
+    asset_id: str,
+    db: Annotated[ChatStore, Depends(get_store)],
+    principal: PrincipalDep,
+) -> FileResponse:
+    from eap_api.knowledge_workflow import asset_response
+
+    async with db.pool.connection() as conn:
+        tenant = await authorize_document(conn, principal, base_id, document_id, version)
+        return await asset_response(
+            conn, tenant, base_id, document_id, version, asset_id, published=True
+        )

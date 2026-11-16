@@ -70,6 +70,8 @@ services:
       EAP_ADMIN_COOKIE_SECURE: ${EAP_ADMIN_COOKIE_SECURE:-false}
       EAP_IDENTITY_TENANT_ID: ${EAP_IDENTITY_TENANT_ID:-demo-enterprise}
       EAP_KNOWLEDGE_STORAGE_DIR: /var/lib/eap/knowledge
+      EAP_KNOWLEDGE_RAG_URL: http://rag:8040
+      EAP_KNOWLEDGE_RAG_TOKEN: ${EAP_KNOWLEDGE_RAG_TOKEN:-}
       EAP_ARTIFACT_ENABLED: ${EAP_ARTIFACT_ENABLED:-false}
       EAP_ARTIFACT_STORAGE_DIR: /var/lib/eap/artifacts
       EAP_ARTIFACT_RUNNER_URL: http://artifact-runner:8030
@@ -184,6 +186,40 @@ services:
       timeout: 3s
       retries: 5
 
+  rag:
+    <<: *service
+    image: eap/rag:${EAP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: infra/rag.Dockerfile
+    read_only: true
+    cap_drop: [ALL]
+    cpus: 2
+    mem_limit: 4g
+    volumes:
+      - knowledge-data:/var/lib/eap/knowledge
+      - rag-data:/var/lib/eap/rag
+      - rag-models:/var/cache/eap/models
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    environment:
+      EAP_KNOWLEDGE_STORAGE_DIR: /var/lib/eap/knowledge
+      EAP_RAG_STORAGE_DIR: /var/lib/eap/rag
+      EAP_RAG_TOKEN: ${EAP_KNOWLEDGE_RAG_TOKEN:-}
+      EAP_MODEL_ALLOWED_HOSTS: *model-allowed-hosts
+    healthcheck:
+      test:
+        [
+          CMD,
+          /app/.venv/bin/python,
+          -c,
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8040/healthz', timeout=2)",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
+
   office-sandbox:
     profiles: [artifact-image]
     image: eap/office-sandbox:dev
@@ -235,6 +271,8 @@ services:
       EAP_RESOURCE_KEY: ${EAP_RESOURCE_KEY:-}
       EAP_MODEL_ALLOWED_HOSTS: *model-allowed-hosts
       EAP_KNOWLEDGE_MCP_ENABLED: "true"
+      EAP_KNOWLEDGE_RAG_URL: http://rag:8040
+      EAP_KNOWLEDGE_RAG_TOKEN: ${EAP_KNOWLEDGE_RAG_TOKEN:-}
       EAP_EMBEDDING_BASE_URL: ${EAP_EMBEDDING_BASE_URL:-https://api.siliconflow.cn/v1}
       EAP_EMBEDDING_MODEL: ${EAP_EMBEDDING_MODEL:-Qwen/Qwen3-Embedding-4B}
       EAP_EMBEDDING_DIMENSIONS: ${EAP_EMBEDDING_DIMENSIONS:-1024}
@@ -294,6 +332,8 @@ services:
 
 volumes:
   knowledge-data:
+  rag-data:
+  rag-models:
   artifact-data:
   postgres-data:
   redis-data:

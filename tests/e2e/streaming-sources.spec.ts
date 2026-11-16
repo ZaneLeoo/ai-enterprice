@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { parseRunEvent, type RunEvent } from "@eap/contracts";
 
 test("正文在结束前逐步显示，官方引用图标可查看原文并在撤权后拒绝", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "桌面业务范围");
@@ -26,7 +27,7 @@ test("正文在结束前逐步显示，官方引用图标可查看原文并在�
     "KB-001 电脑无法开机\n" +
     "检查电源线与插座，记录指示灯状态。\n".repeat(150) +
     "原文末尾：拔除外设后重试。";
-  const events: { run_id: string; seq: number; kind: string; data: object }[] = [];
+  const events: RunEvent[] = [];
   let client: ServerResponse | undefined;
   let access: "allowed" | "revoked" | "expired" = "allowed";
   let sourceReads = 0;
@@ -49,14 +50,20 @@ test("正文在结束前逐步显示，官方引用图标可查看原文并在�
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
-  function emit(kind: string, data: object) {
-    const event = { run_id: run.id, seq: ++run.seq, kind, data };
+  function emit(kind: RunEvent["kind"], data: object) {
+    const event = parseRunEvent(
+      JSON.stringify({ run_id: run.id, seq: ++run.seq, kind, data, created_at: run.created_at }),
+    );
     events.push(event);
     client!.write(`id: ${event.seq}\nevent: run_event\ndata: ${JSON.stringify(event)}\n\n`);
   }
   await page.route("**/api/v1/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
-    if (path === source.url) {
+    if (path === "/api/v1/auth/session") {
+      await route.fulfill({
+        json: { authenticated: true, user_id: "tester", tenant_id: "tenant" },
+      });
+    } else if (path === source.url) {
       sourceReads++;
       await route.fulfill(
         access === "allowed"
@@ -77,6 +84,7 @@ test("正文在结束前逐步显示，官方引用图标可查看原文并在�
               json: {
                 error: {
                   code: access === "revoked" ? "knowledge_source_not_found" : "user_auth_required",
+                  message: access === "revoked" ? "来源不可访问或已失效。" : "请先登录工作助手。",
                 },
               },
             },
@@ -113,6 +121,7 @@ test("正文在结束前逐步显示，官方引用图标可查看原文并在�
       category: "tool",
       name: "knowledge_search",
       display_name: "知识检索",
+      args: { query: run.input },
     });
     emit("tool.completed", {
       tool_call_id: "kb-search",
