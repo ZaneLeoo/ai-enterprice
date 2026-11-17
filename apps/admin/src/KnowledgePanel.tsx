@@ -61,7 +61,6 @@ import {
   RetrievalStrategyEditor,
 } from "./KnowledgeWorkbenchParts";
 import { DifyKnowledgeWizard } from "./KnowledgeWizard";
-import { KnowledgeDocumentWorkbench } from "./KnowledgeDocumentWorkbench";
 import {
   type ChunkPageResponse,
   DEFAULT_CHUNKING_CONFIG,
@@ -87,8 +86,6 @@ type DocumentRow = {
   index_chunk_count: number | null;
   index_error: string | null;
   cleanup_pending: boolean;
-  draft_status?: string | null;
-  published_version?: number | null;
 };
 
 type IndexJob = {
@@ -148,7 +145,6 @@ export function KnowledgePanel({
   const [selected, setSelected] = useState("");
   const selectedRef = useRef("");
   const [wizardMode, setWizardMode] = useState<"create_kb" | "add_doc" | null>(null);
-  const [draftDocumentId, setDraftDocumentId] = useState<string | null>(null);
   const [navTab, setNavTab] = useState<"documents" | "hitTesting" | "settings">("documents");
   const [docSearch, setDocSearch] = useState("");
   const [docStatusFilter, setDocStatusFilter] = useState<string>("all");
@@ -212,7 +208,6 @@ export function KnowledgePanel({
     selectedRef.current = id;
     setSelected(id);
     setWizardMode(null);
-    setDraftDocumentId(null);
     setNavTab("documents");
     setChunkDoc(null);
     setChunkPage(null);
@@ -250,10 +245,7 @@ export function KnowledgePanel({
     if (
       !selected ||
       !documents.some(
-        (doc) =>
-          doc.cleanup_pending ||
-          ["queued", "running"].includes(doc.index_status ?? "") ||
-          ["queued", "processing", "publishing"].includes(doc.draft_status ?? ""),
+        (doc) => doc.cleanup_pending || ["queued", "running"].includes(doc.index_status ?? ""),
       )
     )
       return;
@@ -415,28 +407,16 @@ export function KnowledgePanel({
           busy={busy}
           action={action}
           onCancel={() => setWizardMode(null)}
+          onOpenEmptyBaseModal={() => {
+            setWizardMode(null);
+            openCreateBase();
+          }}
           onCompleteToDocuments={(kbId) => {
             setWizardMode(null);
             selectBase(kbId);
           }}
         />
       </>
-    );
-  }
-
-  if (base && draftDocumentId) {
-    return (
-      <KnowledgeDocumentWorkbench
-        key={draftDocumentId}
-        base={base}
-        documentId={draftDocumentId}
-        models={data.models}
-        onBack={() => {
-          setDraftDocumentId(null);
-          void loadDocuments();
-        }}
-        onPublished={() => void loadDocuments()}
-      />
     );
   }
 
@@ -911,9 +891,7 @@ export function KnowledgePanel({
                                 strong
                                 disabled={doc.status === "deleted"}
                                 onClick={() => {
-                                  if (doc.status === "deleted") return;
-                                  if (doc.draft_status) setDraftDocumentId(doc.id);
-                                  else void loadDocumentChunks(doc, "", 0);
+                                  if (doc.status !== "deleted") void loadDocumentChunks(doc, "", 0);
                                 }}
                               >
                                 {doc.title}
@@ -928,13 +906,11 @@ export function KnowledgePanel({
                       {
                         title: "分段模式",
                         width: 90,
-                        render: (_, doc) => (
+                        render: () => (
                           <span className="eap-meta-pill">
-                            {doc.draft_status
-                              ? "结构化"
-                              : normalizeChunking(base.chunking_config).mode === "parent_child"
-                                ? "父子"
-                                : "通用"}
+                            {normalizeChunking(base.chunking_config).mode === "parent_child"
+                              ? "父子"
+                              : "通用"}
                           </span>
                         ),
                       },
@@ -972,18 +948,9 @@ export function KnowledgePanel({
                               />
                               {doc.status === "deleted"
                                 ? "已删除"
-                                : doc.draft_status
-                                  ? ({
-                                      queued: "等待解析",
-                                      processing: "解析与切片中",
-                                      ready: "草稿待发布",
-                                      publishing: "发布中",
-                                      published: "已发布",
-                                      failed: "处理失败",
-                                    }[doc.draft_status] ?? doc.draft_status)
-                                  : (statusLabels[doc.index_status ?? ""] ??
-                                    statusLabels[doc.status] ??
-                                    doc.status)}
+                                : (statusLabels[doc.index_status ?? ""] ??
+                                  statusLabels[doc.status] ??
+                                  doc.status)}
                             </span>
                             {doc.index_status === "running" && (
                               <Progress
@@ -1014,13 +981,9 @@ export function KnowledgePanel({
                               size="small"
                               type="text"
                               disabled={!!busy || doc.status === "deleted"}
-                              onClick={() =>
-                                doc.draft_status
-                                  ? setDraftDocumentId(doc.id)
-                                  : void loadDocumentChunks(doc, "", 0)
-                              }
+                              onClick={() => void loadDocumentChunks(doc, "", 0)}
                             >
-                              预览与调整
+                              查看切片
                             </Button>
                             <Button
                               size="small"
@@ -1065,17 +1028,15 @@ export function KnowledgePanel({
                                 ["queued", "running"].includes(doc.index_status ?? "")
                               }
                               onClick={() =>
-                                doc.draft_status
-                                  ? setDraftDocumentId(doc.id)
-                                  : void perform(
-                                      "knowledge-index",
-                                      () =>
-                                        adminApi(
-                                          `${path}/documents/${doc.id}/index-jobs${doc.index_status === "failed" && doc.index_job_id ? `/${doc.index_job_id}/retry` : ""}`,
-                                          { method: "POST" },
-                                        ),
-                                      "索引任务已排队",
-                                    )
+                                void perform(
+                                  "knowledge-index",
+                                  () =>
+                                    adminApi(
+                                      `${path}/documents/${doc.id}/index-jobs${doc.index_status === "failed" && doc.index_job_id ? `/${doc.index_job_id}/retry` : ""}`,
+                                      { method: "POST" },
+                                    ),
+                                  "索引任务已排队",
+                                )
                               }
                             >
                               {doc.index_status === "failed" ? "重试索引" : "重建索引"}
@@ -1656,20 +1617,17 @@ export function KnowledgePanel({
             if (!file) return;
             const body = new FormData();
             body.set("title", values.title);
-            if (replacing) {
-              body.set("expected_version", String(replacing.current_version));
-              body.set("document_id", replacing.id);
-            }
+            if (replacing) body.set("expected_version", String(replacing.current_version));
             body.set("file", file);
             if (
               await perform(
                 "knowledge-upload",
                 () =>
-                  adminApi(`${path}/document-drafts`, {
+                  adminApi(`${path}/documents${replacing ? `/${replacing.id}/versions` : ""}`, {
                     method: "POST",
                     body,
                   }),
-                "文档已上传并开始自动解析",
+                "文档已上传",
               )
             )
               setUploading(false);
@@ -1684,8 +1642,8 @@ export function KnowledgePanel({
                 type="info"
                 showIcon
                 style={{ marginBottom: 12 }}
-                title="新版本先保存为草稿"
-                description="完成预览、调整并发布后，成员开始使用新版本。"
+                title="新版本上传后，旧版本立即停止检索"
+                description="新版本解析或索引失败时需重新上传或重试，不会自动使用旧内容回答。"
               />
             )}
             <Form.Item
@@ -1708,7 +1666,7 @@ export function KnowledgePanel({
                   拖拽文件至此，或者点击选择文件
                 </Typography.Text>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  支持 PDF（含扫描页）、DOCX、TXT、Markdown，单文件上限 20 MiB
+                  支持 PDF（含文本）、DOCX、TXT、Markdown，单文件上限 20 MiB
                 </Typography.Text>
               </Upload.Dragger>
             </Form.Item>

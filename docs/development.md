@@ -296,6 +296,8 @@ DeepSeek 暂不可用时，真实链路脚本可显式追加 `--siliconflow-chat
 
 ## Docling 与 LightRAG 文档工作流
 
+2026-11-17，按负责人后续要求，Admin 知识库前端已恢复为接入结构化功能之前的三步向导与分段页面。当前 Admin 使用原有上传、预览和索引接口。下文的结构化服务与 API 已部署，结构化草稿编辑、原文预览与发布的 Admin 入口待重新设计后接入。专用 `structured-knowledge.spec.ts` 中的工作台浏览器步骤需要随新方案调整，以下历史验收命令应在完成调整后再执行。
+
 2026-11-17 新增 `apps/rag` 与 Compose 的 `rag` 服务。API、知识 MCP 通过私有网络访问该服务，服务使用独立的 `EAP_KNOWLEDGE_RAG_TOKEN`。运行初始化脚本会为新旧 `.env` 补齐随机 Token，然后重新创建相关容器。
 
 ```powershell

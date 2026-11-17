@@ -190,8 +190,6 @@ export type KnowledgeBase = {
   indexing_technique?: KnowledgeIndexingTechnique;
   keyword_number?: number;
   embedding_model_id?: string | null;
-  analysis_model_id?: string | null;
-  vision_model_id?: string | null;
 };
 export type UiComponent = {
   id: string;

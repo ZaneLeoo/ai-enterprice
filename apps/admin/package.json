@@ -11,7 +11,6 @@
   },
   "dependencies": {
     "@eap/contracts": "workspace:*",
-    "@embedpdf/viewer-react": "3.1.0",
     "@lobehub/icons-static-svg": "1.102.0",
     "antd": "6.7.0",
     "lucide-react": "1.69.0",
