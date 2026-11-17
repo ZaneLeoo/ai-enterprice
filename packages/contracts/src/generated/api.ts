@@ -479,6 +479,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/admin/knowledge-bases/{base_id}/documents/{document_id}/draft/content": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Save Draft Content */
+    put: operations["save_draft_content_api_v1_admin_knowledge_bases__base_id__documents__document_id__draft_content_put"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/admin/knowledge-bases/{base_id}/documents/{document_id}/prepare": {
     parameters: {
       query?: never;
@@ -2070,11 +2087,8 @@ export interface components {
       expected_version?: number | null;
       /** File */
       file: string;
-      /**
-       * Max Chunk Chars
-       * @default 1600
-       */
-      max_chunk_chars?: number;
+      /** Max Chunk Chars */
+      max_chunk_chars?: number | null;
       /** Title */
       title: string;
     };
@@ -2554,6 +2568,18 @@ export interface components {
       kind?: string;
       /** Pages */
       pages?: number[];
+    };
+    /** DraftContentEdit */
+    DraftContentEdit: {
+      chunking_config?: components["schemas"]["ChunkingConfig"] | null;
+      /** Elements */
+      elements: components["schemas"]["KnowledgeParsedElement"][];
+      /** Expected Revision */
+      expected_revision: number;
+      /** Markdown */
+      markdown?: string | null;
+      /** Max Chunk Chars */
+      max_chunk_chars: number;
     };
     /** DraftEdit */
     DraftEdit: {
@@ -3185,8 +3211,11 @@ export interface components {
     KnowledgeParsedDocument: {
       /** Assets */
       assets?: components["schemas"]["KnowledgeParsedAsset"][];
+      chunking_config?: components["schemas"]["ChunkingConfig"] | null;
       /** Elements */
       elements?: components["schemas"]["KnowledgeParsedElement"][];
+      /** Markdown */
+      markdown?: string | null;
       /** Page Count */
       page_count?: number | null;
       /** Parser */
@@ -9772,6 +9801,114 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["DraftEdit"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["KnowledgeDraftView"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  save_draft_content_api_v1_admin_knowledge_bases__base_id__documents__document_id__draft_content_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        base_id: string;
+        document_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DraftContentEdit"];
       };
     };
     responses: {

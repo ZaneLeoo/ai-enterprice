@@ -296,7 +296,7 @@ DeepSeek 暂不可用时，真实链路脚本可显式追加 `--siliconflow-chat
 
 ## Docling 与 LightRAG 文档工作流
 
-2026-11-17，按负责人后续要求，Admin 知识库前端已恢复为接入结构化功能之前的三步向导与分段页面。当前 Admin 使用原有上传、预览和索引接口。下文的结构化服务与 API 已部署，结构化草稿编辑、原文预览与发布的 Admin 入口待重新设计后接入。专用 `structured-knowledge.spec.ts` 中的工作台浏览器步骤需要随新方案调整，以下历史验收命令应在完成调整后再执行。
+2026-11-17，Admin 在原有三步向导与分段页面中接入自动解析、Markdown 编辑、实时预览与发布。Docling 负责解析文件，API 使用原有分隔符、长度、重叠和清洗规则切片。右侧提供分段预览、解析文档与原文件页签。专用 `structured-knowledge.spec.ts` 中的旧工作台浏览器步骤仍需随新界面调整，以下历史完整验收命令应在完成调整后再执行。
 
 2026-11-17 新增 `apps/rag` 与 Compose 的 `rag` 服务。API、知识 MCP 通过私有网络访问该服务，服务使用独立的 `EAP_KNOWLEDGE_RAG_TOKEN`。运行初始化脚本会为新旧 `.env` 补齐随机 Token，然后重新创建相关容器。
 
@@ -306,11 +306,13 @@ docker compose build api rag admin chat
 docker compose up -d
 ```
 
-API 启动应用 `0032_structured_knowledge` 迁移。rag、API 使用相同 UID 10001 访问 knowledge-data，rag-data 保存 LightRAG release，rag-models 保存 CPU 解析模型缓存。首次 PDF 解析需要下载 Docling/OCR 模型，离线部署需预置缓存。卷需要随业务数据备份，RAG 镜像可重新构建。
+API 启动应用数据库迁移，当前最新为 `0033_draft_chunk_size`。rag、API 使用相同 UID 10001 访问 knowledge-data，rag-data 保存 LightRAG release，rag-models 保存 CPU 解析模型缓存。首次 PDF 解析需要下载 Docling/OCR 模型，离线部署需预置缓存。卷需要随业务数据备份，RAG 镜像可重新构建。
 
 RAG 服务设置 2 CPU 和 4 GiB 内存上限，单文档 CPU 子进程解析后退出，图片描述、文字分析和 Embedding 使用后台配置的远程模型。首次交付采用单 API 知识任务循环、单 RAG 服务及本地 JSON/NanoVectorDB/NetworkX 存储。并发处理和高可用部署需另行验证。
 
-后台知识库点击“添加文件”或“导入文档创建”，选择文字分析模型、可选图片描述模型与 Embedding 后上传。自动处理完成可并排查看原文与解析元素，修改、拆分、合并或排除切片，保存后点击“发布入库”。“访问测试”查询已发布资料，Agent 通过整库绑定使用相同证据。DOCX 原文件使用打开/下载入口，解析内容支持预览。
+后台知识库点击“添加文件”或“导入文档创建”，上传后自动解析并进入原有第二步。在“解析文档”中编辑 Markdown 并实时预览，通过空行和自定义分隔符调整边界，点击“保存并重新分段”或左侧“预览块”应用当前配置。确认“分段预览”后点击“发布入库”，检索测试查询已发布资料，Agent 通过整库绑定使用相同证据。
+
+2026-11-17，表格功能完成负责人验证。第二步的配置与预览分栏可以拖动调整宽度。旧发布快照中的标题空块在重新分段并发布后更新，来源 ID 映射修复可以直接读取既有 LightRAG 索引。后台图片预览、描述编辑与配置将在后续图片任务中补齐。
 
 `pnpm check` 同时检查 API 与 RAG 的 Ruff、Pyright 和 pytest。真实模型浏览器验收使用一次性数据库，并复用本机模型目录中的加密凭据。先启动以下隔离服务，待 18000 端口就绪再运行测试。
 
@@ -331,3 +333,5 @@ docker stop --timeout 20 eap-structured-verification
 ```
 
 该专项会调用真实模型并重启本地 rag 服务，应在独立验收环境运行。模型名称和 15 页合成手册属于固定评测夹具，普通应用配置通过后台选取。隔离 API 停止后删除临时数据库与凭据，保留其知识库 ID 清单，用于核对并清理共享卷内的验收目录。
+
+当前三步向导回归使用相同的隔离服务与 `EAP_STRUCTURED_CREDENTIALS`，运行 `pnpm exec playwright test --config playwright.control.config.ts tests/control-plane/knowledge.spec.ts -g '全屏三步向导'`，覆盖 Markdown 编辑、保存重分段、发布、召回详情和再次导入。普通 `verify-control-browser.ps1` 环境使用独立知识目录，缺少共享 RAG 目录，因此该专项按凭据条件跳过，避免将其视为真实解析验收。

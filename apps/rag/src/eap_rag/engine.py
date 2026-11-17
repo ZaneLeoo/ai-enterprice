@@ -13,7 +13,7 @@ from typing import Any
 
 from lightrag import LightRAG, QueryParam
 from lightrag.namespace import CONFIG_JSON_FILE_NAME
-from lightrag.utils import EmbeddingFunc
+from lightrag.utils import EmbeddingFunc, sanitize_text_for_encoding
 from lightrag.utils_pipeline import make_custom_chunk_id
 
 from eap_rag.models import ModelClient
@@ -173,14 +173,25 @@ async def build_release(payload: dict[str, Any]) -> dict[str, Any]:
                         f"片段 {ordinal + 1}\n{chunk['content']}"
                     )
                     texts.append(text)
-                    manifest["sources"][make_custom_chunk_id(doc_key, text)] = {
+                    manifest["sources"][
+                        make_custom_chunk_id(doc_key, sanitize_text_for_encoding(text))
+                    ] = {
                         "document_id": document_id,
                         "job_id": document["job_id"],
                         "ordinal": ordinal,
                     }
                 await core.ainsert_custom_chunks("\n\n".join(texts), texts, doc_id=doc_key)
                 status = await core.doc_status.get_by_id(doc_key)
-                if not status or status.get("status") != "processed":
+                source_ids = {
+                    chunk_id
+                    for chunk_id, source in manifest["sources"].items()
+                    if source["document_id"] == document_id
+                }
+                if (
+                    not status
+                    or status.get("status") != "processed"
+                    or set(status.get("chunks_list", [])) != source_ids
+                ):
                     raise ValueError("知识索引未完整生成。")
                 manifest["documents"][document_id] = document["job_id"]
         # Written after finalize_storages, so publication never observes partial stores.
@@ -208,12 +219,31 @@ async def search_release(payload: dict[str, Any]) -> list[dict[str, Any]]:
                     enable_rerank=False,
                 ),
             )
-        # The caller receives canonical source identities, not unverified graph prose.
-        result = []
-        for chunk in response.get("data", {}).get("chunks", []):
-            source = manifest["sources"].get(chunk["chunk_id"])
-            if source and source not in result:
-                result.append(source)
+            result = []
+            for chunk in response.get("data", {}).get("chunks", []):
+                chunk_id = chunk["chunk_id"]
+                source = manifest["sources"].get(chunk_id)
+                if source is None:
+                    stored = await core.text_chunks.get_by_id(chunk_id)
+                    if stored:
+                        doc_key = stored.get("full_doc_id", "")
+                        document_id = doc_key.removeprefix("doc-")
+                        job_id = manifest["documents"].get(document_id)
+                        ordinal = stored.get("chunk_order_index")
+                        if (
+                            doc_key == "doc-" + document_id
+                            and job_id
+                            and type(ordinal) is int
+                            and ordinal >= 0
+                            and make_custom_chunk_id(doc_key, stored["content"]) == chunk_id
+                        ):
+                            source = {
+                                "document_id": document_id,
+                                "job_id": job_id,
+                                "ordinal": ordinal,
+                            }
+                if source and source not in result:
+                    result.append(source)
         return result
 
 

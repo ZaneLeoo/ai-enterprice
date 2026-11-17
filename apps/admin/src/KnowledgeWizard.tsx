@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Col, Flex, Input, Progress, Row, Space, Typography, Upload } from "antd";
 import type { UploadFile } from "antd";
+import type { components } from "@eap/contracts";
 import {
   ArrowLeft,
   ArrowRight,
@@ -22,12 +23,12 @@ import type {
 } from "./catalog";
 import {
   ChunkingFieldsEditor,
-  DifyLivePreviewPane,
   IndexingTechniqueEditor,
   RetrievalStrategyEditor,
 } from "./KnowledgeWorkbenchParts";
+import { DraftDocumentPane } from "./KnowledgeMarkdownEditor";
+import { draftMarkdown, parseMarkdown } from "./knowledgeMarkdown";
 import {
-  type ChunkPageResponse,
   DEFAULT_CHUNKING_CONFIG,
   DEFAULT_RETRIEVAL_CONFIG,
   normalizeChunking,
@@ -35,6 +36,8 @@ import {
   resolveDefaultModelId,
   SEARCH_METHOD_META,
 } from "./knowledgeConfig";
+
+type KnowledgeDraft = components["schemas"]["KnowledgeDraftView"];
 
 type UploadedDocSummary = {
   id: string;
@@ -56,9 +59,11 @@ export function DifyKnowledgeWizard({
   onCancel,
   onOpenEmptyBaseModal,
   onCompleteToDocuments,
+  targetDocument = null,
 }: {
-  mode: "create_kb" | "add_doc";
+  mode: "create_kb" | "add_doc" | "edit_doc";
   targetBase: KnowledgeBase | null;
+  targetDocument?: UploadedDocSummary | null;
   models: Model[];
   busy: string;
   action: Action;
@@ -66,7 +71,7 @@ export function DifyKnowledgeWizard({
   onOpenEmptyBaseModal: () => void;
   onCompleteToDocuments: (kbId: string) => void;
 }) {
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3>(mode === "edit_doc" ? 2 : 1);
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [docTitle, setDocTitle] = useState("");
   const [kbName, setKbName] = useState("");
@@ -90,32 +95,33 @@ export function DifyKnowledgeWizard({
           reranking_model_id: resolveDefaultModelId(models, "RERANK"),
         },
   );
-  const [previewRevision, setPreviewRevision] = useState(0);
-  const [previewResult, setPreviewResult] = useState<{
-    key: string;
-    page: ChunkPageResponse | null;
-    error: string | null;
-    loading: boolean;
-  } | null>(null);
   const [createdBase, setCreatedBase] = useState<KnowledgeBase | null>(targetBase);
-  const [createdDoc, setCreatedDoc] = useState<UploadedDocSummary | null>(null);
+  const [createdDoc, setCreatedDoc] = useState<UploadedDocSummary | null>(targetDocument);
+  const [draft, setDraft] = useState<KnowledgeDraft | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [markdown, setMarkdown] = useState<string | null>(null);
+  const [rechunking, setRechunking] = useState(false);
+  const [parsing, setParsing] = useState(false);
+  const [splitPct, setSplitPct] = useState(50);
+  const splitRef = useRef<HTMLDivElement | null>(null);
   const previewFile = fileList[0]?.originFileObj;
-  const previewConfigJson = JSON.stringify(normalizeChunking(chunking));
-  const previewTechnique = chunking.mode === "parent_child" ? "high_quality" : indexingTechnique;
-  const previewKey = JSON.stringify([
-    previewFile?.uid,
-    previewConfigJson,
-    previewTechnique,
-    keywordNumber,
-    previewRevision,
-  ]);
-  const currentPreview = previewResult?.key === previewKey ? previewResult : null;
-  const previewPage = currentPreview?.page ?? null;
-  const previewError = currentPreview?.error ?? null;
-  const previewLoading = Boolean(previewFile) && (!currentPreview || currentPreview.loading);
+  const previewLoading =
+    parsing || rechunking || !draft || ["queued", "processing"].includes(draft.status);
+  const markdownText = markdown ?? (draft ? draftMarkdown(draft) : "");
+  const markdownDirty = Boolean(draft && markdownText !== draftMarkdown(draft));
+  const chunksDirty = Boolean(
+    draft &&
+    (!draft.parsed.chunking_config ||
+      JSON.stringify(normalizeChunking(chunking)) !==
+        JSON.stringify(normalizeChunking(draft.parsed.chunking_config))),
+  );
 
   function handleFileChange(nextFiles: UploadFile[]) {
     setFileList(nextFiles);
+    setCreatedDoc(null);
+    setDraft(null);
+    setMarkdown(null);
+    setPreviewError(null);
     const f = nextFiles[0]?.originFileObj;
     if (f) {
       const baseTitle = f.name.replace(/\.[^.]+$/, "");
@@ -124,114 +130,162 @@ export function DifyKnowledgeWizard({
     }
   }
 
+  async function prepareForPreview() {
+    if (!previewFile) return;
+    setParsing(true);
+    setPreviewError(null);
+    try {
+      const kb = await saveBaseConfiguration();
+      const formData = new FormData();
+      formData.set(
+        "title",
+        (docTitle.trim() || previewFile.name.replace(/\.[^.]+$/, "")).slice(0, 100),
+      );
+      formData.set("file", previewFile);
+      formData.set("max_chunk_chars", String(normalizeChunking(chunking).max_chunk_chars));
+      const uploaded = await adminApi<UploadedDocSummary>(
+        `/knowledge-bases/${kb.id}/document-drafts`,
+        { method: "POST", body: formData },
+      );
+      const document = await adminApi<UploadedDocSummary>(
+        `/knowledge-bases/${kb.id}/documents/${uploaded.id}`,
+      );
+      setCreatedDoc(document);
+      setStep(2);
+    } catch (error) {
+      setPreviewError(describeError(error));
+    } finally {
+      setParsing(false);
+    }
+  }
+
   useEffect(() => {
-    if (step !== 2 || !previewFile) return;
+    if (step !== 2 || !createdBase || !createdDoc || draft) return;
     const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      setPreviewResult({ key: previewKey, page: null, error: null, loading: true });
-      const data = new FormData();
-      data.set("file", previewFile);
-      data.set("chunking_config", previewConfigJson);
-      data.set("indexing_technique", previewTechnique);
-      data.set("keyword_number", String(keywordNumber));
-      data.set("limit", "20");
-      void adminApi<ChunkPageResponse>("/knowledge-bases/chunk-preview/file", {
-        method: "POST",
-        body: data,
-        signal: controller.signal,
+    void adminApi<KnowledgeDraft>(
+      `/knowledge-bases/${createdBase.id}/documents/${createdDoc.id}/draft`,
+      { signal: controller.signal },
+    )
+      .then((loaded) => {
+        setDraft(loaded);
+        if (loaded.parsed.chunking_config) {
+          setChunking(normalizeChunking(loaded.parsed.chunking_config));
+        }
       })
-        .then((page) => {
-          if (!controller.signal.aborted) {
-            setPreviewResult({ key: previewKey, page, error: null, loading: false });
-          }
-        })
-        .catch((error: unknown) => {
-          if (!controller.signal.aborted) {
-            setPreviewResult({
-              key: previewKey,
-              page: null,
-              error: describeError(error),
-              loading: false,
-            });
-          }
-        });
-    }, 250);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [step, previewFile, previewConfigJson, previewTechnique, keywordNumber, previewKey]);
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setPreviewError(describeError(error));
+      });
+    return () => controller.abort();
+  }, [step, createdBase, createdDoc, draft]);
 
   useEffect(() => {
     if (step !== 3 || !createdBase || !createdDoc) return;
-    if (!["queued", "running"].includes(createdDoc.index_status ?? "queued")) return;
     const timer = window.setInterval(() => {
-      void adminApi<UploadedDocSummary[]>(`/knowledge-bases/${createdBase.id}/documents`)
-        .then((rows) => {
-          const match = rows.find((r) => r.id === createdDoc.id);
-          if (match) setCreatedDoc(match);
-        })
-        .catch(() => undefined);
+      void adminApi<UploadedDocSummary>(
+        `/knowledge-bases/${createdBase.id}/documents/${createdDoc.id}`,
+      )
+        .then(setCreatedDoc)
+        .catch((error: unknown) => setPreviewError(describeError(error)));
     }, 2000);
     return () => window.clearInterval(timer);
   }, [step, createdBase, createdDoc]);
 
-  async function handleSaveAndProcess() {
-    const fileObj = fileList[0]?.originFileObj;
-    if (!fileObj) return;
-    const finalTitle = (docTitle.trim() || fileObj.name.replace(/\.[^.]+$/, "")).slice(0, 100);
-    const finalKbName = (kbName.trim() || finalTitle).slice(0, 100);
-    const normChunking = normalizeChunking(chunking);
-    const normTech: KnowledgeIndexingTechnique =
-      normChunking.mode === "parent_child" ? "high_quality" : indexingTechnique;
-    const normRetrieval = normalizeRetrieval(retrieval, normTech);
+  useEffect(() => {
+    if (![2, 3].includes(step) || !createdBase || !createdDoc) return;
+    if (draft && ["ready", "published", "failed"].includes(draft.status)) return;
+    const timer = window.setInterval(() => {
+      void adminApi<KnowledgeDraft>(
+        `/knowledge-bases/${createdBase.id}/documents/${createdDoc.id}/draft`,
+      )
+        .then(setDraft)
+        .catch((error: unknown) => setPreviewError(describeError(error)));
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [step, createdBase, createdDoc, draft]);
 
-    await action("wizard-process", async () => {
-      let kb = targetBase;
-      if (mode === "create_kb" || !kb) {
-        kb = await adminApi<KnowledgeBase>("/knowledge-bases", {
+  async function saveBaseConfiguration(): Promise<KnowledgeBase> {
+    const fileObj = fileList[0]?.originFileObj;
+    if (!fileObj && mode !== "edit_doc") throw new Error("请先选择文件。");
+    const finalTitle = (
+      docTitle.trim() ||
+      fileObj?.name.replace(/\.[^.]+$/, "") ||
+      targetDocument?.title ||
+      "未命名文档"
+    ).slice(0, 100);
+    const normChunking = normalizeChunking(chunking);
+    const normTech: KnowledgeIndexingTechnique = "high_quality";
+    const current = createdBase ?? targetBase;
+    const payload = {
+      name: current?.name ?? (kbName.trim() || finalTitle).slice(0, 100),
+      description: current?.description ?? `围绕 ${fileObj?.name ?? finalTitle} 构建的企业知识库`,
+      enabled: current?.enabled ?? true,
+      chunking_config: { ...normChunking, mode: "general" as const },
+      retrieval_config: normalizeRetrieval({ ...retrieval, search_method: "semantic" }, normTech),
+      indexing_technique: normTech,
+      keyword_number: keywordNumber,
+      embedding_model_id: normTech === "high_quality" ? embeddingModelId : null,
+      analysis_model_id: current?.analysis_model_id ?? resolveDefaultModelId(models, "LLM"),
+      vision_model_id: current?.vision_model_id ?? null,
+    };
+    const saved = current
+      ? await adminApi<KnowledgeBase>(`/knowledge-bases/${current.id}`, {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        })
+      : await adminApi<KnowledgeBase>("/knowledge-bases", {
           method: "POST",
-          body: JSON.stringify({
-            name: finalKbName,
-            description: `围绕 ${fileObj.name} 构建的企业知识库`,
-            enabled: true,
-            chunking_config: normChunking,
-            retrieval_config: normRetrieval,
-            indexing_technique: normTech,
-            keyword_number: keywordNumber,
-            embedding_model_id: normTech === "high_quality" ? embeddingModelId : null,
-          }),
+          body: JSON.stringify(payload),
         });
-      } else {
-        kb = await adminApi<KnowledgeBase>(`/knowledge-bases/${kb.id}`, {
+    setCreatedBase(saved);
+    setKbName(saved.name);
+    return saved;
+  }
+
+  async function refreshChunks() {
+    if (!createdBase || !draft || previewLoading) return;
+    setPreviewError(null);
+    setRechunking(true);
+    try {
+      const config = normalizeChunking(chunking);
+      const elements = parseMarkdown(markdownText, draft);
+      await saveBaseConfiguration();
+      const updated = await adminApi<KnowledgeDraft>(
+        `/knowledge-bases/${createdBase.id}/documents/${draft.document_id}/draft/content`,
+        {
           method: "PUT",
           body: JSON.stringify({
-            name: kb.name,
-            description: kb.description ?? "",
-            enabled: kb.enabled,
-            chunking_config: normChunking,
-            retrieval_config: normRetrieval,
-            indexing_technique: normTech,
-            keyword_number: keywordNumber,
-            embedding_model_id:
-              normTech === "high_quality"
-                ? (embeddingModelId ?? kb.embedding_model_id ?? null)
-                : null,
+            expected_revision: draft.revision,
+            max_chunk_chars: config.max_chunk_chars,
+            chunking_config: config,
+            markdown: markdownText,
+            elements,
           }),
-        });
-      }
+        },
+      );
+      setDraft(updated);
+      setMarkdown(null);
+    } catch (error) {
+      setPreviewError(error instanceof Error ? error.message : describeError(error));
+    } finally {
+      setRechunking(false);
+    }
+  }
 
-      const formData = new FormData();
-      formData.set("title", finalTitle);
-      formData.set("file", fileObj);
-
-      const uploaded = await adminApi<UploadedDocSummary>(`/knowledge-bases/${kb.id}/documents`, {
+  async function handleSaveAndProcess() {
+    await action("wizard-process", async () => {
+      const kb = await saveBaseConfiguration();
+      if (!draft || markdownDirty || chunksDirty || rechunking)
+        throw new Error("请先保存 Markdown 并重新生成分段。");
+      await adminApi(`/knowledge-bases/${kb.id}/documents/${draft.document_id}/publish`, {
         method: "POST",
-        body: formData,
+        body: JSON.stringify({ expected_revision: draft.revision }),
       });
-      setCreatedBase(kb);
-      setKbName(kb.name);
-      setCreatedDoc(uploaded);
+      setDraft({ ...draft, status: "publishing" });
+      setCreatedDoc({
+        ...createdDoc!,
+        index_status: "running",
+        index_chunk_count: draft.chunks.filter((chunk) => chunk.enabled).length,
+      });
       setStep(3);
     });
   }
@@ -348,7 +402,15 @@ export function DifyKnowledgeWizard({
             </Row>
           )}
 
-          <Button type="primary" disabled={fileList.length === 0} onClick={() => setStep(2)}>
+          {previewError && (
+            <Alert type="error" showIcon title={previewError} style={{ marginBottom: 16 }} />
+          )}
+          <Button
+            type="primary"
+            disabled={fileList.length === 0}
+            loading={parsing}
+            onClick={() => void prepareForPreview()}
+          >
             下一步 <ArrowRight size={14} style={{ marginLeft: 4 }} />
           </Button>
 
@@ -375,8 +437,11 @@ export function DifyKnowledgeWizard({
 
       {/* Step 2: 50/50 Split — Left Config Accordion + Right Live Chunk Preview */}
       {step === 2 && (
-        <div className="eap-dify-wizard-step2-grid">
-          <div className="eap-dify-wizard-left">
+        <div className="eap-dify-wizard-step2-grid eap-dify-wizard-step2-flex" ref={splitRef}>
+          <div
+            className="eap-dify-wizard-left"
+            style={{ flex: `0 0 ${splitPct}%`, maxWidth: `${splitPct}%` }}
+          >
             <Flex vertical gap={22}>
               <div>
                 <Typography.Text
@@ -388,19 +453,15 @@ export function DifyKnowledgeWizard({
                 <ChunkingFieldsEditor
                   value={chunking}
                   onChange={(next) => {
-                    setChunking(next);
-                    if (next.mode === "parent_child" && indexingTechnique === "economical") {
-                      setIndexingTechnique("high_quality");
-                      setRetrieval((r) => normalizeRetrieval(r, "high_quality"));
-                    }
+                    setChunking({ ...next, mode: "general" });
                   }}
-                  onPreview={() => setPreviewRevision((value) => value + 1)}
+                  onPreview={() => void refreshChunks()}
                   onReset={() => {
                     const def = { ...DEFAULT_CHUNKING_CONFIG };
                     setChunking(def);
-                    setPreviewRevision((value) => value + 1);
                   }}
                   loadingPreview={previewLoading}
+                  generalOnly
                 />
               </div>
 
@@ -412,7 +473,7 @@ export function DifyKnowledgeWizard({
                   索引方式
                 </Typography.Text>
                 <IndexingTechniqueEditor
-                  indexingTechnique={indexingTechnique}
+                  indexingTechnique="high_quality"
                   onChangeTechnique={(tech) => {
                     setIndexingTechnique(tech);
                     setRetrieval((prev) => normalizeRetrieval(prev, tech));
@@ -425,6 +486,7 @@ export function DifyKnowledgeWizard({
                   embeddingModelId={embeddingModelId}
                   onChangeEmbeddingModelId={setEmbeddingModelId}
                   models={models}
+                  highQualityOnly
                 />
               </div>
 
@@ -439,10 +501,13 @@ export function DifyKnowledgeWizard({
                   您可以随时在知识库设置中更改检索方法与重排序策略。
                 </Typography.Text>
                 <RetrievalStrategyEditor
-                  value={retrieval}
-                  onChange={setRetrieval}
+                  value={{ ...retrieval, search_method: "semantic" }}
+                  onChange={(next) => {
+                    setRetrieval(next);
+                  }}
                   indexingTechnique={indexingTechnique}
                   models={models}
+                  semanticOnly
                 />
               </div>
 
@@ -451,29 +516,63 @@ export function DifyKnowledgeWizard({
                 align="center"
                 style={{ paddingTop: 14, borderTop: "1px solid #eaecf0" }}
               >
-                <Button icon={<ArrowLeft size={14} />} onClick={() => setStep(1)}>
+                <Button
+                  icon={<ArrowLeft size={14} />}
+                  onClick={() => (mode === "edit_doc" ? onCancel() : setStep(1))}
+                >
                   上一步
                 </Button>
                 <Button
                   type="primary"
-                  disabled={!previewPage || previewLoading || Boolean(previewError)}
+                  disabled={
+                    !draft ||
+                    draft.status !== "ready" ||
+                    previewLoading ||
+                    markdownDirty ||
+                    chunksDirty ||
+                    Boolean(previewError)
+                  }
                   loading={busy === "wizard-process"}
                   onClick={() => void handleSaveAndProcess()}
                 >
-                  保存并处理
+                  发布入库
                 </Button>
               </Flex>
             </Flex>
           </div>
 
-          <div className="eap-dify-wizard-right">
+          <div
+            className="eap-dify-splitter"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整分段设置与预览宽度"
+            onPointerDown={(event) => {
+              event.preventDefault();
+              const container = splitRef.current;
+              if (!container) return;
+              const rect = container.getBoundingClientRect();
+              const onMove = (moveEvent: PointerEvent) => {
+                const pct = ((moveEvent.clientX - rect.left) / rect.width) * 100;
+                setSplitPct(Math.min(70, Math.max(30, Math.round(pct))));
+              };
+              const onUp = () => {
+                window.removeEventListener("pointermove", onMove);
+                window.removeEventListener("pointerup", onUp);
+              };
+              window.addEventListener("pointermove", onMove);
+              window.addEventListener("pointerup", onUp);
+            }}
+          />
+          <div className="eap-dify-wizard-right" style={{ flex: 1, minWidth: 0 }}>
             {previewError && <Alert type="error" title={previewError} showIcon />}
-            <DifyLivePreviewPane
-              preview={previewPage}
-              fileName={fileList[0]?.name}
-              chunkingMode={chunking.mode}
-              indexingTechnique={indexingTechnique}
-              loading={previewLoading}
+            <DraftDocumentPane
+              draft={draft}
+              baseId={createdBase?.id ?? null}
+              markdown={markdownText}
+              onMarkdownChange={setMarkdown}
+              onSave={() => void refreshChunks()}
+              saving={rechunking}
+              dirty={markdownDirty || chunksDirty}
             />
           </div>
         </div>
@@ -487,7 +586,13 @@ export function DifyKnowledgeWizard({
               <Flex vertical gap={18}>
                 <div>
                   <Typography.Title level={4} style={{ margin: 0, fontSize: 20 }}>
-                    🎉 {mode === "create_kb" ? "知识库已创建" : "文档已添加至知识库"}
+                    {createdDoc?.index_status === "succeeded"
+                      ? "发布入库完成"
+                      : createdDoc?.index_status === "failed"
+                        ? "发布入库失败"
+                        : mode === "create_kb"
+                          ? "知识库已创建，正在发布"
+                          : "文档正在发布入库"}
                   </Typography.Title>
                   <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
                     我们自动为该知识库设置了名称，您也可以随时修改。

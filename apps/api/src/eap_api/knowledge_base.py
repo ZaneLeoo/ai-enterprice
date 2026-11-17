@@ -621,9 +621,16 @@ async def get_document(
     async with db.pool.connection() as conn:
         row = await fetch_one(
             conn,
-            "SELECT d.*,v.extracted_storage_key,v.extracted_char_count,v.page_count "
+            "SELECT d.*,v.extracted_storage_key,v.extracted_char_count,v.page_count,"
+            "q.status AS draft_status,q.revision AS draft_revision,"
+            "j.id AS index_job_id,j.status AS index_status,j.completed_chunks AS index_completed_chunks,"
+            "j.chunk_count AS index_chunk_count,j.error_message AS index_error "
             "FROM knowledge_documents d JOIN knowledge_document_versions v "
             "ON v.tenant_id=d.tenant_id AND v.document_id=d.id AND v.version=d.current_version "
+            "LEFT JOIN knowledge_document_drafts q ON q.tenant_id=d.tenant_id "
+            "AND q.document_id=d.id AND q.document_version=d.current_version "
+            "LEFT JOIN LATERAL (SELECT * FROM knowledge_index_jobs j WHERE j.tenant_id=d.tenant_id "
+            "AND j.document_id=d.id ORDER BY j.created_at DESC,j.id DESC LIMIT 1) j ON true "
             "WHERE d.tenant_id=%s AND d.knowledge_base_id=%s AND d.id=%s",
             (tenant_id(), knowledge_base_id, document_id),
         )

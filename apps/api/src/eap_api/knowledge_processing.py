@@ -9,9 +9,12 @@ from psycopg.types.json import Jsonb
 from eap_api.config import Settings
 from eap_api.control_db import fetch_one
 from eap_api.control_errors import ControlError
+from eap_api.knowledge_config import ChunkingConfig
 from eap_api.knowledge_engine import call_engine, providers
 from eap_api.knowledge_keyword import extract_keywords
 from eap_api.knowledge_storage import KnowledgeStorage
+from eap_api.knowledge_structure import document_markdown, split_document
+from eap_api.knowledge_workflow import KnowledgeParsedDocument
 from eap_api.store import ChatStore
 
 
@@ -89,7 +92,7 @@ class KnowledgeProcessingWorker:
             row = await fetch_one(
                 conn,
                 "SELECT d.*,k.enabled AS base_enabled,k.analysis_model_id,k.vision_model_id,"
-                "k.embedding_model_id,k.active_release_id,v.storage_key AS version_storage_key,v.media_type,"
+                "k.embedding_model_id,k.active_release_id,k.chunking_config,v.storage_key AS version_storage_key,v.media_type,"
                 "COALESCE(v.original_filename,d.original_filename) AS original_filename "
                 "FROM knowledge_documents d JOIN knowledge_bases k "
                 "ON k.tenant_id=d.tenant_id AND k.id=d.knowledge_base_id "
@@ -137,8 +140,15 @@ class KnowledgeProcessingWorker:
         await self.context(job)
         for asset in result["assets"]:
             asset["storage_key"] = output_key + "/" + asset.pop("filename")
-        chunks = result.pop("chunks")
-        text = "\n\n".join(element["content"] for element in result["elements"])
+        parsed = KnowledgeParsedDocument.model_validate(result)
+        config = ChunkingConfig.model_validate(
+            job["payload"].get("chunking_config")
+            or {**document["chunking_config"], "max_chunk_chars": job["payload"]["max_chunk_chars"]}
+        )
+        parsed.markdown = document_markdown(parsed)
+        parsed.chunking_config = config
+        chunks = split_document(parsed, config)
+        text = parsed.markdown
         extracted_key = output_key + "/extracted.txt"
         await KnowledgeStorage().write(extracted_key, text.encode("utf-8"))
         async with self.store.pool.connection() as conn, conn.transaction():
@@ -159,8 +169,8 @@ class KnowledgeProcessingWorker:
                 "revision=revision+1,error_message=NULL,updated_at=now() "
                 "WHERE tenant_id=%s AND document_id=%s AND document_version=%s",
                 (
-                    Jsonb(result),
-                    Jsonb(chunks),
+                    Jsonb(parsed.model_dump()),
+                    Jsonb([chunk.model_dump() for chunk in chunks]),
                     job["tenant_id"],
                     job["document_id"],
                     job["document_version"],

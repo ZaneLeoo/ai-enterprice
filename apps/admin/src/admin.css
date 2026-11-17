@@ -1375,6 +1375,28 @@ body {
   overflow: hidden;
 }
 
+.eap-dify-wizard-step2-flex {
+  display: flex;
+}
+
+.eap-dify-wizard-step2-flex > .eap-dify-wizard-left {
+  min-width: 380px;
+}
+
+.eap-dify-splitter {
+  width: 6px;
+  cursor: col-resize;
+  background: #eaecf0;
+  flex-shrink: 0;
+  transition: background 0.15s;
+  touch-action: none;
+}
+
+.eap-dify-splitter:hover,
+.eap-dify-splitter:active {
+  background: #155eef;
+}
+
 @media (max-width: 1024px) {
   .eap-dify-wizard-step2-grid {
     grid-template-columns: 1fr;
@@ -1398,6 +1420,78 @@ body {
   height: 100%;
   min-height: 0;
   overflow-y: auto;
+}
+
+.eap-knowledge-chunk-card {
+  padding: 14px 16px;
+  border: 1px solid #eaecf0;
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.eap-markdown-editor-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.eap-markdown-source {
+  min-height: 560px;
+  height: calc(100dvh - 315px);
+  max-height: calc(100dvh - 315px);
+  overflow-y: auto;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.8;
+  resize: vertical;
+}
+
+.eap-markdown-preview {
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.eap-markdown-preview table {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.eap-markdown-preview th,
+.eap-markdown-preview td {
+  padding: 7px 10px;
+  border: 1px solid #eaecf0;
+  text-align: left;
+}
+
+.eap-markdown-preview th {
+  background: #f9fafb;
+}
+.eap-markdown-preview p {
+  margin: 0 0 10px;
+}
+.eap-markdown-preview h1,
+.eap-markdown-preview h2,
+.eap-markdown-preview h3 {
+  margin: 14px 0 8px;
+}
+
+.eap-document-original {
+  width: 100%;
+  height: 700px;
+  border: 1px solid #eaecf0;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+@media (max-width: 760px) {
+  .eap-markdown-editor-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* Dify Inline Accordion Option Card (Chunking Mode & Retrieval Method) */

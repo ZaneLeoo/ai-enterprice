@@ -73,6 +73,35 @@ def test_markdown_headings_are_boundaries_without_a_blank_before_the_heading() -
     ]
 
 
+@pytest.mark.parametrize("separator", ["#", "##", "###", "## "])
+def test_heading_separator_keeps_markdown_markers_with_their_title(separator: str) -> None:
+    text = (
+        "# 维修手册\n\n适用范围。\n\n"
+        "## 第一章 日常保养计划\n\n每日检查油位。\n"
+        "| 项目 | 标准 |\n| --- | --- |\n| 油位 | 1/2以上 |\n\n"
+        "### 第二章 故障代码表\n\n先记录代码再复位。"
+    )
+    config = ChunkingConfig(separator=separator)
+    processed = preprocess(text, config, media_type="text/markdown")
+    chunks = chunk_text(text, config, media_type="text/markdown")
+    assert len(chunks) == 3
+    assert chunks[0].text.startswith("# 维修手册\n适用范围。")
+    assert chunks[1].text.startswith("## 第一章 日常保养计划\n每日检查油位。")
+    assert "| 油位 | 1/2以上 |" in chunks[1].text
+    assert chunks[2].text == "### 第二章 故障代码表\n先记录代码再复位。"
+    assert "".join(chunk.text for chunk in chunks) == processed
+    assert all(chunk.text == processed[chunk.start : chunk.end] for chunk in chunks)
+
+
+def test_heading_marker_protection_preserves_literal_separators_in_body_and_plain_text() -> None:
+    text = "## 章节\n\n正文甲##正文乙"
+    config = ChunkingConfig(separator="##")
+    markdown = chunk_text(text, config, media_type="text/markdown")
+    assert [chunk.text for chunk in markdown] == ["## 章节\n正文甲##", "正文乙"]
+    plain = chunk_text(text, config, media_type="text/plain")
+    assert [chunk.text for chunk in plain] == ["##", " 章节\n\n正文甲##", "正文乙"]
+
+
 @pytest.mark.parametrize("fence", ["```", "~~~~"])
 def test_code_fences_do_not_create_fake_sections_or_remove_their_blank_lines(fence: str) -> None:
     text = (

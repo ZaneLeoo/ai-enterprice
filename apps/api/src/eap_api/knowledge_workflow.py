@@ -20,9 +20,12 @@ from eap_api.knowledge_base import (
     read_document_upload,
     tenant_id,
 )
+from eap_api.knowledge_chunking import chunker_fingerprint
+from eap_api.knowledge_config import ChunkingConfig
 from eap_api.knowledge_engine import freeze_models, providers
 from eap_api.knowledge_models import embedding_settings
 from eap_api.knowledge_storage import KnowledgeStorage
+from eap_api.knowledge_structure import document_markdown, source_kind, split_document
 
 router = APIRouter(
     prefix=f"{ADMIN_PATH}/knowledge-bases",
@@ -69,6 +72,8 @@ class KnowledgeParsedDocument(BaseModel):
     assets: list[KnowledgeParsedAsset] = Field(default_factory=lambda: list[KnowledgeParsedAsset]())
     page_count: int | None = None
     parser: str | None = None
+    markdown: str | None = Field(default=None, max_length=2_000_000)
+    chunking_config: ChunkingConfig | None = None
     warnings: list[str] = Field(default_factory=list)
 
 
@@ -94,7 +99,7 @@ class DraftEdit(BaseModel):
 
 class DraftPrepare(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    max_chunk_chars: int = Field(default=1600, ge=200, le=4000)
+    max_chunk_chars: int = Field(default=1600, ge=100, le=4000)
     expected_revision: int = Field(gt=0)
 
 
@@ -103,11 +108,20 @@ class DraftPublish(BaseModel):
     expected_revision: int = Field(gt=0)
 
 
+class DraftContentEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(gt=0)
+    max_chunk_chars: int = Field(ge=100, le=4000)
+    chunking_config: ChunkingConfig | None = None
+    markdown: str | None = Field(default=None, max_length=2_000_000)
+    elements: list[KnowledgeParsedElement] = Field(min_length=1, max_length=10000)
+
+
 async def require_document(conn: Conn, base_id: str, document_id: str) -> dict[str, Any]:
     row = await fetch_one(
         conn,
         "SELECT d.*,k.enabled AS base_enabled,k.analysis_model_id,k.vision_model_id,"
-        "k.embedding_model_id,k.active_release_id "
+        "k.embedding_model_id,k.active_release_id,k.chunking_config "
         "FROM knowledge_documents d JOIN knowledge_bases k "
         "ON k.tenant_id=d.tenant_id AND k.id=d.knowledge_base_id "
         "WHERE d.tenant_id=%s AND d.knowledge_base_id=%s AND d.id=%s "
@@ -146,6 +160,11 @@ async def enqueue(conn: Conn, document: dict[str, Any], kind: str, payload: dict
     ):
         raise ControlError(409, "knowledge_processing", "文档已有处理中任务，请稍后重试。")
     job_id = str(uuid4())
+    if kind == "prepare":
+        config = ChunkingConfig.model_validate(
+            {**document["chunking_config"], "max_chunk_chars": payload["max_chunk_chars"]}
+        )
+        payload["chunking_config"] = config.model_dump()
     payload["models"] = await freeze_models(
         conn, get_settings(), document, publishing=kind == "publish"
     )
@@ -172,7 +191,7 @@ async def upload_draft(
     title: Annotated[KnowledgeName, Form()],
     document_id: Annotated[str | None, Form()] = None,
     expected_version: Annotated[int | None, Form(gt=0)] = None,
-    max_chunk_chars: Annotated[int, Form(ge=200, le=4000)] = 1600,
+    max_chunk_chars: Annotated[int | None, Form(ge=100, le=4000)] = None,
 ) -> dict[str, Any]:
     filename, media_type, data = await read_document_upload(file)
     document_id = document_id or str(uuid4())
@@ -185,6 +204,8 @@ async def upload_draft(
         )
         if base is None or not base["enabled"]:
             raise ControlError(404, "knowledge_base_not_found", "可用知识库不存在。")
+        if max_chunk_chars is None:
+            max_chunk_chars = ChunkingConfig.model_validate(base["chunking_config"]).max_chunk_chars
         prior = await fetch_one(
             conn,
             "SELECT * FROM knowledge_documents WHERE tenant_id=%s AND id=%s FOR UPDATE",
@@ -300,11 +321,70 @@ def normalized_chunks(draft: dict[str, Any], chunks: list[DraftChunk]) -> list[D
                             element["asset_id"] for element in group if element.get("asset_id")
                         )
                     ),
-                    "kind": group[0]["kind"] if len(group) == 1 else "text",
+                    "kind": source_kind([item["kind"] for item in group]),
                 }
             )
         )
     return result
+
+
+@router.put("/{base_id}/documents/{document_id}/draft/content")
+async def save_draft_content(
+    base_id: str, document_id: str, payload: DraftContentEdit, db: ControlDB
+) -> KnowledgeDraftView:
+    async with db.pool.connection() as conn, conn.transaction():
+        document = await require_document(conn, base_id, document_id)
+        draft = await require_draft(conn, document, payload.expected_revision)
+        if draft["status"] not in {"ready", "published", "failed"}:
+            raise ControlError(409, "knowledge_draft_busy", "请等待文档处理完成后再编辑。")
+        parsed = KnowledgeParsedDocument.model_validate(draft["parsed"])
+        if len({element.id for element in payload.elements}) != len(payload.elements):
+            raise ControlError(422, "knowledge_draft_invalid", "文档元素标识重复。")
+        assets = {asset.id: asset for asset in parsed.assets}
+        for element in payload.elements:
+            if element.asset_id is not None and element.asset_id not in assets:
+                raise ControlError(422, "knowledge_draft_invalid", "文档图片来源无效。")
+        if sum(len(element.content) for element in payload.elements) > 2_000_000:
+            raise ControlError(413, "document_text_too_large", "文档解析结果超过大小限制。")
+        config = payload.chunking_config or ChunkingConfig.model_validate(
+            {**document["chunking_config"], "max_chunk_chars": payload.max_chunk_chars}
+        )
+        if config.max_chunk_chars != payload.max_chunk_chars:
+            raise ControlError(422, "knowledge_draft_invalid", "分段长度与配置不一致。")
+        if payload.markdown is not None or payload.elements != parsed.elements:
+            parsed.markdown = payload.markdown
+        parsed.elements = payload.elements
+        parsed.markdown = document_markdown(parsed)
+        parsed.chunking_config = config
+        chunks = split_document(parsed, config)
+        await conn.execute(
+            "UPDATE knowledge_document_drafts SET parsed=%s,chunks=%s,revision=revision+1,"
+            "status='ready',max_chunk_chars=%s,error_message=NULL,updated_at=now() "
+            "WHERE tenant_id=%s AND document_id=%s AND document_version=%s",
+            (
+                Jsonb(parsed.model_dump()),
+                Jsonb([chunk.model_dump() for chunk in chunks]),
+                payload.max_chunk_chars,
+                tenant_id(),
+                document_id,
+                document["current_version"],
+            ),
+        )
+        text = parsed.markdown
+        storage_key = document["storage_key"].removesuffix("/source") + "/extracted.txt"
+        await KnowledgeStorage().write(storage_key, text.encode("utf-8"))
+        await conn.execute(
+            "UPDATE knowledge_document_versions SET extracted_storage_key=%s,extracted_char_count=%s "
+            "WHERE tenant_id=%s AND document_id=%s AND version=%s",
+            (
+                storage_key,
+                len(text),
+                tenant_id(),
+                document_id,
+                document["current_version"],
+            ),
+        )
+    return await get_draft(base_id, document_id, db)
 
 
 @router.put("/{base_id}/documents/{document_id}/draft")
@@ -369,6 +449,10 @@ async def publish_draft(
             )
             if chunk.enabled
         ]
+        config = ChunkingConfig.model_validate(
+            draft["parsed"].get("chunking_config")
+            or {**document["chunking_config"], "max_chunk_chars": draft["max_chunk_chars"]}
+        )
         job_id = await enqueue(
             conn,
             document,
@@ -382,9 +466,9 @@ async def publish_draft(
         await conn.execute(
             "INSERT INTO knowledge_index_jobs(tenant_id,id,document_id,document_version,status,"
             "profile,model,dimensions,chunker,indexing_technique,keyword_number,"
-            "embedding_model_id,embedding_model_version,engine,release_id,chunk_count,document_assets) "
-            "VALUES(%s,%s,%s,%s,'queued',%s,%s,1024,'docling-structure-v1','high_quality',10,"
-            "%s,%s,'lightrag',%s,%s,%s)",
+            "embedding_model_id,embedding_model_version,engine,release_id,chunk_count,document_assets,chunking_config) "
+            "VALUES(%s,%s,%s,%s,'queued',%s,%s,1024,%s,'high_quality',10,"
+            "%s,%s,'lightrag',%s,%s,%s,%s)",
             (
                 tenant_id(),
                 job_id,
@@ -392,11 +476,13 @@ async def publish_draft(
                 document["current_version"],
                 profile_id(selected),
                 selected.embedding_model,
+                chunker_fingerprint(config),
                 document["embedding_model_id"],
                 model_version,
                 job_id,
                 len(chunks),
                 Jsonb(draft["parsed"].get("assets", [])),
+                Jsonb(config.model_dump()),
             ),
         )
         await conn.execute(

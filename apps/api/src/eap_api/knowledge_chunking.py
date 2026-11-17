@@ -104,14 +104,16 @@ def _split_legacy(
     return chunks
 
 
-def _split(text: str, size: int, overlap: int, separator: str) -> list[Chunk]:
+def _split(
+    text: str, size: int, overlap: int, separator: str, *, protected_prefix: int = 0
+) -> list[Chunk]:
     """Honor every explicit separator; overlap applies only inside oversized units."""
     if not separator:
         return _split_legacy(text, size, overlap, "")
     chunks: list[Chunk] = []
     start = 0
     while start < len(text):
-        boundary = text.find(separator, start)
+        boundary = text.find(separator, max(start, protected_prefix))
         end = boundary + len(separator) if boundary >= 0 else len(text)
         unit = text[start:end]
         if unit.strip():
@@ -157,8 +159,17 @@ def chunk_text(
             for start, end in pairwise(starts):
                 if not text[start:end].strip():
                     continue
+                heading_marker = (
+                    re.match(r"^ {0,3}#{1,6}[ \t]+", text[start:end])
+                    if media_type == "text/markdown"
+                    else None
+                )
                 for chunk in _split(
-                    text[start:end], config.max_chunk_chars, config.chunk_overlap, config.separator
+                    text[start:end],
+                    config.max_chunk_chars,
+                    config.chunk_overlap,
+                    config.separator,
+                    protected_prefix=heading_marker.end() if heading_marker else 0,
                 ):
                     chunks.append(
                         replace(

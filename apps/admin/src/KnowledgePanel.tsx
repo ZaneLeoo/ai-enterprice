@@ -86,6 +86,7 @@ type DocumentRow = {
   index_chunk_count: number | null;
   index_error: string | null;
   cleanup_pending: boolean;
+  draft_status: string | null;
 };
 
 type IndexJob = {
@@ -144,7 +145,8 @@ export function KnowledgePanel({
   );
   const [selected, setSelected] = useState("");
   const selectedRef = useRef("");
-  const [wizardMode, setWizardMode] = useState<"create_kb" | "add_doc" | null>(null);
+  const [wizardMode, setWizardMode] = useState<"create_kb" | "add_doc" | "edit_doc" | null>(null);
+  const [wizardDocument, setWizardDocument] = useState<DocumentRow | null>(null);
   const [navTab, setNavTab] = useState<"documents" | "hitTesting" | "settings">("documents");
   const [docSearch, setDocSearch] = useState("");
   const [docStatusFilter, setDocStatusFilter] = useState<string>("all");
@@ -402,17 +404,23 @@ export function KnowledgePanel({
       <>
         <DifyKnowledgeWizard
           mode={wizardMode}
-          targetBase={wizardMode === "add_doc" ? (base ?? null) : null}
+          targetBase={wizardMode === "create_kb" ? null : (base ?? null)}
+          targetDocument={wizardDocument}
           models={data.models}
           busy={busy}
           action={action}
-          onCancel={() => setWizardMode(null)}
+          onCancel={() => {
+            setWizardMode(null);
+            setWizardDocument(null);
+          }}
           onOpenEmptyBaseModal={() => {
             setWizardMode(null);
+            setWizardDocument(null);
             openCreateBase();
           }}
           onCompleteToDocuments={(kbId) => {
             setWizardMode(null);
+            setWizardDocument(null);
             selectBase(kbId);
           }}
         />
@@ -977,6 +985,26 @@ export function KnowledgePanel({
                         title: "操作",
                         render: (_, doc) => (
                           <Space wrap size={4}>
+                            {doc.draft_status && (
+                              <Button
+                                size="small"
+                                type="text"
+                                icon={<FileText size={13} />}
+                                disabled={
+                                  !!busy ||
+                                  doc.status === "deleted" ||
+                                  ["queued", "processing", "publishing"].includes(
+                                    doc.draft_status ?? "",
+                                  )
+                                }
+                                onClick={() => {
+                                  setWizardDocument(doc);
+                                  setWizardMode("edit_doc");
+                                }}
+                              >
+                                编辑文档
+                              </Button>
+                            )}
                             <Button
                               size="small"
                               type="text"

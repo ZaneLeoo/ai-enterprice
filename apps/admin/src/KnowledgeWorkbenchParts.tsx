@@ -82,12 +82,14 @@ export function ChunkingFieldsEditor({
   onPreview,
   onReset,
   loadingPreview = false,
+  generalOnly = false,
 }: {
   value: KnowledgeChunkingConfig;
   onChange: (next: KnowledgeChunkingConfig) => void;
   onPreview?: () => void;
   onReset?: () => void;
   loadingPreview?: boolean;
+  generalOnly?: boolean;
 }) {
   const sepText = encodeSeparator(value.separator);
   const parentSepText = encodeSeparator(value.parent_separator ?? "\n\n");
@@ -268,94 +270,152 @@ export function ChunkingFieldsEditor({
       </div>
 
       {/* Accordion Card 2: Parent-Child Chunking */}
-      <div className={`eap-dify-accordion-card ${isParentChild ? "is-active" : ""}`}>
-        <button
-          type="button"
-          className="eap-dify-accordion-header"
-          onClick={() => onChange(normalizeChunking({ ...value, mode: "parent_child" }))}
-        >
-          <span
-            className="eap-agent-avatar"
-            style={{
-              width: 30,
-              height: 30,
-              borderRadius: 8,
-              background: isParentChild ? "#eff4ff" : "#f2f4f7",
-              color: isParentChild ? "#155eef" : "#667085",
-              flexShrink: 0,
-            }}
+      {!generalOnly && (
+        <div className={`eap-dify-accordion-card ${isParentChild ? "is-active" : ""}`}>
+          <button
+            type="button"
+            className="eap-dify-accordion-header"
+            onClick={() => onChange(normalizeChunking({ ...value, mode: "parent_child" }))}
           >
-            <GitFork size={15} />
-          </span>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <Typography.Text strong style={{ fontSize: 13.5, display: "block" }}>
-              父子分段
-            </Typography.Text>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              使用父子模式时，子块用于检索，父块用作上下文
-            </Typography.Text>
-          </div>
-          <Radio checked={isParentChild} />
-        </button>
+            <span
+              className="eap-agent-avatar"
+              style={{
+                width: 30,
+                height: 30,
+                borderRadius: 8,
+                background: isParentChild ? "#eff4ff" : "#f2f4f7",
+                color: isParentChild ? "#155eef" : "#667085",
+                flexShrink: 0,
+              }}
+            >
+              <GitFork size={15} />
+            </span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <Typography.Text strong style={{ fontSize: 13.5, display: "block" }}>
+                父子分段
+              </Typography.Text>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                使用父子模式时，子块用于检索，父块用作上下文
+              </Typography.Text>
+            </div>
+            <Radio checked={isParentChild} />
+          </button>
 
-        {isParentChild && (
-          <div className="eap-dify-accordion-body">
-            <Flex vertical gap={14}>
-              <div>
-                <Typography.Text
-                  strong
-                  style={{ fontSize: 12.5, display: "block", marginBottom: 8 }}
-                >
-                  父块用作上下文
-                </Typography.Text>
-                <Flex wrap="wrap" gap={10} style={{ marginBottom: 10 }}>
-                  <div
-                    className={`eap-dify-subcard ${(value.parent_mode ?? "paragraph") === "paragraph" ? "is-active" : ""}`}
-                    onClick={() => onChange({ ...value, parent_mode: "paragraph" })}
+          {isParentChild && (
+            <div className="eap-dify-accordion-body">
+              <Flex vertical gap={14}>
+                <div>
+                  <Typography.Text
+                    strong
+                    style={{ fontSize: 12.5, display: "block", marginBottom: 8 }}
                   >
-                    <Flex justify="space-between" align="center">
-                      <Typography.Text strong style={{ fontSize: 12.5 }}>
-                        段落
+                    父块用作上下文
+                  </Typography.Text>
+                  <Flex wrap="wrap" gap={10} style={{ marginBottom: 10 }}>
+                    <div
+                      className={`eap-dify-subcard ${(value.parent_mode ?? "paragraph") === "paragraph" ? "is-active" : ""}`}
+                      onClick={() => onChange({ ...value, parent_mode: "paragraph" })}
+                    >
+                      <Flex justify="space-between" align="center">
+                        <Typography.Text strong style={{ fontSize: 12.5 }}>
+                          段落
+                        </Typography.Text>
+                        <Radio checked={(value.parent_mode ?? "paragraph") === "paragraph"} />
+                      </Flex>
+                      <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
+                        此模式根据分隔符和最大块长度将文本拆分为段落，使用拆分文本作为检索的父块
                       </Typography.Text>
-                      <Radio checked={(value.parent_mode ?? "paragraph") === "paragraph"} />
-                    </Flex>
-                    <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
-                      此模式根据分隔符和最大块长度将文本拆分为段落，使用拆分文本作为检索的父块
-                    </Typography.Text>
-                  </div>
-                  <div
-                    className={`eap-dify-subcard ${value.parent_mode === "full_doc" ? "is-active" : ""}`}
-                    onClick={() => onChange({ ...value, parent_mode: "full_doc" })}
-                  >
-                    <Flex justify="space-between" align="center">
-                      <Typography.Text strong style={{ fontSize: 12.5 }}>
-                        全文
+                    </div>
+                    <div
+                      className={`eap-dify-subcard ${value.parent_mode === "full_doc" ? "is-active" : ""}`}
+                      onClick={() => onChange({ ...value, parent_mode: "full_doc" })}
+                    >
+                      <Flex justify="space-between" align="center">
+                        <Typography.Text strong style={{ fontSize: 12.5 }}>
+                          全文
+                        </Typography.Text>
+                        <Radio checked={value.parent_mode === "full_doc"} />
+                      </Flex>
+                      <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
+                        整个文档作为一个完整父块返回上下文；若超出父块最大长度上限请调高上限或改用段落模式
                       </Typography.Text>
-                      <Radio checked={value.parent_mode === "full_doc"} />
-                    </Flex>
-                    <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
-                      整个文档作为一个完整父块返回上下文；若超出父块最大长度上限请调高上限或改用段落模式
-                    </Typography.Text>
-                  </div>
-                </Flex>
+                    </div>
+                  </Flex>
 
-                {(value.parent_mode ?? "paragraph") === "paragraph" && (
+                  {(value.parent_mode ?? "paragraph") === "paragraph" && (
+                    <Flex wrap="wrap" gap={10}>
+                      <div style={{ flex: "1 1 180px" }}>
+                        <Typography.Text
+                          strong
+                          style={{ fontSize: 12, display: "block", marginBottom: 4 }}
+                        >
+                          父分段标识符
+                        </Typography.Text>
+                        <Input
+                          aria-label="父分段标识符"
+                          value={parentSepText}
+                          placeholder="\n\n"
+                          onChange={(e) =>
+                            onChange({
+                              ...value,
+                              parent_separator: decodeSeparator(e.target.value),
+                            })
+                          }
+                        />
+                      </div>
+                      <div style={{ flex: "1 1 180px" }}>
+                        <Typography.Text
+                          strong
+                          style={{ fontSize: 12, display: "block", marginBottom: 4 }}
+                        >
+                          父分段最大长度
+                        </Typography.Text>
+                        <InputNumber
+                          aria-label="父分段最大长度"
+                          min={100}
+                          max={8000}
+                          step={64}
+                          suffix="字符"
+                          style={{ width: "100%" }}
+                          value={value.parent_max_chunk_chars ?? 1024}
+                          onChange={(v) =>
+                            onChange({
+                              ...value,
+                              parent_max_chunk_chars: Math.min(
+                                8000,
+                                Math.max(100, Number(v ?? 1024)),
+                              ),
+                            })
+                          }
+                        />
+                      </div>
+                    </Flex>
+                  )}
+                </div>
+
+                <div style={{ paddingTop: 10, borderTop: "1px dashed #e4e7ec" }}>
+                  <Typography.Text
+                    strong
+                    style={{ fontSize: 12.5, display: "block", marginBottom: 4 }}
+                  >
+                    子块用于检索
+                  </Typography.Text>
                   <Flex wrap="wrap" gap={10}>
                     <div style={{ flex: "1 1 180px" }}>
                       <Typography.Text
                         strong
                         style={{ fontSize: 12, display: "block", marginBottom: 4 }}
                       >
-                        父分段标识符
+                        子分段标识符
                       </Typography.Text>
                       <Input
-                        aria-label="父分段标识符"
-                        value={parentSepText}
-                        placeholder="\n\n"
+                        aria-label="子分段标识符"
+                        value={childSepText}
+                        placeholder="\n"
                         onChange={(e) =>
                           onChange({
                             ...value,
-                            parent_separator: decodeSeparator(e.target.value),
+                            child_separator: decodeSeparator(e.target.value),
                           })
                         }
                       />
@@ -365,132 +425,78 @@ export function ChunkingFieldsEditor({
                         strong
                         style={{ fontSize: 12, display: "block", marginBottom: 4 }}
                       >
-                        父分段最大长度
+                        子分段最大长度
                       </Typography.Text>
                       <InputNumber
-                        aria-label="父分段最大长度"
-                        min={100}
-                        max={8000}
-                        step={64}
+                        aria-label="子分段最大长度"
+                        min={50}
+                        max={4000}
+                        step={50}
                         suffix="字符"
                         style={{ width: "100%" }}
-                        value={value.parent_max_chunk_chars ?? 1024}
+                        value={value.child_max_chunk_chars ?? 400}
                         onChange={(v) =>
                           onChange({
                             ...value,
-                            parent_max_chunk_chars: Math.min(
-                              8000,
-                              Math.max(100, Number(v ?? 1024)),
-                            ),
+                            child_max_chunk_chars: Math.min(4000, Math.max(50, Number(v ?? 400))),
                           })
                         }
                       />
                     </div>
                   </Flex>
-                )}
-              </div>
+                </div>
 
-              <div style={{ paddingTop: 10, borderTop: "1px dashed #e4e7ec" }}>
-                <Typography.Text
-                  strong
-                  style={{ fontSize: 12.5, display: "block", marginBottom: 4 }}
-                >
-                  子块用于检索
-                </Typography.Text>
-                <Flex wrap="wrap" gap={10}>
-                  <div style={{ flex: "1 1 180px" }}>
-                    <Typography.Text
-                      strong
-                      style={{ fontSize: 12, display: "block", marginBottom: 4 }}
-                    >
-                      子分段标识符
-                    </Typography.Text>
-                    <Input
-                      aria-label="子分段标识符"
-                      value={childSepText}
-                      placeholder="\n"
+                <div>
+                  <Typography.Text
+                    type="secondary"
+                    style={{ fontSize: 12, fontWeight: 600, display: "block", marginBottom: 6 }}
+                  >
+                    文本预处理规则
+                  </Typography.Text>
+                  <Flex vertical gap={4}>
+                    <Checkbox
+                      checked={value.remove_extra_spaces}
                       onChange={(e) =>
-                        onChange({
-                          ...value,
-                          child_separator: decodeSeparator(e.target.value),
-                        })
+                        onChange({ ...value, remove_extra_spaces: e.target.checked })
                       }
-                    />
-                  </div>
-                  <div style={{ flex: "1 1 180px" }}>
-                    <Typography.Text
-                      strong
-                      style={{ fontSize: 12, display: "block", marginBottom: 4 }}
                     >
-                      子分段最大长度
-                    </Typography.Text>
-                    <InputNumber
-                      aria-label="子分段最大长度"
-                      min={50}
-                      max={4000}
-                      step={50}
-                      suffix="字符"
-                      style={{ width: "100%" }}
-                      value={value.child_max_chunk_chars ?? 400}
-                      onChange={(v) =>
-                        onChange({
-                          ...value,
-                          child_max_chunk_chars: Math.min(4000, Math.max(50, Number(v ?? 400))),
-                        })
-                      }
-                    />
-                  </div>
-                </Flex>
-              </div>
-
-              <div>
-                <Typography.Text
-                  type="secondary"
-                  style={{ fontSize: 12, fontWeight: 600, display: "block", marginBottom: 6 }}
-                >
-                  文本预处理规则
-                </Typography.Text>
-                <Flex vertical gap={4}>
-                  <Checkbox
-                    checked={value.remove_extra_spaces}
-                    onChange={(e) => onChange({ ...value, remove_extra_spaces: e.target.checked })}
-                  >
-                    <span style={{ fontSize: 12.5 }}>替换掉连续的空格、换行符和制表符</span>
-                  </Checkbox>
-                  <Checkbox
-                    checked={value.remove_urls_emails}
-                    onChange={(e) => onChange({ ...value, remove_urls_emails: e.target.checked })}
-                  >
-                    <span style={{ fontSize: 12.5 }}>删除所有 URL 和电子邮件地址</span>
-                  </Checkbox>
-                </Flex>
-              </div>
-
-              {(onPreview || onReset) && (
-                <Space size={8} style={{ paddingTop: 4 }}>
-                  {onPreview && (
-                    <Button
-                      size="small"
-                      type="primary"
-                      ghost
-                      icon={<Eye size={13} />}
-                      loading={loadingPreview}
-                      onClick={onPreview}
+                      <span style={{ fontSize: 12.5 }}>替换掉连续的空格、换行符和制表符</span>
+                    </Checkbox>
+                    <Checkbox
+                      checked={value.remove_urls_emails}
+                      onChange={(e) => onChange({ ...value, remove_urls_emails: e.target.checked })}
                     >
-                      预览块
-                    </Button>
-                  )}
-                  {onReset && (
-                    <Button size="small" icon={<RotateCcw size={12} />} onClick={onReset}>
-                      重置
-                    </Button>
-                  )}
-                </Space>
-              )}
-            </Flex>
-          </div>
-        )}
-      </div>
+                      <span style={{ fontSize: 12.5 }}>删除所有 URL 和电子邮件地址</span>
+                    </Checkbox>
+                  </Flex>
+                </div>
+
+                {(onPreview || onReset) && (
+                  <Space size={8} style={{ paddingTop: 4 }}>
+                    {onPreview && (
+                      <Button
+                        size="small"
+                        type="primary"
+                        ghost
+                        icon={<Eye size={13} />}
+                        loading={loadingPreview}
+                        onClick={onPreview}
+                      >
+                        预览块
+                      </Button>
+                    )}
+                    {onReset && (
+                      <Button size="small" icon={<RotateCcw size={12} />} onClick={onReset}>
+                        重置
+                      </Button>
+                    )}
+                  </Space>
+                )}
+              </Flex>
+            </div>
+          )}
+        </div>
+      )}
     </Flex>
   );
 }
@@ -504,6 +510,7 @@ export function IndexingTechniqueEditor({
   embeddingModelId,
   onChangeEmbeddingModelId,
   models = [],
+  highQualityOnly = false,
 }: {
   indexingTechnique: KnowledgeIndexingTechnique;
   onChangeTechnique: (next: KnowledgeIndexingTechnique) => void;
@@ -513,6 +520,7 @@ export function IndexingTechniqueEditor({
   embeddingModelId?: string | null;
   onChangeEmbeddingModelId?: (id: string | null) => void;
   models?: Model[];
+  highQualityOnly?: boolean;
 }) {
   const economicalDisabled = chunkingMode === "parent_child";
   const [sysModalOpen, setSysModalOpen] = useState(false);
@@ -547,27 +555,32 @@ export function IndexingTechniqueEditor({
           </Typography.Text>
         </div>
 
-        <div
-          className={`eap-dify-subcard ${indexingTechnique === "economical" ? "is-active" : ""} ${economicalDisabled ? "is-disabled" : ""}`}
-          style={economicalDisabled ? { opacity: 0.5, cursor: "not-allowed" } : undefined}
-          onClick={() => {
-            if (!economicalDisabled) onChangeTechnique("economical");
-          }}
-        >
-          <Flex justify="space-between" align="center" style={{ marginBottom: 4 }}>
-            <Space size={6}>
-              <Coins size={14} color={indexingTechnique === "economical" ? "#155eef" : "#667085"} />
-              <Typography.Text strong style={{ fontSize: 13 }}>
-                经济
-              </Typography.Text>
-              {economicalDisabled && <span className="eap-meta-pill">不支持父子索引</span>}
-            </Space>
-            <Radio checked={indexingTechnique === "economical"} disabled={economicalDisabled} />
-          </Flex>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            每个数据块使用 {keywordNumber} 个关键词进行倒排索引检索，不会消耗任何 tokens。
-          </Typography.Text>
-        </div>
+        {!highQualityOnly && (
+          <div
+            className={`eap-dify-subcard ${indexingTechnique === "economical" ? "is-active" : ""} ${economicalDisabled ? "is-disabled" : ""}`}
+            style={economicalDisabled ? { opacity: 0.5, cursor: "not-allowed" } : undefined}
+            onClick={() => {
+              if (!economicalDisabled) onChangeTechnique("economical");
+            }}
+          >
+            <Flex justify="space-between" align="center" style={{ marginBottom: 4 }}>
+              <Space size={6}>
+                <Coins
+                  size={14}
+                  color={indexingTechnique === "economical" ? "#155eef" : "#667085"}
+                />
+                <Typography.Text strong style={{ fontSize: 13 }}>
+                  经济
+                </Typography.Text>
+                {economicalDisabled && <span className="eap-meta-pill">不支持父子索引</span>}
+              </Space>
+              <Radio checked={indexingTechnique === "economical"} disabled={economicalDisabled} />
+            </Flex>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              每个数据块使用 {keywordNumber} 个关键词进行倒排索引检索，不会消耗任何 tokens。
+            </Typography.Text>
+          </div>
+        )}
       </Flex>
 
       {indexingTechnique === "high_quality" ? (
@@ -629,12 +642,14 @@ export function RetrievalStrategyEditor({
   onChange,
   indexingTechnique = "high_quality",
   models = [],
+  semanticOnly = false,
 }: {
   value: KnowledgeRetrievalConfig;
   onChange: (next: KnowledgeRetrievalConfig) => void;
   compact?: boolean;
   indexingTechnique?: KnowledgeIndexingTechnique;
   models?: Model[];
+  semanticOnly?: boolean;
 }) {
   const totalWeight = value.vector_weight + value.keyword_weight;
   const semanticRatio =
@@ -770,7 +785,9 @@ export function RetrievalStrategyEditor({
     );
   }
 
-  const methods: KnowledgeSearchMethod[] = ["semantic", "full_text", "hybrid"];
+  const methods: KnowledgeSearchMethod[] = semanticOnly
+    ? ["semantic"]
+    : ["semantic", "full_text", "hybrid"];
 
   return (
     <Flex vertical gap={10}>

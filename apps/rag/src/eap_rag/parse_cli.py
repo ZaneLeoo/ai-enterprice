@@ -105,6 +105,7 @@ def parse(source: Path, destination: Path, media_type: str) -> None:
             else:
                 element.content = str(getattr(item, "text", ""))
                 if label in {"title", "section_header"}:
+                    element.content = ("# " if label == "title" else "## ") + element.content
                     heading = element.content
                     element.heading = heading
             if element.content.strip():
@@ -118,6 +119,8 @@ def parse(source: Path, destination: Path, media_type: str) -> None:
         "page_count": pages,
         "parser": "docling-2.150.1",
     }
+    if media_type in {"text/plain", "text/markdown"}:
+        result["markdown"] = text
     (destination / "raw.json").write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
     (destination / "parsed.json").write_text(
         json.dumps(result, ensure_ascii=False), encoding="utf-8"

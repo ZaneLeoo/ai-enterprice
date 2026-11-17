@@ -4,30 +4,37 @@
 
 ## 结构化文档工作流
 
-新上传入口采用 Docling 与 LightRAG。管理员依次完成上传、自动解析与切片、原文及解析预览、修改调整、发布入库和访问测试。支持 PDF、DOCX、UTF-8 TXT 与 Markdown，单文件上限 20 MiB。PDF 原文使用与 Chat 相同的 EmbedPDF 阅读器，TXT/Markdown 可内嵌查看，DOCX 可打开原文件并查看解析结果。
+新上传入口采用 Docling 与 LightRAG。管理员依次完成上传、自动解析与切片、原文及解析预览、修改调整、发布入库和访问测试。支持 PDF、DOCX、UTF-8 TXT 与 Markdown，单文件上限 20 MiB。Admin 保留原有三步向导，第二步提供分段预览、解析文档和原文件页签，左右配置与预览区域支持调整宽度。解析文档支持 Markdown 编辑与 GFM 表格实时预览。Admin 的 PDF 原文使用浏览器内嵌预览，DOCX 由浏览器打开或下载，Chat 来源沿用 EmbedPDF 阅读器。
 
-解析器生成文本、表格、图片元素及物理页码、位置和资产关联。普通正文按结构与目标字符数合并，超长正文拆分，大表按行组拆分并重复表头。视觉模型为可选图片描述器，文字分析模型用于 LightRAG 图谱索引，Embedding 沿用 1024 维模型契约。各模型从后台模型库选取，密钥仅由服务端解析。
+解析器生成文本、表格、图片元素及物理页码、位置和资产关联，并生成可编辑 Markdown。切片复用 EAP 原有 `chunk_text` 与 `ChunkingConfig`，按分隔符、最大长度、重叠、空白清洗和 URL/邮箱清洗配置处理，沿用原有 Markdown 标题预处理。表格以 Markdown 保留行列结构，表格与说明是否同块由分隔符和长度决定。超长表格也遵循同一长度规则。视觉模型为可选图片描述器，文字分析模型用于 LightRAG 图谱索引，Embedding 沿用 1024 维模型契约。各模型从后台模型库选取，密钥仅由服务端解析。
 
 以下路径均位于 `/api/v1/admin/knowledge-bases/{base_id}` 下。
 
-| 方法与路径                                                 | 行为                                                                                                                                      |
-| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /document-drafts`                                    | multipart 上传 `file`、`title`，自动创建持久解析任务。可传 `document_id` 与 `expected_version` 更新文件，`max_chunk_chars` 为 200 至 4000 |
-| `GET /documents/{id}/draft`                                | 返回解析状态、revision、元素、资产及可编辑切片                                                                                            |
-| `PUT /documents/{id}/draft`                                | 提交 `expected_revision` 和完整 `chunks`，保存人工调整                                                                                    |
-| `POST /documents/{id}/prepare`                             | 提交 `expected_revision` 与 `max_chunk_chars`，重新解析与切片                                                                             |
-| `POST /documents/{id}/publish`                             | 提交 `expected_revision`，冻结启用切片和模型版本并排队发布                                                                                |
-| `GET /documents/{id}/versions/{version}/original`          | 读取对应版本原文件                                                                                                                        |
-| `GET /documents/{id}/versions/{version}/assets/{asset_id}` | 读取解析图片                                                                                                                              |
-| `POST /search`                                             | 复用知识库检索测试与规范来源                                                                                                              |
+| 方法与路径                                                 | 行为                                                                                                                                                                                |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /document-drafts`                                    | multipart 上传 `file`、`title`，自动创建持久解析任务。可传 `document_id` 与 `expected_version` 更新文件。任务冻结知识库当前分段配置，`max_chunk_chars` 可覆盖长度，范围 100 至 4000 |
+| `GET /documents/{id}/draft`                                | 返回解析状态、revision、元素、资产及可编辑切片                                                                                                                                      |
+| `PUT /documents/{id}/draft`                                | 提交 `expected_revision` 和完整 `chunks`，保存人工调整                                                                                                                              |
+| `PUT /documents/{id}/draft/content`                        | 提交 `expected_revision`、`markdown`、`elements`、`max_chunk_chars` 与完整 `chunking_config`，保存原始 Markdown 并按配置重新分段                                                    |
+| `POST /documents/{id}/prepare`                             | 提交 `expected_revision` 与 `max_chunk_chars`，重新解析与切片                                                                                                                       |
+| `POST /documents/{id}/publish`                             | 提交 `expected_revision`，冻结启用切片和模型版本并排队发布                                                                                                                          |
+| `GET /documents/{id}/versions/{version}/original`          | 读取对应版本原文件                                                                                                                                                                  |
+| `GET /documents/{id}/versions/{version}/assets/{asset_id}` | 读取解析图片                                                                                                                                                                        |
+| `POST /search`                                             | 复用知识库检索测试与规范来源                                                                                                                                                        |
 
 `KnowledgeDraftView`、`DraftChunk` 和编辑请求由 Pydantic 导出到共享 API 契约。切片可编辑正文、拆分、合并和排除。服务端根据 `element_ids` 重新计算页码、图片和类型，校验标识唯一、至少一个启用切片及文档大小。revision 冲突返回 409，处理中再次提交返回 409。处理失败保留错误状态，可重新解析或重试发布。
 
+草稿 `parsed.markdown` 保留编辑原文，包括空行。`parsed.chunking_config` 保存本次分段配置，重新打开编辑器时读取此快照。Admin 的“预览块”和“保存并重新分段”调用同一保存入口，均使用当前编辑内容和当前配置。发布索引冻结实际切片、配置与 v4 切片器指纹。迁移 `0033_draft_chunk_size` 将草稿长度约束与原有 100 至 4000 字符范围统一。
+
 解析结果先保存为草稿。新文件和人工修改在发布成功后生效，发布前成员仍可使用上一版。发布按知识库增量复制 release 并替换该文档，完成后在数据库事务中切换有效指针。图片路径在发布任务中冻结，重新解析生成独立目录。发布切片的字符偏移以 `published_chunks` 为基准。
+
+LightRAG 来源 ID 使用 SDK 清理后的入库文本计算，覆盖首尾空白、HTML 转义和控制字符处理。发布前核对 SDK 文档已完成，且 `chunks_list` 与该文档来源 ID 集合一致。既有发布若缺少命中的来源 ID，则从实际 SDK 切片记录恢复文档与序号，校验文档属于当前发布清单、序号合法及内容哈希一致，API 再检查租户、有效发布任务和文档版本后读取规范正文。
 
 LightRAG 的混合检索返回引擎排名，来源字段 `ranking="engine_rank"`、`score=1/(rank+1)`。该排名不应用相似度阈值。全文与关键词路径继续读取规范切片，可选外部 Rerank 保留原有行为。Agent 只接收经有效发布版本验证的原始证据，由 Deep Agents 生成最终回答。来源详情增加页码、原文和图片链接，访问时重新检查当前 Agent 绑定。
 
 迁移 `0032_structured_knowledge` 保存草稿、任务、发布版本、release、来源元数据和图片快照。已有文档继续通过原索引路径访问，可更新文件后进入结构化工作流。首版 LightRAG 采用单服务本地持久存储，部署及验收方式见 [开发说明](development.md)。
+
+2026-11-17，负责人已确认表格效果。表格能力覆盖自动解析、Markdown 修订、按配置分段、发布及带原表正文的检索。复杂合并单元格、跨页表格还原质量继续按业务样本评估。图片提取、资产关联和可选视觉描述已有服务端实现，图片在当前向导中的预览、描述编辑、模型配置与召回展示作为后续任务完善。
 
 ## Agent 自动检索依赖与资料范围
 
@@ -44,6 +51,8 @@ LightRAG 的混合检索返回引擎排名，来源字段 `ranking="engine_rank"
 负责人使用电脑维修 Markdown 对比测试，发现旧算法只在接近字符上限时选择分隔符，把不同 KB 混入同一段。新算法先按字面分隔符切成独立单元，短单元不合并；只有单元超长才按上限继续切分，并在其内部保留重叠。分隔符保留在前一单元末尾，使内容和偏移可追溯；纯空白单元不入库。
 
 Markdown 会先识别代码围栏外的 ATX 标题（`#` 至 `######`），以章节为边界，并去除标题后紧接的空行，使标题与正文保持相连；保留标题标记和代码内容。不是按 `KB-xxx` 专门匹配。TXT 不进行 Markdown 标题处理。正文内其他空行仍受所选分隔符控制，一个很长或含多个空白段落的章节仍可能有多段。对负责人本次原始文件，新规则在 800/100、1024/50 两组设置下均为 **41 段（说明 + 40 条 KB）**；字符数不承诺与 Dify 完全一致。
+
+Markdown 标题前缀受保护。将 `##`、`#` 或 `###` 设为分隔符时，已识别的标题边界直接生效，标题开头的井号跟随标题正文保存。正文中的字面分隔符继续生效。修复前保存的草稿可点击“预览块”重新生成分段。
 
 此行为参考 Dify 的 [Markdown 提取器](https://github.com/langgenius/dify/blob/main/api/core/rag/extractor/markdown_extractor.py) 和 [固定分隔符切分器](https://github.com/langgenius/dify/blob/main/api/core/rag/splitter/fixed_text_splitter.py)，EAP 继续保留自己的内容、偏移与权限契约。
 

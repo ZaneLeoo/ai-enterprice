@@ -76,6 +76,10 @@ async def providers(
         vision, _ = await chat_provider(
             conn, settings, base.get("vision_model_id"), base.get("vision_model_version")
         )
+        if vision is None:
+            analysis, _ = await chat_provider(
+                conn, settings, base.get("analysis_model_id"), base.get("analysis_model_version")
+            )
     if require_analysis and analysis is None:
         raise ControlError(
             422, "knowledge_analysis_model_required", "请先配置知识库的文字分析模型。"

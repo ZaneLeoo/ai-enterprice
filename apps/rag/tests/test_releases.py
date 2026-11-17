@@ -5,6 +5,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from lightrag.utils_pipeline import make_custom_chunk_id
 
 from eap_rag import engine
 
@@ -81,5 +82,67 @@ def test_release_clone_preserves_sdk_data_and_retry_identity(
         )
         assert removed["removed_releases"] == 1
         assert not interrupted.exists()
+
+    asyncio.run(scenario())
+
+
+def test_search_resolves_sanitized_chunks_in_new_and_existing_release_maps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(engine, "ROOT", tmp_path)
+    monkeypatch.setattr(engine, "ModelClient", OfflineModel)
+    providers = {"analysis": {"model": "offline"}, "embedding": {"model": "offline"}}
+    document = {
+        "document_id": "manual",
+        "job_id": "release",
+        "title": "维修手册",
+        "chunks": [
+            {"content": "## 日常保养计划\n\n每日检查油位。\n\n"},
+            {"content": "报警 A &amp; B 需要记录后复核。\n"},
+        ],
+    }
+    request = {
+        "tenant_id": "test-tenant",
+        "knowledge_base_id": "test-base",
+        "release_id": "release",
+        "profile": "offline-1024",
+        "providers": providers,
+        "document": document,
+    }
+
+    async def scenario() -> None:
+        manifest = await engine.build_release(request)
+        root = engine.release_dir("test-tenant", "test-base", "release")
+        async with engine.open_engine(root, "release", providers) as core:
+            status = await core.doc_status.get_by_id("doc-manual")
+            assert status is not None
+            assert set(status["chunks_list"]) == set(manifest["sources"])
+        query = {
+            **request,
+            "query": "日常保养计划是什么？",
+            "top_k": 10,
+            "search_method": "semantic",
+        }
+        matches = await engine.search_release(query)
+        assert {item["ordinal"] for item in matches} == {0, 1}
+
+        manifest["sources"] = {}
+        for ordinal, chunk in enumerate(document["chunks"]):
+            raw = f"文档 维修手册\n章节 \n物理页码 \n片段 {ordinal + 1}\n{chunk['content']}"
+            manifest["sources"][make_custom_chunk_id("doc-manual", raw)] = {
+                "document_id": "manual",
+                "job_id": "release",
+                "ordinal": ordinal,
+            }
+        (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        recovered = await engine.search_release(query)
+        assert {item["ordinal"] for item in recovered} == {0, 1}
+        assert all(
+            item["document_id"] == "manual" and item["job_id"] == "release" for item in recovered
+        )
+
+        manifest["documents"] = {}
+        (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        assert await engine.search_release(query) == []
 
     asyncio.run(scenario())

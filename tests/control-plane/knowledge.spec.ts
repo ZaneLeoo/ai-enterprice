@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 
-const credentialFile = process.env.EAP_CONTROL_CREDENTIALS;
+const credentialFile =
+  process.env.EAP_CONTROL_CREDENTIALS ?? process.env.EAP_STRUCTURED_CREDENTIALS;
 if (!credentialFile)
   throw new Error("Run scripts/verify-control-browser.ps1 -Spec knowledge.spec.ts");
 const credentials = JSON.parse(readFileSync(credentialFile, "utf8")) as {
@@ -105,9 +106,9 @@ test("知识库管理：上传索引、检索来源和 Agent 绑定", async ({ p
   expect(errors).toEqual([]);
 });
 
-test("全屏三步向导：父子分段实时预览、子块召回详情弹窗与经济倒排模式", async ({
-  page,
-}, testInfo) => {
+test("全屏三步向导：Markdown 编辑重分段、发布入库与结构化召回", async ({ page }, testInfo) => {
+  test.skip(!process.env.EAP_STRUCTURED_CREDENTIALS, "需要共享知识卷与模型目录的独立验收服务");
+  test.setTimeout(10 * 60_000);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.setViewportSize({ width: 1440, height: 960 });
@@ -136,68 +137,72 @@ test("全屏三步向导：父子分段实时预览、子块召回详情弹窗�
   await page.getByLabel("文档标题", { exact: true }).fill("车间设备与盘点SOP");
   await page.getByRole("button", { name: /下一步/ }).click();
 
-  // Step 2: 切换为「父子分段」，验证右侧实时预览渲染 Parent-Chunk 与 C-1 子块
-  await page.getByRole("button", { name: /父子分段/ }).click();
-  await page.getByLabel("父分段最大长度", { exact: true }).fill("120");
-  await page.getByLabel("子分段最大长度", { exact: true }).fill("60");
-  await page.getByRole("button", { name: /预览块/ }).click();
-  await expect(page.getByText("Parent-Chunk-01")).toBeVisible();
-  await expect(page.getByText("Parent-Chunk-02")).toBeVisible();
-  await expect(page.getByText("C-1").first()).toBeVisible();
-  await expect(page.getByText("C-2").first()).toBeVisible();
+  // Step 2: 通用分段已固定，等待解析完成后验证 Markdown 编辑和分段预览
+  await page.getByRole("tab", { name: /解析文档/ }).click();
+  const markdownEditor = page.getByLabel("Markdown 文档", { exact: true });
+  await expect(markdownEditor).toBeVisible({ timeout: 120_000 });
+  const original = await markdownEditor.inputValue();
+  await markdownEditor.fill(`${original}\n\n## 验收章节\n\n人工验收标记 WIZARD-ACCEPT-117。`);
+  await page.getByRole("button", { name: "保存并重新分段", exact: true }).click();
+  await page.getByRole("tab", { name: "分段预览" }).click();
+  await expect(page.getByText("验收章节").first()).toBeVisible({ timeout: 60_000 });
   await page.screenshot({
-    path: testInfo.outputPath("knowledge-wizard-step2-parent-child.png"),
+    path: testInfo.outputPath("knowledge-wizard-markdown-chunks.png"),
     fullPage: true,
     animations: "disabled",
   });
 
-  await page.getByRole("button", { name: "保存并处理", exact: true }).click();
-  await expect(page.getByText("🎉 知识库已创建")).toBeVisible();
+  await page.getByRole("button", { name: "发布入库", exact: true }).click();
+  await expect(page.getByText("发布入库完成")).toBeVisible({ timeout: 300_000 });
   await page.getByRole("button", { name: /前往文档/ }).click();
 
-  // 验证进入全屏单知识库工作台（无全局侧边栏，显示「父子」标签）
+  // 验证进入全屏单知识库工作台（无全局侧边栏，结构化文档走通用分段）
   await expect(page.getByRole("tablist", { name: "控制台导航" })).toHaveCount(0);
   const docRow = page.getByRole("row").filter({ hasText: "车间设备与盘点SOP" });
-  await expect(docRow).toContainText("父子");
-  await expect(docRow).toContainText("已索引", { timeout: 60000 });
+  await expect(docRow).toContainText("通用");
+  await expect(docRow).toContainText("已索引", { timeout: 300_000 });
 
-  // 进入全屏「召回测试」视图，验证命中子段落展示及「打开」段落详情双栏弹窗
+  // 进入召回测试，打开命中分段并核对完整正文
   await page.getByRole("button", { name: "召回测试", exact: true }).click();
   await page.getByLabel("问题", { exact: true }).fill("EQ-CNC-204 运行多久执行一级保养？");
   await page.getByRole("button", { name: /^检\s*索$/ }).click();
-  await expect(page.getByText(/Parent-Chunk-/).first()).toBeVisible({ timeout: 45000 });
-  await expect(page.getByText(/命中 \d+ 个子段落/).first()).toBeVisible();
+  await expect(page.getByText(/Chunk-/).first()).toBeVisible({ timeout: 60000 });
   await page.getByRole("button", { name: /打开/ }).first().click();
   const detailDialog = page.getByRole("dialog", { name: "段落详情" });
+  await expect(detailDialog).toBeVisible();
   await expect(detailDialog).toContainText("40 小时");
   await page.screenshot({
-    path: testInfo.outputPath("knowledge-parent-child-hit-modal.png"),
+    path: testInfo.outputPath("knowledge-structured-hit-modal.png"),
     fullPage: true,
     animations: "disabled",
   });
   await detailDialog.locator(".ant-modal-close").click();
   await expect(detailDialog).toBeHidden();
 
-  // 返回知识库列表，再验证「经济模式（倒排索引）」创建与免向量召回
+  // 再次导入文档，验证默认高质量索引与第二章检索
   await page.getByRole("button", { name: "知识库", exact: true }).click();
   await expect(page.getByRole("tablist", { name: "控制台导航" })).toBeVisible();
   await page.getByRole("button", { name: "导入文档创建", exact: true }).click();
   await page.locator('input[type="file"]').setInputFiles({
-    name: "wms-economical.md",
+    name: "wms-handbook.md",
     mimeType: "text/markdown",
     buffer: Buffer.from(sampleMd),
   });
-  await page.getByLabel("文档标题", { exact: true }).fill("经济倒排盘点手册");
+  await page.getByLabel("文档标题", { exact: true }).fill("仓库盘点手册");
   await page.getByRole("button", { name: /下一步/ }).click();
-  await page.getByText("经济", { exact: true }).click();
-  await expect(page.getByText("倒排索引", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "保存并处理", exact: true }).click();
+  await expect(page.getByText("高质量", { exact: true })).toBeVisible();
+  await expect(page.getByText("经济", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "发布入库", exact: true })).toBeEnabled({
+    timeout: 120_000,
+  });
+  await page.getByRole("button", { name: "发布入库", exact: true }).click();
+  await expect(page.getByText("发布入库完成")).toBeVisible({ timeout: 300_000 });
   await page.getByRole("button", { name: /前往文档/ }).click();
-  const econRow = page.getByRole("row").filter({ hasText: "经济倒排盘点手册" });
-  await expect(econRow).toContainText("已索引", { timeout: 30000 });
+  const warehouseRow = page.getByRole("row").filter({ hasText: "仓库盘点手册" });
+  await expect(warehouseRow).toContainText("已索引", { timeout: 300_000 });
   await page.getByRole("button", { name: "召回测试", exact: true }).click();
   await page.getByLabel("问题", { exact: true }).fill("WMS-A03 账实不符谁核准调账？");
   await page.getByRole("button", { name: /^检\s*索$/ }).click();
-  await expect(page.getByText("财务部").first()).toBeVisible({ timeout: 30000 });
+  await expect(page.getByText("财务部").first()).toBeVisible({ timeout: 60000 });
   expect(errors).toEqual([]);
 });

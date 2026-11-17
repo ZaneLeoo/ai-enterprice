@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from starlette.responses import JSONResponse
 
-from eap_rag.content import Element, split_elements
+from eap_rag.content import Element
 from eap_rag.engine import ALLOWED_HOSTS, build_release, purge_document, search_release
 from eap_rag.models import ModelClient
 
@@ -53,7 +53,7 @@ async def prepare(payload: dict[str, Any]) -> dict[str, Any]:
     source = storage_path(payload["source_key"])
     destination = storage_path(payload["output_key"])
     max_chars = int(payload.get("max_chars", 1600))
-    if not 200 <= max_chars <= 4000 or not source.is_file():
+    if not 100 <= max_chars <= 4000 or not source.is_file():
         raise HTTPException(422, "文件或切片参数无效。")
     async with PARSE_LOCK:
         # A real source filename lets Docling select PDF/DOCX pipelines.
@@ -100,7 +100,6 @@ async def prepare(payload: dict[str, Any]) -> dict[str, Any]:
         finally:
             await vision.close()
     result["elements"] = [element.model_dump() for element in elements]
-    result["chunks"] = [chunk.model_dump() for chunk in split_elements(elements, max_chars)]
     result["warnings"] = (
         ["图片已提取。配置视觉模型后可重新解析并生成图片描述。"]
         if not vision_config and result["assets"]
