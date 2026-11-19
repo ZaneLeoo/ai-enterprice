@@ -136,6 +136,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             503: {"model": ErrorResponse},
         },
     )
+    app.state.settings = settings
     app.state.admin_auth = AdminAuth(settings)
 
     @app.middleware("http")

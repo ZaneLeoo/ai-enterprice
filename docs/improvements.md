@@ -914,3 +914,9 @@ Agent 发布和知识模型绑定校验已登记的用途，图片描述还校�
 `pnpm check` 通过，包含前端 107 项、API 453 项和 RAG 11 项。浏览器验证 Admin 多选和发布载荷，以及 Chat 的桌面和移动端切换、刷新恢复和输入区布局。隔离 PostgreSQL 验证模型绑定、发布版本、禁用、回滚和幂等，并用真实 DeepSeek 和 Qwen 完成跨模型追问。迁移 `0034_agent_models` 已应用，本地 Admin、Chat、API 和 Worker 已更新。当前改动未提交。
 
 后台的默认模型和可切换模型统一使用 `DifyModelSelector`，共用供应商分组、图标、搜索和能力预览。可切换模型支持连续勾选、显示已选数量和移除标签，候选排除默认模型，并按已启用的推理用途过滤。已重建本地 Admin 容器，使用模拟 API 的浏览器回归验证单选、多选、搜索、键盘操作和发布请求载荷。
+
+## IMP-093 API Readiness 入口
+
+2026-11-19，补齐 API 的存活与就绪语义。原 `/api/v1/health` 只代表进程能够响应，容器无法据此判断聊天数据库、Run 管理器和知识索引 Worker 是否完成初始化。新增 `/api/v1/ready`，在启用 Chat 时检查这些能力均已挂载，未完成时返回 503 及脱敏的检查状态，Chat 未启用时只检查应用本身。现有 health 接口保持轻量存活检查。
+
+Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，避免 API 在依赖尚未初始化时被 Worker 认为健康。OpenAPI 和共享 TypeScript 契约同步生成，新增 API 合同测试和 readiness 响应覆盖。`uv run --project apps/api pytest apps/api/tests/test_api.py -q`、Ruff 检查及契约生成通过。

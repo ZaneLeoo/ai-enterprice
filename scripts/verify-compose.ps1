@@ -43,7 +43,7 @@ try {
     docker volume inspect "$($config.name)_postgres-data" "$($config.name)_redis-data" "$($config.name)_knowledge-data" "$($config.name)_rag-data" "$($config.name)_rag-models" --format '{{.Name}}'
     foreach ($service in @('admin', 'chat', 'api')) {
         $port = $config.services.$service.ports[0].published
-        $path = if ($service -eq 'api') { '/api/v1/health' } else { '/' }
+        $path = if ($service -eq 'api') { '/api/v1/ready' } else { '/' }
         $response = Invoke-WebRequest "http://127.0.0.1:$port$path"
         if ($response.StatusCode -ne 200) { throw "HTTP check failed: $service" }
         Write-Host "$service HTTP 200"

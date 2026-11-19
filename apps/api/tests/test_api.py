@@ -14,6 +14,18 @@ def test_health_contract() -> None:
     assert response.headers["x-request-id"]
 
 
+def test_readiness_contract_without_optional_chat() -> None:
+    with TestClient(create_app()) as client:
+        response = client.get("/api/v1/ready")
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ready",
+        "service": "eap-api",
+        "version": "0.1.0",
+        "checks": {"application": "ok"},
+    }
+
+
 def test_unknown_route_has_safe_error() -> None:
     with TestClient(create_app()) as client:
         response = client.get("/missing?token=secret-value")
@@ -56,4 +68,5 @@ def test_internal_error_is_sanitized() -> None:
 def test_openapi_exposes_health_and_error_contracts() -> None:
     schema = create_app().openapi()
     assert "/api/v1/health" in schema["paths"]
+    assert "/api/v1/ready" in schema["paths"]
     assert "ErrorResponse" in schema["components"]["schemas"]

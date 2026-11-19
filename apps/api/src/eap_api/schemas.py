@@ -11,6 +11,13 @@ class HealthResponse(BaseModel):
     version: str = "0.1.0"
 
 
+class ReadinessResponse(BaseModel):
+    status: Literal["ready", "not_ready"]
+    service: Literal["eap-api"] = "eap-api"
+    version: str = "0.1.0"
+    checks: dict[str, Literal["ok", "not_ready"]]
+
+
 class ErrorDetail(BaseModel):
     code: str
     message: str

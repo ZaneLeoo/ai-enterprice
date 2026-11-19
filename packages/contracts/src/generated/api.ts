@@ -1562,7 +1562,7 @@ export interface paths {
     };
     /**
      * Health
-     * @description Report process liveness, not database or Redis readiness.
+     * @description Report process liveness without probing dependencies.
      */
     get: operations["health_api_v1_health_get"];
     put?: never;
@@ -1652,6 +1652,26 @@ export interface paths {
     put?: never;
     /** Question Answer */
     post: operations["question_answer_api_v1_questions__question_id__answer_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/ready": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Ready
+     * @description Report whether the capabilities enabled for this process are initialized.
+     */
+    get: operations["ready_api_v1_ready_get"];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -3952,6 +3972,29 @@ export interface components {
        * @default 15
        */
       tool_timeout_seconds?: number;
+    };
+    /** ReadinessResponse */
+    ReadinessResponse: {
+      /** Checks */
+      checks: {
+        [key: string]: "ok" | "not_ready";
+      };
+      /**
+       * Service
+       * @default eap-api
+       * @constant
+       */
+      service?: "eap-api";
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "ready" | "not_ready";
+      /**
+       * Version
+       * @default 0.1.0
+       */
+      version?: string;
     };
     /** RetrievalConfig */
     RetrievalConfig: {
@@ -18538,6 +18581,107 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  ready_api_v1_ready_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ReadinessResponse"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ReadinessResponse"];
         };
       };
     };
