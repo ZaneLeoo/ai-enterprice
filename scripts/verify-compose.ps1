@@ -44,11 +44,23 @@ try {
     foreach ($service in @('admin', 'chat', 'api')) {
         $port = $config.services.$service.ports[0].published
         $path = if ($service -eq 'api') { '/api/v1/ready' } else { '/' }
-        $response = Invoke-WebRequest "http://127.0.0.1:$port$path"
+        $response = Invoke-WebRequest "http://127.0.0.1:$port$path" -UseBasicParsing
         if ($response.StatusCode -ne 200) { throw "HTTP check failed: $service" }
         Write-Host "$service HTTP 200"
     }
-    docker compose exec -T api /app/.venv/bin/python -c 'from sqlalchemy import create_engine, text; from eap_api.config import get_settings; e = create_engine(get_settings().database_url.get_secret_value()); c = e.connect(); assert c.execute(text("SELECT 1")).scalar() == 1; c.close(); e.dispose(); print("API to PostgreSQL connection OK")'
+    $databaseCheck = @'
+from sqlalchemy import create_engine, text
+from eap_api.config import get_settings
+
+engine = create_engine(get_settings().database_url.get_secret_value())
+connection = engine.connect()
+assert connection.execute(text("SELECT 1")).scalar() == 1
+connection.close()
+engine.dispose()
+print("API to PostgreSQL connection OK")
+'@
+    $databaseCheck | docker compose exec -T api /app/.venv/bin/python -
+    if ($LASTEXITCODE -ne 0) { throw 'API to PostgreSQL connection check failed.' }
     docker compose exec -T redis redis-cli ping
     Write-Host 'Compose names, loopback bindings, volumes, health and database connection verified.'
 } finally {
