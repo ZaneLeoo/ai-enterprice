@@ -1,11 +1,11 @@
 """Resolve knowledge providers from the encrypted model catalog, without leaking keys."""
 
-from typing import Any, Literal
+from typing import Literal
 
 from eap_api.config import Settings
 from eap_api.control_db import Conn, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
-from eap_api.control_models import ModelConfig
+from eap_api.control_models import ModelConfig, retrieval_model_settings
 from eap_api.knowledge_config import RetrievalConfig
 from eap_api.secret_vault import unseal
 
@@ -47,15 +47,11 @@ async def catalog_settings(
     if not row or not row["enabled"]:
         raise ControlError(409, f"{purpose}_model_unavailable", "绑定的知识模型不存在或已停用。")
     config = ModelConfig.model_validate(row["config"])
+    config.require_purpose(purpose)
     key = unseal(settings, row["encrypted_key"])
     # Reuse existing HTTPS allowlist and credential validation for every external call.
     model = config.runtime_settings(key, settings)
-    update: dict[str, Any] = {
-        f"{purpose}_base_url": str(model.base_url).rstrip("/"),
-        f"{purpose}_model": model.name,
-        f"{purpose}_api_key": model.api_key,
-    }
-    return settings.model_copy(update=update), row["version"]
+    return retrieval_model_settings(settings, model, purpose), row["version"]
 
 
 async def embedding_settings(

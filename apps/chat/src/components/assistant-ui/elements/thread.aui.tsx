@@ -178,6 +178,7 @@ export type ThreadComponents = {
   ReasoningGroup?: ComponentType<PropsWithChildren<{ group: ThreadGroupPart }>> | undefined;
   TaskGroup?: ComponentType<{ group: ThreadGroupPart }> | undefined;
   ComposerExtra?: ComponentType | undefined;
+  ComposerEnd?: ComponentType | undefined;
   ComposerPanel?: ComponentType<PropsWithChildren> | undefined;
   /** Run-level notice rendered inside the viewport footer, above the composer. */
   ThreadNotice?: ComponentType | undefined;
@@ -582,7 +583,7 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
 };
 
 const ComposerAction: FC = () => {
-  const { ComposerExtra } = useContext(ThreadComponentsContext);
+  const { ComposerExtra, ComposerEnd } = useContext(ThreadComponentsContext);
   // The stop control only cancels the send while no run it could stop is going.
   const isSending = useAuiState(
     (s) =>
@@ -590,7 +591,7 @@ const ComposerAction: FC = () => {
   );
 
   return (
-    <div className="aui-composer-action-wrapper relative flex items-center justify-between">
+    <div className="aui-composer-action-wrapper relative flex flex-wrap items-center justify-between gap-y-1.5">
       {ComposerExtra ? (
         <div className="aui-composer-action-start flex items-center gap-1.5">
           <AuiIf condition={(s) => s.thread.capabilities.attachments}>
@@ -604,6 +605,7 @@ const ComposerAction: FC = () => {
         </AuiIf>
       )}
       <div className="ms-auto flex items-center gap-1.5">
+        {ComposerEnd && <ComposerEnd />}
         <AuiIf condition={(s) => s.thread.capabilities.dictation}>
           <AuiIf condition={(s) => s.composer.dictation == null}>
             <ComposerPrimitive.Dictate asChild>

@@ -99,6 +99,31 @@ const AgentSelection = createContext<{
   onWebSearchChange: () => {},
 });
 
+const ComposerModel = createContext<{
+  models: NonNullable<Agent["models"]>;
+  value: string | undefined;
+  disabled: boolean;
+  onChange: (model: string) => void;
+}>({ models: [], value: undefined, disabled: true, onChange: () => {} });
+
+function ComposerModelSelector() {
+  const { models, value, disabled, onChange } = useContext(ComposerModel);
+  if (models.length < 2 || value === undefined) return null;
+  return (
+    <ModelSelectorRoot models={models} value={value} onValueChange={onChange}>
+      <ModelSelectorTrigger
+        aria-label="选择推理模型"
+        title={models.find((model) => model.id === value)?.name}
+        className="max-w-[min(36vw,11rem)]"
+        size="sm"
+        variant="ghost"
+        disabled={disabled}
+      />
+      <ModelSelectorContent align="end" searchable={models.length > 5} />
+    </ModelSelectorRoot>
+  );
+}
+
 function ComposerOptions() {
   const { agents, value, webSearchEnabled, webSearchDisabled, onWebSearchChange } =
     useContext(AgentSelection);
@@ -201,6 +226,7 @@ function Workspace({
   );
   const running = isActive(chat.run);
   const [webSearchAgent, setWebSearchAgent] = useState<string | null>(null);
+  const [selectedModel, setSelectedModel] = useState<string>();
   const showRunOutcome = chat.run != null && !running && chat.run.status !== "succeeded";
   const waitingInput = chat.run?.status === "waiting_input";
   const convertMessages = useMemo(() => createThreadMessageConverter(), []);
@@ -211,9 +237,11 @@ function Workspace({
   const activeAgentId = sessionId
     ? (chat.sessionAgent ?? sessions.find((s) => s.id === sessionId)?.agent_id ?? null)
     : selectedAgent;
-  const activeAgentName = activeAgentId
-    ? (agents.find((a) => a.id === activeAgentId)?.name ?? "已绑定 Agent")
-    : "选择 Agent";
+  const activeAgent = agents.find((agent) => agent.id === activeAgentId);
+  const activeAgentName = activeAgent?.name ?? (activeAgentId ? "已绑定 Agent" : "选择 Agent");
+  const models = activeAgent?.models ?? [];
+  const preferredModel = selectedModel ?? chat.run?.snapshot?.model_id;
+  const modelId = models.find((model) => model.id === preferredModel)?.id ?? models[0]?.id;
   const activeSessionTitle =
     (sessionId ? (sessions.find((s) => s.id === sessionId)?.title ?? "") : "").trim() || "新对话";
   const webSearchEnabled =
@@ -303,7 +331,7 @@ function Workspace({
         .filter((part) => part.type === "text")
         .map((part) => part.text)
         .join("\n");
-      if (text.trim()) await chat.send(text, undefined, webSearchEnabled);
+      if (text.trim()) await chat.send(text, undefined, webSearchEnabled, modelId);
     },
     onCancel: chat.cancel,
   });
@@ -340,7 +368,7 @@ function Workspace({
         run={chat.run}
         events={chat.events}
         onRetry={() => {
-          if (chat.run) void chat.send(chat.run.input, chat.run.id, webSearchEnabled);
+          if (chat.run) void chat.send(chat.run.input, chat.run.id, webSearchEnabled, modelId);
         }}
         disabled={chat.sending}
       />
@@ -354,6 +382,7 @@ function Workspace({
         disabled: !!sessionId || chat.sending,
         onChange: (value) => {
           setWebSearchAgent(null);
+          setSelectedModel(undefined);
           setSelectedAgent(value);
         },
         webSearchEnabled,
@@ -426,16 +455,26 @@ function Workspace({
                       onStop={chat.cancel}
                       onReload={chat.reload}
                     >
-                      <RunNoticeContext.Provider value={runNotice}>
-                        <Thread
-                          autoFocus={false}
-                          components={{
-                            ComposerExtra: ComposerOptions,
-                            ComposerPanel: QuestionComposer,
-                            ThreadNotice: ThreadNoticeSlot,
-                          }}
-                        />
-                      </RunNoticeContext.Provider>
+                      <ComposerModel.Provider
+                        value={{
+                          models,
+                          value: modelId,
+                          disabled: chat.loading || chat.sending || running,
+                          onChange: setSelectedModel,
+                        }}
+                      >
+                        <RunNoticeContext.Provider value={runNotice}>
+                          <Thread
+                            autoFocus={false}
+                            components={{
+                              ComposerExtra: ComposerOptions,
+                              ComposerEnd: ComposerModelSelector,
+                              ComposerPanel: QuestionComposer,
+                              ThreadNotice: ThreadNoticeSlot,
+                            }}
+                          />
+                        </RunNoticeContext.Provider>
+                      </ComposerModel.Provider>
                     </QuestionToolProvider>
                   </MessageFallback>
                 </div>

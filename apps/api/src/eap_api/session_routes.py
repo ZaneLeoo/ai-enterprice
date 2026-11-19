@@ -5,7 +5,7 @@ from typing import Any
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
-from eap_api.agent_catalog import resolve_agent_for_principal
+from eap_api.agent_catalog import resolve_agent_for_principal, select_agent_model
 from eap_api.chat_contract import SessionDetail, SessionView
 from eap_api.control_errors import ControlError
 from eap_api.identity import Principal
@@ -35,7 +35,8 @@ async def create_session(
 ) -> dict[str, Any]:
     require_permission(principal, "chat.use")
     async with store.pool.connection() as conn:
-        await resolve_agent_for_principal(conn, payload.agent_id, principal)
+        agent = await resolve_agent_for_principal(conn, payload.agent_id, principal)
+        await select_agent_model(conn, agent)
     return await store.create_session(principal.identity, payload.title, payload.agent_id)
 
 

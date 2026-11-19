@@ -152,10 +152,12 @@ class RunStore:
         snapshot: dict[str, Any] | SnapshotFactory,
         *,
         web_search_enabled: bool = False,
+        model_id: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
-        fingerprint = hashlib.sha256(
-            json.dumps([message, retry_of], ensure_ascii=False).encode()
-        ).hexdigest()
+        request = [message, retry_of]
+        if model_id is not None:
+            request.append(model_id)
+        fingerprint = hashlib.sha256(json.dumps(request, ensure_ascii=False).encode()).hexdigest()
         async with self.store.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
                 "SELECT * FROM chat_sessions WHERE id=%s AND tenant_id=%s AND user_id=%s FOR UPDATE",

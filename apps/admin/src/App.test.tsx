@@ -3,7 +3,8 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { App } from "./App";
 import type { Model } from "./catalog";
-import { filterEmbeddingModels, filterRerankModels } from "./knowledgeConfig";
+import { filterModelsByPurpose } from "./knowledgeConfig";
+import { resolveModelSpecs } from "./providerCatalog";
 
 const makeModel = (id: string, modelName: string, displayName: string): Model => ({
   id,
@@ -48,17 +49,53 @@ describe("管理后台基础布局", () => {
       makeModel("m1", "deepseek-flash", "deepseek"),
       makeModel("m2", "Qwen/Qwen3.8-27B", "硅基流动 · Qwen3.8-27B"),
     ];
-    expect(filterEmbeddingModels(chatModels)).toEqual([]);
-    expect(filterRerankModels(chatModels)).toEqual([]);
+    expect(filterModelsByPurpose(chatModels, "embedding")).toEqual([]);
+    expect(filterModelsByPurpose(chatModels, "rerank")).toEqual([]);
 
     const mixed = [
       ...chatModels,
-      makeModel("m3", "Qwen/Qwen3-Embedding-4B", "Qwen3-Embedding-4B"),
+      makeModel("m3", "text-embedding-3-small", "向量模型"),
       makeModel("m4", "Qwen/Qwen3-Reranker-4B", "Qwen3-Reranker-4B"),
       makeModel("m5", "BAAI/bge-reranker-v2-m3", "BAAI 精排"),
       makeModel("m6", "BAAI/bge-m3", "BAAI 嵌入"),
     ];
-    expect(filterEmbeddingModels(mixed).map((m) => m.id)).toEqual(["m3", "m6"]);
-    expect(filterRerankModels(mixed).map((m) => m.id)).toEqual(["m4", "m5"]);
+    expect(filterModelsByPurpose(mixed, "embedding").map((m) => m.id)).toEqual(["m3"]);
+    expect(filterModelsByPurpose(mixed, "rerank")).toEqual([]);
+  });
+
+  it("已保存的用途优先于模型 ID，视觉候选要求明确支持图片输入", () => {
+    const alias = makeModel("m1", "internal-model", "内网模型");
+    alias.config.purpose = "rerank";
+    alias.config.vision = true;
+    const catalogVision = makeModel("m2", "Qwen/Qwen3-VL-32B-Instruct", "图片模型");
+    const disabledVision = makeModel("m3", "Qwen/Qwen3-VL-8B-Instruct", "已关闭图片输入");
+    disabledVision.config.vision = false;
+    const unknownVision = makeModel("m4", "custom-vision-model", "未声明的视觉模型");
+    const models = [alias, catalogVision, disabledVision, unknownVision];
+
+    expect(filterModelsByPurpose(models, "rerank").map((model) => model.id)).toEqual(["m1"]);
+    expect(filterModelsByPurpose(models, "inference", true).map((model) => model.id)).toEqual([
+      "m2",
+    ]);
+    expect(resolveModelSpecs("custom-qwen-vl-reasoner-128k")).toMatchObject({
+      purpose: null,
+      vision: null,
+      reasoning: null,
+      contextTokens: null,
+      toolCall: false,
+    });
+  });
+
+  it("供应商声明优先于目录，目录最大向量维度可用于展示", () => {
+    expect(
+      resolveModelSpecs("Qwen/Qwen3-VL-32B-Instruct", undefined, {
+        purpose: "rerank",
+        vision: false,
+      }),
+    ).toMatchObject({ purpose: "rerank", vision: false });
+    expect(resolveModelSpecs("text-embedding-3-small")).toMatchObject({
+      purpose: "embedding",
+      maxEmbeddingDimension: 1536,
+    });
   });
 });

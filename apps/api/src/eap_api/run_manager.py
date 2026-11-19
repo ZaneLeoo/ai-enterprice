@@ -10,8 +10,10 @@ from psycopg import AsyncConnection
 
 from eap_api.agent_catalog import (
     agent_binds,
+    enabled_model_version,
     resolve_agent_for_principal,
     resolve_agent_version_for_principal,
+    select_agent_model,
 )
 from eap_api.agent_runtime import AgentPaused, AgentRunError, AgentRuntime, AgentSettings
 from eap_api.artifact_contract import FORMATS
@@ -82,6 +84,7 @@ class RunManager:
         retry_of: str | None,
         *,
         web_search_enabled: bool = False,
+        model_id: str | None = None,
     ) -> dict[str, Any]:
         reservation_key = hashlib.sha256(f"{session_id}:{key}".encode()).hexdigest()
 
@@ -89,7 +92,7 @@ class RunManager:
             conn: AsyncConnection[dict[str, Any]], session: dict[str, Any]
         ) -> dict[str, Any]:
             selected = await resolve_agent_for_principal(conn, session.get("agent_id"), principal)
-            model_row = selected["model"]
+            model_row = await select_agent_model(conn, selected, model_id)
             model = ModelConfig.model_validate(model_row["config"]).runtime_settings(
                 unseal(self.settings, model_row["encrypted_key"]), self.settings
             )
@@ -117,8 +120,8 @@ class RunManager:
                 "prompt": selected["config"]["prompt"],
                 "agent_id": selected["id"],
                 "agent_version": selected["version"],
-                "model_id": selected["model_id"],
-                "model_version": selected["model_version"],
+                "model_id": model_row["id"],
+                "model_version": model_row["version"],
                 "tool_refs": [ref.model_dump() for ref in refs],
                 "skill_refs": selected["config"].get("skills", []),
                 "ui_components": ui_components,
@@ -138,6 +141,7 @@ class RunManager:
             retry_of,
             snapshot,
             web_search_enabled=web_search_enabled,
+            model_id=model_id,
         )
         return await self.runs.get(run["id"], principal.identity)
 
@@ -146,14 +150,7 @@ class RunManager:
         if not snapshot.get("agent_id") or not snapshot.get("model_id"):
             raise ControlError(409, "agent_required", "请选择已授权的 Agent 创建新对话。")
         async with self.store.pool.connection() as conn:
-            row = await fetch_one(
-                conn,
-                "SELECT config,encrypted_key FROM control_model_versions "
-                "WHERE model_id=%s AND version=%s",
-                (snapshot["model_id"], snapshot["model_version"]),
-            )
-        if row is None:
-            raise ControlError(409, "model_version_unavailable", "原运行模型版本不可用。")
+            row = await enabled_model_version(conn, snapshot["model_id"], snapshot["model_version"])
         model = ModelConfig.model_validate(row["config"]).runtime_settings(
             unseal(self.settings, row["encrypted_key"]), self.settings
         )
@@ -206,6 +203,9 @@ class RunManager:
                             snapshot["agent_id"],
                             snapshot["agent_version"],
                             current,
+                        )
+                        await enabled_model_version(
+                            conn, snapshot["model_id"], snapshot["model_version"]
                         )
                     # Also runs after remote discovery, immediately before MCP
                     # dispatch, so a concurrent debit/revocation takes effect.

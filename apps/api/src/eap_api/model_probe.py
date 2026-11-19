@@ -6,7 +6,7 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from eap_api.model_config import ModelSettings
+from eap_api.model_config import ModelPurpose, ModelSettings
 
 ProbeErrorCode = Literal[
     "authentication_failed",
@@ -51,6 +51,7 @@ class DiscoveredModel(BaseModel):
     owned_by: str | None = None
     context_length: int | None = None
     vision: bool | None = None
+    purpose: ModelPurpose | None = None
 
 
 class DiscoveryResult(BaseModel):
@@ -88,6 +89,20 @@ class _RawModelItem(BaseModel):
     architecture: _RawArchitecture | None = None
     supported_generation_methods: list[str] | None = None
     input_modalities: list[str] | None = None
+    type: str | None = None
+    model_type: str | None = None
+
+
+_DISCOVERY_PURPOSES: dict[str, ModelPurpose] = {
+    "chat": "inference",
+    "chat-completion": "inference",
+    "chat-completions": "inference",
+    "embedding": "embedding",
+    "embeddings": "embedding",
+    "text-embedding": "embedding",
+    "rerank": "rerank",
+    "reranker": "rerank",
+}
 
 
 class _ModelsEnvelope(BaseModel):
@@ -203,18 +218,21 @@ def discover_models(
         context_length = (
             int(raw_ctx) if isinstance(raw_ctx, int) and 512 <= raw_ctx <= 20_000_000 else None
         )
-        vision: bool | None = None
-        if item.input_modalities and any(
-            m.lower() in ("image", "vision", "video") for m in item.input_modalities
-        ):
-            vision = True
-        elif item.architecture is not None:
-            modality = (item.architecture.modality or "").lower()
-            in_mods = item.architecture.input_modalities
-            if "image" in modality or (
-                in_mods and any(m.lower() in ("image", "vision") for m in in_mods)
-            ):
-                vision = True
+        modalities = item.input_modalities
+        if modalities is None and item.architecture is not None:
+            modalities = item.architecture.input_modalities
+            modality = item.architecture.modality or ""
+            if modalities is None and "->" in modality:
+                modalities = modality.split("->", 1)[0].split("+")
+        vision = (
+            any(m.strip().lower() in {"image", "vision"} for m in modalities)
+            if modalities
+            else None
+        )
+        model_type = (item.model_type or item.type or "").strip().lower().replace("_", "-")
+        purpose = _DISCOVERY_PURPOSES.get(model_type)
+        if purpose is None and "embedContent" in (item.supported_generation_methods or []):
+            purpose = "embedding"
         discovered.append(
             DiscoveredModel(
                 id=raw_id,
@@ -223,6 +241,7 @@ def discover_models(
                 else None,
                 context_length=context_length,
                 vision=vision,
+                purpose=purpose,
             )
         )
     if not discovered:

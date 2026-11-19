@@ -237,7 +237,12 @@ def test_discover_models_parses_openai_and_gemini_lists(settings: ModelSettings)
             json={
                 "data": [
                     {"id": "deepseek-chat", "owned_by": "deepseek", "context_length": 131072},
-                    {"id": "deepseek-reasoner", "owned_by": "deepseek"},
+                    {
+                        "id": "deepseek-reasoner",
+                        "owned_by": "deepseek",
+                        "type": "chat",
+                        "input_modalities": ["text"],
+                    },
                     {
                         "id": "models/gemini-2.5-pro",
                         "owned_by": "google",
@@ -245,6 +250,11 @@ def test_discover_models_parses_openai_and_gemini_lists(settings: ModelSettings)
                         "input_modalities": ["text", "image"],
                     },
                     {"id": "deepseek-chat", "owned_by": "duplicate"},
+                    {"id": "custom-alias", "model_type": "rerank"},
+                    {
+                        "id": "models/custom-embedding",
+                        "supported_generation_methods": ["embedContent"],
+                    },
                 ]
             },
         )
@@ -255,11 +265,18 @@ def test_discover_models_parses_openai_and_gemini_lists(settings: ModelSettings)
         "deepseek-chat",
         "deepseek-reasoner",
         "gemini-2.5-pro",
+        "custom-alias",
+        "custom-embedding",
     ]
     assert result.models[0].context_length == 131072
     assert result.models[0].vision is None
+    assert result.models[0].purpose is None
+    assert result.models[1].vision is False
+    assert result.models[1].purpose == "inference"
     assert result.models[2].context_length == 1048576
     assert result.models[2].vision is True
+    assert result.models[3].purpose == "rerank"
+    assert result.models[4].purpose == "embedding"
 
 
 @pytest.mark.parametrize(

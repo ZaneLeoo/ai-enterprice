@@ -40,7 +40,7 @@ import {
 } from "lucide-react";
 import { adminApi } from "./api";
 import { PanelBoundary } from "./PanelBoundary";
-import type { Model, ModelConfig, PanelProps } from "./catalog";
+import type { Model, ModelConfig, ModelPurpose, PanelProps } from "./catalog";
 import {
   readStoredDefaultModels,
   resolveDefaultModelId,
@@ -50,11 +50,10 @@ import { SystemModelSettingsModal } from "./ModelSelector";
 import { VendorLogo } from "./ProviderLogos";
 import {
   BUILTIN_PROVIDERS,
+  MODEL_PURPOSE_LABELS,
   type BuiltinProviderMeta,
-  type ModelTypeLabel,
   type ResolvedModelSpecs,
   type VendorKey,
-  resolveModelBrandKey,
   resolveModelSpecs,
   resolveProviderGroupKey,
 } from "./providerCatalog";
@@ -72,6 +71,7 @@ type DiscoveredModelItem = {
   owned_by?: string | null;
   context_length?: number | null;
   vision?: boolean | null;
+  purpose?: ModelPurpose | null;
 };
 
 type DiscoveryResponse = {
@@ -81,17 +81,21 @@ type DiscoveryResponse = {
 };
 
 function renderCapabilityBadges(specs: ResolvedModelSpecs, showVisionLabel = true) {
+  const { purpose } = specs;
   return (
     <>
-      <span className="eap-dify-badge">{specs.modelType}</span>
-      {specs.modelType === "LLM" && (
-        <span className={`eap-dify-badge ${specs.reasoning ? "is-reasoning" : ""}`}>
-          {specs.reasoning ? "REASONING" : "CHAT"}
-        </span>
-      )}
+      <span className="eap-dify-badge">
+        {purpose ? MODEL_PURPOSE_LABELS[purpose] : "待配置用途"}
+      </span>
+      {specs.reasoning && <span className="eap-dify-badge is-reasoning">REASONING</span>}
       {specs.contextLabel && (
         <Tooltip title={`最大上下文窗口：${(specs.contextTokens ?? 0).toLocaleString()} Tokens`}>
           <span className="eap-dify-badge is-context is-feature-icon">{specs.contextLabel}</span>
+        </Tooltip>
+      )}
+      {specs.maxEmbeddingDimension !== null && (
+        <Tooltip title="model-bank 记录的最大向量维度，连接测试会校验知识库要求的 1024 维">
+          <span className="eap-dify-badge is-context">最大 {specs.maxEmbeddingDimension} 维</span>
         </Tooltip>
       )}
       {specs.vision && (
@@ -113,14 +117,6 @@ function renderCapabilityBadges(specs: ResolvedModelSpecs, showVisionLabel = tru
   );
 }
 
-function matchProviderKeyForModel(m: Model): VendorKey {
-  const byHost = resolveProviderGroupKey(m.config.base_url);
-  if (byHost !== "custom") return byHost;
-  const byBrand = resolveModelBrandKey(m.config.model_name, m.display_name, m.config.base_url);
-  if (BUILTIN_PROVIDERS.some((p) => p.key === byBrand)) return byBrand;
-  return "custom";
-}
-
 export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
   const [editing, setEditing] = useState<Model | "new" | null>(null);
   const [presetVendor, setPresetVendor] = useState<VendorKey>("deepseek");
@@ -134,13 +130,19 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
   }, []);
   const defaultModels = useMemo(
     () => ({
-      llm: resolveDefaultModelId(data.models, "LLM", storedDefaults),
-      embedding: resolveDefaultModelId(data.models, "TEXT EMBEDDING", storedDefaults),
-      rerank: resolveDefaultModelId(data.models, "RERANK", storedDefaults),
+      llm: resolveDefaultModelId(data.models, "inference", storedDefaults),
+      embedding: resolveDefaultModelId(data.models, "embedding", storedDefaults),
+      rerank: resolveDefaultModelId(data.models, "rerank", storedDefaults),
     }),
     [data.models, storedDefaults],
   );
   const [form] = Form.useForm<ModelFields>();
+  const formModelName = Form.useWatch(["config", "model_name"], form);
+  const formBaseUrl = Form.useWatch(["config", "base_url"], form);
+  const automaticSpecs = formModelName
+    ? resolveModelSpecs(formModelName, { base_url: formBaseUrl })
+    : null;
+  const automaticPurpose = automaticSpecs?.purpose;
 
   // Model Discovery Drawer state
   const [discoveryOpen, setDiscoveryOpen] = useState(false);
@@ -157,7 +159,7 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
   const [discoveryLatency, setDiscoveryLatency] = useState<number | null>(null);
   const [selectedDiscoveredIds, setSelectedDiscoveredIds] = useState<string[]>([]);
   const [discoverySearch, setDiscoverySearch] = useState("");
-  const [discoveryTypeFilter, setDiscoveryTypeFilter] = useState<"ALL" | ModelTypeLabel>("ALL");
+  const [discoveryTypeFilter, setDiscoveryTypeFilter] = useState<"ALL" | ModelPurpose>("ALL");
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const [discovering, setDiscovering] = useState(false);
 
@@ -179,7 +181,7 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
     }
     map.custom = [];
     for (const m of data.models) {
-      const key = matchProviderKeyForModel(m);
+      const key = resolveProviderGroupKey(m.config.base_url);
       if (!map[key]) map[key] = [];
       map[key].push(m);
     }
@@ -209,7 +211,7 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
   function open(model: Model | "new") {
     form.resetFields();
     if (model !== "new") {
-      setPresetVendor(matchProviderKeyForModel(model));
+      setPresetVendor(resolveProviderGroupKey(model.config.base_url));
     } else {
       setPresetVendor("deepseek");
     }
@@ -259,6 +261,7 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
       setDiscoveryLatency(res.latency_ms);
       const existingNames = new Set(data.models.map((m) => m.config.model_name));
       const freshIds = res.models
+        .filter((item) => resolveModelSpecs(item.id, { base_url: baseUrl }, item).purpose)
         .map((item) => item.id)
         .filter((id) => !existingNames.has(id))
         .slice(0, 3);
@@ -350,7 +353,9 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
           const shortName = modelId.includes("/") ? modelId.split("/").pop()! : modelId;
           const displayName = `${prefix} · ${shortName}`.slice(0, 100);
           const upstreamItem = discoveredById.get(modelId);
-          const specs = resolveModelSpecs(modelId, undefined, upstreamItem);
+          const specs = resolveModelSpecs(modelId, { base_url: discoveryBaseUrl }, upstreamItem);
+          const { purpose } = specs;
+          if (!purpose) continue;
           await adminApi("/models", {
             method: "POST",
             body: JSON.stringify({
@@ -362,7 +367,8 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
                 base_url: discoveryBaseUrl,
                 provider: discoveryProtocol,
                 model_name: modelId,
-                thinking: specs.reasoning,
+                purpose,
+                thinking: specs.reasoning === true,
                 credential_name: credLabel,
                 vision: specs.vision,
                 context_window: specs.contextTokens,
@@ -383,6 +389,7 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
 
   async function save(values: ModelFields) {
     const id = editing && editing !== "new" ? editing.id : null;
+    const specs = resolveModelSpecs(values.config.model_name, values.config);
     const saved = await action(
       "model-save",
       () =>
@@ -391,7 +398,11 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
           body: JSON.stringify({
             display_name: values.display_name,
             enabled: values.enabled,
-            config: values.config,
+            config: {
+              ...values.config,
+              purpose: specs.purpose,
+              vision: specs.vision,
+            },
             api_key: values.api_key || undefined,
             source_model_id:
               !id && !values.api_key && values.source_model_id ? values.source_model_id : undefined,
@@ -482,6 +493,7 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
       const existingNames = new Set(data.models.map((m) => m.config.model_name));
       setSelectedDiscoveredIds(
         res.models
+          .filter((item) => resolveModelSpecs(item.id, { base_url: trimmedUrl }, item).purpose)
           .map((item) => item.id)
           .filter((id) => !existingNames.has(id))
           .slice(0, 3),
@@ -521,23 +533,16 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
     return discoveredList.filter((item) => {
       if (q && !item.id.toLowerCase().includes(q)) return false;
       if (discoveryTypeFilter !== "ALL") {
-        const specs = resolveModelSpecs(item.id, undefined, {
-          context_length: item.context_length,
-          vision: item.vision,
-        });
-        if (specs.modelType !== discoveryTypeFilter) return false;
+        const specs = resolveModelSpecs(item.id, { base_url: discoveryBaseUrl }, item);
+        if (specs.purpose !== discoveryTypeFilter) return false;
       }
       return true;
     });
-  }, [discoveredList, discoverySearch, discoveryTypeFilter]);
+  }, [discoveredList, discoveryBaseUrl, discoverySearch, discoveryTypeFilter]);
 
   function renderModelRow(m: Model) {
-    const brandKey = resolveModelBrandKey(m.config.model_name, m.display_name, m.config.base_url);
-    const specs = resolveModelSpecs(m.config.model_name, {
-      thinking: m.config.thinking,
-      vision: m.config.vision,
-      context_window: m.config.context_window,
-    });
+    const brandKey = resolveProviderGroupKey(m.config.base_url);
+    const specs = resolveModelSpecs(m.config.model_name, m.config);
     const isDefaultModel =
       defaultModels.llm === m.id ||
       defaultModels.embedding === m.id ||
@@ -575,12 +580,16 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
           </Button>
           <Button
             size="small"
-            disabled={!!busy}
+            disabled={!!busy || !specs.purpose}
             loading={busy === `model-test-${m.id}`}
             onClick={() =>
               void action(
                 `model-test-${m.id}`,
-                () => adminApi(`/models/${m.id}/test`, { method: "POST" }),
+                () =>
+                  adminApi(`/models/${m.id}/test`, {
+                    method: "POST",
+                    body: JSON.stringify({ purpose: specs.purpose }),
+                  }),
                 "模型连接成功",
               )
             }
@@ -636,7 +645,7 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
               模型供应商 · 已接入模型 ({loading ? "…" : data.models.length})
             </Typography.Text>
             <span className="eap-meta-pill">内置 {BUILTIN_PROVIDERS.length} 家主流厂商</span>
-            <Tooltip title="配置为 Agent 提供推理能力的语言模型端点与密钥；支持 DeepSeek 与 OpenAI 兼容协议。">
+            <Tooltip title="管理模型推理、Embedding 和 Rerank 的端点与密钥。">
               <span className="eap-help-icon">
                 <HelpCircle size={14} />
               </span>
@@ -714,13 +723,6 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
                         </Typography.Text>
                         <span className="eap-meta-pill">openai-compatible</span>
                       </Space>
-                      <div style={{ marginTop: 4 }}>
-                        <Space size={6} wrap>
-                          <span className="eap-meta-pill">LLM</span>
-                          <span className="eap-meta-pill">CHAT</span>
-                          <span className="eap-meta-pill">REASONING</span>
-                        </Space>
-                      </div>
                     </div>
                   </Space>
                   <Space size={10}>
@@ -778,13 +780,6 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
                         >
                           {provider.description}
                         </Typography.Text>
-                        <Space size={6} wrap style={{ marginTop: 8 }}>
-                          {provider.capabilities.map((cap) => (
-                            <span key={cap} className="eap-meta-pill">
-                              {cap}
-                            </span>
-                          ))}
-                        </Space>
                       </div>
                     </Space>
 
@@ -1015,6 +1010,30 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
               <Input maxLength={256} placeholder="如 deepseek-chat / qwen-plus / kimi-k2" />
             </Form.Item>
             <Form.Item
+              name={["config", "purpose"]}
+              label="用途"
+              rules={[
+                {
+                  validator: async (_, value: ModelPurpose | null | undefined) => {
+                    if (!value && !automaticPurpose) throw new Error("请选择模型用途");
+                  },
+                },
+              ]}
+            >
+              <Select
+                allowClear
+                placeholder={
+                  automaticPurpose
+                    ? `自动识别为 ${MODEL_PURPOSE_LABELS[automaticPurpose]}`
+                    : "选择模型用途"
+                }
+                options={Object.entries(MODEL_PURPOSE_LABELS).map(([value, label]) => ({
+                  value,
+                  label,
+                }))}
+              />
+            </Form.Item>
+            <Form.Item
               name="api_key"
               label="API Key"
               rules={[
@@ -1054,12 +1073,21 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
                 </Form.Item>
               </Col>
               <Col span={8}>
-                <Form.Item
-                  name={["config", "vision"]}
-                  label="多模态视觉 (Vision)"
-                  valuePropName="checked"
-                >
-                  <Switch />
+                <Form.Item name={["config", "vision"]} label="图片输入">
+                  <Select
+                    allowClear
+                    placeholder={
+                      automaticSpecs?.vision === true
+                        ? "自动识别为支持"
+                        : automaticSpecs?.vision === false
+                          ? "自动识别为不支持"
+                          : "未声明"
+                    }
+                    options={[
+                      { value: true, label: "支持" },
+                      { value: false, label: "不支持" },
+                    ]}
+                  />
                 </Form.Item>
               </Col>
               <Col span={8}>
@@ -1218,9 +1246,9 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
                   {(
                     [
                       { key: "ALL", label: "全部" },
-                      { key: "LLM", label: "LLM" },
-                      { key: "TEXT EMBEDDING", label: "Embedding" },
-                      { key: "RERANK", label: "Rerank" },
+                      { key: "inference", label: MODEL_PURPOSE_LABELS.inference },
+                      { key: "embedding", label: MODEL_PURPOSE_LABELS.embedding },
+                      { key: "rerank", label: MODEL_PURPOSE_LABELS.rerank },
                     ] as const
                   ).map((tab) => (
                     <span
@@ -1272,14 +1300,16 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
               filteredDiscovered.map((item) => {
                 const alreadyAdded = existingModelNames.has(item.id);
                 const checked = selectedDiscoveredIds.includes(item.id);
-                const itemSpecs = resolveModelSpecs(item.id, undefined, item);
+                const itemSpecs = resolveModelSpecs(item.id, { base_url: discoveryBaseUrl }, item);
+                const canRegister = !alreadyAdded && itemSpecs.purpose !== null;
                 return (
                   <div
                     key={item.id}
                     className="eap-dify-model-row"
-                    style={{ cursor: alreadyAdded ? "default" : "pointer" }}
+                    style={{ cursor: canRegister ? "pointer" : "default" }}
+                    title={itemSpecs.purpose ? undefined : "请通过新建模型手动选择用途"}
                     onClick={() => {
-                      if (alreadyAdded) return;
+                      if (!canRegister) return;
                       setSelectedDiscoveredIds((prev) =>
                         prev.includes(item.id)
                           ? prev.filter((id) => id !== item.id)
@@ -1288,9 +1318,9 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
                     }}
                   >
                     <Space size={8} wrap>
-                      <Checkbox checked={checked} disabled={alreadyAdded} />
+                      <Checkbox checked={checked} disabled={!canRegister} />
                       <VendorLogo
-                        vendor={resolveModelBrandKey(item.id, item.id, discoveryBaseUrl)}
+                        vendor={resolveProviderGroupKey(discoveryBaseUrl)}
                         size={15}
                         style={{ width: 25, height: 25 }}
                       />

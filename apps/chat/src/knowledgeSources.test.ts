@@ -1,7 +1,12 @@
 import { parseRunEvent } from "@eap/contracts";
 import { expect, it } from "vitest";
 import { toThreadMessages } from "./transcript";
-import { knowledgeSourceOrdinal, knowledgeSourcePath, knowledgeSources } from "./knowledgeSources";
+import {
+  knowledgeAssetPath,
+  knowledgeSourceOrdinal,
+  knowledgeSourcePath,
+  knowledgeSources,
+} from "./knowledgeSources";
 import type { Run, RunEvent } from "./api";
 
 const source = {
@@ -10,6 +15,25 @@ const source = {
   document_title: "电脑维修手册",
   document_version: 1,
 };
+
+it("图片预览仅接收本地知识库资产，拒绝外部地址与额外参数", () => {
+  const path = "/api/v1/knowledge-bases/kb/documents/doc/versions/2/assets/image-18";
+  expect(knowledgeAssetPath(path)).toBe(path);
+  expect(knowledgeAssetPath(`https://chat.test${path}`, "https://chat.test")).toBe(path);
+  for (const href of [
+    `https://other.test${path}`,
+    `//other.test${path}`,
+    `https://chat.test.other.test${path}`,
+    `${path}?target=external`,
+    `${path}#fragment`,
+    path.replace("/2/", "/0/"),
+    path.replace("image-18", "../image-18"),
+    path.replace("image-18", "%2e%2e/image-18"),
+    "/api/v1/admin/users",
+    "javascript:alert(1)",
+  ])
+    expect(knowledgeAssetPath(href, "https://chat.test")).toBeUndefined();
+});
 
 it("只为本地知识引用提供详情入口，保留普通链接", () => {
   expect(knowledgeSourcePath(source.url)).toBe(source.url);

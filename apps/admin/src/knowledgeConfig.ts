@@ -4,6 +4,7 @@ import type {
   KnowledgeRetrievalConfig,
   KnowledgeSearchMethod,
   Model,
+  ModelPurpose,
 } from "./catalog";
 import { resolveModelSpecs } from "./providerCatalog";
 
@@ -24,6 +25,9 @@ export type ChunkItem = {
   content_sha256?: string | null;
   child_chunks?: ChildChunkItem[];
   keywords?: string[];
+  asset_urls?: string[];
+  pages?: number[];
+  kind?: string;
 };
 
 export type ChunkPageResponse = {
@@ -33,7 +37,7 @@ export type ChunkPageResponse = {
   job_id: string | null;
   document_version: number | null;
   chunking_config: KnowledgeChunkingConfig | null;
-  offset_basis: "extracted_text" | "preprocessed_text";
+  offset_basis: "extracted_text" | "preprocessed_text" | "published_chunks";
   indexing_technique?: KnowledgeIndexingTechnique;
   keyword_number?: number;
   chunker?: string | null;
@@ -59,12 +63,16 @@ export type HitSource = {
   end_char?: number;
   content: string;
   score: number;
+  ranking?: string;
   vector_score?: number | null;
   keyword_score?: number | null;
   rerank_score?: number | null;
   search_method?: KnowledgeSearchMethod;
   keywords?: string[];
   child_hits?: ChildHitItem[];
+  asset_urls?: string[];
+  pages?: number[];
+  original_url?: string | null;
 };
 
 export type RetrievalDiagnostic = {
@@ -210,26 +218,6 @@ export const FALLBACK_REASON_TEXT: Record<string, string> = {
   rerank_invalid_response: "远端 Rerank 返回结果校验未通过，本次检索已安全降级为基础排序。",
 };
 
-export function filterEmbeddingModels(models: Model[]): Model[] {
-  return models.filter(
-    (m) =>
-      m.enabled &&
-      (resolveModelSpecs(m.config.model_name).modelType === "TEXT EMBEDDING" ||
-        /embed|bge-m3|bge-large|bge-small|jina-embeddings|text-embedding/i.test(
-          `${m.config.model_name} ${m.display_name}`,
-        )),
-  );
-}
-
-export function filterRerankModels(models: Model[]): Model[] {
-  return models.filter(
-    (m) =>
-      m.enabled &&
-      (resolveModelSpecs(m.config.model_name).modelType === "RERANK" ||
-        /rerank|bge-reranker|jina-reranker/i.test(`${m.config.model_name} ${m.display_name}`)),
-  );
-}
-
 export type SystemModelSlot = "llm" | "embedding" | "rerank";
 
 export type SystemDefaultModelsConfig = {
@@ -263,29 +251,25 @@ export function writeStoredDefaultModels(next: SystemDefaultModelsConfig): void 
   }
 }
 
-export function filterModelsByType(
+export function filterModelsByPurpose(
   models: Model[],
-  modelType: "LLM" | "TEXT EMBEDDING" | "RERANK",
+  purpose: ModelPurpose,
+  requireVision = false,
 ): Model[] {
-  if (modelType === "TEXT EMBEDDING") {
-    return filterEmbeddingModels(models);
-  }
-  if (modelType === "RERANK") {
-    return filterRerankModels(models);
-  }
-  return models.filter(
-    (m) => m.enabled && resolveModelSpecs(m.config.model_name).modelType === "LLM",
-  );
+  return models.filter((model) => {
+    if (!model.enabled) return false;
+    const specs = resolveModelSpecs(model.config.model_name, model.config);
+    return specs.purpose === purpose && (!requireVision || specs.vision === true);
+  });
 }
 
 export function resolveDefaultModelId(
   models: Model[],
-  modelType: "LLM" | "TEXT EMBEDDING" | "RERANK",
+  purpose: ModelPurpose,
   stored: SystemDefaultModelsConfig = readStoredDefaultModels(),
 ): string | null {
-  const candidates = filterModelsByType(models, modelType);
-  const slot: SystemModelSlot =
-    modelType === "TEXT EMBEDDING" ? "embedding" : modelType === "RERANK" ? "rerank" : "llm";
+  const candidates = filterModelsByPurpose(models, purpose);
+  const slot: SystemModelSlot = purpose === "inference" ? "llm" : purpose;
   if (slot in stored) {
     const configuredId = stored[slot];
     if (configuredId === null) return null;

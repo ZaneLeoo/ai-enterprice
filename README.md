@@ -50,6 +50,7 @@ pwsh -NoProfile -File scripts/ci-check.ps1 -IncludeE2E -IncludeDocker
 - [改进记录](docs/improvements.md)：开发与验收中额外发现的问题、发现阶段、补充实现和验证结果。
 - [开发指南](docs/development.md)：安装、启动、检查与常见问题。
 - [架构说明](docs/architecture.md)：目录职责、API 与安全边界。
+- [桌面端与本地工作区方案](docs/desktop-workspace-design.md)（待评审）记录共用 EAP Chat、本地与云端会话、扩展复用和断网验收。
 - [架构与代码规范审查](docs/architecture-review-2026-11-12.md)：2026-11-12 的模块边界、生产运行、模型目录和缺失能力审查。
 - [Phase 0 验收记录](docs/phase-0-acceptance.md)：测试证据、提交清单与已知限制。
 - [Phase 1 验收记录](docs/phase-1-acceptance.md)：真实链路、重启恢复、检查命令与演示步骤。

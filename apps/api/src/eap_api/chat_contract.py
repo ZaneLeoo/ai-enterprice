@@ -58,6 +58,7 @@ class RunSnapshot(BaseModel):
 
     model_config = ConfigDict(extra="allow")
     web_search_enabled: bool = False
+    model_id: str | None = None
 
 
 class RunView(BaseModel):
@@ -80,6 +81,11 @@ class RunView(BaseModel):
     finished_at: datetime | None
 
 
+class PublicAgentModel(BaseModel):
+    id: str
+    name: str
+
+
 class PublicAgentView(BaseModel):
     id: str
     name: str
@@ -87,6 +93,7 @@ class PublicAgentView(BaseModel):
     published_version: int
     ui_components: list[VersionRef] = Field(default_factory=list[VersionRef])
     web_search_available: bool = False
+    models: list[PublicAgentModel] = Field(default_factory=list[PublicAgentModel])
 
 
 class QuestionAnswerResponse(BaseModel):

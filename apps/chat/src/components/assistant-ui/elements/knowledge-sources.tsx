@@ -8,11 +8,16 @@ import {
   ExternalLinkIcon,
   FileTextIcon,
   LoaderCircleIcon,
+  XIcon,
 } from "lucide-react";
 import { Sources } from "./sources.aui";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { WebSourceIcon } from "./web-search";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
+import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "../../ui/dialog";
+import { ImagePreview } from "./image";
 import {
   api,
   ApiError,
@@ -21,7 +26,11 @@ import {
   type KnowledgeSourceDetail,
   type WebSource,
 } from "../../../api";
-import { knowledgeSourceOrdinal, knowledgeSourcePath } from "../../../knowledgeSources";
+import {
+  knowledgeAssetPath,
+  knowledgeSourceOrdinal,
+  knowledgeSourcePath,
+} from "../../../knowledgeSources";
 import { useCopyToClipboard } from "../../../hooks/use-copy-to-clipboard";
 import { useReferenceSidebar, peersFromParts, type PeerSourceItem } from "./workspace-context";
 export { ReferenceSidebarProvider, useReferenceSidebar } from "./workspace-context";
@@ -140,21 +149,67 @@ export function KnowledgeSourceContent({
               </a>
             </Button>
           )}
-          {detail.asset_urls?.map((url, index) => (
-            <img
-              key={url}
-              src={url}
-              alt={`${detail.document_title} · 来源图片 ${index + 1}`}
-              className="h-auto max-w-full rounded-md border"
-              loading="lazy"
-            />
-          ))}
-          <pre
-            data-slot="knowledge-source-content"
-            className="font-sans text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere"
-          >
-            {detail.content}
-          </pre>
+          {detail.asset_urls?.map((url, index) => {
+            const path = knowledgeAssetPath(url);
+            if (!path) return null;
+            const label = `${detail.document_title} · 来源图片 ${index + 1}`;
+            return (
+              <KnowledgeImageLink
+                key={path}
+                href={path}
+                title={label}
+                className="block max-w-full cursor-zoom-in rounded-md"
+              >
+                <img
+                  src={path}
+                  alt={label}
+                  className="h-auto max-w-full rounded-md border"
+                  loading="lazy"
+                />
+              </KnowledgeImageLink>
+            );
+          })}
+          {detail.kind === "table" || detail.asset_urls?.length ? (
+            <div
+              data-slot="knowledge-source-content"
+              className="text-sm leading-relaxed wrap-anywhere"
+            >
+              <ReactMarkdown
+                skipHtml
+                remarkPlugins={[remarkGfm]}
+                components={{
+                  img: ({ alt }) => <span className="whitespace-pre-wrap">{alt}</span>,
+                  table: ({ children }) => (
+                    <div className="my-3 overflow-x-auto">
+                      <table className="w-full border-collapse text-start">{children}</table>
+                    </div>
+                  ),
+                  th: ({ children, style }) => (
+                    <th
+                      className="bg-muted border px-3 py-1.5 text-start font-medium"
+                      style={style}
+                    >
+                      {children}
+                    </th>
+                  ),
+                  td: ({ children, style }) => (
+                    <td className="border px-3 py-1.5" style={style}>
+                      {children}
+                    </td>
+                  ),
+                }}
+              >
+                {detail.content}
+              </ReactMarkdown>
+            </div>
+          ) : (
+            <pre
+              data-slot="knowledge-source-content"
+              className="font-sans text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere"
+            >
+              {detail.content}
+            </pre>
+          )}
         </section>
       )}
       {peers.length > 1 && (
@@ -236,15 +291,54 @@ function WebReferenceLink({
   );
 }
 
+function KnowledgeImageLink({
+  href,
+  className,
+  title,
+  children,
+}: Pick<ComponentProps<"a">, "className" | "title" | "children"> & { href: string }) {
+  const label = title || (typeof children === "string" ? children : "知识库图片");
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <button type="button" className={className} title={title}>
+          {children}
+        </button>
+      </DialogTrigger>
+      <DialogContent
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-5xl"
+        aria-describedby={undefined}
+        showCloseButton={false}
+      >
+        <div className="flex items-center justify-between gap-4">
+          <DialogTitle>{label}</DialogTitle>
+          <DialogClose asChild>
+            <Button variant="ghost" size="icon" aria-label="关闭图片预览">
+              <XIcon aria-hidden="true" />
+            </Button>
+          </DialogClose>
+        </div>
+        <ImagePreview src={href} alt={label} className="max-h-[75dvh]" />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function KnowledgeCitationLink({ href, ...props }: ComponentProps<"a">) {
   const peers = useMessagePeerSources();
-  const path = knowledgeSourcePath(
-    href,
-    typeof location === "undefined" ? undefined : location.origin,
-  );
+  const origin = typeof location === "undefined" ? undefined : location.origin;
+  // Recover links that the model prefixed with a hostname, using this message's citations.
+  const path =
+    knowledgeSourcePath(href, origin) ??
+    peers.find((source) => !source.web && href === `https://knowledge${source.href}`)?.href;
+  const asset = knowledgeAssetPath(href, origin);
   const web = peers.find((source) => source.href === href)?.web;
   return path ? (
     <KnowledgeSourceLink {...props} href={path} />
+  ) : asset ? (
+    <KnowledgeImageLink href={asset} className={props.className} title={props.title}>
+      {props.children}
+    </KnowledgeImageLink>
   ) : web ? (
     <WebReferenceLink source={web} peers={peers}>
       {props.children}

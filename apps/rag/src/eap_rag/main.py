@@ -14,7 +14,7 @@ from starlette.responses import JSONResponse
 
 from eap_rag.content import Element
 from eap_rag.engine import ALLOWED_HOSTS, build_release, purge_document, search_release
-from eap_rag.models import ModelClient
+from eap_rag.models import ModelClient, ModelResponseError
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 PARSE_LOCK = asyncio.Lock()
@@ -38,6 +38,9 @@ async def protect(request: Request, call_next):
         return JSONResponse({"error": "知识处理服务认证失败。"}, status_code=403)
     try:
         return await call_next(request)
+    except ModelResponseError as error:
+        logger.error("rag.model_response_failed code=%s", error.code)
+        return JSONResponse({"error": {"code": error.code, "message": str(error)}}, status_code=502)
     except Exception as error:  # noqa: BLE001 -- private HTTP boundary never returns provider bodies.
         logger.error("rag.operation_failed type=%s", type(error).__name__)
         return JSONResponse({"error": "文档处理失败，请检查模型配置后重试。"}, status_code=502)
@@ -84,23 +87,51 @@ async def prepare(payload: dict[str, Any]) -> dict[str, Any]:
     result = json.loads((destination / "parsed.json").read_text(encoding="utf-8"))
     vision_config = payload.get("providers", {}).get("vision")
     elements = [Element.model_validate(element) for element in result["elements"]]
-    if vision_config:
+    warnings = []
+    if vision_config and result["assets"]:
+        progress = storage_path(payload["progress_key"]) if payload.get("progress_key") else None
+        if progress and progress.parent != destination:
+            raise ValueError("图片进度文件路径无效。")
+        total_images = len(result["assets"])
+        completed_images = 0
+
+        def report_progress() -> None:
+            if progress:
+                temporary = progress.with_suffix(".tmp")
+                try:
+                    temporary.write_text(
+                        json.dumps({"completed": completed_images, "total": total_images}),
+                        encoding="utf-8",
+                    )
+                    temporary.replace(progress)
+                except OSError:
+                    logger.warning("rag.image_progress_unavailable")
+
+        report_progress()
         vision = ModelClient(vision_config, ALLOWED_HOSTS)
         try:
             for element in elements:
                 if element.kind != "image" or element.asset_id is None:
                     continue
-                element.content = await vision.complete(
-                    "描述这张文档图片中可见的文字、数量、位置、连线和箭头。"
-                    "只描述可见信息，未标注的设备类型、部件用途和型号不要推断。"
-                    "保留图中的编码与单位，使用中文，控制在600字以内。"
-                    f"\n所属章节 {element.heading}\n图注 {element.content}",
-                    image=destination / (element.asset_id + ".png"),
-                )
+                try:
+                    element.content = await vision.complete(
+                        "描述这张文档图片中可见的文字、数量、位置、连线和箭头。"
+                        "只描述可见信息，未标注的设备类型、部件用途和型号不要推断。"
+                        "保留图中的编码与单位，使用中文，控制在600字以内。"
+                        f"\n所属章节 {element.heading}\n图注 {element.content}",
+                        image=destination / (element.asset_id + ".png"),
+                    )
+                except Exception as error:  # noqa: BLE001 -- preserve extracted images on provider failure.
+                    logger.warning("rag.image_description_failed type=%s", type(error).__name__)
+                    warnings.append(
+                        f"图片 {element.asset_id} 描述生成失败，已保留原图与图注，请手动补充描述或重新解析。"
+                    )
+                completed_images += 1
+                report_progress()
         finally:
             await vision.close()
     result["elements"] = [element.model_dump() for element in elements]
-    result["warnings"] = (
+    result["warnings"] = warnings + (
         ["图片已提取。配置视觉模型后可重新解析并生成图片描述。"]
         if not vision_config and result["assets"]
         else []

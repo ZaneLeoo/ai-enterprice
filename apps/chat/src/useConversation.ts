@@ -48,6 +48,7 @@ export function useConversation(
     sessionId: string;
     retryOf?: string | undefined;
     webSearchEnabled: boolean;
+    modelId: string | undefined;
   } | null>(null);
   const questionKeys = useRef(new Map<string, string>());
   const questionSubmissions = useRef(new Set<string>());
@@ -162,7 +163,12 @@ export function useConversation(
       buffer.dispose();
     };
   }, [authBlocked, runId, runActive, load]);
-  async function send(message: string, retryOf?: string, webSearchEnabled = false) {
+  async function send(
+    message: string,
+    retryOf?: string,
+    webSearchEnabled = false,
+    modelId?: string,
+  ) {
     if (sendLock.current || isActive(run)) return;
     if ((!sessionId && !agentId) || (sessionId && sessionAgent === null)) {
       setError("请先选择一个可用的 Agent 并新建对话。");
@@ -202,10 +208,11 @@ export function useConversation(
       const key =
         pending.current?.message === message &&
         pending.current.retryOf === retryOf &&
-        pending.current.webSearchEnabled === webSearchEnabled
+        pending.current.webSearchEnabled === webSearchEnabled &&
+        pending.current.modelId === modelId
           ? pending.current.key
           : crypto.randomUUID();
-      pending.current = { sessionId: id, message, key, retryOf, webSearchEnabled };
+      pending.current = { sessionId: id, message, key, retryOf, webSearchEnabled, modelId };
       const created = await api<RunView>(`/sessions/${id}/runs`, {
         method: "POST",
         headers: { "Idempotency-Key": key },
@@ -213,6 +220,7 @@ export function useConversation(
           message,
           retry_of: retryOf ?? null,
           web_search_enabled: webSearchEnabled,
+          ...(modelId ? { model_id: modelId } : {}),
         } satisfies RunInput),
       });
       pending.current = null;
@@ -389,7 +397,12 @@ export function useConversation(
     reload: load,
     resend: () =>
       pending.current
-        ? send(pending.current.message, pending.current.retryOf, pending.current.webSearchEnabled)
+        ? send(
+            pending.current.message,
+            pending.current.retryOf,
+            pending.current.webSearchEnabled,
+            pending.current.modelId,
+          )
         : load(),
   };
 }

@@ -1,7 +1,7 @@
 """Publishing is an append, never an edit to a version used by a Run."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Response
@@ -15,13 +15,15 @@ from eap_api.agent_runtime import AgentSettings
 from eap_api.config import get_settings
 from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
-from eap_api.control_models import Label, model_version
+from eap_api.control_models import Label, ModelConfig, model_version
 from eap_api.control_skills import skill_version
 from eap_api.control_tools import VersionRef, active_tool, tool_row
 from eap_api.control_ui_components import active_component
 from eap_api.knowledge_contract import KNOWLEDGE_TOOL_ID
 from eap_api.knowledge_permissions import validate_knowledge_bindings
 from eap_api.pagination import CatalogQueryDep, PageView, catalog_list
+
+ModelId = Annotated[str, Field(min_length=1, max_length=80)]
 
 router = APIRouter(
     prefix=f"{ADMIN_PATH}/agents", dependencies=[Depends(require_admin)], tags=["admin-agents"]
@@ -35,7 +37,8 @@ class AgentDraft(BaseModel):
     prompt: str = Field(
         default="你是企业工作助手，请准确、简洁地用中文回答。", min_length=1, max_length=16000
     )
-    model_id: str = Field(min_length=1, max_length=80)
+    model_id: ModelId
+    additional_model_ids: list[ModelId] = Field(default_factory=list, max_length=19)
     limits: AgentSettings = Field(default_factory=AgentSettings)
     tools: list[VersionRef] = Field(default_factory=list[VersionRef], max_length=40)
     skills: list[VersionRef] = Field(default_factory=list[VersionRef], max_length=12)
@@ -50,6 +53,8 @@ class AgentDraft(BaseModel):
                 raise ValueError("同一资源只能绑定一个版本")
         if len(set(self.knowledge_bases)) != len(self.knowledge_bases):
             raise ValueError("知识库不能重复绑定")
+        if len({self.model_id, *self.additional_model_ids}) != 1 + len(self.additional_model_ids):
+            raise ValueError("模型不能重复绑定")
         return self
 
 
@@ -287,10 +292,11 @@ async def publish(agent_id: str, db: ControlDB) -> AgentVersion:
                 else None
             }
         )
-        await conn.execute("SELECT id FROM control_models WHERE id=%s FOR SHARE", (draft.model_id,))
-        model = await model_version(conn, draft.model_id)
-        if not model["enabled"]:
-            raise ControlError(409, "model_disabled", "所绑定的模型已禁用。")
+        await conn.execute(
+            "SELECT id FROM control_models WHERE id=ANY(%s) ORDER BY id FOR SHARE",
+            ([draft.model_id, *draft.additional_model_ids],),
+        )
+        model_revision = await validate_inference_model(conn, draft.model_id)
         await validate_bindings(conn, draft)
         version: int = row["revision_seq"] + 1
         await conn.execute(
@@ -299,10 +305,19 @@ async def publish(agent_id: str, db: ControlDB) -> AgentVersion:
                 agent_id,
                 version,
                 draft.model_id,
-                model["version"],
+                model_revision,
                 Jsonb(draft.model_dump(mode="json")),
             ),
         )
+        for model_id in draft.additional_model_ids:
+            additional_version = await validate_inference_model(
+                conn, model_id, require_declared=True
+            )
+            await conn.execute(
+                "INSERT INTO control_agent_additional_models"
+                "(agent_id,agent_version,model_id,model_version) VALUES(%s,%s,%s,%s)",
+                (agent_id, version, model_id, additional_version),
+            )
         await conn.execute(
             "UPDATE control_agents SET published_version=%s,revision_seq=%s,draft=%s,updated_at=now() WHERE id=%s",
             (version, version, Jsonb(draft.model_dump(mode="json")), agent_id),
@@ -315,12 +330,31 @@ async def activate(agent_id: str, version: int, db: ControlDB) -> AgentView:
     async with db.pool.connection() as conn, conn.transaction():
         await conn.execute("SELECT id FROM control_agents WHERE id=%s FOR UPDATE", (agent_id,))
         candidate = await pinned_agent(conn, agent_id, version)
-        model = await model_version(conn, candidate.model_id, candidate.model_version)
-        if not model["enabled"]:
-            raise ControlError(409, "model_disabled", "该版本所绑定的模型已禁用。")
+        await validate_inference_model(conn, candidate.model_id, candidate.model_version)
+        additional = await fetch_all(
+            conn,
+            "SELECT model_id,model_version FROM control_agent_additional_models "
+            "WHERE agent_id=%s AND agent_version=%s",
+            (agent_id, version),
+        )
+        for ref in additional:
+            await validate_inference_model(conn, ref["model_id"], ref["model_version"])
         await validate_bindings(conn, candidate.config)
         await conn.execute(
             "UPDATE control_agents SET published_version=%s,updated_at=now() WHERE id=%s",
             (version, agent_id),
         )
         return await agent_row(conn, agent_id)
+
+
+async def validate_inference_model(
+    conn: Conn, model_id: str, version: int | None = None, *, require_declared: bool = False
+) -> int:
+    model = await model_version(conn, model_id, version)
+    if not model["enabled"]:
+        raise ControlError(409, "model_disabled", "所绑定的模型已禁用。")
+    config = ModelConfig.model_validate(model["config"])
+    config.require_purpose("inference")
+    if require_declared and config.purpose is None:
+        raise ControlError(422, "model_purpose_required", "请先在模型库中将模型用途设为模型推理。")
+    return int(model["version"])

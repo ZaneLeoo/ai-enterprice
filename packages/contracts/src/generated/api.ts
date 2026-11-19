@@ -1889,6 +1889,8 @@ export interface components {
     };
     /** AgentDraft */
     AgentDraft: {
+      /** Additional Model Ids */
+      additional_model_ids?: string[];
       /**
        * Description
        * @default
@@ -2291,6 +2293,8 @@ export interface components {
     };
     /** ChunkView */
     ChunkView: {
+      /** Asset Urls */
+      asset_urls?: string[];
       /** Char Count */
       char_count: number;
       /** Child Chunks */
@@ -2303,8 +2307,15 @@ export interface components {
       end_char: number;
       /** Keywords */
       keywords?: string[];
+      /**
+       * Kind
+       * @default text
+       */
+      kind?: string;
       /** Ordinal */
       ordinal: number;
+      /** Pages */
+      pages?: number[];
       /** Start Char */
       start_char: number;
     };
@@ -2538,6 +2549,8 @@ export interface components {
       id: string;
       /** Owned By */
       owned_by?: string | null;
+      /** Purpose */
+      purpose?: ("inference" | "embedding" | "rerank") | null;
       /** Vision */
       vision?: boolean | null;
     };
@@ -3169,8 +3182,24 @@ export interface components {
        */
       updated_at: string;
     };
+    /** KnowledgeDraftJob */
+    KnowledgeDraftJob: {
+      images?: components["schemas"]["KnowledgeImageProgress"] | null;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "prepare" | "publish";
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+    };
     /** KnowledgeDraftView */
     KnowledgeDraftView: {
+      /** Active Version */
+      active_version?: number | null;
       /** Chunks */
       chunks: components["schemas"]["DraftChunk"][];
       /** Document Id */
@@ -3179,6 +3208,7 @@ export interface components {
       document_version: number;
       /** Error Message */
       error_message: string | null;
+      job?: components["schemas"]["KnowledgeDraftJob"] | null;
       /** Max Chunk Chars */
       max_chunk_chars: number;
       /** Media Type */
@@ -3195,6 +3225,13 @@ export interface components {
        * @enum {string}
        */
       status: "queued" | "processing" | "ready" | "publishing" | "published" | "failed" | "deleted";
+    };
+    /** KnowledgeImageProgress */
+    KnowledgeImageProgress: {
+      /** Completed */
+      completed: number;
+      /** Total */
+      total: number;
     };
     /** KnowledgeParsedAsset */
     KnowledgeParsedAsset: {
@@ -3404,6 +3441,8 @@ export interface components {
        * @enum {string}
        */
       provider?: "auto" | "openai-compatible" | "deepseek";
+      /** Purpose */
+      purpose?: ("inference" | "embedding" | "rerank") | null;
       /** Temperature */
       temperature?: number | null;
       /**
@@ -3436,6 +3475,11 @@ export interface components {
       provider?: "auto" | "openai-compatible" | "deepseek";
       /** Source Model Id */
       source_model_id?: string | null;
+    };
+    /** ModelTestRequest */
+    ModelTestRequest: {
+      /** Purpose */
+      purpose?: ("inference" | "embedding" | "rerank") | null;
     };
     /** ModelUsageData */
     ModelUsageData: {
@@ -3699,12 +3743,21 @@ export interface components {
        */
       status?: "ok";
     };
+    /** PublicAgentModel */
+    PublicAgentModel: {
+      /** Id */
+      id: string;
+      /** Name */
+      name: string;
+    };
     /** PublicAgentView */
     PublicAgentView: {
       /** Description */
       description: string;
       /** Id */
       id: string;
+      /** Models */
+      models?: components["schemas"]["PublicAgentModel"][];
       /** Name */
       name: string;
       /** Published Version */
@@ -4040,6 +4093,8 @@ export interface components {
     RunInput: {
       /** Message */
       message: string;
+      /** Model Id */
+      model_id?: string | null;
       /** Retry Of */
       retry_of?: string | null;
       /**
@@ -4065,6 +4120,8 @@ export interface components {
      * @description Versioned Agent configuration remains an extensible server-owned snapshot.
      */
     RunSnapshot: {
+      /** Model Id */
+      model_id?: string | null;
       /**
        * Web Search Enabled
        * @default false
@@ -10226,7 +10283,9 @@ export interface operations {
   };
   admin_asset_api_v1_admin_knowledge_bases__base_id__documents__document_id__versions__version__assets__asset_id__get: {
     parameters: {
-      query?: never;
+      query?: {
+        published?: boolean;
+      };
       header?: never;
       path: {
         asset_id: string;
@@ -13584,7 +13643,11 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody?: {
+      content: {
+        "application/json": components["schemas"]["ModelTestRequest"] | null;
+      };
+    };
     responses: {
       /** @description Successful Response */
       200: {

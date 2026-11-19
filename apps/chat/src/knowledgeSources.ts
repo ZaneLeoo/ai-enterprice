@@ -3,6 +3,19 @@ import type { KnowledgeSource } from "./api";
 const sourcePath = /^\/api\/v1\/knowledge-bases\/[A-Za-z0-9_-]+\/sources\/[A-Za-z0-9_-]+\/[0-9]+$/;
 const sourceOrdinalMatch =
   /^\/api\/v1\/knowledge-bases\/[A-Za-z0-9_-]+\/sources\/[A-Za-z0-9_-]+\/([0-9]+)$/;
+const assetPath =
+  /^\/api\/v1\/knowledge-bases\/[A-Za-z0-9_-]+\/documents\/[A-Za-z0-9_-]+\/versions\/[1-9][0-9]*\/assets\/[A-Za-z0-9_-]+$/;
+
+/** Image previews load only the authenticated local knowledge asset endpoint. */
+export function knowledgeAssetPath(href: string | undefined, origin?: string) {
+  if (!href) return undefined;
+  if (assetPath.test(href)) return href;
+  if (origin && href.startsWith(`${origin}/`)) {
+    const path = href.slice(origin.length);
+    if (assetPath.test(path)) return path;
+  }
+  return undefined;
+}
 
 /** Accept only local source detail endpoints, never model-selected external APIs. */
 export function knowledgeSourcePath(href: string | undefined, origin?: string) {

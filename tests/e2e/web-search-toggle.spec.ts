@@ -1,12 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { ChatMessage, Run, Session } from "../../apps/chat/src/api";
 
-async function mockChat(page: Page) {
+async function mockChat(page: Page, models?: { id: string; name: string }[]) {
   const sessions: Session[] = [];
   const runs: Run[] = [];
   const requests: {
     key: string;
-    body: { message: string; retry_of: string | null; web_search_enabled: boolean };
+    body: {
+      message: string;
+      retry_of: string | null;
+      web_search_enabled: boolean;
+      model_id?: string;
+    };
   }[] = [];
   const replay = new Map<string, Run>();
   const control = { abortNext: false, failRuns: false };
@@ -18,7 +23,7 @@ async function mockChat(page: Page) {
     if (path.endsWith("/agents"))
       return route.fulfill({
         json: [
-          { id: "web", name: "联网助手", published_version: 1, web_search_available: true },
+          { id: "web", name: "联网助手", published_version: 1, web_search_available: true, models },
           { id: "ordinary", name: "普通助手", published_version: 1, web_search_available: false },
         ],
       });
@@ -54,7 +59,10 @@ async function mockChat(page: Page) {
             status: control.failRuns ? "failed" : "succeeded",
             error_code: control.failRuns ? "model_unavailable" : null,
             seq: 1,
-            snapshot: { web_search_enabled: body.web_search_enabled },
+            snapshot: {
+              web_search_enabled: body.web_search_enabled,
+              ...(body.model_id ? { model_id: body.model_id } : {}),
+            },
             created_at: new Date().toISOString(),
             finished_at: new Date().toISOString(),
           };
@@ -99,6 +107,32 @@ async function mockChat(page: Page) {
   });
   return { sessions, runs, requests, control };
 }
+
+test("同一对话可在发送前切换推理模型，刷新后恢复最近使用的模型", async ({ page }) => {
+  const { sessions, requests } = await mockChat(page, [
+    { id: "first", name: "默认推理模型" },
+    { id: "second", name: "另一个推理模型" },
+  ]);
+  await page.goto("http://127.0.0.1:5174");
+  const model = page.getByRole("combobox", { name: "选择推理模型" });
+  const input = page.getByRole("textbox", { name: "发送给工作助手" });
+  await expect(model).toHaveText("默认推理模型");
+  await input.fill("第一轮");
+  await input.press("Enter");
+  await expect(page.getByText("已完成 第一轮", { exact: true })).toBeVisible();
+  const sessionUrl = page.url();
+  await model.click();
+  await page.getByRole("option", { name: "另一个推理模型" }).click();
+  await input.fill("继续追问");
+  await input.press("Enter");
+  await expect(page.getByText("已完成 继续追问", { exact: true })).toBeVisible();
+  expect(requests.map(({ body }) => body.model_id)).toEqual(["first", "second"]);
+  expect(sessions).toHaveLength(1);
+  expect(page.url()).toBe(sessionUrl);
+  await page.reload();
+  await expect(model).toHaveText("另一个推理模型");
+  await expect(page.getByText("已完成 第一轮", { exact: true })).toBeVisible();
+});
 
 test("联网默认关闭，按钮位于输入区左侧，按 Agent 配置启用并随消息提交", async ({
   page,

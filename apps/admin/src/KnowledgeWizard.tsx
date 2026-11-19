@@ -1,5 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Col, Flex, Input, Progress, Row, Space, Typography, Upload } from "antd";
+import {
+  Alert,
+  Button,
+  Col,
+  Flex,
+  Input,
+  Popconfirm,
+  Row,
+  Space,
+  Spin,
+  Typography,
+  Upload,
+} from "antd";
 import type { UploadFile } from "antd";
 import type { components } from "@eap/contracts";
 import {
@@ -24,6 +36,7 @@ import type {
 import {
   ChunkingFieldsEditor,
   IndexingTechniqueEditor,
+  KnowledgeProcessingModels,
   RetrievalStrategyEditor,
 } from "./KnowledgeWorkbenchParts";
 import { DraftDocumentPane } from "./KnowledgeMarkdownEditor";
@@ -42,12 +55,6 @@ type KnowledgeDraft = components["schemas"]["KnowledgeDraftView"];
 type UploadedDocSummary = {
   id: string;
   title: string;
-  original_filename: string;
-  status: string;
-  index_status: string | null;
-  index_completed_chunks: number | null;
-  index_chunk_count: number | null;
-  index_error: string | null;
 };
 
 export function DifyKnowledgeWizard({
@@ -85,14 +92,20 @@ export function DifyKnowledgeWizard({
     () => targetBase?.keyword_number ?? 10,
   );
   const [embeddingModelId, setEmbeddingModelId] = useState<string | null>(
-    () => targetBase?.embedding_model_id ?? resolveDefaultModelId(models, "TEXT EMBEDDING"),
+    () => targetBase?.embedding_model_id ?? resolveDefaultModelId(models, "embedding"),
+  );
+  const [analysisModelId, setAnalysisModelId] = useState<string | null>(
+    () => targetBase?.analysis_model_id ?? resolveDefaultModelId(models, "inference"),
+  );
+  const [visionModelId, setVisionModelId] = useState<string | null>(
+    () => targetBase?.vision_model_id ?? null,
   );
   const [retrieval, setRetrieval] = useState<KnowledgeRetrievalConfig>(() =>
     targetBase
       ? normalizeRetrieval(targetBase.retrieval_config, targetBase.indexing_technique)
       : {
           ...DEFAULT_RETRIEVAL_CONFIG,
-          reranking_model_id: resolveDefaultModelId(models, "RERANK"),
+          reranking_model_id: resolveDefaultModelId(models, "rerank"),
         },
   );
   const [createdBase, setCreatedBase] = useState<KnowledgeBase | null>(targetBase);
@@ -105,8 +118,12 @@ export function DifyKnowledgeWizard({
   const [splitPct, setSplitPct] = useState(50);
   const splitRef = useRef<HTMLDivElement | null>(null);
   const previewFile = fileList[0]?.originFileObj;
-  const previewLoading =
-    parsing || rechunking || !draft || ["queued", "processing"].includes(draft.status);
+  const waitingForDraft = !draft || ["queued", "processing", "publishing"].includes(draft.status);
+  const previewLoading = parsing || rechunking || waitingForDraft;
+  const publishFailed = draft?.status === "failed" && draft.job?.kind === "publish";
+  const activePublication = draft?.active_version && draft.status !== "published" && (
+    <Alert type="info" showIcon title={`上一发布版（v${draft.active_version}）仍可用`} />
+  );
   const markdownText = markdown ?? (draft ? draftMarkdown(draft) : "");
   const markdownDirty = Boolean(draft && markdownText !== draftMarkdown(draft));
   const chunksDirty = Boolean(
@@ -159,49 +176,38 @@ export function DifyKnowledgeWizard({
     }
   }
 
+  const draftPath =
+    createdBase && createdDoc
+      ? `/knowledge-bases/${createdBase.id}/documents/${createdDoc.id}/draft`
+      : null;
   useEffect(() => {
-    if (step !== 2 || !createdBase || !createdDoc || draft) return;
+    if (step === 1 || !draftPath || !waitingForDraft) return;
     const controller = new AbortController();
-    void adminApi<KnowledgeDraft>(
-      `/knowledge-bases/${createdBase.id}/documents/${createdDoc.id}/draft`,
-      { signal: controller.signal },
-    )
-      .then((loaded) => {
+    let timer: number | undefined;
+    async function poll(path: string) {
+      try {
+        const loaded = await adminApi<KnowledgeDraft>(path, { signal: controller.signal });
+        if (controller.signal.aborted) return;
         setDraft(loaded);
-        if (loaded.parsed.chunking_config) {
-          setChunking(normalizeChunking(loaded.parsed.chunking_config));
+        setPreviewError(null);
+        if (!["queued", "processing", "publishing"].includes(loaded.status)) {
+          if (loaded.parsed.chunking_config) {
+            setChunking(normalizeChunking(loaded.parsed.chunking_config));
+          }
+          return;
         }
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) setPreviewError(describeError(error));
-      });
-    return () => controller.abort();
-  }, [step, createdBase, createdDoc, draft]);
-
-  useEffect(() => {
-    if (step !== 3 || !createdBase || !createdDoc) return;
-    const timer = window.setInterval(() => {
-      void adminApi<UploadedDocSummary>(
-        `/knowledge-bases/${createdBase.id}/documents/${createdDoc.id}`,
-      )
-        .then(setCreatedDoc)
-        .catch((error: unknown) => setPreviewError(describeError(error)));
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [step, createdBase, createdDoc]);
-
-  useEffect(() => {
-    if (![2, 3].includes(step) || !createdBase || !createdDoc) return;
-    if (draft && ["ready", "published", "failed"].includes(draft.status)) return;
-    const timer = window.setInterval(() => {
-      void adminApi<KnowledgeDraft>(
-        `/knowledge-bases/${createdBase.id}/documents/${createdDoc.id}/draft`,
-      )
-        .then(setDraft)
-        .catch((error: unknown) => setPreviewError(describeError(error)));
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [step, createdBase, createdDoc, draft]);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setPreviewError(describeError(error));
+      }
+      timer = window.setTimeout(() => void poll(path), 2000);
+    }
+    void poll(draftPath);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [step, draftPath, waitingForDraft]);
 
   async function saveBaseConfiguration(): Promise<KnowledgeBase> {
     const fileObj = fileList[0]?.originFileObj;
@@ -224,8 +230,8 @@ export function DifyKnowledgeWizard({
       indexing_technique: normTech,
       keyword_number: keywordNumber,
       embedding_model_id: normTech === "high_quality" ? embeddingModelId : null,
-      analysis_model_id: current?.analysis_model_id ?? resolveDefaultModelId(models, "LLM"),
-      vision_model_id: current?.vision_model_id ?? null,
+      analysis_model_id: analysisModelId,
+      vision_model_id: visionModelId,
     };
     const saved = current
       ? await adminApi<KnowledgeBase>(`/knowledge-bases/${current.id}`, {
@@ -247,7 +253,7 @@ export function DifyKnowledgeWizard({
     setRechunking(true);
     try {
       const config = normalizeChunking(chunking);
-      const elements = parseMarkdown(markdownText, draft);
+      const parsed = parseMarkdown(markdownText, draft);
       await saveBaseConfiguration();
       const updated = await adminApi<KnowledgeDraft>(
         `/knowledge-bases/${createdBase.id}/documents/${draft.document_id}/draft/content`,
@@ -257,8 +263,8 @@ export function DifyKnowledgeWizard({
             expected_revision: draft.revision,
             max_chunk_chars: config.max_chunk_chars,
             chunking_config: config,
-            markdown: markdownText,
-            elements,
+            markdown: parsed.markdown,
+            elements: parsed.elements,
           }),
         },
       );
@@ -271,20 +277,48 @@ export function DifyKnowledgeWizard({
     }
   }
 
+  async function reparseDocument() {
+    if (!draft || previewLoading) return;
+    setParsing(true);
+    setPreviewError(null);
+    try {
+      const kb = await saveBaseConfiguration();
+      await adminApi(`/knowledge-bases/${kb.id}/documents/${draft.document_id}/prepare`, {
+        method: "POST",
+        body: JSON.stringify({
+          expected_revision: draft.revision,
+          max_chunk_chars: normalizeChunking(chunking).max_chunk_chars,
+        }),
+      });
+      setMarkdown(null);
+      setDraft({
+        ...draft,
+        status: "queued",
+        error_message: null,
+        job: { kind: "prepare", status: "queued" },
+      });
+    } catch (error) {
+      setPreviewError(describeError(error));
+    } finally {
+      setParsing(false);
+    }
+  }
+
   async function handleSaveAndProcess() {
     await action("wizard-process", async () => {
-      const kb = await saveBaseConfiguration();
-      if (!draft || markdownDirty || chunksDirty || rechunking)
+      if (!draft || !createdBase || markdownDirty || chunksDirty || rechunking)
         throw new Error("请先保存 Markdown 并重新生成分段。");
+      const kb = publishFailed ? createdBase : await saveBaseConfiguration();
+      setPreviewError(null);
       await adminApi(`/knowledge-bases/${kb.id}/documents/${draft.document_id}/publish`, {
         method: "POST",
         body: JSON.stringify({ expected_revision: draft.revision }),
       });
-      setDraft({ ...draft, status: "publishing" });
-      setCreatedDoc({
-        ...createdDoc!,
-        index_status: "running",
-        index_chunk_count: draft.chunks.filter((chunk) => chunk.enabled).length,
+      setDraft({
+        ...draft,
+        status: "publishing",
+        error_message: null,
+        job: { kind: "publish", status: "queued" },
       });
       setStep(3);
     });
@@ -405,6 +439,15 @@ export function DifyKnowledgeWizard({
           {previewError && (
             <Alert type="error" showIcon title={previewError} style={{ marginBottom: 16 }} />
           )}
+          <div style={{ marginBottom: 20 }}>
+            <KnowledgeProcessingModels
+              models={models}
+              analysis={analysisModelId}
+              vision={visionModelId}
+              onAnalysisChange={setAnalysisModelId}
+              onVisionChange={setVisionModelId}
+            />
+          </div>
           <Button
             type="primary"
             disabled={fileList.length === 0}
@@ -443,6 +486,23 @@ export function DifyKnowledgeWizard({
             style={{ flex: `0 0 ${splitPct}%`, maxWidth: `${splitPct}%` }}
           >
             <Flex vertical gap={22}>
+              <div>
+                <KnowledgeProcessingModels
+                  models={models}
+                  analysis={analysisModelId}
+                  vision={visionModelId}
+                  onAnalysisChange={setAnalysisModelId}
+                  onVisionChange={setVisionModelId}
+                />
+                <Popconfirm
+                  title="重新解析将覆盖当前 Markdown 和分段，是否继续？"
+                  onConfirm={() => reparseDocument()}
+                >
+                  <Button disabled={previewLoading} loading={parsing} style={{ marginTop: 8 }}>
+                    重新解析原文件
+                  </Button>
+                </Popconfirm>
+              </div>
               <div>
                 <Typography.Text
                   strong
@@ -526,7 +586,7 @@ export function DifyKnowledgeWizard({
                   type="primary"
                   disabled={
                     !draft ||
-                    draft.status !== "ready" ||
+                    (draft.status !== "ready" && !publishFailed) ||
                     previewLoading ||
                     markdownDirty ||
                     chunksDirty ||
@@ -535,7 +595,7 @@ export function DifyKnowledgeWizard({
                   loading={busy === "wizard-process"}
                   onClick={() => void handleSaveAndProcess()}
                 >
-                  发布入库
+                  {publishFailed ? "重试发布" : "发布入库"}
                 </Button>
               </Flex>
             </Flex>
@@ -565,6 +625,10 @@ export function DifyKnowledgeWizard({
           />
           <div className="eap-dify-wizard-right" style={{ flex: 1, minWidth: 0 }}>
             {previewError && <Alert type="error" title={previewError} showIcon />}
+            {activePublication}
+            {publishFailed && (
+              <Alert type="error" title={draft.error_message ?? "发布入库失败"} showIcon />
+            )}
             <DraftDocumentPane
               draft={draft}
               baseId={createdBase?.id ?? null}
@@ -573,6 +637,8 @@ export function DifyKnowledgeWizard({
               onSave={() => void refreshChunks()}
               saving={rechunking}
               dirty={markdownDirty || chunksDirty}
+              onRetryParse={() => void reparseDocument()}
+              retrying={parsing}
             />
           </div>
         </div>
@@ -586,13 +652,11 @@ export function DifyKnowledgeWizard({
               <Flex vertical gap={18}>
                 <div>
                   <Typography.Title level={4} style={{ margin: 0, fontSize: 20 }}>
-                    {createdDoc?.index_status === "succeeded"
+                    {draft?.status === "published"
                       ? "发布入库完成"
-                      : createdDoc?.index_status === "failed"
+                      : publishFailed
                         ? "发布入库失败"
-                        : mode === "create_kb"
-                          ? "知识库已创建，正在发布"
-                          : "文档正在发布入库"}
+                        : "文档正在发布入库"}
                   </Typography.Title>
                   <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
                     我们自动为该知识库设置了名称，您也可以随时修改。
@@ -650,50 +714,52 @@ export function DifyKnowledgeWizard({
                         </span>
                       </Space>
                       <Space size={6}>
-                        {createdDoc.index_status === "succeeded" ? (
+                        {draft?.status === "published" ? (
                           <>
                             <CheckCircle2 size={15} color="#12b76a" />
                             <Typography.Text style={{ fontSize: 12.5, color: "#027a48" }}>
-                              嵌入已完成
+                              已索引 {draft.chunks.filter((chunk) => chunk.enabled).length} 个分段
                             </Typography.Text>
                           </>
                         ) : (
-                          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                            {createdDoc.index_status === "failed" ? "索引失败" : "嵌入处理中..."}
-                          </Typography.Text>
+                          !publishFailed && (
+                            <Space size={8} role="status">
+                              <Spin size="small" />
+                              <Typography.Text type="secondary">
+                                {draft?.job?.status === "queued" ? "等待索引" : "正在索引"}
+                              </Typography.Text>
+                            </Space>
+                          )
                         )}
                       </Space>
                     </Flex>
-                    <Progress
-                      size="small"
-                      status={
-                        createdDoc.index_status === "failed"
-                          ? "exception"
-                          : createdDoc.index_status === "succeeded"
-                            ? "success"
-                            : "active"
-                      }
-                      percent={
-                        createdDoc.index_status === "succeeded"
-                          ? 100
-                          : createdDoc.index_chunk_count
-                            ? Math.round(
-                                (100 * (createdDoc.index_completed_chunks ?? 0)) /
-                                  createdDoc.index_chunk_count,
-                              )
-                            : 15
-                      }
-                    />
-                    {createdDoc.index_error && (
+                    {publishFailed && (
                       <Alert
                         type="error"
                         showIcon
                         style={{ marginTop: 8 }}
-                        title={createdDoc.index_error}
+                        title={draft.error_message ?? "索引失败"}
+                        action={
+                          <Space wrap>
+                            <Button size="small" onClick={() => setStep(2)}>
+                              返回调整分段
+                            </Button>
+                            <Button
+                              type="primary"
+                              size="small"
+                              loading={busy === "wizard-process"}
+                              onClick={() => void handleSaveAndProcess()}
+                            >
+                              重试发布
+                            </Button>
+                          </Space>
+                        }
                       />
                     )}
                   </div>
                 )}
+                {activePublication}
+                {previewError && <Alert type="error" title={previewError} showIcon />}
 
                 <div
                   style={{

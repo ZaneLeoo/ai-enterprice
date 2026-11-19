@@ -6,6 +6,8 @@ from typing import Literal
 from pydantic import Field, HttpUrl, SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+ModelPurpose = Literal["inference", "embedding", "rerank"]
+
 
 class ModelConfigurationError(Exception):
     """Only field names, never input values, may cross the CLI/API boundary."""

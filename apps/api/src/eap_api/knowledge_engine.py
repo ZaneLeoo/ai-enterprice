@@ -1,6 +1,6 @@
 """Private knowledge service transport and encrypted model-catalog resolution."""
 
-from typing import Any
+from typing import Any, cast
 
 import httpx
 
@@ -27,6 +27,22 @@ async def call_engine(settings: Settings, path: str, payload: dict[str, Any]) ->
                 json=payload,
             )
         if not response.is_success:
+            try:
+                body = response.json()
+                error: Any = (
+                    cast(dict[str, Any], body).get("error") if isinstance(body, dict) else None
+                )
+            except ValueError:
+                error = None
+            model_error = (
+                cast(dict[str, Any], error).get("code") if isinstance(error, dict) else None
+            )
+            messages = {
+                "model_output_truncated": "文字分析模型输出被截断，自动重试后仍未完成。请缩小分段长度或更换文字分析模型后重试发布。",
+                "model_output_empty": "文字分析模型返回了空内容，请重试发布或检查文字分析模型。",
+            }
+            if isinstance(model_error, str) and model_error in messages:
+                raise ControlError(502, "knowledge_" + model_error, messages[model_error])
             raise ControlError(
                 502, "knowledge_engine_failed", "知识处理失败，请检查解析服务与模型配置后重试。"
             )
@@ -39,7 +55,12 @@ async def call_engine(settings: Settings, path: str, payload: dict[str, Any]) ->
 
 
 async def chat_provider(
-    conn: Conn, settings: Settings, model_id: str | None, version: int | None = None
+    conn: Conn,
+    settings: Settings,
+    model_id: str | None,
+    version: int | None = None,
+    *,
+    require_vision: bool = False,
 ) -> tuple[dict[str, Any] | None, int | None]:
     if model_id is None:
         return None, None
@@ -53,6 +74,10 @@ async def chat_provider(
     if not row or not row["enabled"]:
         raise ControlError(409, "knowledge_model_unavailable", "知识处理模型不存在或已停用。")
     config = ModelConfig.model_validate(row["config"])
+    config.require_purpose("inference")
+    # Older bindings may predate explicit capability selection in the model editor.
+    if require_vision and config.purpose is not None and config.vision is not True:
+        raise ControlError(422, "model_vision_required", "请选择支持图片输入的模型。")
     model = config.runtime_settings(unseal(settings, row["encrypted_key"]), settings)
     return {
         "base_url": str(model.base_url).rstrip("/"),
@@ -74,12 +99,12 @@ async def providers(
         )
     else:
         vision, _ = await chat_provider(
-            conn, settings, base.get("vision_model_id"), base.get("vision_model_version")
+            conn,
+            settings,
+            base.get("vision_model_id"),
+            base.get("vision_model_version"),
+            require_vision=True,
         )
-        if vision is None:
-            analysis, _ = await chat_provider(
-                conn, settings, base.get("analysis_model_id"), base.get("analysis_model_version")
-            )
     if require_analysis and analysis is None:
         raise ControlError(
             422, "knowledge_analysis_model_required", "请先配置知识库的文字分析模型。"
@@ -104,7 +129,7 @@ async def freeze_models(
     snapshot: dict[str, Any] = {}
     purpose = "analysis" if publishing else "vision"
     model_id = base.get(f"{purpose}_model_id")
-    _, version = await chat_provider(conn, settings, model_id)
+    _, version = await chat_provider(conn, settings, model_id, require_vision=not publishing)
     snapshot[f"{purpose}_model_id"] = model_id
     snapshot[f"{purpose}_model_version"] = version
     if publishing:

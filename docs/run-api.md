@@ -103,6 +103,11 @@ Run Worker 启动时只将上一次 Worker 遗留的 `running/cancelling` Run �
 Phase 2 增加公开只读目录 `GET /agents`，Phase 3.2 起只返回当前账号拥有 `agent.use` 和 Agent 精确授权，且绑定资源仍启用的已发布 Agent。`POST /sessions` 必须传 `agent_id`，既有 Session 不切换 Agent；新建 Run 使用该 Agent 当时的发布版本，运行快照包含 Agent、模型、Skill 和工具版本引用。下一次 Run 重新解析生效版本。幂等请求重放直接返回原 Run，资源后续禁用或变更不影响查重结果，但新的运行边界和每次工具调用前会重新校验授权。
 
 资源禁用或版本漂移可在提交时返回 409，也可在运行边界记录失败，如 `agent_unavailable`、`resource_forbidden`、`model_disabled`、`skill_disabled`、`tool_disabled`、`tool_version_unavailable`、`mcp_server_disabled`。前端显示受控错误并保留已有消息和事件。模型来自所选 Agent 发布版本，并固定在当前 Run 的快照中。
+
+Agent 草稿保留 `model_id` 作为默认推理模型，`additional_model_ids` 列出其他可选推理模型。发布会固定所有绑定的配置版本。公开 `GET /agents` 的 `models` 只包含该发布版本里已启用的模型，默认模型排在首位，供 Chat 显示。`POST /sessions/{session_id}/runs` 可传 `model_id`，省略时采用第一个可用模型。显式请求未绑定或已禁用的模型分别返回 409 `agent_model_unbound` 或 `model_disabled`。幂等重发包含原模型选择，提问恢复继续使用原 Run 快照。
+
+Chat 在同一会话内切换模型，从下一轮起生效。每个新 Run 最多读取同一会话最近 12 轮成功问答，沿用 24000 字符上限。工具调用和模型推理的中间状态保存在各自 Run，等待提问的 Run 用原模型恢复。
+
 会话列表返回 status 字段，值为 regular 或 archived。删除会话前服务端拒绝仍有活动 Run 的请求；删除完成的会话会一并清理其 Run 事件和 Runtime Checkpoint。Phase 3 审计与用量记录独立留存。
 
 ## 工具执行与提问恢复

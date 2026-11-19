@@ -1,13 +1,26 @@
 """Provider-specific request handling stays inside this model adapter."""
 
 import base64
+import logging
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 
 import numpy as np
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
+
+logger = logging.getLogger("eap.rag")
+
+
+class ModelResponseError(ValueError):
+    def __init__(self, code: Literal["model_output_truncated", "model_output_empty"]) -> None:
+        self.code = code
+        super().__init__(
+            "模型输出达到长度上限，重试后仍未完整返回。"
+            if code == "model_output_truncated"
+            else "模型返回内容为空。"
+        )
 
 
 class ModelClient:
@@ -56,17 +69,28 @@ class ModelClient:
             extra["thinking"] = {"type": "disabled"}
         elif urlsplit(self.config["base_url"]).hostname == "api.siliconflow.cn":
             extra["enable_thinking"] = False
-        response = await self.client.chat.completions.create(
-            model=self.config["model"],
-            messages=cast(list[ChatCompletionMessageParam], messages),
-            temperature=0,
-            max_tokens=4096,
-            extra_body=extra or None,
-        )
-        choice = response.choices[0]
-        if choice.finish_reason == "length" or not choice.message.content:
-            raise ValueError("模型返回内容为空或被截断。")
-        return choice.message.content
+        max_tokens = int(kwargs.get("max_tokens") or 4096)
+        for attempt in range(2):
+            response = await self.client.chat.completions.create(
+                model=self.config["model"],
+                messages=cast(list[ChatCompletionMessageParam], messages),
+                temperature=0,
+                max_tokens=max_tokens,
+                extra_body=extra or None,
+            )
+            choice = response.choices[0]
+            if choice.finish_reason != "length":
+                if not choice.message.content:
+                    raise ModelResponseError("model_output_empty")
+                return choice.message.content
+            logger.warning(
+                "rag.model_output_truncated max_tokens=%s completion_tokens=%s attempt=%s",
+                max_tokens,
+                response.usage.completion_tokens if response.usage else None,
+                attempt + 1,
+            )
+            max_tokens *= 2
+        raise ModelResponseError("model_output_truncated")
 
     async def embed(self, texts: list[str], **kwargs: Any) -> np.ndarray:
         response = await self.client.embeddings.create(

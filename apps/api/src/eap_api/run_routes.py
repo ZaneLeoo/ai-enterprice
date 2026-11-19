@@ -42,6 +42,7 @@ class RunInput(BaseModel):
     message: str = Field(min_length=1, max_length=16000)
     retry_of: str | None = None
     web_search_enabled: bool = Field(default=False, strict=True)
+    model_id: str | None = Field(default=None, min_length=1, max_length=80)
 
     @field_validator("message")
     @classmethod
@@ -97,6 +98,7 @@ async def create_run(
         idempotency_key,
         payload.retry_of,
         web_search_enabled=payload.web_search_enabled,
+        model_id=payload.model_id,
     )
 
 

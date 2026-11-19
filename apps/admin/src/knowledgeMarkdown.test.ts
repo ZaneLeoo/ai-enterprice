@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { components } from "@eap/contracts";
-import { draftMarkdown, parseMarkdown } from "./knowledgeMarkdown";
+import {
+  adminAssetUrls,
+  draftMarkdown,
+  imageMarkdown,
+  imageDescriptionText,
+  parseMarkdown,
+  updateImageDescription,
+} from "./knowledgeMarkdown";
 
 type Draft = components["schemas"]["KnowledgeDraftView"];
 
@@ -33,7 +40,7 @@ const draft: Draft = {
 describe("知识草稿 Markdown 编辑", () => {
   it("删除描述与表格之间的空行后仍能识别表格并保留编辑原文", () => {
     const edited = draftMarkdown(draft).replaceAll("\n\n", "\n");
-    const elements = parseMarkdown(edited, draft);
+    const { elements } = parseMarkdown(edited, draft);
     expect(elements.map((element) => element.kind)).toEqual(["text", "text", "table"]);
     expect(elements[2]?.rows).toEqual([
       ["项目", "标准"],
@@ -65,8 +72,42 @@ describe("知识草稿 Markdown 编辑", () => {
         ],
       },
     };
-    const parsed = parseMarkdown(draftMarkdown(withImage), withImage);
-    expect(parsed.at(-1)?.asset_id).toBe("photo");
-    expect(parsed.at(-1)?.kind).toBe("image");
+    const description = "阀门 [A] 与 B & C\n沿 C:\\pump 方向 → 压力 2.5 MPa";
+    const edited = updateImageDescription(draftMarkdown(withImage), "photo", description);
+    const parsed = parseMarkdown(edited, withImage);
+    expect(parsed.elements.at(-1)?.asset_id).toBe("photo");
+    expect(parsed.elements.at(-1)?.kind).toBe("image");
+    expect(parsed.elements.at(-1)?.content).toBe(description);
+    expect(parsed.markdown).toContain(imageMarkdown(description, "photo"));
+    expect(imageDescriptionText(imageMarkdown(description, "photo"))).toBe(description);
+    expect(parseMarkdown(parsed.markdown, withImage)).toEqual(parsed);
+    const combined = parseMarkdown(
+      `说明文字\n${imageMarkdown(description, "photo")}\n图后说明。`,
+      withImage,
+    );
+    expect(combined.elements.map((element) => element.kind)).toEqual(["text", "image", "text"]);
+    expect(combined.elements[1]?.asset_id).toBe("photo");
+    expect(combined.markdown).toBe(`说明文字\n${imageMarkdown(description, "photo")}\n图后说明。`);
+    const restored = parseMarkdown(imageMarkdown(description, "photo"), {
+      ...withImage,
+      parsed: { ...withImage.parsed, elements: draft.parsed.elements! },
+    });
+    expect(restored.elements[0]).toMatchObject({ kind: "image", asset_id: "photo", pages: [2] });
+  });
+
+  it("后台图片只加载受控资产并选择发布快照", () => {
+    const path = "/api/v1/knowledge-bases/base/documents/doc/versions/1/assets/image-2";
+    expect(
+      adminAssetUrls([
+        path,
+        path + "?published=true",
+        "https://example.com/image.png",
+        "//example.com/img",
+        "data:image/png;base64,AAA",
+      ]),
+    ).toEqual([
+      path.replace("/api/v1/", "/api/v1/admin/") + "?published=true",
+      path.replace("/api/v1/", "/api/v1/admin/") + "?published=true",
+    ]);
   });
 });

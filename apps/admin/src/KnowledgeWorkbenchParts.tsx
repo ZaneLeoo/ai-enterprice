@@ -62,6 +62,55 @@ import {
 } from "./knowledgeConfig";
 import { DifyModelSelector, SystemModelSettingsModal } from "./ModelSelector";
 import { useState } from "react";
+import { KnowledgeMarkdown } from "./KnowledgeMarkdownView";
+import { imageDescriptionText } from "./knowledgeMarkdown";
+
+export function KnowledgeProcessingModels({
+  models,
+  analysis,
+  vision,
+  onAnalysisChange,
+  onVisionChange,
+}: {
+  models: Model[];
+  analysis: string | null;
+  vision: string | null;
+  onAnalysisChange: (value: string | null) => void;
+  onVisionChange: (value: string | null) => void;
+}) {
+  return (
+    <Flex vertical gap={12}>
+      <div>
+        <Typography.Text strong>文字分析模型</Typography.Text>
+        <DifyModelSelector
+          ariaLabel="文字分析模型"
+          purpose="inference"
+          models={models}
+          value={analysis}
+          onChange={onAnalysisChange}
+          placeholder="选择文字分析模型"
+        />
+      </div>
+      <div>
+        <Typography.Text strong>图片描述模型（可选）</Typography.Text>
+        <DifyModelSelector
+          ariaLabel="图片描述模型"
+          purpose="inference"
+          requireVision
+          models={models}
+          value={vision}
+          onChange={onVisionChange}
+          allowClear
+          clearLabel="仅提取原图与图注"
+          placeholder="选择支持图片输入的模型"
+        />
+        <Typography.Text type="secondary">
+          用于解析时生成图片描述，请选择支持图片输入的模型。未配置时可手动填写描述。
+        </Typography.Text>
+      </div>
+    </Flex>
+  );
+}
 
 export function DifyScoreBar({ score }: { score: number }) {
   const clamped = Math.max(0, Math.min(1, score));
@@ -74,6 +123,17 @@ export function DifyScoreBar({ score }: { score: number }) {
       </span>
     </span>
   );
+}
+
+function HitRanking({ source, index }: { source: HitSource; index: number }) {
+  if (source.ranking === "engine_rank") {
+    return (
+      <span className="eap-meta-pill" title="召回结果中的排名">
+        召回排名 #{index + 1}
+      </span>
+    );
+  }
+  return <DifyScoreBar score={source.score} />;
 }
 
 export function ChunkingFieldsEditor({
@@ -592,7 +652,7 @@ export function IndexingTechniqueEditor({
             <DifyModelSelector
               ariaLabel="Embedding 模型"
               models={models}
-              modelType="TEXT EMBEDDING"
+              purpose="embedding"
               value={embeddingModelId}
               onChange={onChangeEmbeddingModelId}
               useSystemDefaultWhenEmpty
@@ -733,7 +793,7 @@ export function RetrievalStrategyEditor({
         ariaLabel="Rerank 模型"
         size="small"
         models={models}
-        modelType="RERANK"
+        purpose="rerank"
         value={value.reranking_model_id}
         onChange={(val) =>
           onChange({
@@ -1245,18 +1305,22 @@ export function DocumentChunkInspectorBody({
                     </Space>
                   </Flex>
 
-                  <Typography.Paragraph
-                    style={{
-                      marginBottom:
-                        childList.length > 0 || (chunk.keywords?.length ?? 0) > 0 ? 8 : 0,
-                      fontSize: 13,
-                      whiteSpace: "pre-wrap",
-                      lineHeight: 1.65,
-                      color: "#1d2939",
-                    }}
-                  >
-                    {chunk.content}
-                  </Typography.Paragraph>
+                  {chunk.asset_urls?.length ? (
+                    <KnowledgeMarkdown content={chunk.content} assetUrls={chunk.asset_urls} />
+                  ) : (
+                    <Typography.Paragraph
+                      style={{
+                        marginBottom:
+                          childList.length > 0 || (chunk.keywords?.length ?? 0) > 0 ? 8 : 0,
+                        fontSize: 13,
+                        whiteSpace: "pre-wrap",
+                        lineHeight: 1.65,
+                        color: "#1d2939",
+                      }}
+                    >
+                      {chunk.content}
+                    </Typography.Paragraph>
+                  )}
 
                   {(chunk.keywords?.length ?? 0) > 0 && (
                     <Space
@@ -1555,7 +1619,7 @@ export function DifyHitTestResultsList({
                     · {source.content.length} 字符
                   </Typography.Text>
                 </Space>
-                <DifyScoreBar score={source.score} />
+                <HitRanking source={source} index={idx} />
               </Flex>
 
               <Typography.Paragraph
@@ -1568,7 +1632,7 @@ export function DifyHitTestResultsList({
                   color: "#1d2939",
                 }}
               >
-                {source.content}
+                {source.asset_urls?.length ? imageDescriptionText(source.content) : source.content}
               </Typography.Paragraph>
 
               {isParentHit && (
@@ -1678,7 +1742,7 @@ export function DifyHitTestResultsList({
                     {detailModalSource.source.document_version}
                   </Typography.Text>
                 </Space>
-                <DifyScoreBar score={detailModalSource.source.score} />
+                <HitRanking source={detailModalSource.source} index={detailModalSource.idx} />
               </Flex>
               <div
                 style={{
@@ -1693,7 +1757,14 @@ export function DifyHitTestResultsList({
                   overflowY: "auto",
                 }}
               >
-                {detailModalSource.source.content}
+                {detailModalSource.source.asset_urls?.length ? (
+                  <KnowledgeMarkdown
+                    content={detailModalSource.source.content}
+                    assetUrls={detailModalSource.source.asset_urls}
+                  />
+                ) : (
+                  detailModalSource.source.content
+                )}
               </div>
               {(detailModalSource.source.keywords?.length ?? 0) > 0 && (
                 <Space wrap size={[4, 4]} style={{ marginTop: 10 }}>

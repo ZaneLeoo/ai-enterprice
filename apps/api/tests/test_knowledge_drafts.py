@@ -5,7 +5,7 @@ import pytest
 from eap_api.control_errors import ControlError
 from eap_api.knowledge_chunking import chunk_text
 from eap_api.knowledge_config import ChunkingConfig
-from eap_api.knowledge_structure import document_markdown, split_document
+from eap_api.knowledge_structure import document_markdown, element_markdown, split_document
 from eap_api.knowledge_workflow import (
     DraftChunk,
     KnowledgeParsedDocument,
@@ -166,3 +166,28 @@ def test_image_and_table_sources_are_retained_in_a_combined_chunk() -> None:
     chunks = split_document(document, ChunkingConfig(separator=""))
     assert len(chunks) == 1
     assert chunks[0].asset_ids == ["photo"] and chunks[0].pages == [1, 2, 3]
+
+
+def test_image_description_escapes_markdown_and_retains_assets_in_every_split() -> None:
+    image = KnowledgeParsedElement(
+        id="picture",
+        kind="image",
+        content="阀门 [A] 与 B & C\n沿 C:\\pump 方向 → 压力 2.5 MPa" * 8,
+        heading="保养",
+        pages=[3],
+        asset_id="photo",
+    )
+    rendered = element_markdown(image)
+    assert "&#91;A&#93;" in rendered and "&#10;" in rendered and "&#92;" in rendered
+    document = KnowledgeParsedDocument(elements=[image])
+    chunks = split_document(document, ChunkingConfig(max_chunk_chars=100, chunk_overlap=20))
+    assert len(chunks) > 1
+    assert all(chunk.asset_ids == ["photo"] and chunk.pages == [3] for chunk in chunks)
+    assert [chunk.content for chunk in chunks] == [
+        chunk.text
+        for chunk in chunk_text(
+            rendered,
+            ChunkingConfig(max_chunk_chars=100, chunk_overlap=20),
+            media_type="text/markdown",
+        )
+    ]

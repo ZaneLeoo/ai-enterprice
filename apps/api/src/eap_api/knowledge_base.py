@@ -5,7 +5,7 @@ import hashlib
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Literal, cast
+from typing import Annotated, Any, Literal, cast
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Form, Query, Response, UploadFile
@@ -318,7 +318,7 @@ async def normalize_models(conn: Conn, payload: KnowledgeBaseInput) -> None:
     from eap_api.knowledge_engine import chat_provider
 
     await chat_provider(conn, settings, payload.analysis_model_id)
-    await chat_provider(conn, settings, payload.vision_model_id)
+    await chat_provider(conn, settings, payload.vision_model_id, require_vision=True)
     if payload.embedding_model_id:
         model_id = await find_model(conn, payload.embedding_model_id)
         if not model_id:
@@ -377,6 +377,9 @@ class ChunkView(BaseModel):
     content_sha256: str | None = None
     child_chunks: list[ChildChunkView] = Field(default_factory=lambda: list[ChildChunkView]())
     keywords: list[str] = Field(default_factory=lambda: list[str]())
+    pages: list[int] = Field(default_factory=lambda: list[int]())
+    asset_urls: list[str] = Field(default_factory=lambda: list[str]())
+    kind: str = "text"
 
 
 def chunk_view(chunk: Chunk) -> ChunkView:
@@ -555,7 +558,7 @@ async def list_document_chunks(
         rows = await fetch_all(
             conn,
             "SELECT ordinal,start_char,end_char,length(content) AS char_count,"
-            "content,content_sha256,keywords FROM knowledge_chunks WHERE "
+            "content,content_sha256,keywords,source_metadata FROM knowledge_chunks WHERE "
             + condition
             + " ORDER BY ordinal OFFSET %s LIMIT %s",
             (*params, offset, limit),
@@ -570,6 +573,16 @@ async def list_document_chunks(
         for row in rows:
             row["child_chunks"] = [
                 child for child in children if child["parent_ordinal"] == row["ordinal"]
+            ]
+            metadata: dict[str, Any] = row.get("source_metadata") or {}
+            row["pages"] = metadata.get("pages", [])
+            row["kind"] = metadata.get("kind", "text")
+            asset_path = (
+                f"{ADMIN_PATH}/knowledge-bases/{knowledge_base_id}/documents/{document_id}"
+                f"/versions/{document['current_version']}/assets/"
+            )
+            row["asset_urls"] = [
+                asset_path + asset + "?published=true" for asset in metadata.get("asset_ids", [])
             ]
     total = count["total"] if count else 0
     return ChunkPage(

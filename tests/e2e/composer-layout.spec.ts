@@ -35,7 +35,8 @@ test("长回答流式生成、展开过程和停止时输入区始终可见", as
     created_at: "2026-11-07T00:00:00Z",
     finished_at: null as string | null,
   };
-  const events: { run_id: string; seq: number; kind: string; data: object }[] = [];
+  const events: { run_id: string; seq: number; kind: string; data: object; created_at: string }[] =
+    [];
   let client: ServerResponse | undefined;
   const server = createServer((_request, response) => {
     client = response;
@@ -51,13 +52,15 @@ test("长回答流式生成、展开过程和停止时输入区始终可见", as
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
   function emit(kind: string, data: object) {
-    const event = { run_id: run.id, seq: ++run.seq, kind, data };
+    const event = { run_id: run.id, seq: ++run.seq, kind, data, created_at: run.created_at };
     events.push(event);
     client!.write(`id: ${event.seq}\nevent: run_event\ndata: ${JSON.stringify(event)}\n\n`);
   }
   await page.route("**/api/v1/**", async (route) => {
     const url = route.request().url();
-    if (url.endsWith("/cancel")) {
+    if (url.endsWith("/auth/session")) {
+      await route.fulfill({ json: { authenticated: true, user_id: "user", tenant_id: "tenant" } });
+    } else if (url.endsWith("/cancel")) {
       run.status = "cancelled";
       run.finished_at = "2026-11-07T00:00:10Z";
       emit("run.finished", { status: "cancelled" });
@@ -136,7 +139,9 @@ test("长历史回答滚动和恢复时输入区固定且末尾内容不被遮�
   test.skip(testInfo.project.name !== "desktop", "桌面业务范围");
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.route("**/api/v1/**", async (route) => {
-    if (route.request().url().endsWith("/history-layout"))
+    if (route.request().url().endsWith("/auth/session"))
+      await route.fulfill({ json: { authenticated: true, user_id: "user", tenant_id: "tenant" } });
+    else if (route.request().url().endsWith("/history-layout"))
       await route.fulfill({
         json: {
           id: "history-layout",

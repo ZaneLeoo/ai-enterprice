@@ -7,7 +7,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, Form, UploadFile
 from fastapi.responses import FileResponse
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from eap_api.admin_auth import ADMIN_PATH, require_admin
 from eap_api.config import get_settings
@@ -77,6 +77,17 @@ class KnowledgeParsedDocument(BaseModel):
     warnings: list[str] = Field(default_factory=list)
 
 
+class KnowledgeImageProgress(BaseModel):
+    completed: int = Field(ge=0)
+    total: int = Field(gt=0)
+
+
+class KnowledgeDraftJob(BaseModel):
+    kind: Literal["prepare", "publish"]
+    status: Literal["queued", "running", "succeeded", "failed", "cancelled"]
+    images: KnowledgeImageProgress | None = None
+
+
 class KnowledgeDraftView(BaseModel):
     document_id: str
     document_version: int
@@ -87,6 +98,8 @@ class KnowledgeDraftView(BaseModel):
     max_chunk_chars: int
     error_message: str | None
     published_version: int | None
+    active_version: int | None = None
+    job: KnowledgeDraftJob | None = None
     original_filename: str
     media_type: str
 
@@ -278,15 +291,51 @@ async def upload_draft(
     return {"id": document_id, "current_version": version, "draft_status": "queued"}
 
 
+def prepare_directory(source_key: str, job_id: str) -> str:
+    return f"{source_key.removesuffix('/source')}/parses/{job_id}"
+
+
+def image_progress_key(source_key: str, job_id: str, attempt: str) -> str:
+    return f"{prepare_directory(source_key, job_id)}/vision-{attempt}.json"
+
+
 @router.get("/{base_id}/documents/{document_id}/draft")
 async def get_draft(base_id: str, document_id: str, db: ControlDB) -> KnowledgeDraftView:
     async with db.pool.connection() as conn, conn.transaction():
         document = await require_document(conn, base_id, document_id)
         draft = await require_draft(conn, document)
+        latest_job = await fetch_one(
+            conn,
+            "SELECT id,kind,status,started_at FROM knowledge_processing_jobs "
+            "WHERE tenant_id=%s AND document_id=%s AND document_version=%s "
+            "ORDER BY created_at DESC,id DESC LIMIT 1",
+            (tenant_id(), document_id, document["current_version"]),
+        )
+    job = KnowledgeDraftJob.model_validate(latest_job) if latest_job else None
+    if latest_job and job and job.kind == "prepare" and job.status == "running":
+        key = image_progress_key(
+            document["storage_key"], latest_job["id"], str(latest_job["started_at"].timestamp())
+        )
+        try:
+            images = KnowledgeImageProgress.model_validate_json(
+                await KnowledgeStorage().read_text(key)
+            )
+            if images.completed <= images.total:
+                job.images = images
+        except (ControlError, ValidationError):
+            pass
     return KnowledgeDraftView.model_validate(
         {
             **draft,
             "published_version": document["published_version"],
+            "active_version": (
+                document["published_version"]
+                if document["base_enabled"]
+                and document["active_index_job_id"]
+                and document["status"] == "ready"
+                else None
+            ),
+            "job": job,
             "original_filename": document["original_filename"],
             "media_type": document["media_type"],
         }
@@ -571,7 +620,14 @@ async def admin_original(
 
 @router.get("/{base_id}/documents/{document_id}/versions/{version}/assets/{asset_id}")
 async def admin_asset(
-    base_id: str, document_id: str, version: int, asset_id: str, db: ControlDB
+    base_id: str,
+    document_id: str,
+    version: int,
+    asset_id: str,
+    db: ControlDB,
+    published: bool = False,
 ) -> FileResponse:
     async with db.pool.connection() as conn:
-        return await asset_response(conn, tenant_id(), base_id, document_id, version, asset_id)
+        return await asset_response(
+            conn, tenant_id(), base_id, document_id, version, asset_id, published=published
+        )

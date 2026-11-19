@@ -207,7 +207,8 @@ export function AgentsPanel({
       name: "",
       description: "",
       prompt: "你是企业工作助手，请准确、简洁地用中文回答。",
-      model_id: resolveDefaultModelId(data.models, "LLM") ?? "",
+      model_id: resolveDefaultModelId(data.models, "inference") ?? "",
+      additional_model_ids: [],
       tools: [],
       skills: [],
       knowledge_bases: [],
@@ -664,7 +665,19 @@ export function AgentsPanel({
                   name="agent-editor"
                   form={form}
                   layout="vertical"
-                  onValuesChange={(changed) => syncDependencies(changed, form)}
+                  onValuesChange={(changed: Partial<DraftFields>) => {
+                    if (changed.model_id) {
+                      const additional = form.getFieldValue("additional_model_ids") as
+                        string[] | undefined;
+                      if (additional?.includes(changed.model_id)) {
+                        form.setFieldValue(
+                          "additional_model_ids",
+                          additional.filter((id) => id !== changed.model_id),
+                        );
+                      }
+                    }
+                    syncDependencies(changed, form);
+                  }}
                   onFinish={(values) => void save(values, false)}
                   initialValues={
                     editing !== "new"
@@ -686,7 +699,8 @@ export function AgentsPanel({
                             timeout_seconds: 60,
                             max_output_tokens: 2048,
                           },
-                          model_id: resolveDefaultModelId(data.models, "LLM"),
+                          model_id: resolveDefaultModelId(data.models, "inference"),
+                          additional_model_ids: [],
                         }
                   }
                 >
@@ -701,17 +715,32 @@ export function AgentsPanel({
                       </Form.Item>
                     </Col>
                     <Col span={14}>
-                      <Form.Item name="model_id" label="模型" rules={[{ required: true }]}>
+                      <Form.Item name="model_id" label="默认推理模型" rules={[{ required: true }]}>
                         <DifyModelSelector
-                          ariaLabel="模型"
+                          ariaLabel="默认推理模型"
                           models={data.models}
-                          modelType="LLM"
+                          purpose="inference"
                           placeholder="选择语言模型"
                           onOpenSystemModelSettings={() => setSysModelModalOpen(true)}
                         />
                       </Form.Item>
                     </Col>
                   </Row>
+                  <Form.Item
+                    name="additional_model_ids"
+                    label="可切换的推理模型"
+                    extra="发布后，成员可在聊天输入框中切换到这些模型。"
+                  >
+                    <DifyModelSelector
+                      ariaLabel="可切换的推理模型"
+                      models={data.models}
+                      purpose="inference"
+                      multiple
+                      maxCount={19}
+                      excludedId={watchedValues?.model_id}
+                      placeholder="选择其他推理模型"
+                    />
+                  </Form.Item>
                   <Form.Item name="description" label="说明">
                     <Input maxLength={500} placeholder="简述该 Agent 的业务定位与适用场景" />
                   </Form.Item>

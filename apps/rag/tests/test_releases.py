@@ -8,6 +8,7 @@ import pytest
 from lightrag.utils_pipeline import make_custom_chunk_id
 
 from eap_rag import engine
+from eap_rag.models import ModelResponseError
 
 
 class OfflineModel:
@@ -22,6 +23,43 @@ class OfflineModel:
 
     async def close(self) -> None:
         pass
+
+
+def test_failed_model_output_never_publishes_and_the_release_can_be_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FailedModel(OfflineModel):
+        async def complete(self, *_: Any, **__: Any) -> str:
+            raise ModelResponseError("model_output_truncated")
+
+    monkeypatch.setattr(engine, "ROOT", tmp_path)
+    monkeypatch.setattr(engine, "ModelClient", FailedModel)
+    request = {
+        "tenant_id": "test-tenant",
+        "knowledge_base_id": "test-base",
+        "release_id": "retry-release",
+        "profile": "offline-1024",
+        "providers": {"analysis": {"model": "offline"}, "embedding": {"model": "offline"}},
+        "document": {
+            "document_id": "manual",
+            "job_id": "retry-release",
+            "title": "维修表格",
+            "chunks": [{"content": "部件 A 的更换周期为每年。"}],
+        },
+    }
+
+    async def scenario() -> None:
+        with pytest.raises(ModelResponseError) as captured:
+            await engine.build_release(request)
+        assert captured.value.code == "model_output_truncated"
+        release = engine.release_dir("test-tenant", "test-base", "retry-release")
+        assert not (release / "manifest.json").exists()
+        monkeypatch.setattr(engine, "ModelClient", OfflineModel)
+        manifest = await engine.build_release(request)
+        assert manifest["documents"] == {"manual": "retry-release"}
+        assert len(manifest["sources"]) == 1
+
+    asyncio.run(scenario())
 
 
 def test_release_clone_preserves_sdk_data_and_retry_identity(

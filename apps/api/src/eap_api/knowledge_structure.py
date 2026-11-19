@@ -19,7 +19,10 @@ if TYPE_CHECKING:
 
 def element_markdown(element: KnowledgeParsedElement) -> str:
     if element.asset_id:
-        return f"![{element.content}]({element.asset_id})"
+        escaped = "".join(
+            f"&#{ord(char)};" if char in "&<>[]\\\r\n" else char for char in element.content
+        )
+        return f"![{escaped}]({element.asset_id})"
     return element.content
 
 

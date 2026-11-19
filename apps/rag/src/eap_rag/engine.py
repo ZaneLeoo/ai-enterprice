@@ -16,7 +16,7 @@ from lightrag.namespace import CONFIG_JSON_FILE_NAME
 from lightrag.utils import EmbeddingFunc, sanitize_text_for_encoding
 from lightrag.utils_pipeline import make_custom_chunk_id
 
-from eap_rag.models import ModelClient
+from eap_rag.models import ModelClient, ModelResponseError
 
 RELEASE_LOCKS: dict[str, asyncio.Lock] = {}
 ROOT = Path(os.environ.get("EAP_RAG_STORAGE_DIR", "/var/lib/eap/rag")).resolve()
@@ -39,12 +39,24 @@ def release_dir(tenant: str, base: str, release: str) -> Path:
 
 
 @asynccontextmanager
-async def open_engine(path: Path, release: str, providers: dict[str, Any]):
+async def open_engine(
+    path: Path,
+    release: str,
+    providers: dict[str, Any],
+    model_errors: list[ModelResponseError] | None = None,
+):
     text = ModelClient(providers["analysis"], ALLOWED_HOSTS)
     embedding = ModelClient(providers["embedding"], ALLOWED_HOSTS)
 
     async def complete(prompt, system_prompt=None, history_messages=None, **kwargs):
-        return await text.complete(prompt, system_prompt, history_messages, **kwargs)
+        try:
+            return await text.complete(prompt, system_prompt, history_messages, **kwargs)
+        except ModelResponseError as error:
+            if model_errors is not None:
+                model_errors.append(error)
+            # LightRAG reconstructs callback exceptions with a chunk prefix.
+            # Keep the typed cause above and let the SDK annotate a plain error.
+            raise ValueError(str(error)) from error
 
     async def embed(texts, **kwargs):
         return await embedding.embed(texts, **kwargs)
@@ -150,7 +162,8 @@ async def build_release(payload: dict[str, Any]) -> dict[str, Any]:
         remove_id = payload.get("remove_document_id") or (
             document["document_id"] if document else None
         )
-        async with open_engine(target, release, payload["providers"]) as core:
+        model_errors: list[ModelResponseError] = []
+        async with open_engine(target, release, payload["providers"], model_errors) as core:
             if remove_id and remove_id in manifest["documents"]:
                 await core.adelete_by_doc_id("doc-" + remove_id, delete_llm_cache=True)
                 if await core.doc_status.get_by_id("doc-" + remove_id):
@@ -180,7 +193,12 @@ async def build_release(payload: dict[str, Any]) -> dict[str, Any]:
                         "job_id": document["job_id"],
                         "ordinal": ordinal,
                     }
-                await core.ainsert_custom_chunks("\n\n".join(texts), texts, doc_id=doc_key)
+                try:
+                    await core.ainsert_custom_chunks("\n\n".join(texts), texts, doc_id=doc_key)
+                except ValueError as error:
+                    if model_errors:
+                        raise model_errors[0] from error
+                    raise
                 status = await core.doc_status.get_by_id(doc_key)
                 source_ids = {
                     chunk_id
@@ -192,6 +210,8 @@ async def build_release(payload: dict[str, Any]) -> dict[str, Any]:
                     or status.get("status") != "processed"
                     or set(status.get("chunks_list", [])) != source_ids
                 ):
+                    if model_errors:
+                        raise model_errors[0]
                     raise ValueError("知识索引未完整生成。")
                 manifest["documents"][document_id] = document["job_id"]
         # Written after finalize_storages, so publication never observes partial stores.

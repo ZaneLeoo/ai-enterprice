@@ -1,5 +1,17 @@
-import { useEffect, useMemo, useState } from "react";
-import { Button, Flex, Input, Modal, Popover, Space, Tooltip, Typography, message } from "antd";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  Button,
+  Flex,
+  Input,
+  Modal,
+  Popover,
+  Space,
+  Tag,
+  Tooltip,
+  Typography,
+  message,
+  type InputRef,
+} from "antd";
 import {
   Brain,
   Check,
@@ -9,12 +21,14 @@ import {
   HelpCircle,
   Search,
   SlidersHorizontal,
+  Square,
+  SquareCheck,
   Wrench,
   XCircle,
 } from "lucide-react";
-import type { Model } from "./catalog";
+import type { Model, ModelPurpose } from "./catalog";
 import {
-  filterModelsByType,
+  filterModelsByPurpose,
   readStoredDefaultModels,
   resolveDefaultModelId,
   SYSTEM_DEFAULT_MODELS_EVENT,
@@ -24,8 +38,8 @@ import {
 import { VendorLogo } from "./ProviderLogos";
 import {
   BUILTIN_PROVIDERS,
+  MODEL_PURPOSE_LABELS,
   type VendorKey,
-  resolveModelBrandKey,
   resolveModelSpecs,
   resolveProviderGroupKey,
 } from "./providerCatalog";
@@ -45,9 +59,9 @@ function useSystemDefaultModels(models: Model[]) {
 
   const effective = useMemo(
     () => ({
-      llm: resolveDefaultModelId(models, "LLM", stored),
-      embedding: resolveDefaultModelId(models, "TEXT EMBEDDING", stored),
-      rerank: resolveDefaultModelId(models, "RERANK", stored),
+      llm: resolveDefaultModelId(models, "inference", stored),
+      embedding: resolveDefaultModelId(models, "embedding", stored),
+      rerank: resolveDefaultModelId(models, "rerank", stored),
     }),
     [models, stored],
   );
@@ -60,39 +74,16 @@ function useSystemDefaultModels(models: Model[]) {
   return { stored, effective, updateDefaults };
 }
 
-function matchProviderKey(m: Model): VendorKey {
-  const byHost = resolveProviderGroupKey(m.config.base_url);
-  if (byHost !== "custom") return byHost;
-  const byBrand = resolveModelBrandKey(m.config.model_name, m.display_name, m.config.base_url);
-  if (BUILTIN_PROVIDERS.some((p) => p.key === byBrand)) return byBrand;
-  return "custom";
-}
-
 function providerDisplayName(key: VendorKey): string {
   const found = BUILTIN_PROVIDERS.find((p) => p.key === key);
   return found ? found.name : "自定义供应商";
 }
 
-export function DifyModelSelector({
-  models,
-  modelType,
-  value,
-  onChange,
-  placeholder = "设置默认模型",
-  allowClear = false,
-  clearLabel,
-  showModelMeta = true,
-  useSystemDefaultWhenEmpty = false,
-  fallbackEnvLabel,
-  size = "middle",
-  disabled = false,
-  ariaLabel,
-  onOpenSystemModelSettings,
-}: {
+type ModelSelectorProps = {
+  id?: string;
   models: Model[];
-  modelType: "LLM" | "TEXT EMBEDDING" | "RERANK";
-  value?: string | null | undefined;
-  onChange?: (modelId: string | null) => void;
+  purpose: ModelPurpose;
+  requireVision?: boolean;
   placeholder?: string;
   allowClear?: boolean;
   clearLabel?: string;
@@ -103,21 +94,71 @@ export function DifyModelSelector({
   disabled?: boolean;
   ariaLabel?: string;
   onOpenSystemModelSettings?: () => void;
-}) {
+} & (
+  | {
+      multiple?: false;
+      value?: string | null | undefined;
+      onChange?: (modelId: string | null) => void;
+    }
+  | {
+      multiple: true;
+      value?: string[] | undefined;
+      onChange?: (modelIds: string[]) => void;
+      excludedId?: string | undefined;
+      maxCount: number;
+    }
+);
+
+export function DifyModelSelector(props: ModelSelectorProps) {
+  const {
+    id,
+    models,
+    purpose,
+    requireVision = false,
+    placeholder = "设置默认模型",
+    allowClear = false,
+    clearLabel,
+    showModelMeta = true,
+    useSystemDefaultWhenEmpty = false,
+    fallbackEnvLabel,
+    size = "middle",
+    disabled = false,
+    ariaLabel,
+    multiple,
+    onOpenSystemModelSettings,
+  } = props;
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const searchRef = useRef<InputRef>(null);
+  const listId = useId();
+  const triggerId = id ?? `${listId}-trigger`;
   const { effective } = useSystemDefaultModels(models);
+  const excludedId = multiple ? props.excludedId : undefined;
+  const additionalIds = multiple ? (props.value ?? []) : [];
+  const atLimit = multiple && additionalIds.length >= props.maxCount;
 
-  const candidates = useMemo(() => filterModelsByType(models, modelType), [models, modelType]);
-  const defaultIdForType =
-    modelType === "TEXT EMBEDDING"
-      ? effective.embedding
-      : modelType === "RERANK"
-        ? effective.rerank
-        : effective.llm;
+  const candidates = useMemo(() => {
+    const available = filterModelsByPurpose(models, purpose, requireVision);
+    return multiple
+      ? available.filter((model) => model.id !== excludedId && model.config.purpose === purpose)
+      : available;
+  }, [models, purpose, requireVision, multiple, excludedId]);
+  const purposeLabel = MODEL_PURPOSE_LABELS[purpose];
+  const defaultIdForType = effective[purpose === "inference" ? "llm" : purpose];
 
-  const resolvedValue = value ?? (useSystemDefaultWhenEmpty ? defaultIdForType : null);
+  const resolvedValue = multiple
+    ? null
+    : (props.value ??
+      (useSystemDefaultWhenEmpty && candidates.some((entry) => entry.id === defaultIdForType)
+        ? defaultIdForType
+        : null));
+
+  function closePopup() {
+    setOpen(false);
+    setSearch("");
+    document.getElementById(triggerId)?.focus();
+  }
 
   const selectedModel = useMemo(
     () => (resolvedValue ? (models.find((m) => m.id === resolvedValue) ?? null) : null),
@@ -128,7 +169,7 @@ export function DifyModelSelector({
     const q = search.trim().toLowerCase();
     if (!q) return candidates;
     return candidates.filter((m) => {
-      const pKey = matchProviderKey(m);
+      const pKey = resolveProviderGroupKey(m.config.base_url);
       const pName = providerDisplayName(pKey).toLowerCase();
       return (
         m.config.model_name.toLowerCase().includes(q) ||
@@ -141,7 +182,7 @@ export function DifyModelSelector({
   const groupedProviders = useMemo(() => {
     const map = new Map<VendorKey, Model[]>();
     for (const m of filteredCandidates) {
-      const key = matchProviderKey(m);
+      const key = resolveProviderGroupKey(m.config.base_url);
       const list = map.get(key) ?? [];
       list.push(m);
       map.set(key, list);
@@ -155,29 +196,17 @@ export function DifyModelSelector({
   }, [filteredCandidates]);
 
   const selectedBrand: VendorKey | null = selectedModel
-    ? resolveModelBrandKey(
-        selectedModel.config.model_name,
-        selectedModel.display_name,
-        selectedModel.config.base_url,
-      )
+    ? resolveProviderGroupKey(selectedModel.config.base_url)
     : fallbackEnvLabel
-      ? "qwen"
+      ? "custom"
       : null;
 
   const selectedSpecs = selectedModel
-    ? resolveModelSpecs(selectedModel.config.model_name, {
-        thinking: selectedModel.config.thinking,
-        vision: selectedModel.config.vision,
-        context_window: selectedModel.config.context_window,
-      })
+    ? resolveModelSpecs(selectedModel.config.model_name, selectedModel.config)
     : null;
 
   const renderHoverPreviewCard = (m: Model, brand: VendorKey) => {
-    const specs = resolveModelSpecs(m.config.model_name, {
-      thinking: m.config.thinking,
-      vision: m.config.vision,
-      context_window: m.config.context_window,
-    });
+    const specs = resolveModelSpecs(m.config.model_name, m.config);
     const hasCapabilities = specs.vision || specs.toolCall || specs.reasoning;
     return (
       <div style={{ width: 210, padding: "2px 0" }}>
@@ -202,9 +231,9 @@ export function DifyModelSelector({
 
         <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 8 }}>
           <span className="eap-dify-badge" style={{ fontSize: 10, padding: "0 4px" }}>
-            {specs.modelType}
+            {purposeLabel}
           </span>
-          {specs.modelType === "LLM" && (
+          {specs.purpose === "inference" && (
             <span
               className={`eap-dify-badge ${specs.reasoning ? "is-reasoning" : ""}`}
               style={{ fontSize: 10, padding: "0 4px" }}
@@ -256,12 +285,23 @@ export function DifyModelSelector({
   };
 
   const popupContent = (
-    <div className="eap-dify-model-popup" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="eap-dify-model-popup"
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          closePopup();
+        }
+      }}
+    >
       <div style={{ padding: "8px 8px 6px", borderBottom: "1px solid #f2f4f7" }}>
         <Input
+          ref={searchRef}
           size="small"
           prefix={<Search size={13} color="#667085" />}
           placeholder="搜索模型"
+          aria-label="搜索模型"
           allowClear
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -269,7 +309,13 @@ export function DifyModelSelector({
         />
       </div>
 
-      <div style={{ maxHeight: 320, overflowY: "auto", overflowX: "hidden", padding: "4px 0" }}>
+      <div
+        id={listId}
+        role="listbox"
+        aria-label={ariaLabel ?? "模型"}
+        aria-multiselectable={multiple || undefined}
+        style={{ maxHeight: 320, overflowY: "auto", overflowX: "hidden", padding: "4px 0" }}
+      >
         {groupedProviders.length === 0 ? (
           <div style={{ padding: "20px 16px", textAlign: "center" }}>
             <Typography.Text
@@ -277,7 +323,7 @@ export function DifyModelSelector({
               style={{ fontSize: 12.5, display: "block", marginBottom: 4 }}
             >
               {candidates.length === 0
-                ? `模型库中暂无已启用的 ${modelType === "LLM" ? "语言推理" : modelType === "TEXT EMBEDDING" ? "Embedding 向量" : "Rerank 重排"} 模型`
+                ? `模型库中暂无已启用的${requireVision ? "支持图片输入的模型" : ` ${purposeLabel} 模型`}`
                 : "未找到匹配的模型"}
             </Typography.Text>
             {candidates.length === 0 && (
@@ -290,8 +336,10 @@ export function DifyModelSelector({
           groupedProviders.map((group) => {
             const isCollapsed = Boolean(collapsedGroups[group.vendorKey]);
             return (
-              <div key={group.vendorKey} style={{ marginBottom: 4 }}>
-                <div
+              <div key={group.vendorKey} role="group" aria-label={group.providerName}>
+                <button
+                  type="button"
+                  aria-expanded={!isCollapsed}
                   className="eap-dify-model-group-header"
                   onClick={() =>
                     setCollapsedGroups((prev) => ({
@@ -308,20 +356,16 @@ export function DifyModelSelector({
                     <span className="eap-status-dot is-green" />
                     <span style={{ fontSize: 11.5, color: "#475467" }}>{group.credentialName}</span>
                   </Space>
-                </div>
+                </button>
 
                 {!isCollapsed &&
                   group.items.map((item) => {
-                    const brand = resolveModelBrandKey(
-                      item.config.model_name,
-                      item.display_name,
-                      item.config.base_url,
-                    );
-                    const isSelected = resolvedValue === item.id;
+                    const brand = resolveProviderGroupKey(item.config.base_url);
+                    const isSelected = multiple
+                      ? additionalIds.includes(item.id)
+                      : resolvedValue === item.id;
                     const isDefault = defaultIdForType === item.id;
-                    const hasCustomAlias = Boolean(
-                      item.display_name && item.display_name !== item.config.model_name,
-                    );
+                    const optionName = multiple ? item.display_name : item.config.model_name;
                     return (
                       <Popover
                         key={item.id}
@@ -331,14 +375,23 @@ export function DifyModelSelector({
                         arrow={false}
                         content={renderHoverPreviewCard(item, brand)}
                       >
-                        <div
+                        <button
+                          type="button"
                           role="option"
                           aria-selected={isSelected}
+                          disabled={atLimit && !isSelected}
                           className={`eap-dify-model-option ${isSelected ? "is-selected" : ""}`}
                           onClick={() => {
-                            onChange?.(item.id);
-                            setOpen(false);
-                            setSearch("");
+                            if (multiple) {
+                              props.onChange?.(
+                                isSelected
+                                  ? additionalIds.filter((id) => id !== item.id)
+                                  : [...additionalIds, item.id],
+                              );
+                            } else {
+                              props.onChange?.(item.id);
+                              closePopup();
+                            }
                           }}
                         >
                           <div
@@ -365,11 +418,11 @@ export function DifyModelSelector({
                                 textOverflow: "ellipsis",
                                 whiteSpace: "nowrap",
                               }}
-                              title={item.config.model_name}
+                              title={optionName}
                             >
-                              {item.config.model_name}
+                              {optionName}
                             </span>
-                            {hasCustomAlias && (
+                            {!multiple && item.display_name !== optionName && (
                               <span
                                 style={{
                                   position: "absolute",
@@ -408,9 +461,17 @@ export function DifyModelSelector({
                                 默认
                               </span>
                             )}
-                            {isSelected && <Check size={15} color="#155eef" strokeWidth={2.5} />}
+                            {multiple ? (
+                              isSelected ? (
+                                <SquareCheck size={16} color="#155eef" aria-hidden="true" />
+                              ) : (
+                                <Square size={16} color="#667085" aria-hidden="true" />
+                              )
+                            ) : (
+                              isSelected && <Check size={15} color="#155eef" strokeWidth={2.5} />
+                            )}
                           </div>
-                        </div>
+                        </button>
                       </Popover>
                     );
                   })}
@@ -419,6 +480,12 @@ export function DifyModelSelector({
           })
         )}
       </div>
+
+      {multiple && atLimit && (
+        <Typography.Text type="secondary" style={{ display: "block", padding: "6px 12px" }}>
+          最多选择 {props.maxCount} 个模型
+        </Typography.Text>
+      )}
 
       {onOpenSystemModelSettings && (
         <div
@@ -451,15 +518,18 @@ export function DifyModelSelector({
     </div>
   );
 
-  const showClearButton = Boolean(allowClear && selectedModel && !disabled);
+  const showClearButton = Boolean(!multiple && allowClear && selectedModel && !disabled);
 
-  return (
+  const trigger = (
     <Popover
       open={disabled ? false : open}
       onOpenChange={(next) => {
         if (disabled) return;
         setOpen(next);
         if (!next) setSearch("");
+      }}
+      afterOpenChange={(next) => {
+        if (next) searchRef.current?.focus();
       }}
       trigger="click"
       placement="bottomLeft"
@@ -468,18 +538,22 @@ export function DifyModelSelector({
       content={popupContent}
     >
       <div
+        id={triggerId}
         role="combobox"
         aria-label={ariaLabel}
-        aria-expanded={open}
+        aria-expanded={open && !disabled}
+        aria-controls={open ? listId : undefined}
+        aria-disabled={disabled || undefined}
         tabIndex={disabled ? -1 : 0}
         className={`eap-dify-model-trigger ${size === "small" ? "is-small" : ""} ${open ? "is-open" : ""} ${disabled ? "is-disabled" : ""}`}
         onKeyDown={(e) => {
           if (disabled) return;
-          if (e.key === "Enter" || e.key === " ") {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") {
             e.preventDefault();
             setOpen((prev) => !prev);
           } else if (e.key === "Escape" && open) {
-            setOpen(false);
+            closePopup();
           }
         }}
       >
@@ -550,7 +624,7 @@ export function DifyModelSelector({
                     flexShrink: 0,
                   }}
                 >
-                  {selectedSpecs.modelType === "LLM" && (
+                  {selectedSpecs.purpose === "inference" && (
                     <span
                       className={`eap-dify-badge ${selectedSpecs.reasoning ? "is-reasoning" : ""}`}
                       style={{ fontSize: 10, padding: "0 4px", whiteSpace: "nowrap" }}
@@ -609,20 +683,20 @@ export function DifyModelSelector({
                 whiteSpace: "nowrap",
               }}
             >
-              {placeholder}
+              {additionalIds.length ? `已选 ${additionalIds.length} 个模型` : placeholder}
             </span>
           )}
         </div>
 
         <Space size={4} align="center" style={{ flexShrink: 0 }}>
-          {showClearButton && (
+          {!multiple && showClearButton && (
             <button
               type="button"
               aria-label={clearLabel ?? "清空模型"}
               className="eap-dify-model-clear-btn"
               onClick={(e) => {
                 e.stopPropagation();
-                onChange?.(null);
+                props.onChange?.(null);
               }}
             >
               <XCircle size={14} />
@@ -632,6 +706,39 @@ export function DifyModelSelector({
         </Space>
       </div>
     </Popover>
+  );
+
+  if (!multiple) return trigger;
+  return (
+    <Flex vertical gap={8}>
+      {trigger}
+      {additionalIds.length > 0 && (
+        <Flex wrap gap={6} aria-label="已选模型">
+          {additionalIds.map((id) => {
+            const model = models.find((item) => item.id === id);
+            const name = model?.display_name ?? id;
+            return (
+              <Tag
+                key={id}
+                icon={
+                  model && (
+                    <VendorLogo vendor={resolveProviderGroupKey(model.config.base_url)} size={14} />
+                  )
+                }
+                closable={!disabled && { "aria-label": `移除 ${name}` }}
+                onClose={() => {
+                  props.onChange?.(additionalIds.filter((value) => value !== id));
+                  document.getElementById(triggerId)?.focus();
+                }}
+                style={{ marginInlineEnd: 0, maxWidth: "100%", whiteSpace: "normal" }}
+              >
+                {name}
+              </Tag>
+            );
+          })}
+        </Flex>
+      )}
+    </Flex>
   );
 }
 
@@ -668,7 +775,7 @@ function SystemModelSettingsInner({ onClose, models }: { onClose: () => void; mo
           <DifyModelSelector
             ariaLabel="系统推理模型"
             models={models}
-            modelType="LLM"
+            purpose="inference"
             value={draftLlm}
             onChange={setDraftLlm}
             allowClear
@@ -692,7 +799,7 @@ function SystemModelSettingsInner({ onClose, models }: { onClose: () => void; mo
           <DifyModelSelector
             ariaLabel="默认 Embedding 模型"
             models={models}
-            modelType="TEXT EMBEDDING"
+            purpose="embedding"
             value={draftEmbedding}
             onChange={setDraftEmbedding}
             allowClear
@@ -716,7 +823,7 @@ function SystemModelSettingsInner({ onClose, models }: { onClose: () => void; mo
           <DifyModelSelector
             ariaLabel="默认 Rerank 模型"
             models={models}
-            modelType="RERANK"
+            purpose="rerank"
             value={draftRerank}
             onChange={setDraftRerank}
             allowClear

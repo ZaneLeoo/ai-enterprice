@@ -14,7 +14,11 @@ from eap_api.knowledge_engine import call_engine, providers
 from eap_api.knowledge_keyword import extract_keywords
 from eap_api.knowledge_storage import KnowledgeStorage
 from eap_api.knowledge_structure import document_markdown, split_document
-from eap_api.knowledge_workflow import KnowledgeParsedDocument
+from eap_api.knowledge_workflow import (
+    KnowledgeParsedDocument,
+    image_progress_key,
+    prepare_directory,
+)
 from eap_api.store import ChatStore
 
 
@@ -42,10 +46,14 @@ class KnowledgeProcessingWorker:
             )
             if job is None:
                 return False
-            await conn.execute(
-                "UPDATE knowledge_processing_jobs SET status='running',started_at=now() WHERE id=%s",
+            started = await fetch_one(
+                conn,
+                "UPDATE knowledge_processing_jobs SET status='running',started_at=now() "
+                "WHERE id=%s RETURNING started_at",
                 (job["id"],),
             )
+            assert started is not None
+            job["started_at"] = started["started_at"]
         try:
             async with asyncio.timeout(2400):
                 if job["kind"] == "prepare":
@@ -116,9 +124,8 @@ class KnowledgeProcessingWorker:
 
     async def prepare(self, job: dict[str, Any]) -> None:
         document = await self.context(job)
-        output_key = (
-            document["version_storage_key"].removesuffix("/source") + "/parses/" + job["id"]
-        )
+        source_key = document["version_storage_key"]
+        output_key = prepare_directory(source_key, job["id"])
         async with self.store.pool.connection() as conn:
             await conn.execute(
                 "UPDATE knowledge_document_drafts SET status='processing',error_message=NULL,updated_at=now() "
@@ -129,8 +136,11 @@ class KnowledgeProcessingWorker:
             self.settings,
             "/prepare",
             {
-                "source_key": document["version_storage_key"],
+                "source_key": source_key,
                 "output_key": output_key,
+                "progress_key": image_progress_key(
+                    source_key, job["id"], str(job["started_at"].timestamp())
+                ),
                 "filename": document["original_filename"],
                 "media_type": document["media_type"],
                 "max_chars": job["payload"]["max_chunk_chars"],

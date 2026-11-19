@@ -58,6 +58,7 @@ import {
   DifyHitTestResultsList,
   DocumentChunkInspectorBody,
   IndexingTechniqueEditor,
+  KnowledgeProcessingModels,
   RetrievalStrategyEditor,
 } from "./KnowledgeWorkbenchParts";
 import { DifyKnowledgeWizard } from "./KnowledgeWizard";
@@ -185,6 +186,8 @@ export function KnowledgePanel({
     useState<KnowledgeIndexingTechnique>("high_quality");
   const [settingsKeywordNum, setSettingsKeywordNum] = useState(10);
   const [settingsEmbedModelId, setSettingsEmbedModelId] = useState<string | null>(null);
+  const [settingsAnalysisModelId, setSettingsAnalysisModelId] = useState<string | null>(null);
+  const [settingsVisionModelId, setSettingsVisionModelId] = useState<string | null>(null);
   const [settingsRetrieval, setSettingsRetrieval] =
     useState<KnowledgeRetrievalConfig>(DEFAULT_RETRIEVAL_CONFIG);
   const [result, setResult] = useState<{
@@ -227,6 +230,8 @@ export function KnowledgePanel({
       setSettingsTechnique(tech);
       setSettingsKeywordNum(found.keyword_number ?? 10);
       setSettingsEmbedModelId(found.embedding_model_id ?? null);
+      setSettingsAnalysisModelId(found.analysis_model_id ?? null);
+      setSettingsVisionModelId(found.vision_model_id ?? null);
       setSettingsRetrieval(normalizeRetrieval(found.retrieval_config, tech));
     }
   }
@@ -238,11 +243,11 @@ export function KnowledgePanel({
     });
   }
   useEffect(() => {
-    if (!selected) return;
-    // Synchronize this selected knowledge base after a navigation change.
+    if (!selected || wizardMode) return;
+    // Reload after returning from an import into the same knowledge base.
     void loadDocuments();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected]);
+  }, [selected, wizardMode]);
   useEffect(() => {
     if (
       !selected ||
@@ -1279,6 +1284,17 @@ export function KnowledgePanel({
                   />
                 </div>
 
+                <div className="eap-dify-setting-row">
+                  <Typography.Text strong>文档解析模型</Typography.Text>
+                  <KnowledgeProcessingModels
+                    models={data.models}
+                    analysis={settingsAnalysisModelId}
+                    vision={settingsVisionModelId}
+                    onAnalysisChange={setSettingsAnalysisModelId}
+                    onVisionChange={setSettingsVisionModelId}
+                  />
+                </div>
+
                 <div className="eap-dify-setting-row" style={{ borderBottom: "none" }}>
                   <div>
                     <Typography.Text strong style={{ fontSize: 13, display: "block" }}>
@@ -1325,6 +1341,8 @@ export function KnowledgePanel({
                                 keyword_number: settingsKeywordNum,
                                 embedding_model_id:
                                   normTech === "high_quality" ? settingsEmbedModelId : null,
+                                analysis_model_id: settingsAnalysisModelId,
+                                vision_model_id: settingsVisionModelId,
                               }),
                             });
                             setTestRetrieval(

@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import datetime
+from time import perf_counter
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
@@ -22,7 +23,9 @@ from eap_api.admin_auth import ADMIN_PATH, require_admin
 from eap_api.config import Settings, get_settings
 from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
-from eap_api.model_config import ModelSettings, load_model_settings
+from eap_api.embedding import embed
+from eap_api.knowledge_rerank import rerank
+from eap_api.model_config import ModelPurpose, ModelSettings, load_model_settings
 from eap_api.model_probe import (
     DiscoveryResult,
     ModelProbeError,
@@ -44,6 +47,7 @@ class ModelConfig(BaseModel):
     base_url: HttpUrl
     provider: Literal["auto", "openai-compatible", "deepseek"] = "auto"
     model_name: str = Field(min_length=1, max_length=256)
+    purpose: ModelPurpose | None = None
     thinking: bool = True
     credential_name: str | None = Field(default=None, max_length=100)
     vision: bool | None = None
@@ -51,6 +55,11 @@ class ModelConfig(BaseModel):
     timeout_seconds: float = Field(default=30, ge=1, le=120, allow_inf_nan=False)
     probe_max_tokens: int = Field(default=128, ge=16, le=4096)
     temperature: float | None = Field(default=None, ge=0, le=2, allow_inf_nan=False)
+
+    def require_purpose(self, purpose: ModelPurpose) -> None:
+        if self.purpose is not None and self.purpose != purpose:
+            label = {"inference": "模型推理", "embedding": "Embedding", "rerank": "Rerank"}[purpose]
+            raise ControlError(422, "model_purpose_mismatch", f"请选择用途为 {label} 的模型。")
 
     def runtime_settings(self, api_key: SecretStr, settings: Settings) -> ModelSettings:
         url = self.base_url
@@ -85,6 +94,18 @@ class ModelConfig(BaseModel):
             ) from None
 
 
+def retrieval_model_settings(
+    settings: Settings, model: ModelSettings, purpose: Literal["embedding", "rerank"]
+) -> Settings:
+    return settings.model_copy(
+        update={
+            f"{purpose}_base_url": str(model.base_url).rstrip("/"),
+            f"{purpose}_model": model.name,
+            f"{purpose}_api_key": model.api_key,
+        }
+    )
+
+
 class ModelWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
     display_name: Label
@@ -110,6 +131,11 @@ class ModelDiscoverRequest(BaseModel):
     provider: Literal["auto", "openai-compatible", "deepseek"] = "auto"
     api_key: SecretStr | None = Field(default=None, max_length=4096)
     source_model_id: str | None = Field(default=None, max_length=100)
+
+
+class ModelTestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    purpose: ModelPurpose | None = None
 
 
 def missing_model() -> ControlError:
@@ -194,6 +220,7 @@ async def import_local_model(db: ControlDB, settings: SettingsDep) -> ModelView:
                 base_url=model.base_url,
                 model_name=model.name,
                 provider=model.provider,
+                purpose="inference",
                 thinking=model.thinking,
                 timeout_seconds=model.timeout_seconds,
                 probe_max_tokens=model.probe_max_tokens,
@@ -213,9 +240,12 @@ async def update_model(
         async with db.pool.connection() as conn, conn.transaction():
             await conn.execute("SELECT id FROM control_models WHERE id=%s FOR UPDATE", (model_id,))
             old = await model_version(conn, model_id)
+            old_config = ModelConfig.model_validate(old["config"])
+            if "purpose" not in payload.config.model_fields_set:
+                payload.config.purpose = old_config.purpose
             config = payload.config.model_dump(mode="json")
             version: int = old["current_version"]
-            if payload.api_key is not None or config != old["config"]:
+            if payload.api_key is not None or config != old_config.model_dump(mode="json"):
                 if payload.api_key is None and any(
                     config[key] != old["config"][key] for key in ("base_url", "provider")
                 ):
@@ -257,11 +287,29 @@ async def delete_model(model_id: str, db: ControlDB) -> Response:
 
 
 @router.post("/{model_id}/test")
-async def test_model_connection(model_id: str, db: ControlDB, settings: SettingsDep) -> ProbeResult:
+async def test_model_connection(
+    model_id: str, db: ControlDB, settings: SettingsDep, payload: ModelTestRequest | None = None
+) -> ProbeResult:
     async with db.pool.connection() as conn:
         row = await model_version(conn, model_id)
     config = ModelConfig.model_validate(row["config"])
+    purpose = config.purpose or (payload.purpose if payload else None)
+    if purpose is None:
+        raise ControlError(422, "model_purpose_required", "请先在模型库中配置用途。")
     model = config.runtime_settings(unseal(settings, row["encrypted_key"]), settings)
+    if purpose == "embedding":
+        started = perf_counter()
+        await embed(retrieval_model_settings(settings, model, "embedding"), ["连接测试"])
+        return ProbeResult(latency_ms=round((perf_counter() - started) * 1000))
+    if purpose == "rerank":
+        started = perf_counter()
+        await rerank(
+            retrieval_model_settings(settings, model, "rerank"),
+            "连接测试",
+            ["连接测试", "知识库检索"],
+            model.name,
+        )
+        return ProbeResult(latency_ms=round((perf_counter() - started) * 1000))
     try:
         return await asyncio.to_thread(probe_model, model)
     except ModelProbeError as error:

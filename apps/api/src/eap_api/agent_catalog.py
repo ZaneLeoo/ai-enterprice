@@ -2,7 +2,7 @@
 
 from typing import Any, Literal
 
-from eap_api.control_db import Conn, fetch_one
+from eap_api.control_db import Conn, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_models import model_version
 from eap_api.control_skills import SkillVersion, skill_version
@@ -132,9 +132,17 @@ async def public_agents(conn: Conn, principal: Principal) -> list[dict[str, Any]
             await authorize_agent_bindings(conn, selected, principal)
         except ControlError:
             continue
+        models = [
+            {"id": model["id"], "name": model["name"]}
+            for model in await published_models(conn, selected)
+            if model["enabled"]
+        ]
+        if not models:
+            continue
         visible.append(
             {
                 **dict(row),
+                "models": models,
                 "ui_components": selected["config"].get("ui_components", []),
                 "web_search_available": any(
                     ref.id in WEB_TOOL_IDS for ref in selected["tool_refs"]
@@ -142,6 +150,43 @@ async def public_agents(conn: Conn, principal: Principal) -> list[dict[str, Any]
             }
         )
     return visible
+
+
+async def published_models(conn: Conn, agent: dict[str, Any]) -> list[dict[str, Any]]:
+    return await fetch_all(
+        conn,
+        """SELECT m.id,m.display_name AS name,m.enabled,refs.version
+        FROM (
+            SELECT %s::text AS model_id,%s::integer AS version,0 AS priority
+            UNION ALL
+            SELECT model_id,model_version,1 FROM control_agent_additional_models
+            WHERE agent_id=%s AND agent_version=%s
+        ) refs JOIN control_models m ON m.id=refs.model_id
+        ORDER BY refs.priority,m.display_name,m.id""",
+        (agent["model_id"], agent["model_version"], agent["id"], agent["version"]),
+    )
+
+
+async def select_agent_model(
+    conn: Conn, agent: dict[str, Any], model_id: str | None = None
+) -> dict[str, Any]:
+    models = await published_models(conn, agent)
+    if model_id is None:
+        binding = next((model for model in models if model["enabled"]), None)
+    else:
+        binding = next((model for model in models if model["id"] == model_id), None)
+        if binding is None:
+            raise ControlError(409, "agent_model_unbound", "该模型不在 Agent 当前发布版本中。")
+    if binding is None or not binding["enabled"]:
+        raise ControlError(409, "model_disabled", "所选模型已禁用，请选择可用模型。")
+    return await enabled_model_version(conn, binding["id"], binding["version"])
+
+
+async def enabled_model_version(conn: Conn, model_id: str, version: int) -> dict[str, Any]:
+    model = await model_version(conn, model_id, version)
+    if not model["enabled"]:
+        raise ControlError(409, "model_disabled", "所选模型已禁用，请选择可用模型。")
+    return model
 
 
 async def resolve_agent(conn: Conn, agent_id: str) -> dict[str, Any]:
@@ -173,9 +218,6 @@ async def resolve_agent_version(conn: Conn, agent_id: str, version: int) -> dict
     )
     if row is None or not row["enabled"]:
         raise ControlError(409, "agent_unavailable", "请选择仍处于启用状态的已发布 Agent。")
-    model = await model_version(conn, row["model_id"], row["model_version"])
-    if not model["enabled"]:
-        raise ControlError(409, "model_disabled", "Agent 所绑定的模型已禁用。")
     config = row["config"]
     if config.get("knowledge_bases"):
         await validate_knowledge_bindings(
@@ -194,7 +236,7 @@ async def resolve_agent_version(conn: Conn, agent_id: str, version: int) -> dict
         if not set(skill.tools) <= set(refs):
             raise ControlError(409, "skill_tools_not_allowed", "Skill 工具不在 Agent 绑定范围内。")
         skills.append(skill)
-    return {**row, "model": model, "tool_refs": refs, "skills": skills}
+    return {**row, "tool_refs": refs, "skills": skills}
 
 
 async def resolve_agent_version_for_principal(

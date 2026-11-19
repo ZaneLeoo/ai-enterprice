@@ -3,10 +3,11 @@ export type { VersionRef } from "@eap/contracts";
 import type { VersionRef } from "@eap/contracts";
 // Forms materialize server defaults. View-only catalog aggregation stays local.
 type ModelConfigSchema = components["schemas"]["ModelConfig"];
+export type ModelPurpose = NonNullable<ModelConfigSchema["purpose"]>;
 export type ModelConfig = Required<
-  Omit<ModelConfigSchema, "credential_name" | "vision" | "context_window">
+  Omit<ModelConfigSchema, "credential_name" | "vision" | "context_window" | "purpose">
 > &
-  Pick<ModelConfigSchema, "credential_name" | "vision" | "context_window">;
+  Pick<ModelConfigSchema, "credential_name" | "vision" | "context_window" | "purpose">;
 export type Model = Pick<
   components["schemas"]["ModelView"],
   "id" | "display_name" | "enabled" | "current_version"
