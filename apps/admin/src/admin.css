@@ -1668,188 +1668,274 @@ body {
   color: #d92d20;
 }
 
-/* 管理后台登录页：左侧品牌说明，右侧管理员表单。 */
+/* 管理后台登录页：极简深色控制平面画布 + 纯白无框表单区。 */
 .eap-login {
   display: flex;
   min-height: 100dvh;
-  background: var(--dify-bg-sidebar);
+  background: #ffffff;
 }
 
 .eap-login-brand {
   position: relative;
-  flex: 1 1 0;
+  flex: 1.08 1 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
   gap: 28px;
-  padding: 44px 56px 30px;
-  border-right: 1px solid #dbe6ff;
+  padding: 48px 56px 40px;
+  overflow: hidden;
+  background: #090e1c;
+  color: #ffffff;
+}
+
+.eap-login-glow {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
   background:
-    radial-gradient(120% 70% at 10% 0%, rgba(255, 255, 255, 0.9), transparent 60%),
-    linear-gradient(180deg, #eff4ff 0%, #f4f8ff 55%, #ffffff 100%);
+    radial-gradient(66% 52% at 16% 12%, rgba(25, 82, 230, 0.44), transparent 70%),
+    radial-gradient(46% 42% at 88% 86%, rgba(0, 229, 139, 0.14), transparent 68%);
+}
+
+.eap-login-grid {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  opacity: 0.12;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.25) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.25) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse 75% 70% at 32% 46%, #000 10%, transparent 100%);
 }
 
 .eap-login-lockup {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 10px;
 }
 
 .eap-login-mark {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
   object-fit: contain;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.15),
+    0 8px 20px -6px rgba(25, 82, 230, 0.7);
+}
+
+.eap-login-mark-light {
+  width: 32px;
+  height: 32px;
+  box-shadow: none;
 }
 
 .eap-login-wordmark {
   font-size: 19px;
   font-weight: 650;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
+  color: #ffffff;
+}
+
+.eap-login-wordmark-light {
   color: var(--dify-text-primary);
 }
 
-.eap-login-separator {
-  width: 1px;
-  height: 16px;
-  background: #c7d7fe;
+.eap-login-pill {
+  padding: 2px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.72);
 }
 
-.eap-login-suffix {
-  font-size: 12px;
+.eap-login-pill-light {
+  border-color: var(--dify-border-subtle);
+  background: #f5f7fa;
   color: var(--dify-text-secondary);
 }
 
 .eap-login-pitch {
+  position: relative;
+  z-index: 1;
   flex: 1;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 20px;
+  gap: 18px;
+  max-width: 30rem;
+}
+
+.eap-login-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  padding: 4px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.eap-login-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #00e58b;
+  box-shadow: 0 0 8px #00e58b;
 }
 
 .eap-login-title {
   margin: 0 !important;
-  font-size: 30px !important;
+  font-size: 36px !important;
+  line-height: 1.2 !important;
   font-weight: 650 !important;
-  letter-spacing: -0.02em;
-  color: var(--dify-text-primary);
+  letter-spacing: -0.025em;
+  color: #ffffff !important;
 }
 
 .eap-login-lead {
   margin: 0 !important;
-  max-width: 27rem;
+  max-width: 24rem;
+  font-size: 14px;
+  line-height: 1.75;
+  color: rgba(255, 255, 255, 0.6) !important;
+}
+
+.eap-login-pillars {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+  margin-top: 20px;
+  padding-top: 26px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.eap-login-pillar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.eap-login-pillar-index {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  color: rgba(126, 245, 194, 0.8);
+}
+
+.eap-login-pillar strong {
   font-size: 13.5px;
-  line-height: 1.7;
-  color: var(--dify-text-secondary);
-}
-
-.eap-login-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-width: 27rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.eap-login-item {
-  display: flex;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid #e0e8fd;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.78);
-}
-
-.eap-login-item-icon {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border: 1px solid #cfdcfd;
-  border-radius: 9px;
-  background: #eff4ff;
-  color: var(--dify-primary);
-}
-
-.eap-login-item-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.eap-login-item-text strong {
-  font-size: 13px;
   font-weight: 600;
-  color: var(--dify-text-primary);
+  color: rgba(255, 255, 255, 0.95);
 }
 
-.eap-login-item-text span {
+.eap-login-pillar span:last-child {
   font-size: 12px;
-  line-height: 1.6;
-  color: var(--dify-text-muted);
+  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.5);
 }
 
 .eap-login-foot {
-  margin: 0;
-  font-size: 11px;
-  color: #8a94a6;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.4);
 }
 
 .eap-login-main {
-  flex: 0 0 46%;
+  flex: 1 1 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 32px 24px;
+  padding: 40px 28px;
+  background: #ffffff;
 }
 
 .eap-login-card {
   width: 100%;
-  max-width: 400px;
-  border: 1px solid var(--dify-border-subtle);
-  border-radius: 16px !important;
-  box-shadow:
-    0 1px 2px rgba(16, 24, 40, 0.04),
-    0 16px 40px -24px rgba(16, 24, 40, 0.22);
-}
-
-.eap-login-card .ant-card-body {
-  padding: 26px 26px 22px;
+  max-width: 368px;
 }
 
 .eap-login-mobile-lockup {
   display: none;
-  margin-bottom: 16px;
+  margin-bottom: 24px;
+}
+
+.eap-login-mobile-title {
+  margin: 0 !important;
+  font-size: 18px !important;
+  line-height: 1.2 !important;
+  font-weight: 650 !important;
+  letter-spacing: -0.015em;
+  color: var(--dify-text-primary) !important;
 }
 
 .eap-login-head {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-bottom: 18px;
+  gap: 6px;
+  margin-bottom: 26px;
 }
 
 .eap-login-card-title {
   margin: 0 !important;
-  font-size: 21px !important;
+  font-size: 26px !important;
+  line-height: 1.25 !important;
   font-weight: 650 !important;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
+  color: var(--dify-text-primary) !important;
 }
 
 .eap-login-card-subtitle {
-  font-size: 12.5px;
+  font-size: 13.5px;
 }
 
 .eap-login-form {
-  margin-top: 14px;
+  margin-top: 8px;
+}
+
+.eap-login-form .ant-form-item-label > label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #344054;
+}
+
+.eap-login-form .ant-input-affix-wrapper {
+  height: 44px;
+  padding: 0 12px;
+  background: #f8fafc;
+  border-color: #e4e7ec;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.eap-login-form .ant-input-affix-wrapper:hover,
+.eap-login-form .ant-input-affix-wrapper-focused {
+  background: #ffffff;
+}
+
+.eap-login-form .ant-input-affix-wrapper > input.ant-input {
+  background: transparent;
+  font-size: 14px;
 }
 
 .eap-login-error {
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .eap-login-remember {
@@ -1857,7 +1943,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 2px 0 14px;
+  margin: 2px 0 18px;
 }
 
 .eap-login-remember .ant-checkbox-wrapper {
@@ -1866,14 +1952,23 @@ body {
 }
 
 .eap-login-forgot {
-  font-size: 11.5px;
+  font-size: 12px;
   color: #8a94a6;
 }
 
 .eap-login-submit {
-  height: 42px;
-  margin-top: 2px;
+  height: 44px !important;
+  margin-top: 4px;
+  font-size: 14px !important;
   font-weight: 600;
+  box-shadow: 0 8px 20px -10px rgba(25, 82, 230, 0.65);
+}
+
+.eap-login-footnote {
+  margin: 28px 0 0;
+  text-align: center;
+  font-size: 11.5px;
+  color: #98a2b3;
 }
 
 @media (max-width: 959px) {

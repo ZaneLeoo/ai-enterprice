@@ -977,4 +977,12 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 - **本地变更快照与一键撤销（`workspace-files.mjs` / `main.mjs` / `workspace-panel.tsx`）**：Electron 主进程在执行 `edit`/`write`/`rename`/`delete` 前于本地记录操作前快照（不上传服务端，最多保留 50 条），通过 `eap:undo-list` / `eap:undo-apply` 在右侧「变更 N」详情页提供「撤销此次修改」安全回滚并自动刷新目录树。
 - **目录实时监听与拖拽 `@path` 引用（`main.mjs` / `preload.cjs` / `local-file-explorer.tsx` / `App.tsx`）**：新增 `fs.watch` 250ms 防抖目录监听，外部资源管理器增删文件自动刷新右侧列表；支持将右侧文件行或 Windows 资源管理器中已授权目录内的文件拖入输入框，自动插入 `@相对路径`（越界文件拒绝并明确提示）。
 - **桌面壳能力检测与非静默升级提示（`preload.cjs` / `desktop-workspace-controls.tsx`）**：暴露 `capabilities` 与 `getAppInfo`，旧版桌面壳运行新版前端时显示「请重启新版客户端」提示，点击「保存到工作区」明确提示重启新版「企好AI」客户端而不再静默无响应。
-- **验证**：`pnpm --filter @eap/desktop test` 增至 5 项全部通过，`tests/e2e/desktop-workspace.spec.ts`（5 项）与 `foundation.spec.ts`（3 项）共 8 项桌面回归通过并核对撤销反馈与品牌截图，完整 `pnpm check` 门禁通过。提交可通过 `git log -1 --oneline -- apps/desktop/assets/icon.ico` 查询。
+- **验证**：`pnpm --filter @eap/desktop test` 增至 5 项全部通过，`tests/e2e/desktop-workspace.spec.ts`（5 项）与 `foundation.spec.ts`（3 项）共 8 项桌面回归通过并核对撤销反馈与品牌截图，完整 `pnpm check` 门禁通过。提交为 `e3a6043`。
+
+## IMP-101 重构 Chat 与管理后台登录页视觉与文案
+
+2026-11-20，按负责人反馈优化 Chat 与 Admin 登录页设计感与文字表达，统一为极简深浅分栏风格：
+
+- **统一视觉语言**：左侧由旧版浅蓝底色 + 三张白底卡片，重构为呼应 CWMM 蓝绿标识（`#1952e6` / `#00e58b`）的深蓝建筑感画布（环境光晕、极细点阵/蓝图网格、顶部品牌徽章、留白排版与三列无框编号能力线）；右侧改为纯白无框居中表单，统一圆角输入与品牌蓝主按钮，消除模板感。
+- **精简文案与层级**：Chat 改为「让企业知识与文件，即问即用。 / 连接企业知识库、多模型与本地工作区，专注高价值决策与创作。」（`01 企业知识 · 02 本地工作区 · 03 智能文档`）；Admin 改为「企好AI 管理平台 / 以统一控制平面管理模型接入、Agent 发布与企业知识资产。」（`01 模型路由 · 02 Agent 编排 · 03 知识与组织`），并补齐移动端 Admin 的 `<h1>` 标题语义。
+- **验证**：前端 Vitest 107 项通过，`tests/e2e/foundation.spec.ts` 桌面与移动端共 6 项通过并核对桌面/移动双端截图，完整 `pnpm check` 门禁通过，已同步重建本地 `admin` 与 `chat` 容器。提交可通过 `git log -1 --oneline -- apps/chat/src/components/login-screen.tsx` 查询。

@@ -4,7 +4,8 @@
 
 ## 当前工作区回归（2026-11-20）
 
-- 品牌更名「企好AI」与内部试用前 4 项桌面端打磨已完成（IMP-099 提交 `74780b7`，IMP-100 本次提交）：
+- Chat 与管理后台登录页视觉与文案已重构（IMP-101）：重构 `apps/chat/src/components/login-screen.tsx`、`apps/admin/src/AdminLoginScreen.tsx` 与 `apps/admin/src/admin.css`，移除旧版浅蓝底色与三张白底卡片模板，改为呼应 CWMM 蓝绿品牌标识的深海蓝极简展示画布（柔和径向光晕 + 极细点阵/蓝图网格 + 三列无框编号能力线）配右侧纯白无框居中表单，并精简全部标题与说明文案；保留自动租户识别、多租户选择、记住密码与全部无障碍语义。`foundation.spec.ts` 桌面与移动端共 6 项回归及前端 107 项单测全部通过，并核对双端截图。
+- 品牌更名「企好AI」与内部试用前 4 项桌面端打磨已完成（IMP-099 提交 `74780b7`，IMP-100 提交 `e3a6043`）：
   - 全端（Chat / Admin / Electron 桌面端）更换为用户提供的蓝色圆角品牌 Logo，并将产品名称统一为「企好AI」（提供多分辨率 `apps/desktop/assets/icon.ico` 与 `icon.png` 及一键内网打包脚本 `scripts/build-desktop.ps1`）。
   - 补齐纯本地 `.pptx` 逐页文字、表格与演讲备注解析（覆盖 `workspace_read`、`workspace_search` 与右侧工作区速览，零外部依赖）。
   - 补齐本地文件变更快照与右侧「变更 N」面板一键撤销（`undoWorkspaceChange` 覆盖新建/编辑/覆写/重命名/删除安全回滚）。
