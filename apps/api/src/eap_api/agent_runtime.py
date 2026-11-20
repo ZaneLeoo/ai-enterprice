@@ -56,11 +56,7 @@ from eap_api.process_adapter import (
     emit_tool_failure,
     redact_tool_error_json,
 )
-from eap_api.usage_meter import model_usage_event
 from eap_api.web_contract import WEB_GUIDANCE, WEB_TOOL_NAMES, web_previews, web_sources
-
-ModelHandler = Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]]
-ModelGate = Callable[[ModelRequest[Any], ModelHandler], Awaitable[ModelResponse[Any]]]
 
 
 class AgentSettings(BaseSettings):
@@ -105,8 +101,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         guard: Callable[[], Awaitable[None]] | None = None,
         *,
         ui_components: Sequence[dict[str, Any]] = (),
-        model_gate: ModelGate | None = None,
-        tool_timeout: Callable[[], Awaitable[float]] | None = None,
+        tool_timeout: float = 15,
     ) -> None:
         tools = [tool for tool in tools if tool.name != "present" or has_component(ui_components)]
         self.documents = documents or {}
@@ -115,7 +110,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         )
         self.guard = guard
         self.failure_state = ToolFailureState()
-        self.model_gate, self.tool_timeout = model_gate, tool_timeout
+        self.tool_timeout = tool_timeout
         self.tool_metadata = {tool.name: tool.metadata or {} for tool in tools}
         self.display_names = {
             tool.name: str(
@@ -163,9 +158,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             if (tool.name if isinstance(tool, BaseTool) else tool.get("name")) in self.allowed
         ]
         request = request.override(tools=filtered)
-        return (
-            await self.model_gate(request, handler) if self.model_gate else await handler(request)
-        )
+        return await handler(request)
 
     async def awrap_tool_call(
         self,
@@ -197,8 +190,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             await emit_event("tool.started", {**info, "args": request.tool_call["args"]})
             if self.guard:
                 await self.guard()
-            timeout = await self.tool_timeout() if self.tool_timeout else 15
-            async with asyncio.timeout(timeout):
+            async with asyncio.timeout(self.tool_timeout):
                 result = await handler(request)
         except asyncio.CancelledError:
             await emit_event(
@@ -220,8 +212,6 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
                 content="工具调用超时。", tool_call_id=request.tool_call["id"], status="error"
             )
         except ControlError as error:
-            if error.code == "quota_exceeded":
-                await emit_event("quota.exceeded", {"error_code": error.code, **error.details})
             await emit_tool_failure(
                 self.failure_state,
                 {
@@ -349,16 +339,11 @@ class AgentRuntime:
         transport: httpx.AsyncBaseTransport | None = None,
         checkpointer: BaseCheckpointSaver[Any] | None = None,
         ui_components: Sequence[dict[str, Any]] = (),
-        model_gate: ModelGate | None = None,
-        tool_timeout: Callable[[], Awaitable[float]] | None = None,
-        usage_observer: Callable[[AIMessage], None] | None = None,
         todos: list[Todo] | None = None,
     ) -> None:
         tools = [tool for tool in tools if tool.name != "present" or has_component(ui_components)]
         self.settings = settings or AgentSettings()
         self.model_settings = model_settings
-        self.usage_observer = usage_observer
-        self.metered_externally = model_gate is not None
         self.skill_documents = skill_documents or {}
         self.http_client = httpx.Client(follow_redirects=False)
         self.http_async_client = httpx.AsyncClient(follow_redirects=False, transport=transport)
@@ -420,8 +405,6 @@ class AgentRuntime:
             self.skill_documents,
             guard,
             ui_components=ui_components,
-            model_gate=model_gate,
-            tool_timeout=tool_timeout,
         )
         self.graph = create_deep_agent(
             model=self.model,
@@ -460,7 +443,6 @@ class AgentRuntime:
     ) -> AgentReply:
         process = ProcessAdapter()
         state: Any = {}
-        usage_emitted: set[str] = set()
         text_streams: dict[str, ToolErrorStream] = {}
         tool_parts: set[str] = set()
         finished_parts: set[str] = set()
@@ -475,33 +457,6 @@ class AgentRuntime:
                 await emit_event("message.delta", {"part_id": part_id, "text": output})
             if final:
                 finished_parts.add(part_id)
-
-        async def emit_usage(item: AIMessage, input_hint: str) -> None:
-            if self.metered_externally:
-                return
-            if not item.id or item.id in usage_emitted:
-                return
-            await emit_event(
-                "model.usage",
-                model_usage_event(
-                    item,
-                    model_call_id=item.id,
-                    provider=self.model_settings.resolved_provider,
-                    model=self.model_settings.name,
-                    input_hint=input_hint,
-                ),
-            )
-            usage_emitted.add(item.id)
-
-        async def flush_estimated() -> None:
-            for item in state.get("messages", []):
-                if isinstance(item, AIMessage) and item.id and item.id not in usage_emitted:
-                    history_text = "\n".join(
-                        str(getattr(previous, "content", ""))
-                        for previous in state.get("messages", [])
-                        if previous is not item
-                    )
-                    await emit_usage(item, history_text)
 
         try:
             # Do not export enterprise prompts/results to hosted tracing via ambient env.
@@ -526,12 +481,11 @@ class AgentRuntime:
                                 item.id: True for task in saved.tasks for item in task.interrupts
                             }
                         )
-                        usage_emitted.update(
+                        process.classified.update(
                             item.id
                             for item in saved.values.get("messages", [])
                             if isinstance(item, AIMessage) and item.id
                         )
-                        process.classified.update(usage_emitted)
                     if stream:
                         async for event in self.graph.astream(  # pyright: ignore[reportUnknownMemberType] -- upstream Command generic
                             inputs, config=config, stream_mode=["messages", "values"]
@@ -542,12 +496,6 @@ class AgentRuntime:
                                 for item in state.get("messages", []):
                                     if not isinstance(item, AIMessage) or not item.id:
                                         continue
-                                    input_hint = "\n".join(
-                                        str(getattr(previous, "content", ""))
-                                        for previous in state.get("messages", [])
-                                        if previous is not item
-                                    )
-                                    await emit_usage(item, input_hint)
                                     reasoning = item.additional_kwargs.get("reasoning_content")
                                     if isinstance(reasoning, str) and reasoning:
                                         process.set_reasoning(item.id, reasoning)
@@ -567,8 +515,6 @@ class AgentRuntime:
                                     isinstance(chunk, AIMessage)
                                     and metadata.get("langgraph_node") == "model"
                                 ):
-                                    if self.usage_observer:
-                                        self.usage_observer(chunk)
                                     part_id = chunk.id or str(
                                         metadata.get("langgraph_step", "model")
                                     )
@@ -605,14 +551,7 @@ class AgentRuntime:
                         state = await self.graph.ainvoke(inputs, config=config)  # pyright: ignore[reportUnknownMemberType] -- upstream Command generic
                         if state.get("__interrupt__"):
                             raise AgentPaused()
-                        for item in state.get("messages", []):
-                            if isinstance(item, AIMessage):
-                                await emit_usage(item, str(inputs))
-        except asyncio.CancelledError:
-            await flush_estimated()
-            raise
         except (TimeoutError, APITimeoutError):
-            await flush_estimated()
             raise AgentRunError("agent_timeout") from None
         except (GraphRecursionError, ModelCallLimitExceededError):
             raise AgentRunError("agent_step_limit") from None

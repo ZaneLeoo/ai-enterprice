@@ -8,21 +8,18 @@ import logging
 import re
 from collections.abc import Awaitable
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from uuid import uuid4
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 
 import httpx
-from langchain.agents.middleware.types import ModelRequest, ModelResponse
 from langchain_core.messages import (
-    AIMessage,
     AIMessageChunk,
     AnyMessage,
     HumanMessage,
     SystemMessage,
 )
-from langchain_core.messages.utils import message_chunk_to_message
 from langsmith import tracing_context  # pyright: ignore[reportUnknownVariableType] -- upstream Mapping
 from psycopg.types.json import Jsonb
 from pypdf.errors import PdfReadError
@@ -31,21 +28,17 @@ from eap_api.agent_catalog import authorize_snapshot_resource
 from eap_api.artifact_contract import FORMATS, MIME_TYPES, OfficeInput
 from eap_api.artifact_provider import DockerProvider, ExecutionProvider
 from eap_api.artifact_storage import MAX_STORAGE_BYTES, ArtifactStorage, validate_outputs
-from eap_api.audit import append_audit
 from eap_api.config import Settings
 from eap_api.control_db import fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_models import ModelConfig
 from eap_api.control_tools import VersionRef, active_tool
-from eap_api.events import event_sink
 from eap_api.identity import Principal, resolve_principal
 from eap_api.model_adapter import create_chat_model
 from eap_api.model_config import ModelSettings, load_model_settings
-from eap_api.quotas import QuotaRuntime, budgets, lock_budget
 from eap_api.secret_vault import unseal
 from eap_api.session_routes import ensure_session_access
 from eap_api.store import ChatStore, Identity
-from eap_api.usage import record_model_usage
 
 _UNSAFE_FILENAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
@@ -74,6 +67,11 @@ Node24、docx9.15.3、pptxgenjs4.0.1。仅这些库可用，不存在上游 scri
 不要虚构企业数据；如请求示例，请显式标注示例。最多50个预览页，原文件不超过10MB。
 修正时结合诊断重新输出完整代码。仅代码，不输出解释、下载链接或其他工具调用。
 """
+PRESENTATION_GUIDANCE = """生成多页 PPT 时，用共用函数处理标题、页眉页脚、文字和指标卡，用数组和循环处理重复内容。
+表格和图表共用一份数据，不逐页复制样式与坐标。省略注释和多余装饰，保留用户要求的页数、内容和可编辑图表。
+使用原生图表标准接口，例如 PptxGenJS 的 addChart 与 ChartType.line 或 ChartType.bar（柱状图使用 barDir: "col"）。
+给标题、正文、图表和页脚分配互不重叠的区域。为代码围栏结尾和文件保存调用留出输出空间。
+"""
 
 
 def extract_code(text: str) -> tuple[str, str]:
@@ -95,42 +93,12 @@ class ArtifactService:
         self.stopping = False
 
     async def open(self) -> None:
-        async with self.store.pool.connection() as conn, conn.transaction():
-            # A process restart never silently reruns untrusted code or bills a second attempt.
-            rows = await fetch_all(
-                conn,
+        async with self.store.pool.connection() as conn:
+            await conn.execute(
                 "UPDATE artifact_jobs SET status='interrupted',error_code='service_restarted',"
-                "finished_at=now(),updated_at=now(),cleanup_pending=true WHERE status=ANY(%s) RETURNING id",
+                "finished_at=now(),updated_at=now(),cleanup_pending=true WHERE status=ANY(%s)",
                 (["generating", "executing", "validating", "cancelling"],),
             )
-            for row in rows:
-                reservations = await fetch_all(
-                    conn,
-                    "SELECT * FROM governance_model_calls WHERE artifact_job_id=%s AND status='reserved'",
-                    (row["id"],),
-                )
-                for call in reservations:
-                    # Hard-kill recovery cannot know provider usage. Keep an explicit estimated
-                    # accounting record rather than hide this uncertainty or rerun the request.
-                    run = await fetch_one(
-                        conn, "SELECT snapshot FROM chat_runs WHERE id=%s", (call["run_id"],)
-                    )
-                    if run:
-                        await record_model_usage(
-                            conn,
-                            call["run_id"],
-                            {
-                                "model_call_id": call["id"],
-                                "provider": run["snapshot"]["provider"],
-                                "model": run["snapshot"]["model"],
-                                "is_estimated": True,
-                                "input_tokens": max(
-                                    0, call["reserved_tokens"] - call["output_budget"]
-                                )
-                                // 4,
-                                "output_tokens": call["output_budget"],
-                            },
-                        )
         if (
             self.settings.artifact_enabled
             and len(self.settings.artifact_runner_token.get_secret_value()) < 32
@@ -240,11 +208,10 @@ class ArtifactService:
                     "message": "这份文件已受理，沿用原任务。不要重复提交；文件卡片会更新真实状态。",
                 }
             await conn.execute("SELECT pg_advisory_xact_lock(694230120)")
-            await budgets(conn, identity, snap.get("agent_id"))
             counts = await fetch_one(
                 conn,
-                "SELECT count(*) FILTER (WHERE status=ANY(%s)) AS active, "
-                "count(*) FILTER (WHERE created_at>=CURRENT_DATE) AS daily FROM artifact_jobs WHERE tenant_id=%s AND user_id=%s",
+                "SELECT count(*) AS active FROM artifact_jobs "
+                "WHERE status=ANY(%s) AND tenant_id=%s AND user_id=%s",
                 (list(LIVE_JOBS), identity.tenant_id, identity.user_id),
             )
             queued = await fetch_one(
@@ -253,7 +220,7 @@ class ArtifactService:
                 (list(LIVE_JOBS),),
             )
             assert counts is not None and queued is not None
-            if counts["active"] >= 3 or counts["daily"] >= 20 or queued["count"] >= 20:
+            if counts["active"] >= 3 or queued["count"] >= 20:
                 raise ControlError(
                     429, "artifact_quota_exceeded", "文件任务已达上限，请等待现有任务完成。"
                 )
@@ -296,21 +263,6 @@ class ArtifactService:
                     payload.file_key,
                 ),
             )
-            await append_audit(
-                conn,
-                tenant_id=identity.tenant_id,
-                user_id=identity.user_id,
-                session_id=run["session_id"],
-                run_id=run_id,
-                action="artifact.queued",
-                resource_type="artifact_job",
-                resource_id=job_id,
-                data={
-                    "tool_call_id": call_id,
-                    "format": FORMATS[name],
-                    "skill_commit": manifest["commit"],
-                },
-            )
         return {"job_id": job_id, "status": "queued"}
 
     async def context(self, session_id: str, identity: Identity) -> str:
@@ -351,13 +303,12 @@ class ArtifactService:
         error: str | None = None,
         previous: str | None = None,
     ) -> None:
-        async with self.store.pool.connection() as conn, conn.transaction():
-            job = await fetch_one(
-                conn,
+        async with self.store.pool.connection() as conn:
+            await conn.execute(
                 "UPDATE artifact_jobs SET status=%s,attempt=COALESCE(%s,attempt),error_code=%s,updated_at=now(),"
                 "finished_at=CASE WHEN %s THEN now() ELSE finished_at END WHERE id=%s AND NOT status=ANY(%s) "
                 "AND (status<>'cancelling' OR %s IN ('cancelled','interrupted')) "
-                "AND (%s::text IS NULL OR status=%s) RETURNING *",
+                "AND (%s::text IS NULL OR status=%s)",
                 (
                     status,
                     attempt,
@@ -370,18 +321,6 @@ class ArtifactService:
                     previous,
                 ),
             )
-            if job:
-                await append_audit(
-                    conn,
-                    tenant_id=job["tenant_id"],
-                    user_id=job["user_id"],
-                    session_id=job["session_id"],
-                    run_id=job["run_id"],
-                    action="artifact." + status,
-                    resource_type="artifact_job",
-                    resource_id=job_id,
-                    data={"attempt": job["attempt"], "error_code": error},
-                )
 
     async def work(self) -> None:
         next_cleanup = 0.0
@@ -414,7 +353,7 @@ class ArtifactService:
                 logging.getLogger("eap.api").warning('{"event":"artifact.worker_retry"}')
                 await asyncio.sleep(1)
 
-    async def model(self, job: dict[str, Any]) -> tuple[ModelSettings, dict[str, Any]]:
+    async def model(self, job: dict[str, Any]) -> ModelSettings:
         async with self.store.pool.connection() as conn:
             run = await fetch_one(
                 conn, "SELECT snapshot FROM chat_runs WHERE id=%s", (job["run_id"],)
@@ -438,20 +377,20 @@ class ArtifactService:
                 settings = load_model_settings()
                 if settings.name != snap["model"] or settings.resolved_provider != snap["provider"]:
                     raise ControlError(409, "model_version_unavailable", "任务模型配置已变更。")
-        return settings.model_copy(update={"timeout_seconds": 120}), snap
+        return settings.model_copy(update={"timeout_seconds": 120})
 
     async def code(
         self,
         job: dict[str, Any],
         model_settings: ModelSettings,
-        snap: dict[str, Any],
         feedback: str,
         previous: str,
     ) -> tuple[str, str]:
         skill = (RESOURCE_ROOT / job["format"] / "SKILL.md").read_text(encoding="utf-8")
-        system = SystemMessage(
-            content=CODE_GUIDANCE.replace("{format}", job["format"]) + "\n格式参考：\n" + skill
-        )
+        guidance = CODE_GUIDANCE.replace("{format}", job["format"])
+        if job["format"] == "pptx":
+            guidance += PRESENTATION_GUIDANCE
+        system = SystemMessage(content=guidance + "\n格式参考：\n" + skill)
         source = (
             f"/work/inputs/{job['source_artifact_id']}.{job['format']}"
             if job.get("source_artifact_id")
@@ -472,71 +411,30 @@ class ArtifactService:
                 )
             )
         ]
-        quota = QuotaRuntime(
-            self.store,
-            job["run_id"],
-            Identity(job["tenant_id"], job["user_id"]),
-            snap.get("agent_id"),
-            model_settings,
-            8192,
-            artifact_job_id=job["id"],
-        )
-
-        async def meter(kind: str, data: dict[str, Any]) -> None:
-            if kind == "model.usage":
-                async with self.store.pool.connection() as conn, conn.transaction():
-                    await lock_budget(conn, job["tenant_id"])
-                    await record_model_usage(
-                        conn, job["run_id"], {**data, "artifact_job_id": job["id"]}
-                    )
-
-        token = event_sink.set(meter)
-        try:
-            with (
-                tracing_context(enabled=False),
-                httpx.Client(follow_redirects=False, trust_env=False) as sync_client,
-            ):
-                async with httpx.AsyncClient(
-                    follow_redirects=False, trust_env=False
-                ) as async_client:
-                    model = create_chat_model(
-                        model_settings,
-                        max_output_tokens=8192,
-                        http_client=sync_client,
-                        http_async_client=async_client,
-                    )
-
-                    async def handler(request: ModelRequest[Any]) -> ModelResponse[Any]:
-                        combined: AIMessageChunk | None = None
-                        async for chunk in model.astream(
-                            [system, *messages], **request.model_settings
-                        ):
-                            if not isinstance(chunk, AIMessageChunk):
-                                continue
-                            quota.observe(chunk)
-                            combined = chunk if combined is None else combined + chunk
-                        if combined is None:
-                            raise ValueError("The model did not return code")
-                        message = message_chunk_to_message(combined)
-                        assert isinstance(message, AIMessage)
-                        return ModelResponse(result=[message])
-
-                    response = await quota.model_call(
-                        ModelRequest(model=model, system_message=system, messages=messages), handler
-                    )
-            message = cast(AIMessage, response.result[0])
-            if (
-                message.response_metadata.get("finish_reason") == "length"
-                or not message.text.strip()
-            ):
-                raise ControlError(
-                    422,
-                    "artifact_code_output_limit",
-                    "生成程序未能在预算内输出，请缩短要求或更换模型后重试。",
+        with (
+            tracing_context(enabled=False),
+            httpx.Client(follow_redirects=False, trust_env=False) as sync_client,
+        ):
+            async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as async_client:
+                model = create_chat_model(
+                    model_settings,
+                    max_output_tokens=8192,
+                    http_client=sync_client,
+                    http_async_client=async_client,
                 )
-            return extract_code(message.text)
-        finally:
-            event_sink.reset(token)
+                combined: AIMessageChunk | None = None
+                async for chunk in model.astream([system, *messages]):
+                    if isinstance(chunk, AIMessageChunk):
+                        combined = chunk if combined is None else combined + chunk
+        if combined is None:
+            raise ValueError("The model did not return code")
+        if combined.response_metadata.get("finish_reason") == "length" or not combined.text.strip():
+            raise ControlError(
+                422,
+                "artifact_code_output_limit",
+                "生成程序未能在输出上限内完成，请缩短要求或更换模型后重试。",
+            )
+        return extract_code(combined.text)
 
     async def monitored(self, job: dict[str, Any], operation: Awaitable[Any]) -> Any:
         task = asyncio.ensure_future(operation)
@@ -556,7 +454,7 @@ class ArtifactService:
         try:
             async with asyncio.timeout(self.settings.artifact_timeout_seconds):
                 await self.guard(job)
-                model_settings, snap = await self.model(job)
+                model_settings = await self.model(job)
                 model_settings = model_settings.model_copy(
                     update={"thinking": job.get("generation_options", {}).get("thinking", False)}
                 )
@@ -580,7 +478,7 @@ class ArtifactService:
                     await self.guard(job)
                     try:
                         language, previous = await self.monitored(
-                            job, self.code(job, model_settings, snap, feedback, previous)
+                            job, self.code(job, model_settings, feedback, previous)
                         )
                         async with self.store.pool.connection() as conn:
                             await conn.execute(
@@ -611,6 +509,18 @@ class ArtifactService:
                         await self.guard(job)
                         await self.persist(job, outcome["files"], checks)
                         return
+                    except ControlError as error:
+                        if (
+                            job["format"] != "pptx"
+                            or error.code != "artifact_code_output_limit"
+                            or attempt == 3
+                        ):
+                            raise
+                        previous = ""
+                        feedback = (
+                            "上次未能在输出上限内完成。请从头用共享版式函数和数据循环生成更短的完整程序。"
+                            "保留所需页数、内容和原生图表，省略重复样式和装饰。"
+                        )
                     except (
                         ValueError,
                         KeyError,
@@ -668,7 +578,7 @@ class ArtifactService:
                 )
                 if current is None or current["status"] != "validating":
                     raise ControlError(409, "artifact_cancelled", "任务已取消。")
-                await lock_budget(conn, job["tenant_id"])
+                await conn.execute("SELECT pg_advisory_xact_lock(694230120)")
                 size = sum(len(value) for value in files.values())
                 used = await fetch_one(
                     conn,
@@ -729,22 +639,6 @@ class ArtifactService:
                 await conn.execute(
                     "UPDATE artifact_jobs SET status='succeeded',finished_at=now(),updated_at=now() WHERE id=%s",
                     (job["id"],),
-                )
-                await append_audit(
-                    conn,
-                    tenant_id=job["tenant_id"],
-                    user_id=job["user_id"],
-                    session_id=job["session_id"],
-                    run_id=job["run_id"],
-                    action="artifact.succeeded",
-                    resource_type="artifact",
-                    resource_id=artifact_id,
-                    data={
-                        "version": version,
-                        "bytes": len(data),
-                        "sha256": hashlib.sha256(data).hexdigest(),
-                        **checks,
-                    },
                 )
             committed = True
         finally:

@@ -533,7 +533,6 @@ test("工具结果与积分展示支持刷新恢复", async ({ page }, testInfo)
     const url = route.request().url();
     let json: unknown = [];
     if (url.endsWith("/auth/session")) json = { authenticated: true, display_name: "操作员" };
-    else if (url.endsWith("/usage/me")) json = { display_balance: "88.50", status: "ok" };
     else if (url.endsWith("/transcript-events")) json = events;
     else if (url.endsWith("/runs")) json = [run];
     else if (url.endsWith("/tool-session"))
@@ -541,7 +540,6 @@ test("工具结果与积分展示支持刷新恢复", async ({ page }, testInfo)
     await route.fulfill({ json });
   });
   await page.goto(`http://127.0.0.1:5174/?session=${run.session_id}`);
-  await expect(page.locator('[data-slot="user-usage-summary"]')).toContainText("88.50");
   await expect(page.getByText(run.output, { exact: true })).toBeVisible();
   await expect(page.locator('[data-slot="tool-fallback-approval"]')).toHaveCount(0);
   await page.reload();

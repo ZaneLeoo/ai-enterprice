@@ -37,7 +37,6 @@ export function useConversation(
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [error, setError] = useState("");
   const [requestId, setRequestId] = useState<string | null>(null);
-  const [traceId, setTraceId] = useState<string | null>(null);
   const [loading, setLoading] = useState(!!sessionId);
   const [sending, setSending] = useState(false);
   const [connected, setConnected] = useState(true);
@@ -179,7 +178,6 @@ export function useConversation(
     setSending(true);
     setError("");
     setRequestId(null);
-    setTraceId(null);
     if (!retryOf && mounted.current) {
       const now = new Date().toISOString();
       setRun({
@@ -247,7 +245,6 @@ export function useConversation(
         }
         setError(errorText(failure));
         setRequestId(failure instanceof ApiError ? failure.requestId : null);
-        setTraceId(failure instanceof ApiError ? failure.traceId : null);
       }
     } finally {
       sendLock.current = false;
@@ -268,7 +265,6 @@ export function useConversation(
     } catch (failure) {
       setError(errorText(failure));
       setRequestId(failure instanceof ApiError ? failure.requestId : null);
-      setTraceId(failure instanceof ApiError ? failure.traceId : null);
     }
   }
   async function respondToQuestion(
@@ -386,7 +382,6 @@ export function useConversation(
     events,
     error,
     requestId,
-    traceId,
     loading,
     sending,
     connected,

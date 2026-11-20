@@ -16,7 +16,7 @@ async function saveDrawer(page: import("@playwright/test").Page) {
   await expect(page.getByRole("dialog")).toHaveCount(0);
 }
 
-test("六个独立身份管理页面与权限分配 CRUD", async ({ page }) => {
+test("身份目录、角色资料与人员分组 CRUD", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("http://127.0.0.1:5173");
@@ -84,13 +84,13 @@ test("六个独立身份管理页面与权限分配 CRUD", async ({ page }) => {
   await page.getByRole("tab", { name: "角色", exact: true }).click();
   await page.getByRole("button", { name: "新增角色", exact: true }).click();
   await page.getByRole("dialog").getByLabel("角色名称").fill("E2E 操作员");
-  await page.getByRole("dialog").getByLabel("角色说明").fill("独立权限分配测试角色");
+  await page.getByRole("dialog").getByLabel("角色说明").fill("人员分组测试角色");
   await saveDrawer(page);
   const roleRow = page.getByRole("row").filter({ hasText: "E2E 操作员" });
   await expect(roleRow.getByRole("cell").nth(1)).toHaveText("E2E 操作员");
-  await expect(roleRow.getByRole("cell").nth(2)).toHaveText("独立权限分配测试角色");
+  await expect(roleRow.getByRole("cell").nth(2)).toHaveText("人员分组测试角色");
   await page.getByRole("button", { name: "E2E 操作员", exact: true }).click();
-  await expect(page.getByRole("dialog")).toContainText("独立权限分配测试角色");
+  await expect(page.getByRole("dialog")).toContainText("人员分组测试角色");
   await page.getByRole("button", { name: "关闭", exact: true }).click();
 
   await page.getByRole("tab", { name: "人员", exact: true }).click();
@@ -143,29 +143,13 @@ test("六个独立身份管理页面与权限分配 CRUD", async ({ page }) => {
   const agent = (await agentResponse.json()) as { id: string };
   expect((await page.request.post(`${adminApi}/agents/${agent.id}/publish`)).status()).toBe(201);
   await page.reload();
-  await page.getByRole("tab", { name: "权限分配", exact: true }).click();
-  await expect(page.getByText("本地企业 (demo-enterprise)", { exact: true })).toBeVisible();
-  await expect(page.getByText("按角色分配 Agent 使用权限", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("搜索角色", { exact: true })).toBeVisible();
-  await expect(page.getByRole("checkbox", { name: /启用权限/ })).toHaveCount(0);
-  await page.getByLabel("搜索角色", { exact: true }).fill("E2E 操作员");
-  await page.getByRole("button", { name: "查询", exact: true }).click();
-  await expect(page.getByRole("row").getByText("E2E 操作员", { exact: true })).toBeVisible();
-  await page.getByRole("radio", { name: "E2E 操作员", exact: true }).check();
-  await page.getByRole("checkbox", { name: "分配 E2E 工单助手", exact: true }).check();
-  await page.getByRole("button", { name: "保存分配", exact: true }).click();
-  await expect(page.getByRole("button", { name: "保存分配", exact: true })).toBeDisabled();
+  await expect(page.getByRole("tab", { name: "权限分配", exact: true })).toHaveCount(0);
   const api = "http://127.0.0.1:5173/api/v1/admin/identity";
   const roles = (await (await page.request.get(`${api}/roles`)).json()) as {
     id: string;
     name: string;
-    permissions: string[];
-    agent_ids: string[];
   }[];
   const role = roles.find((item) => item.name === "E2E 操作员")!;
-  expect(role.permissions).toEqual(["agent.use", "chat.use"]);
-  expect(role.agent_ids).toEqual([agent.id]);
-  expect(role).not.toHaveProperty("resources");
   expect((await page.request.get(`${api}/roles/${role.id}`)).ok()).toBe(true);
   const departments = (await (await page.request.get(`${api}/departments`)).json()) as {
     id: string;
@@ -179,16 +163,28 @@ test("六个独立身份管理页面与权限分配 CRUD", async ({ page }) => {
   expect((await page.request.delete(`${api}/departments/${child.id}`)).status()).toBe(409);
   expect((await page.request.delete(`${api}/roles/${role.id}`)).status()).toBe(409);
 
-  await page.screenshot({ path: "test-results/identity-permissions.png", fullPage: true });
-  await page.goto("http://127.0.0.1:5174");
-  await page.getByLabel("租户编码", { exact: true }).fill("missing-enterprise");
+  await page.screenshot({ path: "test-results/identity-organization.png", fullPage: true });
+  const chat = "http://127.0.0.1:5174";
+  const invalidTenant = await page.request.post(`${chat}/api/v1/auth/login`, {
+    data: {
+      username: "e2e-operator",
+      password: "e2e-operator-password",
+      tenant_code: "missing-enterprise",
+    },
+  });
+  expect(invalidTenant.status()).toBe(401);
+  await page.goto(chat);
   await page.getByLabel("用户名", { exact: true }).fill("e2e-operator");
   await page.getByLabel("密码", { exact: true }).fill("e2e-operator-password");
+  const loginResponse = page.waitForResponse(
+    (response) => response.url() === `${chat}/api/v1/auth/login`,
+  );
   await page.getByRole("button", { name: "登录", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("账号或密码不正确");
-  await page.getByLabel("租户编码", { exact: true }).fill("demo-enterprise");
-  await page.getByRole("button", { name: "登录", exact: true }).click();
-  await expect(page.getByLabel("租户编码", { exact: true })).toHaveCount(0);
+  expect((await loginResponse).status()).toBe(200);
+  await expect(page.getByRole("heading", { name: "登录 E-AI" })).toHaveCount(0);
+  const catalog = await page.request.get(`${chat}/api/v1/agents`);
+  expect(catalog.status()).toBe(200);
+  expect(await catalog.json()).toContainEqual(expect.objectContaining({ id: agent.id }));
 
   await page.goto("http://127.0.0.1:5173");
   await page.getByRole("tab", { name: "人员", exact: true }).click();

@@ -18,6 +18,13 @@ import psycopg
 from alembic import command
 from alembic.config import Config
 from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from mcp.types import TextContent
+from psycopg import sql
+from sqlalchemy.engine import make_url
+
 from eap_api.admin_auth import PBKDF_ROUNDS
 from eap_api.config import get_settings
 from eap_api.knowledge_config import ChunkingConfig
@@ -28,12 +35,6 @@ from eap_api.knowledge_retrieval import KnowledgeScope, SearchInput, search
 from eap_api.main import create_app
 from eap_api.run_store import RunStore
 from eap_api.store import Identity
-from fastapi.testclient import TestClient
-from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
-from mcp.types import TextContent
-from psycopg import sql
-from sqlalchemy.engine import make_url
 
 BASE = "/api/v1/admin/knowledge-bases"
 
@@ -705,8 +706,7 @@ def main():
                         "/api/v1/admin/identity/roles",
                         json={
                             "name": "索引模式读者",
-                            "permissions": ["chat.use", "agent.use"],
-                            "agent_ids": [agent["id"] for agent in agents],
+                            "description": "知识库索引模式验收人员分组",
                         },
                     ),
                     201,

@@ -49,7 +49,7 @@ Admin 资源卡片默认每页 20 条，提供 20、50、100 条页大小，显�
 
 Skill 上传为 multipart：`file` ZIP、`tools` JSON 数组。仅接受 SKILL.md 与 UTF-8 参考资料，拒绝脚本、链接、目录越界和超限包；文本保存到数据库，不解压到宿主目录。新版本保持相同 name。旧版本文档保留，运行时通过官方 SkillsMiddleware 按需读取，只开放该 Run 绑定版本的具体路径。
 
-工具更新必须包含 `display_name`、`enabled`，可附 `notes`。Builtin 从代码登记，MCP 工具经发现和 Schema 版本确认后启用、绑定到 Agent。工具直接按该 Agent 的配置执行，接口字段包含来源、名称、说明、启停和版本。参数、连接、配额与审计遵循运行契约。
+工具更新必须包含 `display_name`、`enabled`，可附 `notes`。Builtin 从代码登记，MCP 工具经发现和 Schema 版本确认后启用并绑定到 Agent。工具直接按该 Agent 的配置执行，接口字段包含来源、名称、说明、启停和版本。参数、连接和运行事件遵循 Run 契约。
 
 MCP 连接使用 `display_name`、`url`、`enabled`、可选 `token` 和 `clear_token`。响应只返回 `has_token`。外部地址必须在部署的精确 HTTPS 端点白名单内，传输使用官方 SDK Streamable HTTP；内置 Mock MES 是固定 HTTP 例外。地址/凭据变更增加连接版本，原工具绑定失效，需要刷新、确认、重绑和发布。失败的同步保留原状态；并发同步或陈旧确认返回冲突。
 
@@ -57,4 +57,4 @@ MCP 连接使用 `display_name`、`url`、`enabled`、可选 `token` 和 `clear_
 
 错误统一为 `{ "error": { "code": "...", "message": "..." } }`，附 `X-Request-ID`。401 需要重新登录；403 为同源限制；404 为未知资源；409 为资源引用、禁用、版本冲突或过期确认；422 为字段/包/白名单不满足要求；502 为受控连接错误。原始上游异常、Key、Bearer Token 不返回前端。
 
-新建聊天必须选择已授权的发布 Agent，其模型使用模型库中的加密配置与锁定修订。角色通过 `agent_ids` 分配 Agent，绑定工具、Skill、知识库和 UI 组件的成员访问范围由 Agent 提供。公开目录与运行约定见 [Run 接口契约](run-api.md)。
+新建聊天必须选择本租户内已启用且已发布的 Agent，其模型使用模型库中的加密配置与锁定修订。角色只维护组织资料和人员分组，不保存 Agent 授权关系。绑定工具、Skill、知识库和 UI 组件的运行范围由 Agent 发布版本提供。公开目录与运行约定见 [Run 接口契约](run-api.md)。

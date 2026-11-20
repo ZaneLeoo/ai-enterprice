@@ -209,7 +209,7 @@ Phase 4 已接入知识文档上传、解析、索引、授权检索、引用、
 
 模型主机通过 `EAP_MODEL_ALLOWED_HOSTS` 配置，外部 MCP 的精确 HTTPS 端点通过 `EAP_MCP_ALLOWED_URLS` 配置，多个值用逗号分隔。修改部署白名单需要重建 API 容器。MCP Server 和单个工具分别启用，发现新工具后查看变化、确认 Schema 版本，再启用并绑定 Agent。工具执行使用 Agent 发布配置。
 
-加密资源依赖 `EAP_RESOURCE_KEY`，已有资源时保留该密钥。模型编辑留空保留原 Key；更换地址或供应商时重新提供 Key。后台登录会话仅存内存，API 重启需重新登录。企业用户登录会话保存在 PostgreSQL，账号禁用或凭据版本变化会立即撤销已有 Chat 会话。使用 `scripts/init-user.ps1` 初始化本地预览用户，使用 `scripts/verify-permissions.py` 验证本地用户授权闭环。
+加密资源依赖 `EAP_RESOURCE_KEY`，已有资源时保留该密钥。模型编辑留空保留原 Key；更换地址或供应商时重新提供 Key。后台登录会话仅存内存，API 重启需重新登录。企业用户登录会话保存在 PostgreSQL，账号禁用或凭据版本变化会立即撤销已有 Chat 会话。使用 `scripts/init-user.ps1` 初始化本地预览用户，登录后从当前租户的已发布 Agent 目录选择 Agent。身份、租户、会话所有权和资源状态回归由 `verify-identity.py`、`verify-runs.py` 及对应专项脚本覆盖。
 
 控制平面验收使用隔离临时数据库，结束后清理；浏览器脚本使用一次性管理员，不更改本机管理员配置：
 
@@ -223,7 +223,7 @@ pwsh -NoProfile -File scripts/verify-control-browser.ps1
 
 ## Phase 4 Embedding 与索引
 
-2026-11-12新增受管提问、任务清单与统一资料面板，服务启动自动登记两个内置工具，既有角色/Agent授权不自动扩大；管理员可在工具授权与Agent绑定中显式启用。没有额外服务或部署环境变量。数据库验证使用一次性数据库和离线模型响应驱动真实 Deep Agents，不调用供应商，不更改本地账号：
+服务启动时登记受管提问和任务清单工具。管理员在 Agent 编排中绑定并发布。无需额外服务或环境变量。数据库验证在一次性数据库中用离线模型响应驱动 Deep Agents：
 
 ```powershell
 docker compose build api
@@ -234,7 +234,7 @@ pnpm exec playwright test tests/e2e/interaction-tools.spec.ts tests/e2e/artifact
 
 详细暂停/恢复合同见 [交互工具](interaction-tools.md)，预览阅读器、网页快照及组件来源见 [资料面板](workspace-panel.md)。
 
-2026-11-11 新增办公文件生成：采用模型代码、随内置工具发布的格式Skill和一次性Docker任务容器；完整启动/授权/API/验证见 [内置办公文件](office-artifacts.md)。PowerShell初始化入口为 `pwsh -NoProfile -File scripts/init-artifacts.ps1`，会启用私有Runner和API，不自动扩大既有角色/Agent授权。Chat和后台需按通常流程重新构建；不在后台上传这三个内部Skill，也不启用通用execute。
+办公文件生成使用模型代码、随工具发布的格式 Skill 和一次性 Docker 任务容器。`pwsh -NoProfile -File scripts/init-artifacts.ps1` 可启用私有 Runner 和 API。管理员在 Agent 编排中绑定文件工具后发布，Chat 和 Admin 按通常流程重建。启动、API 与验证见 [内置办公文件](office-artifacts.md)。
 
 2026-11-11 新增内置网络搜索/网页读取，按 Agent 绑定加载并复用 Run 事件。可使用 `EAP_WEB_API_KEY` 独立配置，留空时仅复用 DeepSeek 官方模型 Key。2026-11-14 起，输入框左侧的联网按钮默认关闭，通过 Run 选项控制实际工具加载。修改后重建 Chat、API 和 Worker。接口和一次性数据库/真实 Search/Fetch 验证命令见 [网络工具](web-tools.md)，按钮与重试回归运行 `pnpm exec playwright test tests/e2e/web-search-toggle.spec.ts tests/e2e/chat-experience.spec.ts --project=desktop`。
 
@@ -255,7 +255,7 @@ docker compose run --rm --no-deps -T -v "${modeCheckScripts}:/checks:ro" api /ap
 # 实际调用 Qwen3-Embedding-4B 与 Qwen3-Reranker-4B，不修改部署密钥或默认模型。
 ```
 
-本地 `.env` 配置 `EAP_EMBEDDING_BASE_URL`、`EAP_EMBEDDING_MODEL`、`EAP_EMBEDDING_API_KEY`，当前采用硅基流动 Qwen/Qwen3-Embedding-4B，`EAP_EMBEDDING_DIMENSIONS=1024`。凭据注入 API 和独立知识 MCP。启动服务后，在后台知识库页新建资料库、上传文档，Agent 绑定知识库和知识检索工具后发布。管理员通过角色向人员分配 Agent，成员即可在 Chat 中检索它绑定知识库内的有效文档。
+本地 `.env` 配置 `EAP_EMBEDDING_BASE_URL`、`EAP_EMBEDDING_MODEL`、`EAP_EMBEDDING_API_KEY`，当前采用硅基流动 Qwen/Qwen3-Embedding-4B，`EAP_EMBEDDING_DIMENSIONS=1024`。凭据注入 API 和独立知识 MCP。启动服务后，在后台知识库页新建资料库、上传文档，再发布绑定知识库和检索工具的 Agent。本租户登录成员可在 Chat 检索该 Agent 绑定知识库内的有效文档。
 
 分段 v4 修正：双换行等分隔符先切独立单元，超长单元才二次切分/重叠；Markdown 将标题与正文连接。旧索引需显式重建。创建向导使用真实文件预览 API，不再在浏览器计算或用示例替代 PDF/DOCX。以下脚本使用一次性数据库、不调用外部模型：
 
@@ -269,7 +269,7 @@ pwsh -NoProfile -File scripts/verify-control-browser.ps1 -Spec chunk-preview.spe
 # 不设置则使用合成40条样本。测试上传到一次性数据库，结束后清理。
 ```
 
-配置成功后文档上传会自动入队，后台可查看进度和失败原因、重试、更新文档、重建及删除。模型或地址变化需要重建索引。`init-user.ps1` 为本地开发用户分配当前可用的已发布 Agent。正式人员通过后台角色分配 Agent。
+配置成功后文档上传会自动入队，后台可查看进度和失败原因、重试、更新文档、重建及删除。模型或地址变化需要重建索引。`init-user.ps1` 创建或重置本地开发用户。正式人员可由管理员在人员目录创建，Agent 可见性由租户和发布状态决定。
 
 2026-11-11 流式与知识引用回归：Chat 复用官方 Sources / shadcn Dialog，点击来源实时获取完整授权原文；正文按模型chunk输出，过程使用独立ID。以下入口分别验证受控SSE/浏览器、真实PG/MCP来源权限和真实部署模型流式。最后一条使用已配置模型，会消耗少量Token，仅打印增量统计，不修改账号或会话。
 

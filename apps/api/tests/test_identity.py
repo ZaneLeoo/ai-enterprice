@@ -9,10 +9,9 @@ from pydantic import ValidationError
 
 from eap_api.admin_auth import password_matches
 from eap_api.control_errors import ControlError
-from eap_api.identity import Principal, RoleInput, UserInput, UserView, hash_password
+from eap_api.identity import RoleInput, UserInput, UserView, hash_password
 from eap_api.identity_admin import OrganizationInput, UserProfileInput
 from eap_api.identity_auth import TenantChoice, TenantLookup, UserLogin, find_user_tenants
-from eap_api.store import Identity
 
 
 def test_local_password_hash_is_salted_and_never_in_user_view() -> None:
@@ -40,7 +39,7 @@ def test_local_password_hash_is_salted_and_never_in_user_view() -> None:
         ("tenant_id", "other-enterprise"),
         ("user_id", "other-user"),
         ("roles", ["admin"]),
-        ("permissions", ["console.manage"]),
+        ("role_ids", ["admin"]),
     ],
 )
 def test_account_input_rejects_client_owned_identity_fields(field: str, value: object) -> None:
@@ -64,21 +63,10 @@ def test_password_policy_applies_to_resets_and_creation() -> None:
         )
 
 
-def test_role_assignment_grants_only_explicit_agents() -> None:
-    principal = Principal(
-        identity=Identity("enterprise", "user"),
-        username="operator",
-        display_name="操作员",
-        role_ids=frozenset({"role"}),
-        permissions=frozenset({"chat.use", "agent.use"}),
-        agent_ids=frozenset({"allowed"}),
-    )
-    assert principal.allows_agent("allowed")
-    assert not principal.allows_agent("other")
+@pytest.mark.parametrize("field", ["resources", "permissions", "agent_ids"])
+def test_role_rejects_retired_assignment_fields(field: str) -> None:
     with pytest.raises(ValidationError):
-        RoleInput(name="role", agent_ids=["*"])
-    with pytest.raises(ValidationError):
-        RoleInput.model_validate({"name": "role", "resources": []})
+        RoleInput.model_validate({"name": "role", field: []})
 
 
 @pytest.mark.parametrize(

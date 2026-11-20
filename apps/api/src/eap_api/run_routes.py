@@ -21,7 +21,6 @@ from eap_api.chat_contract import (
 from eap_api.control_errors import ControlError
 from eap_api.identity_auth import PrincipalDep, get_principal
 from eap_api.interaction_contract import QuestionAnswer
-from eap_api.request_context import trace_id_context
 from eap_api.run_manager import RunManager, require_manager
 from eap_api.run_store import TERMINAL
 from eap_api.session_routes import ensure_session_access
@@ -75,7 +74,6 @@ async def question_answer(
     if row is None:
         raise StoreError("question_not_found", 404)
     run = await manager.runs.get(row["run_id"], principal.identity)
-    trace_id_context.set(run["trace_id"])
     await ensure_session_access(manager.store, principal, run["session_id"])
     return await manager.answer(principal.identity, str(question_id), payload, idempotency_key)
 
@@ -113,7 +111,6 @@ async def list_runs(
 @router.get("/runs/{run_id}", response_model=RunView)
 async def get_run(run_id: str, manager: ManagerDep, principal: PrincipalDep) -> dict[str, Any]:
     run = await manager.runs.get(run_id, principal.identity)
-    trace_id_context.set(run["trace_id"])
     await ensure_session_access(manager.store, principal, run["session_id"])
     return run
 

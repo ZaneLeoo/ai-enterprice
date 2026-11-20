@@ -39,10 +39,8 @@ class ThinkingDeepSeek(ChatDeepSeek):
 class OpenAICompatibleChat(ChatOpenAI):
     """Normalize common OpenAI-compatible extensions at the adapter boundary.
 
-    The runtime only sees LangChain messages.  Some compatible gateways return
-    reasoning in ``reasoning_content`` and repeat cumulative usage on every
-    streamed chunk.  ``ChatOpenAI`` intentionally ignores the first field and
-    sums the second one, so both details need to be normalized here.
+    The runtime only sees LangChain messages. Some compatible gateways return
+    reasoning in ``reasoning_content``.
     """
 
     def _convert_chunk_to_generation_chunk(
@@ -66,12 +64,6 @@ class OpenAICompatibleChat(ChatOpenAI):
             if isinstance(reasoning, str):
                 message.additional_kwargs["reasoning_content"] = reasoning
 
-            # SiliconFlow and a few other gateways repeat cumulative usage on
-            # every chunk, including the ``tool_calls`` finish chunk.  Keep
-            # usage only on the trailing no-choice chunk, where LangChain can
-            # merge one authoritative total for this model call.
-            if chunk.get("usage") and choices:
-                message.usage_metadata = None
         return generation
 
     def _create_chat_result(
@@ -123,7 +115,7 @@ def create_chat_model(
         base_url=str(settings.base_url),
         timeout=settings.timeout_seconds,
         max_retries=0,
-        stream_usage=True,
+        stream_usage=False,
         max_tokens=max_output_tokens,  # pyright: ignore[reportCallIssue] -- both providers accept this alias
         temperature=settings.temperature,
         http_client=http_client,

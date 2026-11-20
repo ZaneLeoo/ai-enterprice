@@ -1,4 +1,4 @@
-"""Isolated DB, two users, actual MCP subprocess and current knowledge policies."""
+"""Isolated DB, actual MCP subprocess and current tenant/knowledge boundaries."""
 
 import asyncio
 import hashlib
@@ -206,41 +206,13 @@ def main():
                 print(
                     "PASS: KB-only publication pins knowledge_search in version and draft; disabled tool and explicit unavailable versions fail closed"
                 )
-                user_rows, role_rows = [], []
-                for name in ("reader-one", "reader-two"):
-                    user = check(
-                        client.post(
-                            ADMIN + "/identity/users",
-                            json={
-                                "username": name,
-                                "display_name": name,
-                                "password": password,
-                            },
-                        ),
-                        201,
-                    )
-                    role = check(
-                        client.post(
-                            ADMIN + "/identity/roles",
-                            json={
-                                "name": name,
-                                "permissions": ["chat.use", "agent.use"],
-                                "agent_ids": [agent["id"]],
-                            },
-                        ),
-                        201,
-                    )
-                    check(
-                        client.put(
-                            f"{ADMIN}/identity/users/{user['id']}/roles",
-                            json={"role_ids": [role["id"]]},
-                        ),
-                        204,
-                    )
-                    user_rows.append(user)
-                    role_rows.append(role)
-                # Both users have exactly one Agent assignment. Every ready document
-                # in its bound KB is available through that Agent.
+                user = check(
+                    client.post(
+                        ADMIN + "/identity/users",
+                        json={"username": "reader", "display_name": "Reader", "password": password},
+                    ),
+                    201,
+                )
                 docs = []
                 for label in ("用户一资料", "用户二资料", "共有资料"):
                     doc = check(client.post(f"{BASE}/{kb}/documents",
@@ -255,11 +227,12 @@ def main():
                 for doc in check(client.get(f"{BASE}/{kb}/documents")):
                     assert not {"access_level", "user_grant_count", "role_grant_count"} & doc.keys()
                 store = client.app.state.chat_store
-                identity = Identity("demo-enterprise", user_rows[0]["id"])
+                identity = Identity("demo-enterprise", user["id"])
 
                 async def scope():
                     async with store.pool.connection() as conn:
                         principal = await resolve_principal(conn, identity)
+                        assert not principal.role_ids
                         selected = await resolve_agent_version_for_principal(conn, agent["id"], 1, principal)
                         return KnowledgeScope(identity.tenant_id, tuple(selected["config"]["knowledge_bases"]))
 
@@ -268,7 +241,7 @@ def main():
 
                 result = client.portal.call(query)
                 assert {source.document_id for source in result.sources} == {doc["id"] for doc in docs}
-                check(client.post("/api/v1/auth/login", json={"username": "reader-one", "password": password}))
+                check(client.post("/api/v1/auth/login", json={"username": "reader", "password": password}))
                 assert {item["id"] for item in check(client.get("/api/v1/knowledge-bases"))} == {kb}
                 for source in result.sources:
                     response = client.get(source.url)
@@ -292,30 +265,30 @@ def main():
                     assert conn.execute("SELECT to_regclass('identity_resource_grants'),to_regclass('knowledge_document_user_grants'),to_regclass('knowledge_document_role_grants'),to_regclass('tool_confirmations')").fetchone() == (None,None,None,None)
                 assert all(item.document_title != "FOREIGN SECRET" for item in client.portal.call(query).sources)
 
-                async def set_agent_access(enabled):
+                async def set_agent_enabled(enabled):
                     async with store.pool.connection() as conn:
-                        if enabled:
-                            await conn.execute("INSERT INTO identity_role_agents(tenant_id,role_id,agent_id) VALUES(%s,%s,%s)", (identity.tenant_id,role_rows[0]["id"],agent["id"]))
-                        else:
-                            await conn.execute("DELETE FROM identity_role_agents WHERE tenant_id=%s AND role_id=%s", (identity.tenant_id,role_rows[0]["id"]))
+                        await conn.execute(
+                            "UPDATE control_agents SET enabled=%s WHERE id=%s",
+                            (enabled, agent["id"]),
+                        )
 
                 calls = 0
-                async def revoke_after_scoring():
+                async def disable_after_scoring():
                     nonlocal calls
                     calls += 1
                     if calls == 3:
-                        await set_agent_access(False)
+                        await set_agent_enabled(False)
                     return await scope()
                 try:
-                    client.portal.call(query, revoke_after_scoring)
+                    client.portal.call(query, disable_after_scoring)
                 except ControlError as error:
-                    assert error.code == "resource_forbidden"
+                    assert error.code == "agent_unavailable"
                 else:
-                    raise AssertionError("revoked Agent was accepted")
+                    raise AssertionError("disabled Agent was accepted")
                 check(client.get(source.url), 404)
-                client.portal.call(set_agent_access, True)
+                client.portal.call(set_agent_enabled, True)
                 assert len(client.portal.call(query).sources) == len(docs)
-                print("PASS: Agent-derived whole-KB retrieval, source isolation, obsolete ACL routes/schema removed, immediate Agent revocation without reindex")
+                print("PASS: whole-KB retrieval for a member without roles, source isolation, obsolete ACL removal and immediate Agent disablement")
 
                 async def make_run():
                     session = await store.create_session(identity, "知识 MCP 合同", agent["id"])
@@ -351,13 +324,13 @@ def main():
                     assert error.code == "mcp_tool_failed"
                 else:
                     raise AssertionError("finished runtime ticket accepted")
-                client.portal.call(set_agent_access, False)
+                client.portal.call(set_agent_enabled, False)
                 assert check(client.get("/api/v1/agents")) == []
                 assert check(client.get("/api/v1/knowledge-bases")) == []
                 check(client.get(cards[0]["url"]), 404)
                 check(client.post("/api/v1/auth/logout"), 204)
                 check(client.get(cards[0]["url"]), 401)
-                print("PASS: real MCP knowledge binding, server-owned scope, source cards, finished Run rejection and Agent revocation")
+                print("PASS: real MCP knowledge binding, server-owned scope, source cards, finished Run rejection and Agent disablement")
         finally:
             if child:
                 child.terminate()

@@ -1,5 +1,7 @@
 # Phase 3.2 服务端资源授权验收
 
+> 本文为历史验收记录。当前实现见 [治理能力退役说明](phase-3-governance-design.md)。已退役专项脚本请在对应历史提交中运行。
+
 更新：2026-11-07。对应原 PRD 3.2：实现 Agent / Skill / Tool / Knowledge Base 服务端授权校验，遵循默认拒绝和可用资源取交集。
 
 ## 交付

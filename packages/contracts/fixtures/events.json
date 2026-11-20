@@ -106,26 +106,5 @@
     }
   },
   { "kind": "question.completed", "data": { "question_id": "q", "answers": { "format": "文档" } } },
-  { "kind": "question.cancelled", "data": { "question_id": "q", "reason": "expired" } },
-  {
-    "kind": "quota.exceeded",
-    "data": {
-      "error_code": "quota_exceeded",
-      "quota_scope": "user",
-      "quota_metric": "tokens_per_day"
-    }
-  },
-  {
-    "kind": "model.usage",
-    "data": {
-      "model_call_id": "model-call",
-      "provider": "openai-compatible",
-      "model": "example-model",
-      "input_tokens": 1,
-      "cached_input_tokens": 0,
-      "reasoning_tokens": 0,
-      "output_tokens": 2,
-      "is_estimated": false
-    }
-  }
+  { "kind": "question.cancelled", "data": { "question_id": "q", "reason": "expired" } }
 ]

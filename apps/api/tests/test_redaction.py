@@ -15,15 +15,13 @@ def test_nested_credentials_and_embedded_json_are_removed() -> None:
     assert "quantity" in result
 
 
-def test_audit_preserves_facts_and_omits_free_text() -> None:
+def test_long_tool_receipts_are_bounded() -> None:
     result = redact(
         {
-            "args": {"note": "confidential business text", "work_order_id": "WO-1"},
-            "summary": '{"quantity":20,"customer":"private-name"}',
-        },
-        audit=True,
+            "args": {"note": "confidential business text"},
+            "summary": '{"customer":"private-name"}',
+        }
     )
-    assert result["args"]["note"] == "[text:26]"
-    assert result["args"]["work_order_id"] == "WO-1"
-    assert "private-name" not in json.dumps(result)
+    assert result["args"]["note"] == "confidential business text"
+    assert "private-name" in json.dumps(result)
     assert len(json.dumps(redact({"args": {"text": "x" * 9000}}))) < 2200

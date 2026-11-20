@@ -20,8 +20,6 @@ from eap_api.agent_public_routes import router as public_agents_router
 from eap_api.agent_routes import router as agent_router
 from eap_api.agent_runtime import AgentRunError, AgentRuntime
 from eap_api.artifact_routes import router as artifact_router
-from eap_api.audit import append_audit
-from eap_api.audit import router as audit_router
 from eap_api.config import Settings, get_settings
 from eap_api.control_agents import router as agents_router
 from eap_api.control_errors import ControlError
@@ -43,8 +41,7 @@ from eap_api.knowledge_permissions import public_router as knowledge_public_rout
 from eap_api.knowledge_retrieval import router as knowledge_retrieval_router
 from eap_api.knowledge_workflow import router as knowledge_workflow_router
 from eap_api.model_config import ModelConfigurationError
-from eap_api.quotas import router as quotas_router
-from eap_api.request_context import request_id_context, trace_id_context
+from eap_api.request_context import request_id_context
 from eap_api.resource_public_routes import skill_router, tool_router
 from eap_api.routes import router
 from eap_api.run_manager import RunManager
@@ -52,8 +49,6 @@ from eap_api.run_routes import router as run_router
 from eap_api.schemas import ErrorDetail, ErrorResponse
 from eap_api.session_routes import router as session_router
 from eap_api.store import ChatStore, StoreError
-from eap_api.usage import admin_router as usage_admin_router
-from eap_api.usage import public_router as usage_public_router
 
 logger = logging.getLogger("eap.api")
 if not logger.handlers:
@@ -70,7 +65,6 @@ def error_response(status: int, code: str, message: str) -> JSONResponse:
             code=code,
             message=message,
             request_id=request_id_context.get(),
-            trace_id=trace_id_context.get() or request_id_context.get(),
         )
     )
     return JSONResponse(status_code=status, content=payload.model_dump())
@@ -150,32 +144,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # Do not log exception strings: they may contain credentials or user input.
             response = error_response(500, "internal_error", "服务暂时不可用")
         response.headers["X-Request-ID"] = request_id
-        store = getattr(request.app.state, "chat_store", None)
-        principal = getattr(request.state, "principal", None)
-        is_config_write = (
-            request.url.path.startswith(ADMIN_PATH + "/")
-            and request.method in {"POST", "PUT", "PATCH", "DELETE"}
-            and getattr(request.state, "admin_username", None) is not None
-        )
-        if store is not None and (is_config_write or response.status_code == 403):
-            async with store.pool.connection() as conn:
-                await append_audit(
-                    conn,
-                    tenant_id=principal.identity.tenant_id
-                    if principal
-                    else settings.identity_tenant_id,
-                    user_id=principal.identity.user_id if principal else None,
-                    actor_name=principal.username
-                    if principal
-                    else getattr(request.state, "admin_username", None),
-                    request_id=request_id,
-                    action="permission.denied"
-                    if response.status_code == 403
-                    else "configuration.changed",
-                    resource_type="http",
-                    resource_id=request.url.path[:300],
-                    data={"status": str(response.status_code)},
-                )
         request_id_context.reset(context_token)
         if request.url.path.startswith((ADMIN_PATH, "/api/v1/artifacts")):
             response.headers["Cache-Control"] = "no-store"
@@ -228,27 +196,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return error_response(exc.status, exc.code, "请求无法完成，请检查会话或运行状态")
 
     @app.exception_handler(ControlError)
-    async def control_error(request: Request, exc: ControlError) -> JSONResponse:
-        response = error_response(exc.status, exc.code, exc.message)
-        payload = json.loads(bytes(response.body))
-        for field in ("quota_scope", "quota_metric", "retry_after_seconds"):
-            if field in exc.details:
-                payload["error"][field] = exc.details[field]
-        response = JSONResponse(status_code=exc.status, content=payload)
-        if "retry_after_seconds" in exc.details:
-            response.headers["Retry-After"] = str(exc.details["retry_after_seconds"])
-        principal = getattr(request.state, "principal", None)
-        store = getattr(request.app.state, "chat_store", None)
-        if principal and store and exc.code in {"quota_exceeded", "rate_limited"}:
-            async with store.pool.connection() as conn:
-                await append_audit(
-                    conn,
-                    tenant_id=principal.identity.tenant_id,
-                    user_id=principal.identity.user_id,
-                    action="quota.exceeded" if exc.code == "quota_exceeded" else "rate.limited",
-                    data={"error_code": exc.code, **exc.details},
-                )
-        return response
+    async def control_error(_request: Request, exc: ControlError) -> JSONResponse:
+        return error_response(exc.status, exc.code, exc.message)
 
     app.include_router(router)
     app.include_router(public_agents_router)
@@ -266,10 +215,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(knowledge_retrieval_router)
         app.include_router(models_router)
         app.include_router(ui_components_router)
-        app.include_router(usage_admin_router)
-        app.include_router(audit_router)
-        app.include_router(quotas_router)
-        app.include_router(usage_public_router)
         app.include_router(agents_router)
         app.include_router(skills_router)
         app.include_router(tools_router)

@@ -131,10 +131,7 @@ export type IdentityRole = {
   name: string;
   description: string;
   enabled: boolean;
-  permissions: string[];
-  agent_ids: string[];
   member_count: number;
-  agent_count: number;
   created_at?: string | null;
   updated_at?: string | null;
 };
@@ -215,124 +212,6 @@ export type UiComponentVersion = {
   fingerprint: string;
   created_at: string;
 };
-export type AuditRecord = {
-  id: string;
-  tenant_id: string;
-  user_id: string | null;
-  actor_name: string | null;
-  session_id: string | null;
-  run_id: string | null;
-  trace_id: string | null;
-  request_id: string | null;
-  event_seq: number | null;
-  agent_id: string | null;
-  agent_version: number | null;
-  action: string;
-  resource_type: string | null;
-  resource_id: string | null;
-  tool_call_id: string | null;
-  tool_name: string | null;
-  display_name: string | null;
-  category: string | null;
-  status: string | null;
-  error_code: string | null;
-  duration_ms: number | null;
-  details: Record<string, unknown>;
-  created_at: string;
-};
-export type AuditListResponse = {
-  items: AuditRecord[];
-  total: number;
-  offset: number;
-  limit: number;
-};
-export type QuotaScope = "tenant" | "user" | "agent";
-export type QuotaPolicyConfig = {
-  runs_per_day: number;
-  model_calls_per_day: number;
-  tokens_per_day: number;
-  credits_per_day: string | number | null;
-  concurrent_runs: number;
-  requests_per_minute: number;
-  tool_timeout_seconds: number;
-};
-export type GovernancePolicy = {
-  tenant_id: string;
-  scope: QuotaScope;
-  scope_id: string;
-  config: QuotaPolicyConfig;
-  updated_at: string;
-};
-export type GovernanceCounter = {
-  tenant_id: string;
-  scope: QuotaScope;
-  scope_id: string;
-  day: string;
-  runs: number;
-  model_calls: number;
-  tokens: number;
-  reserved_tokens: number;
-  credits: string;
-};
-export type QuotasResponse = {
-  defaults: QuotaPolicyConfig;
-  items: GovernancePolicy[];
-  counters: GovernanceCounter[];
-};
-export type PriceVersion = {
-  provider: string;
-  model_name: string;
-  version: number;
-  input_price_per_million: string;
-  cached_input_price_per_million: string;
-  reasoning_price_per_million: string;
-  output_price_per_million: string;
-  credit_multiplier: string;
-  enabled: boolean;
-  effective_at: string;
-  created_at: string;
-};
-export type CreditAccount = {
-  tenant_id: string;
-  user_id: string;
-  balance: string;
-  reserved: string;
-  monthly_limit: string;
-  consumed: string;
-  period_start: string;
-  updated_at: string;
-};
-export type UsageSummary = {
-  records: number;
-  input_tokens: number;
-  cached_input_tokens: number;
-  reasoning_tokens: number;
-  output_tokens: number;
-  estimated_records: number;
-  cost_amount: string;
-  credits: string;
-};
-export type DailyUsageSummary = UsageSummary & { day: string };
-export type UsageRecord = {
-  id: string;
-  run_id: string;
-  model_call_id: string;
-  tenant_id: string;
-  user_id: string;
-  agent_id: string | null;
-  provider: string;
-  model_name: string;
-  price_version: number | null;
-  input_tokens: number;
-  cached_input_tokens: number;
-  reasoning_tokens: number;
-  output_tokens: number;
-  total_tokens: number;
-  estimated: boolean;
-  cost_amount: string | null;
-  credits: string;
-  created_at: string;
-};
 export type ActionOptions = {
   /** 默认 true：成功后重拉整个 catalog，让其他面板与计数同步。 */
   reload?: boolean;
@@ -354,7 +233,6 @@ export type PanelProps = {
   onNavigate?: (tab: string) => void;
   selectedTenant?: string | undefined;
   onTenantChange?: (tenantId: string) => void;
-  onConfigureRole?: (roleId: string) => void;
   onEditAgent?: (agentId: string) => void;
 };
 export const refValue = (ref: VersionRef) => `${ref.id}@${ref.version}`;

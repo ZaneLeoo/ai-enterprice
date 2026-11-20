@@ -18,9 +18,7 @@ def test_open_sse_stream_rechecks_permissions_before_next_batch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def check() -> None:
-        principal = Principal(
-            Identity("tenant", "user"), "user", "User", frozenset(), frozenset(), frozenset()
-        )
+        principal = Principal(Identity("tenant", "user"), "user", "User", frozenset())
         auth_checks, batches = 0, 0
 
         async def authorize(_request: Request) -> Principal:
@@ -84,13 +82,10 @@ def test_expiry_worker_retries_transient_failure_without_leaking_details(
             raise asyncio.CancelledError()
 
         monkeypatch.setattr(manager, "expire_once", expire_once)
-        try:
-            with pytest.raises(asyncio.CancelledError):
-                await manager.expire_questions()
-            assert attempts == 2
-            assert "question.expiry_retry" in caplog.text
-            assert "secret-database" not in caplog.text
-        finally:
-            await manager.rate_limiter.close()
+        with pytest.raises(asyncio.CancelledError):
+            await manager.expire_questions()
+        assert attempts == 2
+        assert "question.expiry_retry" in caplog.text
+        assert "secret-database" not in caplog.text
 
     asyncio.run(check())

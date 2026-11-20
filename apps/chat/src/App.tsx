@@ -45,7 +45,6 @@ import {
   type Agent,
   type Session,
   type UserSession,
-  type UserUsage,
 } from "./api";
 import { createThreadMessageConverter } from "./transcript";
 import { useConversation } from "./useConversation";
@@ -194,7 +193,6 @@ function Workspace({
   setSelectedAgent,
   reportError,
   user,
-  usage,
   authRequired,
   onLogout,
   onAuthRequired,
@@ -211,7 +209,6 @@ function Workspace({
   setSelectedAgent: (id: string | null) => void;
   reportError: (error: unknown) => void;
   user: UserSession | null;
-  usage: UserUsage | null;
   authRequired: boolean;
   onLogout: () => void;
   onAuthRequired: () => void;
@@ -348,12 +345,11 @@ function Workspace({
           detail={
             <span className="flex flex-col gap-1">
               <span>{chat.error}</span>
-              {(chat.requestId || chat.traceId) && (
+              {chat.requestId && (
                 <details className="group/detail">
                   <summary className="cursor-pointer text-xs select-none">技术详情</summary>
                   <span className="mt-1 flex flex-col gap-0.5 font-mono text-[11px] wrap-anywhere">
-                    {chat.requestId && <span>请求 ID：{chat.requestId}</span>}
-                    {chat.traceId && <span>Trace ID：{chat.traceId}</span>}
+                    <span>请求 ID：{chat.requestId}</span>
                   </span>
                 </details>
               )}
@@ -366,7 +362,6 @@ function Workspace({
       {!chat.connected && running && <ConnectionState phase="reconnecting" />}
       <RunOutcome
         run={chat.run}
-        events={chat.events}
         onRetry={() => {
           if (chat.run) void chat.send(chat.run.input, chat.run.id, webSearchEnabled, modelId);
         }}
@@ -398,7 +393,7 @@ function Workspace({
           <QuestionToolUI />
           <TodoToolUI />
           <SidebarProvider className="h-dvh min-h-0 overflow-hidden">
-            <ThreadListSidebar user={user} usage={usage} onLogout={onLogout} />
+            <ThreadListSidebar user={user} onLogout={onLogout} />
             <SidebarInset className="min-h-0 min-w-0 flex-row overflow-hidden">
               <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                 <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b px-5">
@@ -494,7 +489,6 @@ export function App() {
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
   const [user, setUser] = useState<UserSession | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
-  const [usage, setUsage] = useState<UserUsage | null>(null);
   const [selected, setSelected] = useState<string | null>(() =>
     typeof window === "undefined"
       ? null
@@ -510,7 +504,6 @@ export function App() {
     if (failure instanceof ApiError && failure.code === "user_auth_required") {
       setAuthRequired(true);
       setUser(null);
-      setUsage(null);
       setSessions([]);
       setAgents([]);
       setError("");
@@ -537,15 +530,6 @@ export function App() {
       .catch((failure: unknown) => {
         if (!handleAuthFailure(failure)) setError(errorText(failure));
       });
-    void api<UserUsage>("/usage/me")
-      .then((item) => {
-        if (item && typeof item === "object" && "display_balance" in item) {
-          setUsage(item);
-        }
-      })
-      .catch(() => {
-        // Non-blocking: older mocks or unauthenticated test harnesses may omit /usage/me.
-      });
   }, [handleAuthFailure]);
   const refresh = useCallback(() => {
     void api<UserSession | unknown>("/auth/session")
@@ -560,7 +544,6 @@ export function App() {
           if (!typed.authenticated) {
             setAuthRequired(true);
             setUser(null);
-            setUsage(null);
             setSessions([]);
             setAgents([]);
             setError("");
@@ -593,7 +576,6 @@ export function App() {
   const handleAuthRequired = useCallback(() => {
     setAuthRequired(true);
     setUser(null);
-    setUsage(null);
   }, []);
   const handleLoggedIn = useCallback(
     (session: UserSession) => {
@@ -622,7 +604,6 @@ export function App() {
       // Even if cookie already expired, return to login screen cleanly.
     }
     setUser(null);
-    setUsage(null);
     setAuthRequired(true);
     setSessions([]);
     setAgents([]);
@@ -648,7 +629,6 @@ export function App() {
       sidebarError={error}
       reportError={reportError}
       user={user}
-      usage={usage}
       authRequired={authRequired}
       onLogout={() => void logout()}
       onAuthRequired={handleAuthRequired}

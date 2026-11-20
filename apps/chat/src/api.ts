@@ -30,7 +30,7 @@ export type Run = Pick<
   | "created_at"
   | "finished_at"
 > &
-  Partial<Pick<RunView, "user_message_id" | "trace_id" | "execution_ms" | "snapshot">>;
+  Partial<Pick<RunView, "user_message_id" | "execution_ms" | "snapshot">>;
 
 export type KnowledgeSourceDetail = components["schemas"]["KnowledgeSourceDetail"];
 export type QuestionRequest = {
@@ -40,16 +40,6 @@ export type QuestionRequest = {
   questions: Question[];
   status: "pending" | "answered" | "cancelled" | "inactive";
   answers?: Record<string, string> | undefined;
-};
-export type UserUsage = {
-  balance: string;
-  reserved: string;
-  available_balance: string;
-  monthly_limit: string;
-  consumed: string;
-  period_start: string;
-  status: "ok" | "low" | "exhausted";
-  display_balance: string;
 };
 export type GeneratedArtifact = {
   id: string;
@@ -87,17 +77,9 @@ export const isActive = (run: Run | null) =>
 
 export type ApiErrorDetails = {
   message?: string | undefined;
-  traceId?: string | null | undefined;
-  quotaScope?: string | undefined;
-  quotaMetric?: string | undefined;
-  retryAfterSeconds?: number | undefined;
 };
 
 export class ApiError extends Error {
-  readonly traceId: string | null;
-  readonly quotaScope?: string | undefined;
-  readonly quotaMetric?: string | undefined;
-  readonly retryAfterSeconds?: number | undefined;
   readonly serverMessage?: string | undefined;
 
   constructor(
@@ -106,10 +88,6 @@ export class ApiError extends Error {
     details?: ApiErrorDetails,
   ) {
     super(code);
-    this.traceId = details?.traceId ?? null;
-    this.quotaScope = details?.quotaScope;
-    this.quotaMetric = details?.quotaMetric;
-    this.retryAfterSeconds = details?.retryAfterSeconds;
     this.serverMessage = details?.message;
   }
 }
@@ -122,22 +100,11 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     const raw: unknown = await response.json().catch(() => null);
     const body = isErrorResponse(raw) ? raw : null;
-    const retryHeader = Number(response.headers.get("Retry-After"));
-    const retryAfterSeconds =
-      typeof body?.error?.retry_after_seconds === "number"
-        ? body.error.retry_after_seconds
-        : Number.isFinite(retryHeader) && retryHeader > 0
-          ? retryHeader
-          : undefined;
     throw new ApiError(
       body?.error?.code ?? "request_failed",
       body?.error?.request_id ?? response.headers.get("X-Request-ID"),
       {
         message: body?.error?.message,
-        traceId: body?.error?.trace_id ?? null,
-        quotaScope: body?.error?.quota_scope ?? undefined,
-        quotaMetric: body?.error?.quota_metric ?? undefined,
-        retryAfterSeconds,
       },
     );
   }
@@ -145,36 +112,12 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-const quotaScopeLabels: Record<string, string> = {
-  tenant: "企业租户",
-  user: "当前账号",
-  agent: "当前 Agent",
-};
-
-const quotaMetricLabels: Record<string, string> = {
-  credits: "可用积分",
-  runs_per_day: "每日运行次数",
-  model_calls_per_day: "每日模型调用次数",
-  tokens_per_day: "每日 Token 额度",
-  credits_per_day: "每日积分额度",
-  concurrent_runs: "并发运行数",
-};
-
-export function formatQuotaError(scope?: string, metric?: string): string {
-  const scopeLabel = scope ? (quotaScopeLabels[scope] ?? scope) : "";
-  const metricLabel = metric ? (quotaMetricLabels[metric] ?? metric) : "";
-  if (scopeLabel || metricLabel) {
-    return `${scopeLabel}${metricLabel || "用量"}已达到上限，请联系管理员或等待额度重置。`;
-  }
-  return "当前用量或积分已达到上限，请联系管理员或等待额度重置。";
-}
-
 export const controlErrors: Record<string, string> = {
   agent_required: "请先选择一个可用的 Agent 并新建对话。",
   tool_gate_removed: "此次运行已因工具配置更新而中断，请重新发送消息。",
   agent_unavailable: "此会话的 Agent 已不可用，请联系管理员或另开会话。",
-  permission_denied: "当前账号没有执行此操作的权限，请联系管理员分配 Agent 使用角色。",
-  resource_forbidden: "当前账号没有使用该资源的权限，请联系管理员授权。",
+  permission_denied: "当前账号没有执行此操作的权限。",
+  resource_forbidden: "当前账号没有使用该资源的权限。",
   user_auth_required: "请先登录工作助手。",
   invalid_credentials: "账号或密码不正确。",
   model_disabled: "所选模型已禁用，请选择可用模型或联系管理员。",
@@ -191,20 +134,11 @@ export const controlErrors: Record<string, string> = {
   question_parameters_changed: "问题内容已改变，请重新发起请求。",
   invalid_question_answers: "请为每个问题选择一个选项或填写自定义回答。",
   tool_timeout: "工具执行超时；若涉及写操作，请先核实业务结果后再决定是否重试。",
-  quota_exceeded: "当前用量或积分已达到上限，请联系管理员或等待额度重置。",
-  rate_limited: "请求过于频繁，请稍后重试。",
-  rate_limit_unavailable: "限流服务暂时不可用，为保障安全已暂停新请求，请稍后重试。",
 };
 
 export function errorText(error: unknown): string {
   if (error instanceof ContractError) return "运行数据格式不正确，请刷新或联系管理员。";
   if (!(error instanceof ApiError)) return "连接暂时中断，请检查网络后重试。";
-  if (error.code === "quota_exceeded") {
-    return formatQuotaError(error.quotaScope, error.quotaMetric);
-  }
-  if (error.code === "rate_limited" && error.retryAfterSeconds) {
-    return `请求过于频繁，请在 ${error.retryAfterSeconds} 秒后重试。`;
-  }
   const labels: Record<string, string> = {
     ...controlErrors,
     session_busy: "这个会话仍有运行或文件生成任务，请等待完成或先停止。",

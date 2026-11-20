@@ -65,10 +65,7 @@ class RoleView(BaseModel):
     name: str
     description: str
     enabled: bool
-    permissions: list[str]
-    agent_ids: list[str]
     member_count: int = 0
-    agent_count: int = 0
     created_at: str | None = None
     updated_at: str | None = None
 
@@ -135,32 +132,18 @@ async def tenant_role_view(conn: Conn, selected_tenant: str, role_id: str) -> Ro
     row = await fetch_one(
         conn,
         "SELECT r.*,r.created_at::text,r.updated_at::text,"
-        "(SELECT count(*)::int FROM identity_user_roles ur WHERE ur.tenant_id=r.tenant_id AND ur.role_id=r.id) AS member_count,"
-        "(SELECT count(*)::int FROM identity_role_agents rg WHERE rg.tenant_id=r.tenant_id AND rg.role_id=r.id) AS agent_count "
+        "(SELECT count(*)::int FROM identity_user_roles ur WHERE ur.tenant_id=r.tenant_id AND ur.role_id=r.id) AS member_count "
         "FROM identity_roles r WHERE r.tenant_id=%s AND r.id=%s",
         (selected_tenant, role_id),
     )
     if row is None:
         raise ControlError(404, "role_not_found", "角色不存在。")
-    permissions = await fetch_all(
-        conn,
-        "SELECT permission FROM identity_role_permissions WHERE tenant_id=%s AND role_id=%s ORDER BY permission",
-        (selected_tenant, role_id),
-    )
-    agents = await fetch_all(
-        conn,
-        "SELECT agent_id FROM identity_role_agents WHERE tenant_id=%s AND role_id=%s ORDER BY agent_id",
-        (selected_tenant, role_id),
-    )
     return RoleView(
         id=row["id"],
         name=row["name"],
         description=row["description"],
         enabled=row["enabled"],
-        permissions=[item["permission"] for item in permissions],
-        agent_ids=[item["agent_id"] for item in agents],
         member_count=row["member_count"],
-        agent_count=row["agent_count"],
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )

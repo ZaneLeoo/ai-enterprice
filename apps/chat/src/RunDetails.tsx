@@ -1,7 +1,7 @@
 import { Component, type ReactNode } from "react";
 import { AlertTriangleIcon, RotateCcwIcon } from "lucide-react";
-import { controlErrors, formatQuotaError, isActive, type Run, type RunEvent } from "./api";
-import { mono, paper } from "./components/assistant-ui/elements/surfaces";
+import { controlErrors, isActive, type Run } from "./api";
+import { paper } from "./components/assistant-ui/elements/surfaces";
 import { Button } from "./components/ui/button";
 import { cn } from "./lib/utils";
 
@@ -28,27 +28,16 @@ const errors: Record<string, string> = {
 
 export function RunOutcome({
   run,
-  events,
   onRetry,
   disabled,
 }: {
   run: Run | null;
-  events?: RunEvent[] | undefined;
   onRetry: () => void;
   disabled: boolean;
 }) {
   if (!run || isActive(run) || run.status === "succeeded") return null;
-  const quotaEvent = events
-    ?.filter((event) => event.run_id === run.id)
-    .filter((event) => event.kind === "quota.exceeded")
-    .at(-1);
   const outcomeMessage =
-    run.error_code === "quota_exceeded"
-      ? formatQuotaError(
-          quotaEvent?.data.quota_scope ?? undefined,
-          quotaEvent?.data.quota_metric ?? undefined,
-        )
-      : (errors[run.error_code ?? ""] ?? "本次运行已停止。已产生的内容和工具结果已保留。");
+    errors[run.error_code ?? ""] ?? "本次运行已停止。已产生的内容和工具结果已保留。";
   return (
     <div
       className={cn(paper, "mb-2 flex flex-col gap-2 rounded-2xl px-4 py-3 text-sm")}
@@ -61,16 +50,6 @@ export function RunOutcome({
         </strong>
       </div>
       <p className="text-muted-foreground text-[13px] leading-relaxed">{outcomeMessage}</p>
-      {run.trace_id && (
-        <details className="group/run-detail">
-          <summary className="text-muted-foreground hover:text-foreground cursor-pointer text-xs select-none">
-            技术详情
-          </summary>
-          <p className={cn(mono, "text-muted-foreground mt-1 text-[11px] wrap-anywhere")}>
-            Trace ID：{run.trace_id}
-          </p>
-        </details>
-      )}
       <div className="flex flex-wrap items-center gap-2 pt-0.5">
         <Button
           onClick={onRetry}

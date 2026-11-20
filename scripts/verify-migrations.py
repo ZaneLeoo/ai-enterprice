@@ -6,12 +6,21 @@ from uuid import uuid4
 import psycopg
 from alembic import command
 from alembic.config import Config
-from eap_api.config import get_settings
 from psycopg import sql
 from psycopg.types.json import Jsonb
+from sqlalchemy.engine import make_url
+
+from eap_api.config import get_settings
 from eap_api.control_tools import ToolSpec, builtin_spec
 from eap_api.tools import calculator
-from sqlalchemy.engine import make_url
+
+LEGACY_HEAD = "0034_agent_models"
+RETIRED_TABLES = (
+    "usage_credit_ledger", "usage_records", "usage_credit_reservations",
+    "usage_credit_accounts", "usage_price_versions", "governance_model_calls",
+    "governance_counters", "governance_policies", "audit_records",
+    "identity_role_agents", "identity_role_permissions", "identity_permissions",
+)
 
 
 def prepare_retired_policies(dsn):
@@ -69,6 +78,52 @@ def check_retired_policies(dsn):
     print("PASS: Agent grants retained, old ACL/gate schema removed, tool version fingerprint preserved, retired Run/credits/budgets/questions finalized")
 
 
+def check_governance_retirement(config, dsn):
+    with psycopg.connect(dsn) as check:
+        check.execute("INSERT INTO chat_sessions(id,tenant_id,user_id,thread_id,title) VALUES('kept-session','demo-enterprise','migration-user','kept-thread','Kept')")
+        check.execute("INSERT INTO chat_messages(id,session_id,role,content) VALUES('kept-message','kept-session','user','fixture')")
+        check.execute(
+            "INSERT INTO chat_runs(id,session_id,idempotency_key,fingerprint,input,user_message_id,runtime_thread_id,status,snapshot,trace_id,execution_ms) "
+            "VALUES('kept-run','kept-session','kept-key','hash','fixture','kept-message','kept-thread','succeeded',%s,'kept-trace',123)",
+            (Jsonb({"agent_id": "migration-agent", "request_id": "kept-request", "price_version": 1, "credit_reservation_key": "kept-key"}),),
+        )
+        check.execute("INSERT INTO chat_run_events(run_id,seq,kind,data) VALUES('kept-run',1,'model.usage','{}'),('kept-run',2,'quota.exceeded','{}'),('kept-run',3,'run.finished','{\"status\":\"succeeded\"}')")
+        check.execute("INSERT INTO identity_user_roles VALUES('demo-enterprise','migration-user','migration-role')")
+        check.execute("INSERT INTO identity_role_permissions VALUES('demo-enterprise','migration-role','agent.use')")
+        check.execute("INSERT INTO audit_records(id,request_id,trace_id,tenant_id,user_id,run_id,action,status) VALUES('kept-audit','kept-request','kept-trace','demo-enterprise','migration-user','kept-run','run.finished','succeeded')")
+        check.execute(
+            "INSERT INTO artifact_jobs(id,tenant_id,user_id,session_id,run_id,tool_call_id,tool_id,tool_version,format,title,instructions,status,skill_commit,sandbox_image,expires_at,file_key) "
+            "VALUES('kept-job','demo-enterprise','migration-user','kept-session','kept-run','kept-call','builtin:create_document',1,'docx','report','fixture','failed','fixture','fixture',now()+interval '1 day','main')"
+        )
+
+    def check_current():
+        with psycopg.connect(dsn) as check:
+            assert check.execute(
+                "SELECT name FROM unnest(%s::text[]) AS tables(name) WHERE to_regclass(name) IS NOT NULL",
+                (list(RETIRED_TABLES),),
+            ).fetchall() == []
+            assert check.execute("SELECT to_regprocedure('reject_audit_mutation()')").fetchone() == (None,)
+            assert check.execute("SELECT count(*) FROM information_schema.columns WHERE table_name='chat_runs' AND column_name='trace_id'").fetchone() == (0,)
+            assert check.execute("SELECT snapshot,execution_ms FROM chat_runs WHERE id='kept-run'").fetchone() == (
+                {"agent_id": "migration-agent", "request_id": "kept-request"}, 123,
+            )
+            assert check.execute("SELECT seq,kind,data FROM chat_run_events WHERE run_id='kept-run'").fetchall() == [(3, "run.finished", {"status": "succeeded"})]
+            assert check.execute("SELECT content FROM chat_messages JOIN chat_sessions ON chat_sessions.id=chat_messages.session_id WHERE chat_sessions.id='kept-session'").fetchall() == [("fixture",)]
+            assert check.execute("SELECT role_id FROM identity_user_roles WHERE tenant_id='demo-enterprise' AND user_id='migration-user'").fetchall() == [("migration-role",)]
+            assert check.execute("SELECT file_key FROM artifact_jobs WHERE id='kept-job'").fetchone() == ("main",)
+
+    command.upgrade(config, "head")
+    check_current()
+    command.downgrade(config, LEGACY_HEAD)
+    with psycopg.connect(dsn) as check:
+        for table in ("identity_role_agents", "identity_role_permissions", "usage_records", "audit_records"):
+            assert check.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))).fetchone() == (0,)
+        assert check.execute("SELECT execution_ms FROM chat_runs WHERE id='kept-run'").fetchone() == (123,)
+    command.upgrade(config, "head")
+    check_current()
+    print("PASS: governance tables and events removed, membership/session/artifacts/request ID preserved, rollback and re-upgrade verified")
+
+
 def main():
     original = get_settings().database_url.get_secret_value()
     target = "eap_migration_check_" + uuid4().hex
@@ -114,13 +169,13 @@ def main():
                         (str(uuid4()), f"legacy-call-{index}"),
                     )
             prepare_retired_policies(test_dsn)
-            command.upgrade(Config("alembic.ini"), "head")
+            command.upgrade(Config("alembic.ini"), LEGACY_HEAD)
             check_retired_policies(test_dsn)
             with psycopg.connect(test_dsn) as check:
                 keys = check.execute("SELECT file_key FROM artifact_jobs").fetchall()
                 assert len(keys) == 2 and len(set(keys)) == 2
             command.downgrade(Config("alembic.ini"), "0023_artifact_cleanup")
-            command.upgrade(Config("alembic.ini"), "head")
+            command.upgrade(Config("alembic.ini"), LEGACY_HEAD)
             with psycopg.connect(test_dsn) as check:
                 rows = check.execute(
                     "SELECT runs,model_calls,tokens FROM governance_counters"
@@ -129,12 +184,9 @@ def main():
                 check.execute("DELETE FROM chat_runs WHERE id='migration-run'")
                 check.execute("DELETE FROM chat_messages WHERE id='migration-message'")
                 check.execute("DELETE FROM chat_sessions WHERE id='migration-session'")
-                assert (
-                    check.execute("SELECT count(*) FROM usage_records").fetchone()[0]
-                    == 1
-                )
+                assert check.execute("SELECT count(*) FROM usage_records").fetchone() == (1,)
             command.downgrade(Config("alembic.ini"), "0018_tool_confirmations")
-            command.upgrade(Config("alembic.ini"), "head")
+            command.upgrade(Config("alembic.ini"), LEGACY_HEAD)
             with psycopg.connect(test_dsn) as check:
                 assert (
                     check.execute("SELECT count(*) FROM usage_records").fetchone()[0]
@@ -146,6 +198,7 @@ def main():
                     ).fetchone()[0]
                     == 9
                 )
+            check_governance_retirement(Config("alembic.ini"), test_dsn)
             command.downgrade(Config("alembic.ini"), "base")
             command.upgrade(Config("alembic.ini"), "head")
             print(

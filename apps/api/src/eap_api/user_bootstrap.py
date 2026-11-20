@@ -8,7 +8,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, SecretStr
 
 from eap_api.config import get_settings
-from eap_api.control_db import fetch_all, fetch_one
+from eap_api.control_db import fetch_one
 from eap_api.identity import (
     RoleInput,
     UserInput,
@@ -62,18 +62,9 @@ async def bootstrap(payload: BootstrapInput) -> dict[str, Any]:
                     password=user_payload.password,
                 )
 
-            agents = await fetch_all(
-                conn,
-                "SELECT id FROM control_agents WHERE enabled AND published_version IS NOT NULL",
-            )
             role = RoleInput(
                 name="本地 Chat 用户",
                 description="由 init-user.ps1 创建的本地测试角色",
-                permissions=[
-                    "chat.use",
-                    "agent.use",
-                ],
-                agent_ids=[row["id"] for row in agents],
             )
             role_exists = await fetch_one(
                 conn,
@@ -86,7 +77,6 @@ async def bootstrap(payload: BootstrapInput) -> dict[str, Any]:
                 "username": payload.username,
                 "user_id": user_id,
                 "role_id": ROLE_ID,
-                "agents": len(agents),
             }
     finally:
         await store.close()

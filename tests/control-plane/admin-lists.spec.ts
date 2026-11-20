@@ -122,33 +122,12 @@ test("身份列表查询、跨页选择、分页尺寸和三种桌面高度", as
       animations: "disabled",
     });
   }
-  for (const tab of ["租户", "组织", "部门", "人员", "权限分配"]) {
+  for (const tab of ["租户", "组织", "部门", "人员"]) {
     await page.getByRole("tab", { name: tab, exact: true }).click();
     await expect(page.locator(".eap-query-card")).toBeVisible();
     await expect(page.locator(".eap-table-pager").first()).toBeInViewport();
     await expect(page.getByRole("button", { name: "查询", exact: true })).toBeVisible();
     await expect(page.locator(".eap-page-body .ant-spin-spinning")).toHaveCount(0);
-    if (tab === "权限分配") {
-      const filters = page.locator(".eap-role-query");
-      await expect(filters.getByLabel("搜索角色", { exact: true })).toBeVisible();
-      await expect(filters.getByRole("radio")).toHaveCount(3);
-      await expect(filters.getByLabel("创建时间范围")).toHaveCount(0);
-      await filters.getByRole("radio", { name: "停用", exact: true }).check();
-      await filters.getByRole("button", { name: "查询", exact: true }).click();
-      await expect(page.locator(".eap-table-viewport .ant-table-row")).toHaveCount(10);
-      await expect(page.locator(".eap-table-viewport .ant-table-row").first()).toContainText(
-        "停用",
-      );
-      await filters.getByRole("button", { name: "重置", exact: true }).click();
-      await expect(filters.getByRole("radio", { name: "全部", exact: true })).toBeChecked();
-      for (const width of [1366, 1440, 1920]) {
-        await page.setViewportSize({ width, height: 900 });
-        const topPositions = await filters
-          .locator(":scope > .ant-form-item")
-          .evaluateAll((items) => items.map((item) => item.getBoundingClientRect().top));
-        expect(Math.max(...topPositions) - Math.min(...topPositions)).toBeLessThan(2);
-      }
-    }
     await page.screenshot({ path: testInfo.outputPath(`${tab}.png`), animations: "disabled" });
   }
   expect(errors).toEqual([]);
@@ -380,24 +359,6 @@ test("资源卡片真实分页、URL 恢复和 Agent 菜单独立操作", async 
     .getByRole("button", { name: "关闭", exact: true })
     .click();
   expect((await page.request.post(`${api}/agents/${lastAgent}/publish`)).status()).toBe(201);
-  await page.reload();
-  await page.getByRole("tab", { name: "权限分配", exact: true }).click();
-  await expect(page.getByRole("button", { name: /查看成员/ })).toBeEnabled();
-  const roleName = await page.locator(".eap-permission-editor-head strong").first().textContent();
-  await page.getByRole("checkbox", { name: "分配 卡片验收 Agent 10", exact: true }).check();
-  await page.locator('.eap-table-pager [title="2"]').click();
-  await expect(page.locator('.eap-table-pager [title="2"]')).toHaveClass(
-    /ant-pagination-item-active/,
-  );
-  await expect(page.locator(".eap-permission-editor-head")).toContainText(roleName!);
-  await expect(page.getByRole("button", { name: "保存分配", exact: true })).toBeEnabled();
-  await expect(
-    page.getByRole("checkbox", { name: "分配 卡片验收 Agent 10", exact: true }),
-  ).toBeChecked();
-  await page.screenshot({
-    path: testInfo.outputPath("permissions-with-agents.png"),
-    animations: "disabled",
-  });
   expect(errors).toEqual([]);
 });
 

@@ -2,7 +2,7 @@ import { renderGenerativeUI } from "@assistant-ui/generative-ui/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { App } from "./App";
-import { ApiError, errorText, type Run, type RunEvent } from "./api";
+import { type Run, type RunEvent } from "./api";
 import { styledGenerativeUILibrary } from "./components/assistant-ui/elements/generative-ui";
 import {
   GENERATIVE_UI_COMPONENT_ID,
@@ -60,20 +60,6 @@ it("将工具调用直接映射为执行和完成状态", () => {
     expect.objectContaining({ type: "tool-call", result: "已更新", isError: false }),
   ]);
   expect(finished.content).not.toEqual([expect.objectContaining({ approval: expect.anything() })]);
-});
-
-it("格式化配额超限与请求限流错误信息", () => {
-  const quotaErr = new ApiError("quota_exceeded", "req-1", {
-    traceId: "trace-1",
-    quotaScope: "user",
-    quotaMetric: "credits",
-  });
-  expect(errorText(quotaErr)).toContain("当前账号可用积分已达到上限");
-
-  const rateErr = new ApiError("rate_limited", "req-2", {
-    retryAfterSeconds: 42,
-  });
-  expect(errorText(rateErr)).toContain("42 秒后重试");
 });
 
 it("将 present 完成事件的结构化 result 映射为可渲染图表节点并支持官方词表渲染", () => {

@@ -6,10 +6,12 @@ import io
 import json
 import stat
 import zipfile
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -316,6 +318,48 @@ def test_model_code_needs_one_bounded_program() -> None:
         extract_code("```bash\nrm -rf /\n```")
 
 
+@pytest.mark.parametrize("recovers", [True, False])
+def test_presentation_retries_truncated_code(
+    monkeypatch: pytest.MonkeyPatch, recovers: bool
+) -> None:
+    async def check() -> None:
+        @asynccontextmanager
+        async def connection() -> AsyncGenerator[SimpleNamespace]:
+            yield SimpleNamespace(execute=AsyncMock())
+
+        store = cast(Any, SimpleNamespace(pool=SimpleNamespace(connection=connection)))
+        provider = cast(Any, SimpleNamespace(execute=AsyncMock(), cancel=AsyncMock()))
+        svc = ArtifactService(store, Settings(), provider)
+        settings = SimpleNamespace(model_copy=Mock(return_value=object()))
+        limit = ControlError(422, "artifact_code_output_limit", "输出截断")
+        code = AsyncMock(side_effect=[limit, ("python", "complete code")] if recovers else limit)
+        state, persist = AsyncMock(), AsyncMock()
+        monkeypatch.setattr(svc, "model", AsyncMock(return_value=settings))
+        monkeypatch.setattr(svc, "state", state)
+        monkeypatch.setattr(svc, "guard", AsyncMock())
+        monkeypatch.setattr(svc, "code", code)
+        monkeypatch.setattr(svc, "persist", persist)
+        monkeypatch.setattr("eap_api.artifact_service.validate_outputs", Mock(return_value={}))
+        provider.execute.return_value = {"ok": True, "files": {}}
+        job = {"id": "test-job", "format": "pptx"}
+        await svc.generate(job)
+
+        assert code.await_count == (2 if recovers else 3)
+        assert "输出上限" in code.await_args_list[1].args[-2]
+        assert code.await_args_list[1].args[-1] == ""
+        if recovers:
+            provider.execute.assert_awaited_once_with(
+                "test-job", "python", "pptx", "complete code", []
+            )
+            persist.assert_awaited_once_with(job, {}, {})
+        else:
+            provider.execute.assert_not_awaited()
+            persist.assert_not_awaited()
+            state.assert_any_await("test-job", "failed", error="artifact_code_output_limit")
+
+    asyncio.run(check())
+
+
 def test_revocation_interrupts_an_active_external_operation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -363,6 +407,5 @@ def test_runner_outage_cannot_keep_the_parent_model_running(
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-            await manager.rate_limiter.close()
 
     asyncio.run(check())

@@ -17,6 +17,7 @@ import httpx
 import psycopg
 from alembic import command
 from alembic.config import Config
+from check_worker import running_worker
 from cryptography.fernet import Fernet
 from psycopg import sql
 from sqlalchemy.engine import make_url
@@ -27,7 +28,6 @@ from eap_api.control_tools import seed_builtin_tools
 from eap_api.control_ui_components import seed_ui_components
 from eap_api.generative_ui import COMPONENT_ID, TOOL_ID
 from eap_api.identity import hash_password
-from check_worker import running_worker
 from eap_api.main import create_app
 from eap_api.model_config import load_model_settings
 from eap_api.store import Identity
@@ -172,8 +172,7 @@ async def verify(live_model):
                 agent = await request(admin, "POST", "/admin/agents", 201, json={"draft": draft})
                 endpoint = f"/admin/agents/{agent['id']}"
                 await request(admin, "POST", f"{endpoint}/publish", 201)
-                role_payload = {"name": "隔离展示角色", "permissions": ["chat.use", "agent.use"],
-                    "agent_ids": [agent["id"]]}
+                role_payload = {"name": "隔离展示角色", "description": "Generative UI 验收人员分组"}
                 role = await request(admin, "POST", "/admin/identity/roles", 201, json=role_payload)
                 user = await request(
                     admin,
@@ -199,15 +198,6 @@ async def verify(live_model):
                     "/auth/login",
                     json={"username": "present-user", "password": PASSWORD},
                 )
-                # This one-off account exercises many schema-heavy model turns.
-                # Do not change deployment defaults or persistent user balances.
-                await request(
-                    admin,
-                    "PATCH",
-                    f"/admin/usage/accounts/demo-enterprise/{user['id']}",
-                    json={"balance": "10000.0000"},
-                )
-
                 async def start(agent_id=None, expected=True):
                     state.update(expected=expected)
                     session = await request(
@@ -256,13 +246,9 @@ async def verify(live_model):
                 await check_run(expected=False)
                 await request(admin, "PUT", endpoint, json={"draft": draft})
                 await request(admin, "POST", f"{endpoint}/publish", 201)
-                await request(admin, "PUT", f"/admin/identity/roles/{role['id']}", json={**role_payload, "agent_ids": []})
-                assert await request(owner, "GET", "/agents") == []
-                await request(owner, "POST", "/sessions", 403, json={"agent_id": agent["id"]})
-                await request(admin, "PUT", f"/admin/identity/roles/{role['id']}", json=role_payload)
-                print("PASS: explicit Agent binding, unbound renderer exclusion, 30-point SSE/replay and Agent revocation")
+                print("PASS: Agent renderer binding, unbound renderer exclusion and 30-point SSE/replay")
 
-                for revoke in ("switch", "grant"):
+                for revoke in ("switch",):
                     state["pause"] = True
                     ready.clear()
                     release.clear()
@@ -276,8 +262,6 @@ async def verify(live_model):
                         seeded = next(item for item in await request(admin, "GET", "/admin/ui-components") if item["id"] == COMPONENT_ID)
                         assert not seeded["enabled"] and seeded["display_name"] == "管理员改名"
                         assert seeded["current_version"] == 1
-                    else:
-                        await request(admin, "PUT", f"/admin/identity/roles/{role['id']}", json={**role_payload, "agent_ids": []})
                     release.set()
                     for _ in range(200):
                         done = await app.state.run_manager.runs.get(run["id"], Identity("demo-enterprise", user["id"]))
@@ -287,11 +271,10 @@ async def verify(live_model):
                     assert done["status"] == "failed" and done["error_code"] in {"ui_component_unavailable", "resource_forbidden"}
                     await request(admin, "PATCH", f"/admin/ui-components/{COMPONENT_ID}",
                         json={"display_name": component["display_name"], "description": component["description"], "enabled": True})
-                    await request(admin, "PUT", f"/admin/identity/roles/{role['id']}", json=role_payload)
                     transcript = await request(owner, "GET", f"/sessions/{session['id']}/transcript-events")
                     assert not any(item["kind"] == "tool.completed" for item in transcript)
                 state["pause"] = False
-                print("PASS: component disable and Agent revocation during model I/O block dispatch; seeding preserves admin configuration")
+                print("PASS: component disable during model I/O blocks dispatch; seeding preserves admin configuration")
                 if live_model:
                     await request(admin, "PUT", f"/admin/models/{model['id']}", json={
                         "display_name": "真实模型验收", "api_key": live_model.api_key.get_secret_value(),

@@ -18,12 +18,12 @@ API 启动时幂等登记种子；版本变化走既有不可变 manifest / Tool
 
 全新数据库该种子为 v1。本地验收的两版草稿依次修正了数值上限的 JSONB 往返表示、硅基流动对超大 Schema 数值的兼容性，按不可变规则保留历史并发布为 v3；当前本机组件／工具版本为 v3，输出 renderer 和词表协议一致。Gemini 对该 renderer 明确支持 v1/v2/v3，并始终使用快照中的实际版本；不要把 npm 版本、数据库序号混为一谈或自动接受任意未来版本。
 
-- 人员通过角色获得 Agent 的使用授权，工具与组件的使用范围来自该 Agent 的发布版本。
+- 已登录用户可以使用当前租户内已启用且已发布的 Agent，工具与组件的使用范围来自该 Agent 的发布版本。
 - Agent 需绑定 `builtin:present` 工具和该组件版本。只绑定工具时，从工具快照和模型工具列表同时移除 `present`。绑定资源失效则沿用 Agent 不可用的拒绝规则。
 - 每次模型及工具调度实时检查当前 Agent 授权和资源开关。流式模型输出期间撤销 Agent 或禁用资源，尚未执行的 `present` 被拒绝。
 - 直接构造 `AgentRuntime` 时也必须有组件快照；模型工具表和 middleware 执行白名单都实施过滤。
 
-管理员在 Agent 编排中绑定上述工具和组件，再在权限分配页给角色分配 Agent。`scripts/init-user.ps1` 显式初始化会纳入可用的已发布 Agent，并更新账号密码。
+管理员在 Agent 编排中绑定上述工具和组件并发布 Agent。`scripts/init-user.ps1` 只初始化本地账号和组织角色，登录后由当前租户的 Agent 目录提供可用 Agent。
 
 默认及自定义 Agent 都在运行时追加通用提示：画图、表格、指标看板、时间线优先用可用的 `present`；正文简短总结，不重复 ASCII 图；示例须标注模拟数据。既有数据库发布 Agent 自动获得后缀，不需改提示词或重新发布。
 
@@ -80,7 +80,7 @@ OpenAI function `parameters` 顶层为 `type: object`，必填 `_type`，合并�
 - `_key` 可选字符串；children 限节点数组，文本使用 Text 等节点。完整字段见发布 manifest 的 `data_schema`。
 - 官方 0.0.9 `Card.background` 是颜色字符串。兼容布尔值输入，但规范化为使用默认 Card 面板、不覆盖主题；字符串只接受六位十六进制颜色，不开放任意 CSS / URL。
 - 官方 `series` 使用 `label`，没有 `key`；兼容接收 `series[].key` 后移除。`Col.justify` 同样移除，Col 使用官方 gap/align；Row.justify 正常传递。
-- 常见 Bearer、API Key / 明文凭据模式和 JSON 代码块中的凭据字段脱敏。树在总大小限制内保留完整结构与数组；普通工具摘要及独立审计仍采用原有严格限长。
+- 对常见 Bearer、API Key、明文凭据和 JSON 代码块中的凭据字段脱敏。组件树在总大小限制内保留结构和数组，普通工具摘要使用独立的长度限制。
 
 ## SSE / transcript-events：给 Gemini
 

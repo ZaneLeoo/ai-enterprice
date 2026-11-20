@@ -9,7 +9,7 @@ from eap_api.agent_catalog import resolve_agent_for_principal, select_agent_mode
 from eap_api.chat_contract import SessionDetail, SessionView
 from eap_api.control_errors import ControlError
 from eap_api.identity import Principal
-from eap_api.identity_auth import PrincipalDep, require_permission
+from eap_api.identity_auth import PrincipalDep
 from eap_api.store import ChatStore, StoreError
 from eap_api.store_dependencies import StoreDep, get_store
 
@@ -33,7 +33,6 @@ class SessionTitle(BaseModel):
 async def create_session(
     payload: SessionInput, store: StoreDep, principal: PrincipalDep
 ) -> dict[str, Any]:
-    require_permission(principal, "chat.use")
     async with store.pool.connection() as conn:
         agent = await resolve_agent_for_principal(conn, payload.agent_id, principal)
         await select_agent_model(conn, agent)
@@ -42,7 +41,6 @@ async def create_session(
 
 @router.get("", response_model=list[SessionView])
 async def list_sessions(store: StoreDep, principal: PrincipalDep) -> list[dict[str, Any]]:
-    require_permission(principal, "chat.use")
     sessions = await store.list_sessions(principal.identity)
     visible: list[dict[str, Any]] = []
     for session in sessions:
@@ -61,7 +59,6 @@ async def ensure_session_access(
     *,
     session: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    require_permission(principal, "chat.use")
     current = session or await store.session(session_id, principal.identity)
     if current.get("agent_id") is None:
         return current

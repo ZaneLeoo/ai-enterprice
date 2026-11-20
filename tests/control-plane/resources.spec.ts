@@ -151,13 +151,6 @@ test("后台配置与版本管理 → 官方选择器 → 已发布 Agent 真实
     animations: "disabled",
   });
 
-  const agentRows = await page.request.get("http://127.0.0.1:5173/api/v1/admin/agents");
-  const selectedAgent = (
-    (await agentRows.json()) as {
-      id: string;
-      draft: { name: string; tools: { id: string }[]; skills: { id: string }[] };
-    }[]
-  ).find((item) => item.draft.name === "浏览器验收助手")!;
   const userResponse = await page.request.post(
     "http://127.0.0.1:5173/api/v1/admin/identity/users",
     {
@@ -175,8 +168,6 @@ test("后台配置与版本管理 → 官方选择器 → 已发布 Agent 真实
     {
       data: {
         name: "浏览器运行角色",
-        permissions: ["chat.use", "agent.use"],
-        agent_ids: [selectedAgent.id],
       },
     },
   );

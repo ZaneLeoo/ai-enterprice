@@ -96,18 +96,6 @@
       "title": "EventEnvelope[Literal['message.delta', 'message.completed'], MessageData]",
       "type": "object"
     },
-    "EventEnvelope_Literal_exceeded___QuotaExceededData_": {
-      "properties": {
-        "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
-        "data": { "$ref": "#/$defs/QuotaExceededData" },
-        "kind": { "const": "quota.exceeded", "title": "Kind", "type": "string" },
-        "run_id": { "title": "Run Id", "type": "string" },
-        "seq": { "minimum": 1, "title": "Seq", "type": "integer" }
-      },
-      "required": ["run_id", "seq", "kind", "data", "created_at"],
-      "title": "EventEnvelope[Literal['quota.exceeded'], QuotaExceededData]",
-      "type": "object"
-    },
     "EventEnvelope_Literal_finished___FinishedData_": {
       "properties": {
         "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
@@ -166,18 +154,6 @@
       },
       "required": ["run_id", "seq", "kind", "data", "created_at"],
       "title": "EventEnvelope[Literal['run.started', 'run.resumed'], RunningData]",
-      "type": "object"
-    },
-    "EventEnvelope_Literal_usage___ModelUsageData_": {
-      "properties": {
-        "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
-        "data": { "$ref": "#/$defs/ModelUsageData" },
-        "kind": { "const": "model.usage", "title": "Kind", "type": "string" },
-        "run_id": { "title": "Run Id", "type": "string" },
-        "seq": { "minimum": 1, "title": "Seq", "type": "integer" }
-      },
-      "required": ["run_id", "seq", "kind", "data", "created_at"],
-      "title": "EventEnvelope[Literal['model.usage'], ModelUsageData]",
       "type": "object"
     },
     "EventEnvelope_Literal_waiting_input___WaitingData_": {
@@ -283,31 +259,6 @@
       },
       "required": ["text", "purpose", "source"],
       "title": "MessageSegmentData",
-      "type": "object"
-    },
-    "ModelUsageData": {
-      "additionalProperties": true,
-      "properties": {
-        "cached_input_tokens": { "minimum": 0, "title": "Cached Input Tokens", "type": "integer" },
-        "input_tokens": { "minimum": 0, "title": "Input Tokens", "type": "integer" },
-        "is_estimated": { "title": "Is Estimated", "type": "boolean" },
-        "model": { "title": "Model", "type": "string" },
-        "model_call_id": { "title": "Model Call Id", "type": "string" },
-        "output_tokens": { "minimum": 0, "title": "Output Tokens", "type": "integer" },
-        "provider": { "title": "Provider", "type": "string" },
-        "reasoning_tokens": { "minimum": 0, "title": "Reasoning Tokens", "type": "integer" }
-      },
-      "required": [
-        "model_call_id",
-        "provider",
-        "model",
-        "input_tokens",
-        "cached_input_tokens",
-        "reasoning_tokens",
-        "output_tokens",
-        "is_estimated"
-      ],
-      "title": "ModelUsageData",
       "type": "object"
     },
     "Question": {
@@ -417,30 +368,6 @@
       },
       "required": ["status"],
       "title": "QueuedData",
-      "type": "object"
-    },
-    "QuotaExceededData": {
-      "additionalProperties": true,
-      "properties": {
-        "error_code": { "const": "quota_exceeded", "title": "Error Code", "type": "string" },
-        "quota_metric": {
-          "anyOf": [{ "type": "string" }, { "type": "null" }],
-          "default": null,
-          "title": "Quota Metric"
-        },
-        "quota_scope": {
-          "anyOf": [{ "type": "string" }, { "type": "null" }],
-          "default": null,
-          "title": "Quota Scope"
-        },
-        "retry_after_seconds": {
-          "anyOf": [{ "type": "integer" }, { "type": "null" }],
-          "default": null,
-          "title": "Retry After Seconds"
-        }
-      },
-      "required": ["error_code"],
-      "title": "QuotaExceededData",
       "type": "object"
     },
     "RunningData": {
@@ -678,11 +605,9 @@
       "message.completed": "#/$defs/EventEnvelope_Literal_delta__completed___MessageData_",
       "message.delta": "#/$defs/EventEnvelope_Literal_delta__completed___MessageData_",
       "message.segment.completed": "#/$defs/EventEnvelope_Literal_completed___MessageSegmentData_",
-      "model.usage": "#/$defs/EventEnvelope_Literal_usage___ModelUsageData_",
       "question.cancelled": "#/$defs/EventEnvelope_Literal_cancelled___QuestionCancelledData_",
       "question.completed": "#/$defs/EventEnvelope_Literal_completed___QuestionCompletedData_",
       "question.required": "#/$defs/EventEnvelope_Literal_required___QuestionRequiredData_",
-      "quota.exceeded": "#/$defs/EventEnvelope_Literal_exceeded___QuotaExceededData_",
       "run.cancelling": "#/$defs/EventEnvelope_Literal_cancelling___CancellingData_",
       "run.finished": "#/$defs/EventEnvelope_Literal_finished___FinishedData_",
       "run.queued": "#/$defs/EventEnvelope_Literal_queued___QueuedData_",
@@ -708,8 +633,6 @@
     { "$ref": "#/$defs/EventEnvelope_Literal_completed__failed__cancelled___ToolData_" },
     { "$ref": "#/$defs/EventEnvelope_Literal_required___QuestionRequiredData_" },
     { "$ref": "#/$defs/EventEnvelope_Literal_completed___QuestionCompletedData_" },
-    { "$ref": "#/$defs/EventEnvelope_Literal_cancelled___QuestionCancelledData_" },
-    { "$ref": "#/$defs/EventEnvelope_Literal_exceeded___QuotaExceededData_" },
-    { "$ref": "#/$defs/EventEnvelope_Literal_usage___ModelUsageData_" }
+    { "$ref": "#/$defs/EventEnvelope_Literal_cancelled___QuestionCancelledData_" }
   ]
 }

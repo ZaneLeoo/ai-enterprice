@@ -100,11 +100,6 @@ async def get_identity(principal: PrincipalDep) -> Identity:
 IdentityDep = Annotated[Identity, Depends(get_identity)]
 
 
-def require_permission(principal: Principal, permission: str) -> None:
-    if permission not in principal.permissions:
-        raise ControlError(403, "permission_denied", "当前账号没有执行此操作的权限。")
-
-
 async def create_user_session(
     store: ChatStore, username: str, password: str, *, tenant_code: str | None = None
 ) -> tuple[str, Principal]:
@@ -280,6 +275,5 @@ __all__ = [
     "get_identity",
     "get_identity_store",
     "get_principal",
-    "require_permission",
     "router",
 ]

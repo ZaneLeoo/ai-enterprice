@@ -32,7 +32,6 @@ describe("服务端生成的流式与回放契约", () => {
     { kind: "run.finished", data: { status: "running" } },
     { kind: "run.unknown", data: {} },
     { kind: "question.required", data: { question_id: "q" } },
-    { kind: "model.usage", data: { model_call_id: "call" } },
     { kind: "message.delta", data: { text: "ok" }, seq: 0 },
     { kind: "message.delta", data: { text: "ok" }, seq: "1" },
     { kind: "message.delta", data: { text: "ok" }, created_at: "invalid" },
@@ -68,7 +67,7 @@ describe("服务端生成的流式与回放契约", () => {
   });
 
   it("识别两端共享的标准错误结构", () => {
-    expect(isErrorResponse({ error: { code: "quota_exceeded", message: "超额" } })).toBe(true);
+    expect(isErrorResponse({ error: { code: "request_failed", message: "请求失败" } })).toBe(true);
     expect(isErrorResponse({ error: { code: 1 } })).toBe(false);
     expect(isErrorResponse("<html>gateway</html>")).toBe(false);
   });

@@ -357,7 +357,7 @@ export function UsersPanel({ data, busy, action, selectedTenant, onTenantChange 
               }))}
             />
           </Form.Item>
-          <Form.Item name="role_ids" label="角色" extra="角色权限可在“权限分配”页面统一维护。">
+          <Form.Item name="role_ids" label="角色" extra="角色用于组织分类和人员分组。">
             <Select
               mode="multiple"
               allowClear

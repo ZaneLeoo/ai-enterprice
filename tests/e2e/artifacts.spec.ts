@@ -167,10 +167,6 @@ for (const { mode, format, tool, mime, icon } of cases) {
             tenant_id: "tenant",
           },
         });
-      } else if (path.endsWith("/usage/me")) {
-        await route.fulfill({
-          json: { available_balance: "100", display_balance: "100.00", status: "ok" },
-        });
       } else if (path.endsWith("/transcript-events")) await route.fulfill({ json: events });
       else if (path.endsWith("/runs")) await route.fulfill({ json: [run] });
       else if (path.endsWith("/office-session"))

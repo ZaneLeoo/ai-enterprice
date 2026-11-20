@@ -46,11 +46,11 @@ LightRAG 的混合检索返回引擎排名，来源字段 `ranking="engine_rank"
 
 2026-11-13 更新。Agent 的 `knowledge_bases` 指定资料范围，发布时自动补齐缺失的 `mcp:knowledge:knowledge_search` 并固定当前已确认版本。Admin 选择、重新打开或保存 Agent 时也自动关联该工具。显式指定的版本保持原值，服务禁用、Schema 待确认或版本漂移会阻止发布。
 
-成员通过角色获得 Agent 后，即可检索该 Agent 绑定知识库内当前有效的已索引文档。工具、知识库和文档的独立成员授权已移除。上传和文档返回结构移除 `access_level`、`user_grant_count`、`role_grant_count`，后台移除知识库角色授权和文档授权入口，对应接口返回 404。
+本租户登录成员可通过已启用且已发布的 Agent 检索其绑定知识库内当前有效的已索引文档。工具、知识库和文档的独立成员授权已移除。上传和文档返回结构移除 `access_level`、`user_grant_count`、`role_grant_count`，后台移除知识库角色授权和文档授权入口，对应接口返回 404。
 
-迁移 `0030_agent_only_authorization` 删除旧文档 ACL。既有文档按 Agent 的整库绑定生效。检索运行凭证、租户、有效索引、文档状态与版本实时验证，来源 URL 通过当前授权 Agent 重新检查可访问范围。
+迁移 `0030_agent_only_authorization` 删除旧文档 ACL。既有文档按 Agent 的整库绑定生效。检索时实时验证运行凭证、租户、有效索引、文档状态与版本。来源 URL 通过当前可用的 Agent 重新检查可访问范围。
 
-回归使用 `scripts/verify-knowledge-permissions.py` 验证只绑知识库发布、固定版本、实际 MCP 检索、Agent 撤权及来源隔离。`tests/control-plane/knowledge-bindings.spec.ts` 验证自动关联和新页面结构。
+回归使用知识库工作台脚本验证只绑知识库发布、固定版本、实际 MCP 检索、资源状态变化及来源隔离。`tests/control-plane/knowledge-bindings.spec.ts` 验证自动关联和新页面结构。
 
 ## 分段边界修正与统一文件预览（v4）
 
@@ -277,7 +277,7 @@ config 为本次完整生效配置；fallback_reason 没有错误时为 null。�
 
 `knowledge_search(query,context_token)` 参数保持不变，依次使用每个授权知识库保存的策略，和管理端共用 search。每库先按自身阈值和 top_k 选取，多库按“库内第 1 名、各库第 2 名……”交错合并，库 ID 稳定打破平局，整体最多 20 段；不直接比较不同模型/检索策略的分数。
 
-检索前固定可见文档**及版本/任务**；Embedding 后重载当前身份、Agent 授权、知识库绑定和文档有效版本；外部 Rerank 前后再复核；返回前最后核对版本。期间新增授权不会扩大初始集合，撤权、删除、重建、换版均剔除旧结果。只会将调用时仍获授权的内容发送至配置好的 Rerank 服务。全文检索也执行相同的权限复核，独立来源 URL 沿用实时权限检查。
+检索前固定可见文档及其版本和任务。Embedding 后重查当前身份、租户、Agent 状态、知识库绑定和文档有效版本。外部 Rerank 前后再次复核，返回前最后核对版本。新增资源不扩大本次初始集合，停用、删除、重建或换版会剔除旧结果。Rerank 仅接收复核通过的内容。全文检索和来源 URL 也检查当前可见性。
 
 迁移 `0020_knowledge_configuration` 为 knowledge_bases 增加两个 JSONB 对象，为 index_jobs 增加可空的配置快照；旧行保留旧偏移与任务信息。`0021_knowledge_index_modes` 增加索引方式/模型引用快照、关键词数组与 GIN、租户复合键的子块表，父块向量允许为空。模型引用使用外键保护，已被知识库或历史索引引用的模型可停用而不能删除。
 

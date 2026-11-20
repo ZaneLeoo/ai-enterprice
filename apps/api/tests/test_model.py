@@ -94,7 +94,7 @@ def test_credentials_are_masked_and_settings_are_immutable(settings: ModelSettin
         settings.name = "another-model"  # pyright: ignore[reportAttributeAccessIssue]
 
 
-def test_streaming_model_requests_include_usage(settings: ModelSettings) -> None:
+def test_streaming_model_requests_skip_usage_collection(settings: ModelSettings) -> None:
     http_client = httpx.Client()
     http_async_client = httpx.AsyncClient()
     model = create_chat_model(
@@ -103,12 +103,12 @@ def test_streaming_model_requests_include_usage(settings: ModelSettings) -> None
         http_client=http_client,
         http_async_client=http_async_client,
     )
-    assert model.stream_usage is True
+    assert model.stream_usage is False
     asyncio.run(http_async_client.aclose())
     http_client.close()
 
 
-def test_compatible_adapter_normalizes_gateway_reasoning_and_cumulative_usage() -> None:
+def test_compatible_adapter_normalizes_gateway_reasoning() -> None:
     http_client = httpx.Client()
     http_async_client = httpx.AsyncClient()
     model = create_chat_model(
@@ -134,24 +134,19 @@ def test_compatible_adapter_normalizes_gateway_reasoning_and_cumulative_usage() 
                         "finish_reason": None,
                     }
                 ],
-                "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12},
             },
             AIMessageChunk,
             {},
         )
         assert first.message.additional_kwargs["reasoning_content"] == "先检查"
-        assert first.message.usage_metadata is None
-
         final = model._convert_chunk_to_generation_chunk(
             {
                 "choices": [],
-                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
             },
             AIMessageChunk,
             {},
         )
-        assert final.message.usage_metadata["input_tokens"] == 10
-        assert final.message.usage_metadata["output_tokens"] == 5
+        assert final is not None
 
         result = model._create_chat_result(
             {

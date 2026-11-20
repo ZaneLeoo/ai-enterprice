@@ -4,7 +4,7 @@
 
 `ask_user_question` 发布 `code:user_input:1` 合同，`write_todos` 发布 `code:session_state:1` 合同。工具输入和输出 JSON Schema 可从管理 API 查询。
 
-2026-11-13 起，角色仅分配 Agent，工具随 Agent 发布配置加载。运行和恢复检查当前账号、Agent 授权、绑定版本、工具启停和配额。工具注册表已移除 `read_only/effect/write_enabled`。补充提问使用 `waiting_input` 和原生 interrupt，回答后重新排队并从 Checkpoint 恢复。
+工具随 Agent 发布配置加载。运行和恢复检查当前账号、租户、Agent 启停、绑定版本和工具启停。工具注册表已移除 `read_only/effect/write_enabled`。补充提问使用 `waiting_input` 和原生 interrupt，回答后重新排队并从 Checkpoint 恢复。
 
 ## 提问
 
@@ -41,7 +41,7 @@
 
 提问必须单独占用一次模型工具轮次。模型同一轮返回提问及其他工具，或者返回多个提问调用时，整个工具批次会收到错误结果，可由模型重新组织调用。
 
-服务端为每个 `(run_id, tool_call_id)` 保存唯一提问记录。在原 Checkpoint Thread 内执行 LangGraph interrupt，Run 状态变为 `waiting_input`，事件和状态在同一数据库事务内持久化。等待期间保留单活动 Run 与并发配额占用，暂停模型和工具执行。SSE 仍使用现有 `run_event` 包装和事件游标。
+服务端为每个 `(run_id, tool_call_id)` 保存唯一提问记录。在原 Checkpoint Thread 内执行 LangGraph interrupt，Run 状态变为 `waiting_input`，事件和状态在同一数据库事务内持久化。会话在等待期间保留当前活动 Run，并暂停模型和工具执行。SSE 仍使用现有 `run_event` 包装和事件游标。
 
 `question.required` 的 data
 
@@ -149,4 +149,4 @@ docker compose run --rm --no-deps -T `
   api /app/.venv/bin/python /checks/verify-interaction-tools.py
 ```
 
-验收覆盖并发重复回答、所有者/租户隔离、非法答案、单活动 Run、配额、取消/回答竞态、超时、重启、紧急禁用、权限撤销、默认与已发布 Agent 绑定、完整 30 项回放、跨 Run 更新和清空，以及迁移升级/降级/再升级。模型行为使用离线模拟响应，产品交互和真实模型提问质量由主线程继续验收。
+验收覆盖并发重复回答、所有者和租户隔离、非法答案、会话单活动 Run、取消与回答竞态、超时、重启、工具禁用、已发布 Agent 绑定、完整 30 项回放、跨 Run 更新和清空，以及迁移升级、降级和再升级。模型行为使用离线模拟响应，真实模型提问质量由产品验收覆盖。

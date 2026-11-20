@@ -7,6 +7,11 @@ from uuid import uuid4
 import psycopg
 from alembic import command
 from alembic.config import Config
+from psycopg import sql
+from psycopg.errors import ForeignKeyViolation
+from pydantic import SecretStr
+from sqlalchemy.engine import make_url
+
 from eap_api.admin_auth import password_matches
 from eap_api.config import get_settings
 from eap_api.control_errors import ControlError
@@ -26,10 +31,6 @@ from eap_api.identity import (
 from eap_api.identity_admin import list_departments, list_users
 from eap_api.identity_auth import create_user_session, revoke_user_session
 from eap_api.store import ChatStore, Identity
-from psycopg import sql
-from psycopg.errors import ForeignKeyViolation
-from pydantic import SecretStr
-from sqlalchemy.engine import make_url
 
 
 async def verify_departments(store, identity, other_identity):
@@ -224,16 +225,7 @@ async def verify(database_url):
                 payload.password.get_secret_value(), row["password_hash"]
             )
             assert "password" not in user.model_dump_json()
-            assert not (await resolve_principal(conn, identity)).permissions
-            await conn.execute("INSERT INTO control_models(id,display_name) VALUES('identity-model','Identity')")
-            await conn.execute("INSERT INTO control_agents(id,draft_model_id,draft) VALUES('mes-agent','identity-model','{}')")
-            role = RoleInput.model_validate(
-                {
-                    "name": "工单查询",
-                    "permissions": ["chat.use", "agent.use"],
-                    "agent_ids": ["mes-agent"],
-                }
-            )
+            role = RoleInput(name="工单查询", description="工单团队人员分组")
             # Identical role IDs in different tenants must remain separate.
             await save_role(conn, "demo-enterprise", "operator", role, create=True)
             await save_role(
@@ -242,17 +234,17 @@ async def verify(database_url):
             await save_role(conn, "other", "other-only", role, create=True)
             await replace_user_roles(conn, identity, ["operator"])
             await replace_user_roles(conn, other_identity, ["operator"])
-            allowed = await resolve_principal(conn, identity)
-            assert allowed.allows_agent("mes-agent")
-            assert not allowed.allows_agent("another-agent")
-            assert not (await resolve_principal(conn, other_identity)).allows_agent("mes-agent")
+            principal = await resolve_principal(conn, identity)
+            assert principal.identity == identity and principal.role_ids == {"operator"}
+            other_principal = await resolve_principal(conn, other_identity)
+            assert other_principal.identity == other_identity and other_principal.role_ids == {"operator"}
             try:
                 await replace_user_roles(conn, identity, ["other-only"])
             except ControlError as error:
                 assert error.code == "role_not_found"
             else:
                 raise AssertionError("cross-tenant role assignment accepted")
-            assert (await resolve_principal(conn, identity)).allows_agent("mes-agent")
+            assert (await resolve_principal(conn, identity)).role_ids == {"operator"}
             # The composite FK also rejects crossing tenants outside the service.
             try:
                 async with conn.transaction():
@@ -264,29 +256,14 @@ async def verify(database_url):
                 pass
             else:
                 raise AssertionError("database accepted cross-tenant role membership")
-            try:
-                await save_role(
-                    conn,
-                    "demo-enterprise",
-                    "operator",
-                    RoleInput(
-                        name="invalid",
-                        permissions=["arbitrary.permission"],
-                        agent_ids=[],
-                    ),
-                )
-            except ControlError as error:
-                assert error.code == "unknown_permission"
-            else:
-                raise AssertionError("unknown permission accepted")
-            assert (await resolve_principal(conn, identity)).allows_agent("mes-agent")
+            assert (await resolve_principal(conn, identity)).role_ids == {"operator"}
             await save_role(
                 conn,
                 "demo-enterprise",
                 "operator",
                 role.model_copy(update={"enabled": False}),
             )
-            assert not (await resolve_principal(conn, identity)).permissions
+            assert (await resolve_principal(conn, identity)).role_ids == frozenset()
             await save_role(conn, "demo-enterprise", "operator", role)
             await verify_departments(store, identity, other_identity)
             await conn.execute(
@@ -311,7 +288,7 @@ async def verify(database_url):
                 enabled=True,
                 password=SecretStr("reset-test-only-password"),
             )
-            assert (await resolve_principal(conn, identity)).allows_agent("mes-agent")
+            assert (await resolve_principal(conn, identity)).role_ids == {"operator"}
             await conn.execute(
                 "UPDATE identity_tenants SET enabled=false WHERE id='demo-enterprise'"
             )
@@ -322,7 +299,7 @@ async def verify(database_url):
             else:
                 raise AssertionError("disabled tenant accepted")
         print(
-            "PASS: salted accounts, default deny, capability/resource intersection, tenant FKs, atomic role updates, revocation"
+            "PASS: salted accounts, tenant FKs, atomic role membership updates and account revocation"
         )
     finally:
         await store.close()

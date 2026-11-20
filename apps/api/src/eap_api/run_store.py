@@ -12,14 +12,12 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from eap_api.artifact_contract import FORMATS, job_receipt
-from eap_api.audit import audit_run_event
 from eap_api.chat_contract import run_event_adapter
 from eap_api.generative_ui import has_component, presentation_result
 from eap_api.interaction_contract import INTERACTION_NAMES, TodoListInput, interaction_result
 from eap_api.knowledge_contract import KNOWLEDGE_TOOL_NAME, source_cards
 from eap_api.redaction import redact
 from eap_api.store import ChatStore, Identity, StoreError
-from eap_api.usage import record_model_usage, settle_reservation
 from eap_api.web_contract import WEB_TOOL_NAMES, validated_web_previews, web_source_cards
 
 TERMINAL = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
@@ -49,7 +47,6 @@ async def record(
         "INSERT INTO chat_run_events(run_id,seq,kind,data) VALUES(%s,%s,%s,%s)",
         (run_id, row["seq"], kind, Jsonb(data)),
     )
-    await audit_run_event(conn, run_id, row["seq"], kind, data)
 
 
 async def tool_finished(conn: AsyncConnection[dict[str, Any]], run_id: str, call_id: str) -> bool:
@@ -208,8 +205,8 @@ class RunStore:
                     (user_message_id, session_id, run_id, message),
                 )
             cur = await conn.execute(
-                """INSERT INTO chat_runs(id,session_id,idempotency_key,fingerprint,input,user_message_id,retry_of,runtime_thread_id,status,snapshot,trace_id)
-                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'queued',%s,%s) RETURNING *""",
+                """INSERT INTO chat_runs(id,session_id,idempotency_key,fingerprint,input,user_message_id,retry_of,runtime_thread_id,status,snapshot)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'queued',%s) RETURNING *""",
                 (
                     run_id,
                     session_id,
@@ -220,21 +217,10 @@ class RunStore:
                     retry_of,
                     f"{session['thread_id']}:{run_id}",
                     Jsonb(resolved),
-                    uuid4().hex,
                 ),
             )
             run = await cur.fetchone()
             assert run is not None
-            if resolved.get("credit_reservation_key"):
-                await conn.execute(
-                    "UPDATE usage_credit_reservations SET run_id=%s WHERE tenant_id=%s AND user_id=%s AND idempotency_key=%s",
-                    (
-                        run_id,
-                        identity.tenant_id,
-                        identity.user_id,
-                        resolved["credit_reservation_key"],
-                    ),
-                )
             await record(conn, run_id, "run.queued", {"status": "queued"})
             await conn.execute(
                 "UPDATE chat_sessions SET updated_at=now(),title=CASE WHEN title='新对话' THEN %s ELSE title END WHERE id=%s",
@@ -377,8 +363,6 @@ class RunStore:
                 await conn.execute(
                     "UPDATE chat_runs SET output=%s WHERE id=%s", (data["text"], run_id)
                 )
-            elif kind == "model.usage":
-                await record_model_usage(conn, run_id, data)
             await record(conn, run_id, kind, data)
 
     async def finish(
@@ -446,10 +430,6 @@ class RunStore:
                     ),
                 )
             await record(conn, run_id, "run.finished", {"status": status, "error_code": error_code})
-            from eap_api.quotas import release_run_budgets
-
-            await release_run_budgets(conn, run_id)
-            await settle_reservation(conn, run_id)
             await conn.execute(
                 "UPDATE chat_sessions SET updated_at=now() WHERE id=%s", (row["session_id"],)
             )

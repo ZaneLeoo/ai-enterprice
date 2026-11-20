@@ -12,7 +12,6 @@ from fastapi.responses import FileResponse, StreamingResponse
 
 from eap_api.admin_auth import check_origin
 from eap_api.artifact_service import TERMINAL_JOBS, ArtifactService
-from eap_api.audit import append_audit
 from eap_api.control_db import fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.identity import Principal
@@ -157,16 +156,6 @@ async def file_response(
         else "image/png"
     )
     path = svc.storage.file(artifact_id, name)
-    async with svc.store.pool.connection() as conn:
-        await append_audit(
-            conn,
-            tenant_id=principal.identity.tenant_id,
-            user_id=principal.identity.user_id,
-            session_id=row["session_id"],
-            action="artifact." + kind,
-            resource_type="artifact",
-            resource_id=artifact_id,
-        )
     return FileResponse(
         path,
         media_type=mime_type,

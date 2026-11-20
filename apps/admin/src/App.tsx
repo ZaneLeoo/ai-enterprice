@@ -18,12 +18,8 @@ import {
   BookOpen,
   Bot,
   Building2,
-  Coins,
   Cpu,
   ExternalLink,
-  FileText,
-  Gauge,
-  KeyRound,
   HelpCircle,
   Home,
   LogOut,
@@ -46,12 +42,8 @@ import { SkillsPanel } from "./SkillsPanel";
 import { ToolsPanel } from "./ToolsPanel";
 import { KnowledgePanel } from "./KnowledgePanel";
 import { UiComponentsPanel } from "./UiComponentsPanel";
-import { AuditPanel } from "./AuditPanel";
-import { QuotasPanel } from "./QuotasPanel";
-import { UsagePanel } from "./UsagePanel";
 import { DepartmentsPanel } from "./DepartmentsPanel";
 import { DirectoryPanel } from "./DirectoryPanel";
-import { PermissionsPanel } from "./PermissionsPanel";
 import { RolesPanel } from "./RolesPanel";
 import { UsersPanel } from "./UsersPanel";
 import type {
@@ -88,24 +80,10 @@ type TabKey =
   | "organizations"
   | "departments"
   | "users"
-  | "roles"
-  | "permissions"
-  | "audit"
-  | "quotas"
-  | "usage";
+  | "roles";
 
 const INTEGRATION_KEYS: TabKey[] = ["models", "tools", "mcp", "skills", "ui-components"];
-const GOVERNANCE_KEYS: TabKey[] = [
-  "tenants",
-  "organizations",
-  "departments",
-  "users",
-  "roles",
-  "permissions",
-  "usage",
-  "quotas",
-  "audit",
-];
+const GOVERNANCE_KEYS: TabKey[] = ["tenants", "organizations", "departments", "users", "roles"];
 
 const TAB_META: Record<TabKey, { title: string; tooltip: string }> = {
   home: { title: "工作台概览", tooltip: "查看平台核心资源状态、最近编排的 Agent 与快捷能力入口。" },
@@ -141,20 +119,7 @@ const TAB_META: Record<TabKey, { title: string; tooltip: string }> = {
   organizations: { title: "组织管理", tooltip: "管理企业组织资料、部门与人员规模。" },
   departments: { title: "部门管理", tooltip: "维护组织内多级部门、上级关系和人员归属。" },
   users: { title: "人员管理", tooltip: "管理人员账号、部门、角色、启停状态与密码。" },
-  roles: { title: "角色管理", tooltip: "维护角色基础信息与启停状态。" },
-  permissions: {
-    title: "权限分配",
-    tooltip: "按角色分配可使用的 Agent，Agent 挂载能力跟随已发布配置生效。",
-  },
-  usage: {
-    title: "用量与积分",
-    tooltip: "配置版本化模型价格目录、管理用户月度积分账户并审计 Token 消耗明细。",
-  },
-  quotas: {
-    title: "配额与限流",
-    tooltip: "定义租户、用户、Agent 三级日配额、并发上限、RPM 限流与工具超时。",
-  },
-  audit: { title: "审计日志", tooltip: "检索不可篡改的追加式操作审计与全链路 Trace 脱敏载荷。" },
+  roles: { title: "角色管理", tooltip: "维护角色基础信息，用于组织分类和人员分组。" },
 };
 
 function NotFound() {
@@ -204,14 +169,14 @@ function HomeOverview({
                 <Typography.Title level={4} style={{ margin: 0, fontSize: 17 }}>
                   企业 Agent 编排与治理中心
                 </Typography.Title>
-                <Tooltip title="一站式管理基础模型、MCP 工具、Skills、知识库与 Generative UI，并将编排好的 Agent 授权给业务团队。">
+                <Tooltip title="一站式管理基础模型、MCP 工具、Skills、知识库与 Generative UI，并发布可供租户用户使用的 Agent。">
                   <span className="eap-help-icon">
                     <HelpCircle size={14} />
                   </span>
                 </Tooltip>
               </Space>
               <Typography.Text type="secondary" style={{ fontSize: 12.5, display: "block" }}>
-                Studio 编排工作台 · 基础能力中心 · RBAC 与配额治理
+                Studio 编排工作台 · 基础能力中心 · 组织资料管理
               </Typography.Text>
             </div>
           </Space>
@@ -220,7 +185,7 @@ function HomeOverview({
               编排 Agent
             </Button>
             <Button icon={<Users size={14} />} onClick={() => onNavigate("users")}>
-              账号与授权
+              账号与组织
             </Button>
             <Button
               icon={<ExternalLink size={14} />}
@@ -443,7 +408,6 @@ function Resources({
   });
   const [loading, setLoading] = useState(true);
   const [selectedTenant, setSelectedTenant] = useState<string>();
-  const [permissionRoleId, setPermissionRoleId] = useState<string>();
   const [editingAgentId, setEditingAgentId] = useState<string>();
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -553,10 +517,6 @@ function Resources({
       setSelectedTenant(tenantId);
       void load(tenantId);
     },
-    onConfigureRole: (roleId) => {
-      setPermissionRoleId(roleId);
-      onTabChange("permissions");
-    },
     onEditAgent: (agentId) => {
       setEditingAgentId(agentId);
       onTabChange("agents");
@@ -564,14 +524,9 @@ function Resources({
     onNavigate: (tab) => onTabChange(tab as TabKey),
   };
   const currentMeta = TAB_META[activeTab];
-  const isIdentityTable = [
-    "tenants",
-    "organizations",
-    "departments",
-    "users",
-    "roles",
-    "permissions",
-  ].includes(activeTab);
+  const isIdentityTable = ["tenants", "organizations", "departments", "users", "roles"].includes(
+    activeTab,
+  );
   const isResourceList = ["agents", "tools", "mcp", "skills", "knowledge"].includes(activeTab);
   const isFullKnowledge = activeTab === "knowledge" && Boolean(immersiveKnowledge);
 
@@ -648,16 +603,6 @@ function Resources({
         {activeTab === "departments" && <DepartmentsPanel key={selectedTenant} {...panelProps} />}
         {activeTab === "users" && <UsersPanel key={selectedTenant} {...panelProps} />}
         {activeTab === "roles" && <RolesPanel key={selectedTenant} {...panelProps} />}
-        {activeTab === "permissions" && (
-          <PermissionsPanel key={selectedTenant} {...panelProps} initialRoleId={permissionRoleId} />
-        )}
-        {activeTab === "usage" && (
-          <UsagePanel onExpired={onExpired} users={data.users} agents={data.agents} />
-        )}
-        {activeTab === "quotas" && (
-          <QuotasPanel onExpired={onExpired} agents={data.agents} users={data.users} />
-        )}
-        {activeTab === "audit" && <AuditPanel onExpired={onExpired} />}
       </div>
     </>
   );
@@ -913,7 +858,7 @@ function Console() {
                 >
                   <span className="eap-nav-item-label">
                     <ShieldCheck size={15} />
-                    <span>权限与治理</span>
+                    <span>组织与管理</span>
                   </span>
                 </button>
                 <div className="eap-subnav-group">
@@ -936,7 +881,6 @@ function Console() {
                       ["departments", "部门", Blocks],
                       ["users", "人员", UserRound],
                       ["roles", "角色", Users],
-                      ["permissions", "权限分配", KeyRound],
                     ] as const
                   ).map(([key, label, Icon]) => (
                     <button
@@ -954,45 +898,6 @@ function Console() {
                       </span>
                     </button>
                   ))}
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === "usage"}
-                    className={`eap-nav-item ${activeTab === "usage" ? "is-active" : ""}`}
-                    style={{ paddingBlock: 5, fontSize: 12.5 }}
-                    onClick={() => setActiveTab("usage")}
-                  >
-                    <span className="eap-nav-item-label">
-                      <Coins size={13} />
-                      <span>用量与积分</span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === "quotas"}
-                    className={`eap-nav-item ${activeTab === "quotas" ? "is-active" : ""}`}
-                    style={{ paddingBlock: 5, fontSize: 12.5 }}
-                    onClick={() => setActiveTab("quotas")}
-                  >
-                    <span className="eap-nav-item-label">
-                      <Gauge size={13} />
-                      <span>配额与限流</span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === "audit"}
-                    className={`eap-nav-item ${activeTab === "audit" ? "is-active" : ""}`}
-                    style={{ paddingBlock: 5, fontSize: 12.5 }}
-                    onClick={() => setActiveTab("audit")}
-                  >
-                    <span className="eap-nav-item-label">
-                      <FileText size={13} />
-                      <span>审计日志</span>
-                    </span>
-                  </button>
                 </div>
               </div>
 

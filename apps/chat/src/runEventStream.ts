@@ -62,9 +62,7 @@ export function applyRunEvents(run: Run | null, runId: string, events: RunEvent[
               ? event.data.status
               : current.status,
       error_code:
-        event.kind === "run.finished" ||
-        event.kind === "tool.failed" ||
-        event.kind === "quota.exceeded"
+        event.kind === "run.finished" || event.kind === "tool.failed"
           ? (event.data.error_code ?? current.error_code)
           : current.error_code,
       finished_at:

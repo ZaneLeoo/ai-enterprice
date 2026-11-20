@@ -14,7 +14,7 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { KeyRound, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { adminApi } from "./api";
 import type { IdentityRole, PanelProps } from "./catalog";
 import {
@@ -27,14 +27,7 @@ import {
 } from "./IdentityManagement";
 import { useAdminPage, useIdentityFilters } from "./pagination";
 
-export function RolesPanel({
-  data,
-  busy,
-  action,
-  selectedTenant,
-  onTenantChange,
-  onConfigureRole,
-}: PanelProps) {
+export function RolesPanel({ data, busy, action, selectedTenant, onTenantChange }: PanelProps) {
   const table = useIdentityFilters();
   const [editing, setEditing] = useState<IdentityRole | "new" | null>(null);
   const [viewing, setViewing] = useState<IdentityRole | null>(null);
@@ -63,16 +56,12 @@ export function RolesPanel({
           `/identity/roles${current ? `/${current.id}` : ""}?tenant_id=${selectedTenant ?? ""}`,
           {
             method: current ? "PUT" : "POST",
-            body: JSON.stringify({
-              ...values,
-              permissions: current?.permissions ?? [],
-              agent_ids: current?.agent_ids ?? [],
-            }),
+            body: JSON.stringify(values),
           },
         );
         await reload();
       },
-      current ? "角色已更新" : "角色已创建，请继续分配权限",
+      current ? "角色已更新" : "角色已创建",
     );
     if (ok) setEditing(null);
   }
@@ -152,12 +141,6 @@ export function RolesPanel({
                 render: (count) => `${count} 人`,
               },
               {
-                title: "Agent 授权",
-                dataIndex: "agent_count",
-                width: 120,
-                render: (count) => `${count} 个`,
-              },
-              {
                 title: "状态",
                 dataIndex: "enabled",
                 width: 90,
@@ -179,14 +162,6 @@ export function RolesPanel({
                   <TableActions>
                     <Button type="link" size="small" onClick={() => open(item)}>
                       编辑
-                    </Button>
-                    <Button
-                      type="link"
-                      size="small"
-                      icon={<KeyRound size={13} />}
-                      onClick={() => onConfigureRole?.(item.id)}
-                    >
-                      配置权限
                     </Button>
                     <Popconfirm
                       title={`删除角色“${item.name}”？`}
@@ -254,7 +229,6 @@ export function RolesPanel({
               { key: "name", label: "角色名称", children: viewing.name },
               { key: "description", label: "说明", children: viewing.description || "暂无" },
               { key: "members", label: "关联人员", children: `${viewing.member_count} 人` },
-              { key: "agents", label: "Agent 授权", children: `${viewing.agent_count} 个` },
               { key: "status", label: "状态", children: viewing.enabled ? "启用" : "停用" },
               {
                 key: "created",
@@ -292,7 +266,7 @@ export function RolesPanel({
             name="enabled"
             label="启用角色"
             valuePropName="checked"
-            extra="停用后，该角色权限不再对人员生效。"
+            extra="停用后，该角色不再作为组织资料使用。"
           >
             <Switch />
           </Form.Item>

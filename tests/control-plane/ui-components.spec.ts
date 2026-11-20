@@ -115,8 +115,6 @@ test("Generative UI Registry：官方组件配置与已发布 Agent 真实折线
   const roleRes = await page.request.post("http://127.0.0.1:5173/api/v1/admin/identity/roles", {
     data: {
       name: "图表展示角色",
-      permissions: ["chat.use", "agent.use"],
-      agent_ids: [chartAgent.id],
     },
   });
   expect(roleRes.ok()).toBeTruthy();
@@ -126,12 +124,6 @@ test("Generative UI Registry：官方组件配置与已发布 Agent 真实折线
     { data: { role_ids: [role.id] } },
   );
   expect(bindRes.ok()).toBeTruthy();
-  const accountRes = await page.request.patch(
-    `http://127.0.0.1:5173/api/v1/admin/usage/accounts/demo-enterprise/${user.id}`,
-    { data: { balance: "10000.0000", monthly_limit: "10000.0000" } },
-  );
-  expect(accountRes.ok()).toBeTruthy();
-
   const chat = await context.newPage();
   chat.on("pageerror", (error) => errors.push(error.message));
   await chat.goto("http://127.0.0.1:5174");

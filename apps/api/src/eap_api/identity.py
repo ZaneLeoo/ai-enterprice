@@ -19,7 +19,6 @@ from eap_api.store import Identity
 Username = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9._-]{0,79}$")]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 TenantCode = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9._-]{0,79}$")]
-AgentId = Annotated[str, StringConstraints(min_length=1, max_length=80, pattern=r"^[^*]+$")]
 
 
 class DirectoryInput(BaseModel):
@@ -95,8 +94,6 @@ class RoleInput(BaseModel):
     name: Label
     description: str = Field(default="", max_length=500)
     enabled: bool = True
-    permissions: list[str] = Field(default_factory=list, max_length=50)
-    agent_ids: list[AgentId] = Field(default_factory=list, max_length=500)
 
 
 @dataclass(frozen=True)
@@ -105,14 +102,6 @@ class Principal:
     username: str
     display_name: str
     role_ids: frozenset[str]
-    permissions: frozenset[str]
-    agent_ids: frozenset[str]
-
-    def allows_agent(self, agent_id: str) -> bool:
-        # Agent is the only member-facing resource boundary. Tools, Skills,
-        # knowledge bases and UI components are inherited from the selected
-        # Agent version and never appear in a role grant.
-        return "agent.use" in self.permissions and agent_id in self.agent_ids
 
 
 def hash_password(password: str) -> str:
@@ -330,9 +319,6 @@ async def save_role(
     conn: Conn, tenant_id: str, role_id: str, payload: RoleInput, *, create: bool = False
 ) -> None:
     async with conn.transaction():
-        known = await fetch_all(conn, "SELECT code FROM identity_permissions")
-        if not set(payload.permissions) <= {item["code"] for item in known}:
-            raise ControlError(422, "unknown_permission", "包含未登记的权限点。")
         if create:
             await conn.execute(
                 "INSERT INTO identity_roles(tenant_id,id,name,description,enabled) "
@@ -348,33 +334,6 @@ async def save_role(
             )
             if row is None:
                 raise ControlError(404, "role_not_found", "角色不存在。")
-        await conn.execute(
-            "DELETE FROM identity_role_permissions WHERE tenant_id=%s AND role_id=%s",
-            (tenant_id, role_id),
-        )
-        await conn.execute(
-            "DELETE FROM identity_role_agents WHERE tenant_id=%s AND role_id=%s",
-            (tenant_id, role_id),
-        )
-        for permission in sorted(set(payload.permissions)):
-            await conn.execute(
-                "INSERT INTO identity_role_permissions(tenant_id,role_id,permission) "
-                "VALUES(%s,%s,%s)",
-                (tenant_id, role_id, permission),
-            )
-        agent_ids = sorted(set(payload.agent_ids))
-        agents = await fetch_all(
-            conn,
-            "SELECT id FROM control_agents WHERE id=ANY(%s)",
-            (agent_ids,),
-        )
-        if {row["id"] for row in agents} != set(agent_ids):
-            raise ControlError(422, "agent_grant_invalid", "只能分配已存在的 Agent。")
-        for agent_id in agent_ids:
-            await conn.execute(
-                "INSERT INTO identity_role_agents(tenant_id,role_id,agent_id) VALUES(%s,%s,%s)",
-                (tenant_id, role_id, agent_id),
-            )
 
 
 async def resolve_principal(conn: Conn, identity: Identity) -> Principal:
@@ -394,24 +353,11 @@ async def resolve_principal(conn: Conn, identity: Identity) -> Principal:
         (identity.tenant_id, identity.user_id),
     )
     role_ids = [row["id"] for row in roles]
-    permissions = await fetch_all(
-        conn,
-        "SELECT DISTINCT permission FROM identity_role_permissions "
-        "WHERE tenant_id=%s AND role_id=ANY(%s)",
-        (identity.tenant_id, role_ids),
-    )
-    grants = await fetch_all(
-        conn,
-        "SELECT DISTINCT agent_id FROM identity_role_agents WHERE tenant_id=%s AND role_id=ANY(%s)",
-        (identity.tenant_id, role_ids),
-    )
     return Principal(
         identity=identity,
         username=user["username"],
         display_name=user["display_name"],
         role_ids=frozenset(role_ids),
-        permissions=frozenset(row["permission"] for row in permissions),
-        agent_ids=frozenset(row["agent_id"] for row in grants),
     )
 
 

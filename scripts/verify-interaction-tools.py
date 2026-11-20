@@ -17,17 +17,17 @@ import httpx
 import psycopg
 from alembic import command
 from alembic.config import Config
-from cryptography.fernet import Fernet
-from eap_api.agent_runtime import AgentRuntime
-from eap_api.config import get_settings
-from eap_api.control_tools import seed_builtin_tools
-from eap_api.identity import hash_password
-from eap_api.identity_auth import USER_COOKIE, token_digest
 from check_worker import running_worker
-from eap_api.main import create_app
-from eap_api.store import Identity
+from cryptography.fernet import Fernet
 from psycopg import sql
 from sqlalchemy.engine import make_url
+
+from eap_api.agent_runtime import AgentRuntime
+from eap_api.config import get_settings
+from eap_api.identity import hash_password
+from eap_api.identity_auth import USER_COOKIE, token_digest
+from eap_api.main import create_app
+from eap_api.store import Identity
 
 PASSWORD = "isolated-interaction-test-password"
 NAMES = {"ask_user_question", "write_todos"}
@@ -180,8 +180,7 @@ async def verify():
                     "name": "交互测试助手", "model_id": model["id"],
                     "tools": [{"id": tool["id"], "version": 1} for tool in tools]}})
                 await request(admin, "POST", f"/admin/agents/{default_agent['id']}/publish", 201)
-                role_payload = {"name": "交互测试", "permissions": ["chat.use", "agent.use"],
-                    "agent_ids": [default_agent["id"]]}
+                role_payload = {"name": "交互测试", "description": "交互工具验收人员分组"}
                 role = await request(
                     admin, "POST", "/admin/identity/roles", 201, json=role_payload
                 )
@@ -308,25 +307,6 @@ async def verify():
                 )
                 await request(owner, "POST", f"/sessions/{session['id']}/archive", 409)
                 await request(owner, "DELETE", f"/sessions/{session['id']}", 409)
-                async with store.pool.connection() as conn:
-                    await conn.execute(
-                        "INSERT INTO governance_policies(tenant_id,scope,scope_id,config) VALUES(%s,'user',%s,'{\"concurrent_runs\":1}'::jsonb)",
-                        (identity.tenant_id, identity.user_id),
-                    )
-                another = await request(owner, "POST", "/sessions", 201, json={"agent_id": default_agent["id"]})
-                await request(
-                    owner,
-                    "POST",
-                    f"/sessions/{another['id']}/runs",
-                    429,
-                    headers={"Idempotency-Key": uuid4().hex},
-                    json={"message": "quota"},
-                )
-                async with store.pool.connection() as conn:
-                    await conn.execute(
-                        "DELETE FROM governance_policies WHERE tenant_id=%s AND scope='user' AND scope_id=%s",
-                        (identity.tenant_id, identity.user_id),
-                    )
                 before, key = len(model_requests), uuid4().hex
                 results = await asyncio.gather(
                     *[answer(qid, {"format": " 表格 "}, key=key) for _ in range(2)]
@@ -360,7 +340,7 @@ async def verify():
                 )
                 assert events == await transcript(session)
                 print(
-                    "PASS: real HTTP/graph interrupt/replay, concurrent duplicate answers, owner/tenant isolation, validation, active Run and quota exclusion"
+                    "PASS: real HTTP/graph interrupt/replay, concurrent duplicate answers, owner/tenant isolation, validation and active Run exclusion"
                 )
 
                 # Rebuild the Runtime after a prior state tool, preserving its
@@ -456,36 +436,19 @@ async def verify():
                     "PASS: question cancellation resumes with cancelled receipt, Run Stop/expiry/restart and answer/cancel race"
                 )
 
-                no_grants = {**role_payload, "agent_ids": []}
                 mode.update(tool="ask_user_question", expected=NAMES)
-                for action in ("revoke", "disable"):
-                    session, run, qid = await pending()
-                    if action == "revoke":
-                        await request(
-                            admin,
-                            "PUT",
-                            f"/admin/identity/roles/{role['id']}",
-                            json=no_grants,
-                        )
-                    else:
-                        await request(
-                            admin,
-                            "PATCH",
-                            "/admin/tools/builtin:ask_user_question",
-                            json={"display_name": "向用户提问", "enabled": False},
-                        )
-                    if action == "revoke":
-                        await request(owner, "POST", f"/questions/{qid}/answer", 404,
-                            headers={"Idempotency-Key": uuid4().hex}, json={"answers": {"format": "自由文本"}})
-                        await request(admin, "PUT", f"/admin/identity/roles/{role['id']}", json=role_payload)
-                        await request(owner, "POST", f"/runs/{run['id']}/cancel")
-                        continue
-                    await request(owner, "POST", f"/questions/{qid}/answer", 404,
-                        headers={"Idempotency-Key": uuid4().hex}, json={"answers": {"format": "自由文本"}})
-                    await request(admin, "PATCH", "/admin/tools/builtin:ask_user_question",
-                        json={"display_name": "向用户提问", "enabled": True})
-                    await request(owner, "POST", f"/runs/{run['id']}/cancel")
-                    continue
+                session, run, qid = await pending()
+                await request(
+                    admin,
+                    "PATCH",
+                    "/admin/tools/builtin:ask_user_question",
+                    json={"display_name": "向用户提问", "enabled": False},
+                )
+                await request(owner, "POST", f"/questions/{qid}/answer", 404,
+                    headers={"Idempotency-Key": uuid4().hex}, json={"answers": {"format": "自由文本"}})
+                await request(admin, "PATCH", "/admin/tools/builtin:ask_user_question",
+                    json={"display_name": "向用户提问", "enabled": True})
+                await request(owner, "POST", f"/runs/{run['id']}/cancel")
 
                 todos = [
                     {
@@ -535,15 +498,6 @@ async def verify():
                 await request(
                     admin, "POST", f"/admin/agents/{agent['id']}/publish", 201
                 )
-                await request(
-                    admin,
-                    "PUT",
-                    f"/admin/identity/roles/{role['id']}",
-                    json={
-                        **role_payload,
-                        "agent_ids": [*role_payload["agent_ids"], agent["id"]],
-                    },
-                )
                 mode.update(
                     tool="ask_user_question",
                     args={"questions": QUESTIONS},
@@ -556,17 +510,8 @@ async def verify():
                     e["kind"].startswith("confirmation.")
                     for e in await transcript(session)
                 )
-                audit = await request(
-                    admin,
-                    "GET",
-                    "/admin/audit",
-                    params={"action": "question.completed"},
-                )
-                assert audit["total"] > 0 and "自定义格式" not in json.dumps(
-                    audit, ensure_ascii=False
-                )
                 print(
-                    "PASS: registry/explicit grants, live revocation/disable, complete 30-item replay, cross-Run updates/clear, published Agent and redacted audit"
+                    "PASS: registry, tool disable/restore, complete 30-item replay, cross-Run updates/clear and published Agent"
                 )
 
 

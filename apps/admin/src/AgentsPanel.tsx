@@ -32,7 +32,6 @@ import {
   ExternalLink,
   HelpCircle,
   History,
-  KeyRound,
   Layers,
   MoreHorizontal,
   Pencil,
@@ -130,7 +129,6 @@ export function AgentsPanel({
     ? (data.agents.find((agent) => agent.id === initialEditingId) ?? null)
     : null;
   const [editing, setEditing] = useState<Agent | "new" | null>(initialEditing);
-  const [studioSubTab, setStudioSubTab] = useState<"configure" | "access">("configure");
   const query = useResourceQuery("agents");
   const statusFilter = ["published", "draft"].includes(query.read("status"))
     ? query.read("status")
@@ -235,7 +233,6 @@ export function AgentsPanel({
       form.setFieldsValue(emptyDraft());
     }
     syncDependencies({}, form);
-    setStudioSubTab("configure");
     setEditing(agent);
   }
 
@@ -283,32 +280,6 @@ export function AgentsPanel({
   async function triggerSaveAndPublish() {
     const values = await form.validateFields();
     await save(values, true);
-  }
-
-  async function grantAgentToAllRoles(agent: Agent) {
-    const activeRoles = data.roles.filter((r) => r.enabled);
-    if (!activeRoles.length) return;
-    await action(
-      `agent-grant-all-${agent.id}`,
-      async () => {
-        for (const role of activeRoles) {
-          const nextPerms = new Set([...role.permissions, "chat.use", "agent.use"]);
-          const nextAgentIds = new Set(role.agent_ids);
-          nextAgentIds.add(agent.id);
-          await adminApi(`/identity/roles/${role.id}`, {
-            method: "PUT",
-            body: JSON.stringify({
-              name: role.name,
-              description: role.description,
-              enabled: role.enabled,
-              permissions: [...nextPerms],
-              agent_ids: [...nextAgentIds],
-            }),
-          });
-        }
-      },
-      `已将「${agent.draft.name}」授权给所有启用角色`,
-    );
   }
 
   async function showHistory(agent: Agent) {
@@ -606,15 +577,6 @@ export function AgentsPanel({
             <Space wrap>
               {activeStudioAgent && (
                 <>
-                  <Segmented
-                    size="small"
-                    value={studioSubTab}
-                    onChange={(val) => setStudioSubTab(val as "configure" | "access")}
-                    options={[
-                      { label: "编排配置", value: "configure" },
-                      { label: "访问授权", value: "access" },
-                    ]}
-                  />
                   <Switch
                     checked={activeStudioAgent.enabled}
                     disabled={!!busy}
@@ -657,352 +619,286 @@ export function AgentsPanel({
             </Space>
           </Flex>
 
-          {studioSubTab === "configure" ? (
-            <div className="eap-configure-split">
-              <div className="eap-configure-left">
-                <Form<DraftFields>
-                  key={editing === "new" ? "new" : editing.id}
-                  name="agent-editor"
-                  form={form}
-                  layout="vertical"
-                  onValuesChange={(changed: Partial<DraftFields>) => {
-                    if (changed.model_id) {
-                      const additional = form.getFieldValue("additional_model_ids") as
-                        string[] | undefined;
-                      if (additional?.includes(changed.model_id)) {
-                        form.setFieldValue(
-                          "additional_model_ids",
-                          additional.filter((id) => id !== changed.model_id),
-                        );
-                      }
+          <div className="eap-configure-split">
+            <div className="eap-configure-left">
+              <Form<DraftFields>
+                key={editing === "new" ? "new" : editing.id}
+                name="agent-editor"
+                form={form}
+                layout="vertical"
+                onValuesChange={(changed: Partial<DraftFields>) => {
+                  if (changed.model_id) {
+                    const additional = form.getFieldValue("additional_model_ids") as
+                      string[] | undefined;
+                    if (additional?.includes(changed.model_id)) {
+                      form.setFieldValue(
+                        "additional_model_ids",
+                        additional.filter((id) => id !== changed.model_id),
+                      );
                     }
-                    syncDependencies(changed, form);
-                  }}
-                  onFinish={(values) => void save(values, false)}
-                  initialValues={
-                    editing !== "new"
-                      ? {
-                          ...editing.draft,
-                          tools: editing.draft.tools.map(refValue),
-                          skills: editing.draft.skills.map(refValue),
-                          ui_components: editing.draft.ui_components.map(refValue),
-                        }
-                      : {
-                          prompt: "你是企业工作助手，请准确、简洁地用中文回答。",
-                          tools: [],
-                          skills: [],
-                          knowledge_bases: [],
-                          ui_components: [],
-                          limits: {
-                            max_model_calls: 6,
-                            max_graph_steps: 64,
-                            timeout_seconds: 60,
-                            max_output_tokens: 2048,
-                          },
-                          model_id: resolveDefaultModelId(data.models, "inference"),
-                          additional_model_ids: [],
-                        }
                   }
+                  syncDependencies(changed, form);
+                }}
+                onFinish={(values) => void save(values, false)}
+                initialValues={
+                  editing !== "new"
+                    ? {
+                        ...editing.draft,
+                        tools: editing.draft.tools.map(refValue),
+                        skills: editing.draft.skills.map(refValue),
+                        ui_components: editing.draft.ui_components.map(refValue),
+                      }
+                    : {
+                        prompt: "你是企业工作助手，请准确、简洁地用中文回答。",
+                        tools: [],
+                        skills: [],
+                        knowledge_bases: [],
+                        ui_components: [],
+                        limits: {
+                          max_model_calls: 6,
+                          max_graph_steps: 64,
+                          timeout_seconds: 60,
+                          max_output_tokens: 2048,
+                        },
+                        model_id: resolveDefaultModelId(data.models, "inference"),
+                        additional_model_ids: [],
+                      }
+                }
+              >
+                <Row gutter={12}>
+                  <Col span={10}>
+                    <Form.Item
+                      name="name"
+                      label="名称"
+                      rules={[{ required: true, whitespace: true }]}
+                    >
+                      <Input maxLength={100} placeholder="如：生产排程助手" />
+                    </Form.Item>
+                  </Col>
+                  <Col span={14}>
+                    <Form.Item name="model_id" label="默认推理模型" rules={[{ required: true }]}>
+                      <DifyModelSelector
+                        ariaLabel="默认推理模型"
+                        models={data.models}
+                        purpose="inference"
+                        placeholder="选择语言模型"
+                        onOpenSystemModelSettings={() => setSysModelModalOpen(true)}
+                      />
+                    </Form.Item>
+                  </Col>
+                </Row>
+                <Form.Item
+                  name="additional_model_ids"
+                  label="可切换的推理模型"
+                  extra="发布后，成员可在聊天输入框中切换到这些模型。"
                 >
-                  <Row gutter={12}>
-                    <Col span={10}>
+                  <DifyModelSelector
+                    ariaLabel="可切换的推理模型"
+                    models={data.models}
+                    purpose="inference"
+                    multiple
+                    maxCount={19}
+                    excludedId={watchedValues?.model_id}
+                    placeholder="选择其他推理模型"
+                  />
+                </Form.Item>
+                <Form.Item name="description" label="说明">
+                  <Input maxLength={500} placeholder="简述该 Agent 的业务定位与适用场景" />
+                </Form.Item>
+                <div className="eap-dify-prompt-box">
+                  <Form.Item
+                    name="prompt"
+                    label={
+                      <Space size={5}>
+                        <span>提示词</span>
+                        <Tooltip title="编写系统指令，约束 Agent 的角色、工具调用策略与输出风格。">
+                          <span className="eap-help-icon">
+                            <HelpCircle size={13.5} />
+                          </span>
+                        </Tooltip>
+                      </Space>
+                    }
+                    rules={[{ required: true, whitespace: true }]}
+                    style={{ marginBottom: 4 }}
+                  >
+                    <Input.TextArea
+                      rows={6}
+                      maxLength={16000}
+                      placeholder="在此编写系统指令，约束 Agent 的角色、工具调用策略与输出风格..."
+                    />
+                  </Form.Item>
+                </div>
+
+                <div className="eap-config-section">
+                  <SectionLabel
+                    icon={<Wrench size={14} color="#475467" />}
+                    title="工具与版本"
+                    tooltip="选择允许该 Agent 调用的内置工具或 MCP 工具；勾选「界面与图表展示」或「查询模拟工单」时将自动启用对应的 Generative UI 渲染器。"
+                  />
+                  <Form.Item name="tools" label="工具与版本" style={{ marginBottom: 0 }}>
+                    <DifyResourceSelector
+                      ariaLabel="工具与版本"
+                      placeholder="+ 添加工具与版本"
+                      emptyHint="暂未添加工具，点击上方按钮选择内置或 MCP 工具"
+                      items={toolSelectorItems}
+                    />
+                  </Form.Item>
+                  <Form.Item name="ui_components" hidden>
+                    <Input />
+                  </Form.Item>
+                </div>
+
+                <div className="eap-config-section">
+                  <SectionLabel
+                    icon={<Package size={14} color="#475467" />}
+                    title="SKILL 技能包"
+                    tooltip="为 Agent 提供工作时可按需读取的专业 SOP 与参考资料；Skill 内引用的工具也需在上方「工具与版本」中显式绑定。"
+                  />
+                  <Form.Item name="skills" label="Skills 与版本" style={{ marginBottom: 0 }}>
+                    <DifyResourceSelector
+                      ariaLabel="Skills 与版本"
+                      placeholder="+ 添加 Skill 技能包"
+                      emptyHint="暂未挂载 Skill 技能包"
+                      items={skillSelectorItems}
+                    />
+                  </Form.Item>
+                </div>
+
+                <div className="eap-config-section">
+                  <SectionLabel
+                    icon={<BookOpen size={14} color="#475467" />}
+                    title="AGENT 知识库"
+                    tooltip="关联知识库后自动挂载知识检索工具，无需重复选择。已发布 Agent 可由已登录用户直接使用，受限文档仍按文档可见范围校验。"
+                  />
+                  <Form.Item name="knowledge_bases" label="知识库" style={{ marginBottom: 0 }}>
+                    <DifyResourceSelector
+                      ariaLabel="知识库"
+                      placeholder="+ 选择关联的知识库"
+                      emptyHint="暂未关联企业知识库"
+                      items={kbSelectorItems}
+                    />
+                  </Form.Item>
+                  {(watchedValues?.knowledge_bases?.length ?? 0) > 0 && (
+                    <Alert
+                      type="info"
+                      showIcon
+                      title="知识检索工具自动关联"
+                      description="发布时会固定工具版本和知识库绑定。租户内已登录用户可通过该 Agent 检索绑定知识库中的已索引文档。"
+                    />
+                  )}
+                </div>
+
+                <div className="eap-config-section">
+                  <SectionLabel
+                    icon={<SlidersHorizontal size={14} color="#475467" />}
+                    title="运行边界参数"
+                    tooltip="限制单次 Run 的模型调用次数、LangGraph 图步数、超时秒数与最大输出 Token。"
+                  />
+                  <Row gutter={10}>
+                    <Col span={6}>
                       <Form.Item
-                        name="name"
-                        label="名称"
-                        rules={[{ required: true, whitespace: true }]}
+                        name={["limits", "max_model_calls"]}
+                        label="模型调用上限"
+                        rules={[{ required: true }]}
+                        style={{ marginBottom: 0 }}
                       >
-                        <Input maxLength={100} placeholder="如：生产排程助手" />
+                        <InputNumber min={1} max={20} style={{ width: "100%" }} />
                       </Form.Item>
                     </Col>
-                    <Col span={14}>
-                      <Form.Item name="model_id" label="默认推理模型" rules={[{ required: true }]}>
-                        <DifyModelSelector
-                          ariaLabel="默认推理模型"
-                          models={data.models}
-                          purpose="inference"
-                          placeholder="选择语言模型"
-                          onOpenSystemModelSettings={() => setSysModelModalOpen(true)}
-                        />
+                    <Col span={6}>
+                      <Form.Item
+                        name={["limits", "max_graph_steps"]}
+                        label="图步数上限"
+                        rules={[{ required: true }]}
+                        style={{ marginBottom: 0 }}
+                      >
+                        <InputNumber min={4} max={256} style={{ width: "100%" }} />
+                      </Form.Item>
+                    </Col>
+                    <Col span={6}>
+                      <Form.Item
+                        name={["limits", "timeout_seconds"]}
+                        label="总超时（秒）"
+                        rules={[{ required: true }]}
+                        style={{ marginBottom: 0 }}
+                      >
+                        <InputNumber min={1} max={300} style={{ width: "100%" }} />
+                      </Form.Item>
+                    </Col>
+                    <Col span={6}>
+                      <Form.Item
+                        name={["limits", "max_output_tokens"]}
+                        label="输出上限"
+                        rules={[{ required: true }]}
+                        style={{ marginBottom: 0 }}
+                      >
+                        <InputNumber min={16} max={8192} style={{ width: "100%" }} />
                       </Form.Item>
                     </Col>
                   </Row>
-                  <Form.Item
-                    name="additional_model_ids"
-                    label="可切换的推理模型"
-                    extra="发布后，成员可在聊天输入框中切换到这些模型。"
-                  >
-                    <DifyModelSelector
-                      ariaLabel="可切换的推理模型"
-                      models={data.models}
-                      purpose="inference"
-                      multiple
-                      maxCount={19}
-                      excludedId={watchedValues?.model_id}
-                      placeholder="选择其他推理模型"
-                    />
-                  </Form.Item>
-                  <Form.Item name="description" label="说明">
-                    <Input maxLength={500} placeholder="简述该 Agent 的业务定位与适用场景" />
-                  </Form.Item>
-                  <div className="eap-dify-prompt-box">
-                    <Form.Item
-                      name="prompt"
-                      label={
-                        <Space size={5}>
-                          <span>提示词</span>
-                          <Tooltip title="编写系统指令，约束 Agent 的角色、工具调用策略与输出风格。">
-                            <span className="eap-help-icon">
-                              <HelpCircle size={13.5} />
-                            </span>
-                          </Tooltip>
-                        </Space>
-                      }
-                      rules={[{ required: true, whitespace: true }]}
-                      style={{ marginBottom: 4 }}
-                    >
-                      <Input.TextArea
-                        rows={6}
-                        maxLength={16000}
-                        placeholder="在此编写系统指令，约束 Agent 的角色、工具调用策略与输出风格..."
-                      />
-                    </Form.Item>
-                  </div>
+                </div>
+              </Form>
+            </div>
 
-                  <div className="eap-config-section">
-                    <SectionLabel
-                      icon={<Wrench size={14} color="#475467" />}
-                      title="工具与版本"
-                      tooltip="选择允许该 Agent 调用的内置工具或 MCP 工具；勾选「界面与图表展示」或「查询模拟工单」时将自动启用对应的 Generative UI 渲染器。"
-                    />
-                    <Form.Item name="tools" label="工具与版本" style={{ marginBottom: 0 }}>
-                      <DifyResourceSelector
-                        ariaLabel="工具与版本"
-                        placeholder="+ 添加工具与版本"
-                        emptyHint="暂未添加工具，点击上方按钮选择内置或 MCP 工具"
-                        items={toolSelectorItems}
-                      />
-                    </Form.Item>
-                    <Form.Item name="ui_components" hidden>
-                      <Input />
-                    </Form.Item>
-                  </div>
-
-                  <div className="eap-config-section">
-                    <SectionLabel
-                      icon={<Package size={14} color="#475467" />}
-                      title="SKILL 技能包"
-                      tooltip="为 Agent 提供工作时可按需读取的专业 SOP 与参考资料；Skill 内引用的工具也需在上方「工具与版本」中显式绑定。"
-                    />
-                    <Form.Item name="skills" label="Skills 与版本" style={{ marginBottom: 0 }}>
-                      <DifyResourceSelector
-                        ariaLabel="Skills 与版本"
-                        placeholder="+ 添加 Skill 技能包"
-                        emptyHint="暂未挂载 Skill 技能包"
-                        items={skillSelectorItems}
-                      />
-                    </Form.Item>
-                  </div>
-
-                  <div className="eap-config-section">
-                    <SectionLabel
-                      icon={<BookOpen size={14} color="#475467" />}
-                      title="AGENT 知识库"
-                      tooltip="关联知识库后自动挂载知识检索工具，无需重复选择。成员通过 Agent 授权获得该能力，受限文档仍按文档可见范围校验。"
-                    />
-                    <Form.Item name="knowledge_bases" label="知识库" style={{ marginBottom: 0 }}>
-                      <DifyResourceSelector
-                        ariaLabel="知识库"
-                        placeholder="+ 选择关联的知识库"
-                        emptyHint="暂未关联企业知识库"
-                        items={kbSelectorItems}
-                      />
-                    </Form.Item>
-                    {(watchedValues?.knowledge_bases?.length ?? 0) > 0 && (
-                      <Alert
-                        type="info"
-                        showIcon
-                        title="知识检索工具自动关联"
-                        description="发布时会固定工具版本和知识库绑定。获得此 Agent 使用权限的成员可通过该 Agent 检索绑定知识库中的已索引文档。"
-                      />
-                    )}
-                  </div>
-
-                  <div className="eap-config-section">
-                    <SectionLabel
-                      icon={<SlidersHorizontal size={14} color="#475467" />}
-                      title="运行边界参数"
-                      tooltip="限制单次 Run 的模型调用次数、LangGraph 图步数、超时秒数与最大输出 Token。"
-                    />
-                    <Row gutter={10}>
-                      <Col span={6}>
-                        <Form.Item
-                          name={["limits", "max_model_calls"]}
-                          label="模型调用上限"
-                          rules={[{ required: true }]}
-                          style={{ marginBottom: 0 }}
-                        >
-                          <InputNumber min={1} max={20} style={{ width: "100%" }} />
-                        </Form.Item>
-                      </Col>
-                      <Col span={6}>
-                        <Form.Item
-                          name={["limits", "max_graph_steps"]}
-                          label="图步数上限"
-                          rules={[{ required: true }]}
-                          style={{ marginBottom: 0 }}
-                        >
-                          <InputNumber min={4} max={256} style={{ width: "100%" }} />
-                        </Form.Item>
-                      </Col>
-                      <Col span={6}>
-                        <Form.Item
-                          name={["limits", "timeout_seconds"]}
-                          label="总超时（秒）"
-                          rules={[{ required: true }]}
-                          style={{ marginBottom: 0 }}
-                        >
-                          <InputNumber min={1} max={300} style={{ width: "100%" }} />
-                        </Form.Item>
-                      </Col>
-                      <Col span={6}>
-                        <Form.Item
-                          name={["limits", "max_output_tokens"]}
-                          label="输出上限"
-                          rules={[{ required: true }]}
-                          style={{ marginBottom: 0 }}
-                        >
-                          <InputNumber min={16} max={8192} style={{ width: "100%" }} />
-                        </Form.Item>
-                      </Col>
-                    </Row>
-                  </div>
-                </Form>
-              </div>
-
-              <div className="eap-configure-right">
-                <Flex vertical gap="middle">
-                  <Card
-                    size="small"
-                    title={
-                      <Space size={6}>
-                        <Sparkles size={14} color="#155eef" />
-                        <span>实时架构预览与就绪检查</span>
-                      </Space>
-                    }
-                  >
-                    <Descriptions column={1} size="small">
-                      <Descriptions.Item label="发布状态">
-                        {activeStudioAgent && activeStudioAgent.published_version !== null ? (
-                          <span className="eap-corner-badge is-published">
-                            <span className="eap-status-dot is-green" />
-                            已发布 v{activeStudioAgent.published_version}
-                          </span>
-                        ) : (
-                          <span className="eap-corner-badge is-warning">
-                            <span className="eap-status-dot is-amber" />
-                            {editing === "new" ? "新建草稿（保存或发布后生效）" : "未发布"}
-                          </span>
-                        )}
-                      </Descriptions.Item>
-                      <Descriptions.Item label="能力拓扑">
-                        <Space wrap size={[4, 4]}>
-                          <span className="eap-meta-pill">
-                            <Wrench size={11} /> 工具 {(watchedValues?.tools ?? []).length}
-                          </span>
-                          <span className="eap-meta-pill">
-                            <Package size={11} /> Skills {(watchedValues?.skills ?? []).length}
-                          </span>
-                          <span className="eap-meta-pill">
-                            <BookOpen size={11} /> 知识库{" "}
-                            {(watchedValues?.knowledge_bases ?? []).length}
-                          </span>
-                          <span className="eap-meta-pill">
-                            <Sparkles size={11} /> UI {(watchedValues?.ui_components ?? []).length}
-                          </span>
-                        </Space>
-                      </Descriptions.Item>
-                      <Descriptions.Item label="已授权角色">
-                        {(() => {
-                          if (!activeStudioAgent) {
-                            return (
-                              <span className="eap-meta-pill">保存后可一键同步至企业角色</span>
-                            );
-                          }
-                          const authorizedRoles = data.roles.filter((r) =>
-                            r.agent_ids.includes(activeStudioAgent.id),
-                          );
-                          if (!authorizedRoles.length) {
-                            return (
-                              <span className="eap-corner-badge is-warning">
-                                <span className="eap-status-dot is-amber" />
-                                未分配角色
-                              </span>
-                            );
-                          }
-                          return (
-                            <Space wrap size={[4, 4]}>
-                              {authorizedRoles.map((r) => (
-                                <span key={r.id} className="eap-meta-pill">
-                                  {r.name}
-                                </span>
-                              ))}
-                            </Space>
-                          );
-                        })()}
-                      </Descriptions.Item>
-                    </Descriptions>
-                    <Divider style={{ marginBlock: 12 }} />
-                    <Space wrap>
-                      {activeStudioAgent && (
-                        <Button
-                          size="small"
-                          type="primary"
-                          ghost
-                          icon={<KeyRound size={13} />}
-                          loading={busy === `agent-grant-all-${activeStudioAgent.id}`}
-                          disabled={!!busy}
-                          onClick={() => void grantAgentToAllRoles(activeStudioAgent)}
-                        >
-                          同步授权给全部角色
-                        </Button>
-                      )}
-                      <Button
-                        size="small"
-                        icon={<ExternalLink size={13} />}
-                        href={`http://${window.location.hostname}:8081`}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        打开 Chat 测试
-                      </Button>
+            <div className="eap-configure-right">
+              <Flex vertical gap="middle">
+                <Card
+                  size="small"
+                  title={
+                    <Space size={6}>
+                      <Sparkles size={14} color="#155eef" />
+                      <span>实时架构预览与就绪检查</span>
                     </Space>
-                  </Card>
-                </Flex>
-              </div>
-            </div>
-          ) : (
-            <div style={{ padding: 24 }}>
-              <Flex align="center" gap={8} style={{ marginBottom: 16 }}>
-                <Typography.Text strong>访问控制</Typography.Text>
-                <Tooltip title="只有获得该 Agent 授权的角色，其名下的企业员工才能在 Chat 端选择并使用该 Agent。工具、Skill、知识库和组件随 Agent 的已发布配置生效。">
-                  <span className="eap-help-icon">
-                    <HelpCircle size={14} />
-                  </span>
-                </Tooltip>
-              </Flex>
-              {activeStudioAgent && (
-                <Button
-                  type="primary"
-                  icon={<KeyRound size={14} />}
-                  loading={busy === `agent-grant-all-${activeStudioAgent.id}`}
-                  disabled={!!busy}
-                  onClick={() => void grantAgentToAllRoles(activeStudioAgent)}
+                  }
                 >
-                  一键将本 Agent 授权给所有启用角色
-                </Button>
-              )}
+                  <Descriptions column={1} size="small">
+                    <Descriptions.Item label="发布状态">
+                      {activeStudioAgent && activeStudioAgent.published_version !== null ? (
+                        <span className="eap-corner-badge is-published">
+                          <span className="eap-status-dot is-green" />
+                          已发布 v{activeStudioAgent.published_version}
+                        </span>
+                      ) : (
+                        <span className="eap-corner-badge is-warning">
+                          <span className="eap-status-dot is-amber" />
+                          {editing === "new" ? "新建草稿（保存或发布后生效）" : "未发布"}
+                        </span>
+                      )}
+                    </Descriptions.Item>
+                    <Descriptions.Item label="能力拓扑">
+                      <Space wrap size={[4, 4]}>
+                        <span className="eap-meta-pill">
+                          <Wrench size={11} /> 工具 {(watchedValues?.tools ?? []).length}
+                        </span>
+                        <span className="eap-meta-pill">
+                          <Package size={11} /> Skills {(watchedValues?.skills ?? []).length}
+                        </span>
+                        <span className="eap-meta-pill">
+                          <BookOpen size={11} /> 知识库{" "}
+                          {(watchedValues?.knowledge_bases ?? []).length}
+                        </span>
+                        <span className="eap-meta-pill">
+                          <Sparkles size={11} /> UI {(watchedValues?.ui_components ?? []).length}
+                        </span>
+                      </Space>
+                    </Descriptions.Item>
+                  </Descriptions>
+                  <Divider style={{ marginBlock: 12 }} />
+                  <Space wrap>
+                    <Button
+                      size="small"
+                      icon={<ExternalLink size={13} />}
+                      href={`http://${window.location.hostname}:8081`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      打开 Chat 测试
+                    </Button>
+                  </Space>
+                </Card>
+              </Flex>
             </div>
-          )}
+          </div>
         </div>
       ) : (
         <div className="eap-resource-list">

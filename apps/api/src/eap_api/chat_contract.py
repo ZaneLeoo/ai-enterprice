@@ -75,7 +75,6 @@ class RunView(BaseModel):
     error_code: str | None
     snapshot: RunSnapshot
     seq: int = Field(ge=0)
-    trace_id: str
     execution_ms: int = Field(ge=0)
     created_at: datetime
     finished_at: datetime | None
@@ -222,24 +221,6 @@ class QuestionCancelledData(QuestionResolutionData):
     reason: str | None = None
 
 
-class QuotaExceededData(EventData):
-    error_code: Literal["quota_exceeded"]
-    quota_scope: str | None = None
-    quota_metric: str | None = None
-    retry_after_seconds: int | None = None
-
-
-class ModelUsageData(EventData):
-    model_call_id: str
-    provider: str
-    model: str
-    input_tokens: int = Field(ge=0)
-    cached_input_tokens: int = Field(ge=0)
-    reasoning_tokens: int = Field(ge=0)
-    output_tokens: int = Field(ge=0)
-    is_estimated: bool
-
-
 class EventEnvelope[KindT, DataT](BaseModel):
     run_id: str
     seq: int = Field(ge=1, strict=True)
@@ -260,9 +241,7 @@ type RunEvent = Annotated[
     | EventEnvelope[Literal["tool.completed", "tool.failed", "tool.cancelled"], ToolData]
     | EventEnvelope[Literal["question.required"], QuestionRequiredData]
     | EventEnvelope[Literal["question.completed"], QuestionCompletedData]
-    | EventEnvelope[Literal["question.cancelled"], QuestionCancelledData]
-    | EventEnvelope[Literal["quota.exceeded"], QuotaExceededData]
-    | EventEnvelope[Literal["model.usage"], ModelUsageData],
+    | EventEnvelope[Literal["question.cancelled"], QuestionCancelledData],
     Field(discriminator="kind"),
 ]
 run_event_adapter = TypeAdapter(RunEvent)

@@ -1,5 +1,5 @@
 import { Alert, Button, Card, Checkbox, ConfigProvider, Form, Input, Spin, Typography } from "antd";
-import { Bot, Cpu, Database, KeyRound, LockKeyhole, ShieldCheck, UserRound } from "lucide-react";
+import { Bot, Cpu, Database, KeyRound, LockKeyhole, UserRound } from "lucide-react";
 
 import { clearSavedAdminLogin, readSavedAdminLogin, saveAdminLogin } from "./savedLogin";
 
@@ -11,7 +11,6 @@ const capabilities = [
   { icon: Cpu, title: "模型与供应商", detail: "接入、版本与连通性探测" },
   { icon: Bot, title: "Agent 目录", detail: "发布范围、工具与提示词版本" },
   { icon: Database, title: "知识库", detail: "分块策略、绑定关系与检索参数" },
-  { icon: ShieldCheck, title: "权限与审计", detail: "角色、配额与追加式审计记录" },
 ];
 
 /** 未登录时的管理控制台入口：左侧品牌说明，右侧仅管理员账号表单。 */
@@ -49,7 +48,7 @@ export function AdminLoginScreen({
               企业 Agent 平台
             </Title>
             <Paragraph className="eap-login-lead">
-              统一管理模型接入、Agent 发布、知识库与权限治理。
+              统一管理模型接入、Agent 发布、知识库与组织资料。
             </Paragraph>
             <ul className="eap-login-list">
               {capabilities.map(({ icon: Icon, title, detail }) => (
@@ -66,7 +65,7 @@ export function AdminLoginScreen({
             </ul>
           </div>
 
-          <p className="eap-login-foot">企业内部部署 · 仅限管理员访问 · 操作全程留痕</p>
+          <p className="eap-login-foot">企业内部部署 · 仅限管理员访问</p>
         </aside>
 
         <main className="eap-login-main">

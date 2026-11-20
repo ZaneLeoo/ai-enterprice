@@ -2,6 +2,7 @@
 
 from typing import Any, Literal
 
+from eap_api.config import get_settings
 from eap_api.control_db import Conn, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_models import model_version
@@ -22,17 +23,10 @@ def forbidden(resource_type: str, resource_id: str) -> ControlError:
     )
 
 
-async def authorize_agent_bindings(
-    conn: Conn, selected: dict[str, Any], principal: Principal
-) -> None:
-    if not principal.allows_agent(selected["id"]):
+def authorize_agent_bindings(selected: dict[str, Any], principal: Principal) -> None:
+    tenant_id = selected["config"].get("knowledge_tenant_id") or get_settings().identity_tenant_id
+    if tenant_id != principal.identity.tenant_id:
         raise forbidden("agent", selected["id"])
-    config = selected["config"]
-    if (
-        config.get("knowledge_bases")
-        and config.get("knowledge_tenant_id") != principal.identity.tenant_id
-    ):
-        raise ControlError(403, "resource_forbidden", "Agent 绑定的知识库属于其他租户。")
 
 
 BoundResourceType = Literal["tool", "skill", "knowledge_base", "ui_component"]
@@ -94,8 +88,6 @@ async def current_agent_resources(
     ).fetchall()
     resources: set[str] = set()
     for row in rows:
-        if not principal.allows_agent(row["id"]):
-            continue
         try:
             selected = await resolve_agent_version_for_principal(
                 conn, row["id"], row["version"], principal
@@ -125,11 +117,9 @@ async def public_agents(conn: Conn, principal: Principal) -> list[dict[str, Any]
     ).fetchall()
     visible: list[dict[str, Any]] = []
     for row in rows:
-        if not principal.allows_agent(row["id"]):
-            continue
         try:
             selected = await resolve_agent(conn, row["id"])
-            await authorize_agent_bindings(conn, selected, principal)
+            authorize_agent_bindings(selected, principal)
         except ControlError:
             continue
         models = [
@@ -202,9 +192,9 @@ async def resolve_agent_for_principal(
     conn: Conn, agent_id: str | None, principal: Principal
 ) -> dict[str, Any]:
     if agent_id is None:
-        raise ControlError(403, "agent_required", "请选择已授权的 Agent。")
+        raise ControlError(403, "agent_required", "请选择已发布的 Agent。")
     selected = await resolve_agent(conn, agent_id)
-    await authorize_agent_bindings(conn, selected, principal)
+    authorize_agent_bindings(selected, principal)
     return selected
 
 
@@ -243,5 +233,5 @@ async def resolve_agent_version_for_principal(
     conn: Conn, agent_id: str, version: int, principal: Principal
 ) -> dict[str, Any]:
     selected = await resolve_agent_version(conn, agent_id, version)
-    await authorize_agent_bindings(conn, selected, principal)
+    authorize_agent_bindings(selected, principal)
     return selected

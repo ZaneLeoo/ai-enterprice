@@ -24,19 +24,20 @@ import httpx
 import psycopg
 from alembic import command
 from alembic.config import Config
+from check_worker import running_worker
 from cryptography.fernet import Fernet
+from langchain_core.messages import AIMessageChunk
+from psycopg import sql
+from sqlalchemy.engine import make_url
+
 from eap_api.agent_runtime import AgentRuntime
 from eap_api.artifact_contract import FORMATS
 from eap_api.artifact_service import ArtifactService
 from eap_api.config import get_settings
 from eap_api.control_errors import ControlError
 from eap_api.identity import hash_password
-from check_worker import running_worker
 from eap_api.main import create_app
 from eap_api.model_config import load_model_settings
-from langchain_core.messages import AIMessageChunk
-from psycopg import sql
-from sqlalchemy.engine import make_url
 
 PASSWORD = "isolated-office-test-password"
 ISOLATION_PROBE = '''import os, socket
@@ -147,7 +148,7 @@ async def verify(live, output, formats):
                 language = "python"
             else:
                 language = "javascript" if extension == "pptx" else "python"
-            yield AIMessageChunk(content=f"```{language}\n{code}\n```", usage_metadata={"input_tokens": 100, "output_tokens": 60, "total_tokens": 160})
+            yield AIMessageChunk(content=f"```{language}\n{code}\n```")
 
     with ExitStack() as patches:
         if not live:
@@ -170,8 +171,7 @@ async def verify(live, output, formats):
                 await request(admin, "POST", f"/admin/agents/{agent['id']}/publish", 201)
                 role_payload = {
                     "name": "Office验收角色",
-                    "permissions": ["chat.use", "agent.use"],
-                    "agent_ids": [agent["id"]],
+                    "description": "办公文件验收人员分组",
                 }
                 role = await request(admin, "POST", "/admin/identity/roles", 201, json=role_payload)
                 for username, client in (("office-owner", owner), ("office-other", other)):
@@ -213,7 +213,7 @@ async def verify(live, output, formats):
 
                 for extension in formats:
                     started = time.monotonic()
-                    session, run, job_id = await start(extension)
+                    session, _, job_id = await start(extension)
                     job = await wait_job(job_id)
                     assert job["status"] == "succeeded", (extension, job["error_code"], job["attempt"])
                     if not live and extension == "pptx":
@@ -245,11 +245,7 @@ async def verify(live, output, formats):
                     (destination / "thumbnail.png").write_bytes(thumbnail.content)
                     stream = await owner.get(f"/artifacts/jobs/{job_id}/events")
                     assert "job.updated" in stream.text and '"status": "succeeded"' in stream.text
-                    async with app.state.chat_store.pool.connection() as conn:
-                        rows = await conn.execute("SELECT estimated,total_tokens FROM usage_records WHERE model_call_id IN (SELECT id FROM governance_model_calls WHERE artifact_job_id=%s)", (job_id,))
-                        usage = await rows.fetchall()
-                        assert usage and all(item["total_tokens"] > 0 for item in usage)
-                    print(json.dumps({"format": extension, "live_model": live, "seconds": round(time.monotonic() - started, 2), "attempts": job["attempt"], "generation_calls": len(usage), "tokens": sum(item["total_tokens"] for item in usage), "checks": artifact["checks"]}, ensure_ascii=False), flush=True)
+                    print(json.dumps({"format": extension, "live_model": live, "seconds": round(time.monotonic() - started, 2), "attempts": job["attempt"], "checks": artifact["checks"]}, ensure_ascii=False), flush=True)
                     sessions.append(session)
                     artifacts.append(artifact)
 
@@ -291,26 +287,18 @@ async def verify(live, output, formats):
                     assert (await request(owner, "GET", f"/artifacts/jobs/{pending_id}"))["status"] == "cancelled"
                     await request(owner, "DELETE", f"/sessions/{pending_session['id']}", 204)
 
-                    # Stop during streaming: retain estimated partial usage, release the
-                    # child reservation, and do not depend on the parent's terminal chunk.
+                    # Stop during streaming without depending on the parent's terminal chunk.
                     state["cancel"], state["stream_cancel"] = False, True
-                    _, stream_run, stream_id = await start("docx")
+                    _, _, stream_id = await start("docx")
                     await asyncio.wait_for(streamed.wait(), 20)
                     await request(owner, "POST", f"/artifacts/jobs/{stream_id}/cancel")
-                    async with app.state.chat_store.pool.connection() as conn:
-                        usage = await (await conn.execute("SELECT estimated,total_tokens FROM usage_records WHERE model_call_id IN (SELECT id FROM governance_model_calls WHERE artifact_job_id=%s)", (stream_id,))).fetchall()
-                        assert len(usage) == 1 and usage[0]["estimated"] and usage[0]["total_tokens"] > 0
-                        reserved = await (await conn.execute("SELECT count(*) AS n FROM governance_model_calls WHERE run_id=%s AND status='reserved'", (stream_run["id"],))).fetchone()
-                        assert reserved["n"] == 0
 
                     # Simulate process loss with an in-flight call after stopping the
-                    # worker. Startup marks it interrupted, meters uncertainty and reaps
-                    # cleanup before accepting another task; it never reruns the model.
+                    # worker. Startup marks it interrupted and reaps cleanup before
+                    # accepting another task. It never reruns the model.
                     await svc.close()
                     async with app.state.chat_store.pool.connection() as conn:
                         await conn.execute("UPDATE artifact_jobs SET status='executing',error_code=NULL,cleanup_pending=true WHERE id=%s", (stream_id,))
-                        await conn.execute("UPDATE governance_model_calls SET status='reserved' WHERE artifact_job_id=%s", (stream_id,))
-                        await conn.execute("DELETE FROM usage_records WHERE model_call_id IN (SELECT id FROM governance_model_calls WHERE artifact_job_id=%s)", (stream_id,))
                     restarted = ArtifactService(app.state.chat_store, get_settings(), svc.provider)
                     await restarted.open()
                     try:
@@ -320,18 +308,12 @@ async def verify(live, output, formats):
                         async with app.state.chat_store.pool.connection() as conn:
                             row = await (await conn.execute("SELECT cleanup_pending FROM artifact_jobs WHERE id=%s", (stream_id,))).fetchone()
                             assert not row["cleanup_pending"]
-                            rows = await (await conn.execute("SELECT estimated FROM usage_records WHERE model_call_id IN (SELECT id FROM governance_model_calls WHERE artifact_job_id=%s)", (stream_id,))).fetchall()
-                            assert len(rows) == 1 and rows[0]["estimated"]
                     finally:
                         await restarted.close()
-                    # Revoked grants cannot turn a historical card into a durable file credential.
-                    role_payload["agent_ids"] = []
-                    await request(admin, "PUT", f"/admin/identity/roles/{role['id']}", json=role_payload)
-                    await request(owner, "GET", artifacts[0]["download_url"].removeprefix("/api/v1"), 403)
-                    print("PASS: runtime sandbox isolation, idempotency, immutable revision, cancellation, durable cleanup retry, streamed cancellation usage, restart recovery, busy-session protection, owner isolation and permission recheck", flush=True)
+                    print("PASS: runtime sandbox isolation, idempotency, immutable revision, cancellation, durable cleanup retry, streamed cancellation, restart recovery, busy-session protection and owner isolation", flush=True)
                 await request(owner, "POST", "/auth/logout", 204)
                 await request(owner, "GET", artifacts[0]["download_url"].removeprefix("/api/v1"), 401)
-                print("PASS: real task containers, authorized Office/PDF/PNG downloads, replay, independent model metering and logout", flush=True)
+                print("PASS: real task containers, Office/PDF/PNG downloads, replay and logout", flush=True)
 
 
 def main():

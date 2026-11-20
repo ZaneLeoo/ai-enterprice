@@ -313,8 +313,6 @@ test("真实 Docling 与 LightRAG 完成上传、人工调整、发布、隔离�
     await client.post(`${admin}/identity/roles`, {
       data: {
         name: "结构化知识角色",
-        permissions: ["chat.use", "agent.use"],
-        agent_ids: [agent.id],
       },
     }),
     201,
@@ -326,16 +324,6 @@ test("真实 Docling 与 LightRAG 完成上传、人工调整、发布、隔离�
       })
     ).status(),
   ).toBe(204);
-  await body(
-    await client.patch(`${admin}/usage/accounts/demo-enterprise/${user.id}`, {
-      data: { balance: "10000", monthly_limit: "10000" },
-    }),
-  );
-  await body(
-    await client.put(`${admin}/quotas/user/${user.id}`, {
-      data: { tool_timeout_seconds: 120 },
-    }),
-  );
   await body(
     await client.post(`${api}/auth/login`, {
       data: { username: "structured-reader", password: credentials!.password },
@@ -392,19 +380,6 @@ test("真实 Docling 与 LightRAG 完成上传、人工调整、发布、隔离�
   const events = await client.get(`${api}/runs/${run.id}/events`);
   expect(await events.text()).toContain("knowledge_search");
   console.log("PASS 角色到 Agent 授权、真实 Deep Agents 与知识 MCP 问答、原文图片访问");
-
-  await body(
-    await client.put(`${admin}/identity/roles/${role.id}`, {
-      data: { name: "结构化知识角色", permissions: ["chat.use", "agent.use"], agent_ids: [] },
-    }),
-  );
-  expect(
-    (await client.get(new URL(picture.url, "http://127.0.0.1:5174").toString())).status(),
-  ).toBe(404);
-  expect(
-    (await client.get(new URL(source.asset_urls[0]!, "http://127.0.0.1:5174").toString())).status(),
-  ).toBe(404);
-  console.log("PASS 撤销 Agent 授权后片段与原图访问立即失效");
 
   expect((await client.delete(`${pdfPath}`)).status()).toBe(204);
   expect((await client.delete(`${documentPath}`)).status()).toBe(204);

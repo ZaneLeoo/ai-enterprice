@@ -387,15 +387,14 @@ def test_governed_tool_events_keep_sources_and_close_each_terminal_once(mode: st
         async def sink(kind: str, data: dict[str, Any]) -> None:
             events.append((kind, tool_event_data(kind, data)))
 
-        async def timeout() -> float:
-            return 0.02 if mode == "timeout" else 15
-
         web_tool = create_web_tools(
             configured=WebSettings(api_key=SecretStr(TEST_KEY)),
             transport=httpx.MockTransport(respond),
         )[0]
         middleware = AllowedToolsMiddleware(
-            [] if mode == "denied" else [web_tool], guard=guard, tool_timeout=timeout
+            [] if mode == "denied" else [web_tool],
+            guard=guard,
+            tool_timeout=0.02 if mode == "timeout" else 15,
         )
         request = ToolCallRequest(
             tool_call={"name": "web_search", "args": {"query": "公开资料"}, "id": "web-call"},
