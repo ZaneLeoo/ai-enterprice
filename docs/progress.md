@@ -4,7 +4,7 @@
 
 ## 当前工作区回归（2026-11-20）
 
-- Chat 与管理后台登录页视觉与文案已重构（IMP-101）：重构 `apps/chat/src/components/login-screen.tsx`、`apps/admin/src/AdminLoginScreen.tsx` 与 `apps/admin/src/admin.css`，移除旧版浅蓝底色与三张白底卡片模板，改为呼应 CWMM 蓝绿品牌标识的深海蓝极简展示画布（柔和径向光晕 + 极细点阵/蓝图网格 + 三列无框编号能力线）配右侧纯白无框居中表单，并精简全部标题与说明文案；保留自动租户识别、多租户选择、记住密码与全部无障碍语义。`foundation.spec.ts` 桌面与移动端共 6 项回归及前端 107 项单测全部通过，并核对双端截图。
+- Chat 与管理后台登录页已按负责人选定的「风格 A · 极净留白」1:1 落地（IMP-102，接续 `a13aa1f`）：移除分栏与功能宣传语，统一为纯净瓷白底（顶部极轻 `#1952e6` 环境微光）+ 居中 44px 品牌 Logo、克制标题与精简居中表单；Chat 主按钮采用高对比深墨黑 `#0f172a`，Admin 主按钮采用品牌蓝 `#1952e6`，桌面与移动端视觉与语义保持统一，保留自动租户识别、多租户胶囊与记住密码。前端 107 项单测与 `foundation.spec.ts` 桌面/移动 6 项回归全部通过并核对双端截图。
 - 品牌更名「企好AI」与内部试用前 4 项桌面端打磨已完成（IMP-099 提交 `74780b7`，IMP-100 提交 `e3a6043`）：
   - 全端（Chat / Admin / Electron 桌面端）更换为用户提供的蓝色圆角品牌 Logo，并将产品名称统一为「企好AI」（提供多分辨率 `apps/desktop/assets/icon.ico` 与 `icon.png` 及一键内网打包脚本 `scripts/build-desktop.ps1`）。
   - 补齐纯本地 `.pptx` 逐页文字、表格与演讲备注解析（覆盖 `workspace_read`、`workspace_search` 与右侧工作区速览，零外部依赖）。

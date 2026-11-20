@@ -16,7 +16,7 @@ it("未登录时渲染独立登录页而不是工作区", () => {
   expect(html).toContain("登录 企好AI");
   expect(html).toContain("用户名");
   expect(html).not.toContain("租户编码");
-  expect(html).toContain("企业知识");
+  expect(html).toContain("输入企业账号继续");
   expect(html).not.toContain('data-slot="sidebar"');
 });
 
