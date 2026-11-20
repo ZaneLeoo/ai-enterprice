@@ -11,7 +11,7 @@ export type DesktopRecentFolder = DesktopFolder & {
 };
 
 export type DesktopApprovalOperation =
-  "list" | "search" | "read" | "edit" | "write" | "rename" | "delete";
+  "list" | "search" | "read" | "edit" | "write" | "rename" | "delete" | "save_artifact";
 
 export type DesktopApprovalRequest = {
   approvalId: string;
@@ -24,7 +24,27 @@ export type DesktopApprovalRequest = {
   exists?: boolean | undefined;
   diff?: string | null | undefined;
   query?: string | null | undefined;
+  artifactBytes?: number | undefined;
   mode: DesktopPermissionMode;
+};
+
+export type DesktopArtifactSaveParams = {
+  rootPath: string;
+  downloadUrl: string;
+  filename: string;
+  sessionId: string;
+  artifactId: string;
+  mode: DesktopPermissionMode;
+  bytes?: number | undefined;
+  auto?: boolean | undefined;
+};
+
+export type DesktopArtifactSaveResult = {
+  saved: boolean;
+  declined?: boolean | undefined;
+  relativePath?: string | undefined;
+  bytes?: number | undefined;
+  switchMode?: DesktopPermissionMode | undefined;
 };
 
 export type DesktopDirEntry = {
@@ -123,6 +143,9 @@ export type DesktopBridge = {
   readPreview: (root: string, relativePath: string) => Promise<DesktopFilePreview>;
   revealInFolder: (root: string, relativePath: string) => Promise<{ ok: boolean }>;
   openPath: (root: string, relativePath: string) => Promise<{ ok: boolean }>;
+  saveArtifactToWorkspace?: (
+    params: DesktopArtifactSaveParams,
+  ) => Promise<DesktopArtifactSaveResult>;
 };
 
 export const PERMISSION_TIERS: readonly {

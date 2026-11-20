@@ -62,11 +62,13 @@ export function LocalFileExplorer({
   root,
   rootName,
   changes,
+  refreshSignal = 0,
   onOpenFile,
 }: {
   root: string;
   rootName: string;
   changes: readonly WorkspaceChangeItem[];
+  refreshSignal?: number | undefined;
   onOpenFile: (relativePath: string) => void;
 }) {
   const bridge = getDesktopBridge();
@@ -80,7 +82,7 @@ export function LocalFileExplorer({
     error?: string;
   } | null>(null);
 
-  const key = `${root}:${dir}:${revision}`;
+  const key = `${root}:${dir}:${revision}:${refreshSignal}`;
   const current = loaded?.key === key ? loaded : null;
 
   useEffect(() => {

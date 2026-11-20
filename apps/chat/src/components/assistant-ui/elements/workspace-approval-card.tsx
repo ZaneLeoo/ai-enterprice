@@ -4,6 +4,7 @@ import { useState, type KeyboardEvent } from "react";
 import {
   CheckIcon,
   CornerDownLeftIcon,
+  DownloadIcon,
   FilePenLineIcon,
   FilePlus2Icon,
   FolderSearchIcon,
@@ -20,6 +21,7 @@ import type {
   DesktopApprovalRequest,
   DesktopPermissionMode,
 } from "../../../lib/desktop-bridge";
+import { formatFileSize } from "./file";
 import {
   InteractionDock,
   InteractionDockBody,
@@ -30,6 +32,12 @@ import { TooltipIconButton } from "./tooltip-icon-button";
 
 function operationMeta(op: DesktopApprovalOperation, exists?: boolean) {
   switch (op) {
+    case "save_artifact":
+      return {
+        label: "保存文档到工作区",
+        tone: "border-primary/25 bg-primary-soft/60 text-primary-soft-foreground",
+        Icon: DownloadIcon,
+      };
     case "edit":
       return {
         label: "编辑文件",
@@ -168,22 +176,33 @@ export function WorkspaceApprovalCard({
             {request.newPath ? `${request.path} → ${request.newPath}` : request.path}
           </code>
         </div>
-        <TooltipIconButton
-          type="button"
-          tooltip="停止整个运行"
-          aria-label="停止生成"
-          size="icon-sm"
-          className="text-muted-foreground hover:text-destructive size-7 shrink-0 rounded-lg"
-          disabled={busy}
-          onClick={onStop}
-        >
-          <SquareIcon className="size-3.5" />
-        </TooltipIconButton>
+        {request.operation !== "save_artifact" && (
+          <TooltipIconButton
+            type="button"
+            tooltip="停止整个运行"
+            aria-label="停止生成"
+            size="icon-sm"
+            className="text-muted-foreground hover:text-destructive size-7 shrink-0 rounded-lg"
+            disabled={busy}
+            onClick={onStop}
+          >
+            <SquareIcon className="size-3.5" />
+          </TooltipIconButton>
+        )}
       </InteractionDockHeader>
 
       <InteractionDockBody className="px-4">
         {request.diff ? (
           <DiffViewer diff={request.diff} />
+        ) : request.operation === "save_artifact" ? (
+          <p className="text-muted-foreground text-xs leading-5">
+            办公文档已生成
+            {typeof request.artifactBytes === "number"
+              ? `（${formatFileSize(request.artifactBytes)}）`
+              : ""}
+            ，确认后将保存到本地工作区 <strong className="text-foreground">{request.path}</strong>
+            （若存在同名文件将自动编号，不会覆盖原文件）。
+          </p>
         ) : request.operation === "delete" ? (
           <div className="border-destructive/25 bg-destructive/5 text-destructive flex items-start gap-2 rounded-xl border px-3 py-2.5 text-xs leading-5">
             <ShieldAlertIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />

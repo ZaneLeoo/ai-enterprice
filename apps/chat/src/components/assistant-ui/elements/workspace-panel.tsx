@@ -74,11 +74,7 @@ export function ReferenceSidebarHeaderToggle() {
       size="sm"
       aria-label={sidebar.open ? "收起资料面板" : "打开资料面板"}
       aria-expanded={sidebar.open}
-      onClick={() =>
-        sidebar.togglePanel(
-          hasLocal && !sidebar.artifacts.length && !sidebar.sources.length ? "local" : undefined,
-        )
-      }
+      onClick={() => sidebar.togglePanel(hasLocal ? "local" : undefined)}
     >
       {sidebar.open ? <PanelRightCloseIcon /> : <PanelRightOpenIcon />}
       <span>文件与资料</span>
@@ -361,6 +357,7 @@ function WorkspaceContent() {
                 root={localFolder.path}
                 rootName={localFolder.name}
                 changes={sidebar.workspaceChanges}
+                refreshSignal={(desktop?.localFilesRevision ?? 0) + sidebar.workspaceChanges.length}
                 onOpenFile={sidebar.openLocalFile}
               />
             )}

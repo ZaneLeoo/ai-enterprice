@@ -25,6 +25,7 @@ import {
 
 export const PERMISSION_MODES = new Set(["ask", "guarded", "allow"]);
 export const MAX_WRITE_BYTES = 512 * 1024;
+export const MAX_ARTIFACT_BYTES = 50 * 1024 * 1024;
 const MAX_TEXT_READ_BYTES = 2 * 1024 * 1024;
 const MAX_OFFICE_READ_BYTES = 25 * 1024 * 1024;
 const MAX_PREVIEW_BYTES = 512 * 1024;
@@ -765,4 +766,62 @@ export async function readSmallFileText(root, relPath) {
   if (!target.stat?.isFile()) throw new Error("目标不是文件。");
   const buf = await readFile(target.path);
   return decodeUtf8Strict(buf);
+}
+
+export function sanitizeArtifactFilename(rawName) {
+  const base = String(rawName ?? "")
+    .split(/[\\/]/u)
+    .pop()
+    ?.trim();
+  const withoutControls = Array.from(base || "")
+    .map((ch) => (ch.charCodeAt(0) < 32 ? "_" : ch))
+    .join("");
+  const cleaned = withoutControls
+    .replace(/[<>:"|?*]/gu, "_")
+    .replace(/^\.+/u, "")
+    .replace(/[. ]+$/u, "")
+    .trim();
+  let candidate = cleaned || "document.bin";
+  const ext = extname(candidate);
+  const stem = ext ? candidate.slice(0, -ext.length) : candidate;
+  if (
+    /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])$/iu.test(stem) ||
+    /^(?:\.git|\.env|\.ssh|\.aws|\.npmrc|id_rsa|id_ed25519)$/iu.test(stem) ||
+    /\.(?:pem|key|pfx|p12)$/iu.test(candidate)
+  ) {
+    candidate = `eap-${candidate.replace(/\.(?:pem|key|pfx|p12)$/iu, ".bin")}`;
+  }
+  const parts = safeSegments(candidate);
+  if (parts.length !== 1) throw new Error("生成文件名不合法。");
+  return parts[0];
+}
+
+export async function pickAvailableRelativePath(root, desiredFilename) {
+  const safeName = sanitizeArtifactFilename(desiredFilename);
+  const ext = extname(safeName);
+  const stem = ext ? safeName.slice(0, -ext.length) : safeName;
+  const first = await inspect(root, safeName, { create: true });
+  if (!first.stat) return first.relativePath;
+  for (let i = 1; i <= 99; i += 1) {
+    const numbered = `${stem} (${i})${ext}`;
+    const candidate = await inspect(root, numbered, { create: true });
+    if (!candidate.stat) return candidate.relativePath;
+  }
+  const fallback = `${stem}-${randomUUID().slice(0, 8)}${ext}`;
+  const candidate = await inspect(root, fallback, { create: true });
+  return candidate.relativePath;
+}
+
+export async function saveBinaryToWorkspace(root, desiredFilename, buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    throw new Error("文件内容为空，无法保存到本地工作区。");
+  }
+  if (buffer.length > MAX_ARTIFACT_BYTES) {
+    throw new Error("文件超过本地工作区单文件大小限制（50 MB）。");
+  }
+  const relativePath = await pickAvailableRelativePath(root, desiredFilename);
+  const target = await inspect(root, relativePath, { create: true });
+  if (target.stat) throw new Error("目标文件已存在，请重试保存。");
+  await writeFile(target.path, buffer, { flag: "wx", mode: 0o600 });
+  return { relativePath: target.relativePath, bytes: buffer.length };
 }

@@ -26,4 +26,5 @@ contextBridge.exposeInMainWorld("eapDesktop", {
   readPreview: (root, relativePath) => ipcRenderer.invoke("eap:fs-preview", root, relativePath),
   revealInFolder: (root, relativePath) => ipcRenderer.invoke("eap:fs-reveal", root, relativePath),
   openPath: (root, relativePath) => ipcRenderer.invoke("eap:fs-open", root, relativePath),
+  saveArtifactToWorkspace: (params) => ipcRenderer.invoke("eap:save-artifact", params),
 });

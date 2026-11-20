@@ -1,13 +1,22 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { makeAssistantToolUI, type ToolCallMessagePartComponent } from "@assistant-ui/react";
+import {
+  CheckCircle2Icon,
+  ExternalLinkIcon,
+  FolderDownIcon,
+  FolderOpenIcon,
+  LoaderCircleIcon,
+} from "lucide-react";
 import { api, type ArtifactJob } from "../../../api";
+import { getDesktopBridge } from "../../../lib/desktop-bridge";
 import { OfficeJobsProvider } from "../../../OfficeJobsProvider";
 import { terminalOfficeJobs, useOfficeJobs } from "../../../officeJobs";
 import { formatElapsedZh, useTaskElapsed } from "../utils/task";
 import { Button } from "../../ui/button";
 import { ArtifactCard } from "./artifact-card";
+import { useDesktopWorkspace } from "./desktop-workspace-controls";
 import { File, formatFileSize } from "./file";
 import { JobProgress } from "./job-progress";
 import { useReferenceSidebar } from "./knowledge-sources";
@@ -55,6 +64,8 @@ function OfficeJobCard({
 }) {
   const state = useOfficeJobs()!;
   const sidebar = useReferenceSidebar();
+  const desktop = useDesktopWorkspace();
+  const bridge = getDesktopBridge();
   const record = state.records[jobId];
   const job = record?.job;
   const [cancelError, setCancelError] = useState("");
@@ -62,7 +73,11 @@ function OfficeJobCard({
   const error = record?.error || (job && terminalOfficeJobs.has(job.status) ? "" : cancelError);
   const busy = job != null && !terminalOfficeJobs.has(job.status);
   const artifact = job?.artifact;
+  const sawBusyRef = useRef(false);
   const registerArtifact = sidebar?.registerArtifact;
+  useEffect(() => {
+    if (busy) sawBusyRef.current = true;
+  }, [busy]);
   useEffect(() => {
     registerArtifact?.(jobId, record?.error ? null : (artifact ?? null));
     return () => registerArtifact?.(jobId, null);
@@ -70,6 +85,18 @@ function OfficeJobCard({
   const extension = (job?.format ?? format).toUpperCase();
   const createdAt = job?.created_at ? Date.parse(job.created_at) : NaN;
   const finishedAt = job?.finished_at ? Date.parse(job.finished_at) : NaN;
+  const desktopLocalActive = Boolean(
+    desktop?.isDesktop && desktop.mode === "local" && desktop.folder,
+  );
+  const saveArtifactToLocal = desktop?.saveArtifactToLocal;
+  const syncState =
+    artifact && desktopLocalActive ? desktop?.getArtifactSyncState(artifact.id) : undefined;
+  useEffect(() => {
+    if (!desktopLocalActive || !saveArtifactToLocal || !artifact || error || busy) return;
+    const recentlyFinished = Number.isFinite(finishedAt) && Date.now() - finishedAt < 120_000;
+    if (!sawBusyRef.current && !recentlyFinished) return;
+    void saveArtifactToLocal(artifact, { auto: true });
+  }, [artifact, busy, desktopLocalActive, error, finishedAt, saveArtifactToLocal]);
   const elapsed = useTaskElapsed(
     Number.isFinite(createdAt)
       ? {
@@ -155,22 +182,95 @@ function OfficeJobCard({
           </Button>
         )}
         {artifact && !error && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => sidebar?.openArtifact(artifact)}>
-              <File.Icon mimeType="application/pdf" className="[&_svg]:size-4" />
-              预览
-            </Button>
-            <Button variant="ghost" size="sm" asChild>
-              <File.Download
-                data={new URL(artifact.download_url, window.location.origin).href}
-                mimeType={artifact.mime_type}
-                filename={artifact.filename}
-                sourceType="url"
-                aria-label={`下载 ${artifact.filename}`}
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => sidebar?.openArtifact(artifact)}>
+                <File.Icon mimeType="application/pdf" className="[&_svg]:size-4" />
+                预览
+              </Button>
+              <Button variant="ghost" size="sm" asChild>
+                <File.Download
+                  data={new URL(artifact.download_url, window.location.origin).href}
+                  mimeType={artifact.mime_type}
+                  filename={artifact.filename}
+                  sourceType="url"
+                  aria-label={`下载 ${artifact.filename}`}
+                >
+                  下载文件
+                </File.Download>
+              </Button>
+              {desktopLocalActive && syncState?.status !== "saved" && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={syncState?.status === "saving"}
+                  onClick={() => void desktop?.saveArtifactToLocal(artifact, { auto: false })}
+                >
+                  {syncState?.status === "saving" ? (
+                    <>
+                      <LoaderCircleIcon aria-hidden="true" className="size-3.5 animate-spin" />
+                      正在保存到工作区…
+                    </>
+                  ) : (
+                    <>
+                      <FolderDownIcon aria-hidden="true" className="size-3.5" />
+                      保存到工作区
+                    </>
+                  )}
+                </Button>
+              )}
+            </div>
+            {desktopLocalActive && syncState?.status === "saved" && desktop?.folder && (
+              <div
+                data-slot="artifact-local-saved"
+                className="border-emerald-500/25 bg-emerald-500/8 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-xs"
               >
-                下载文件
-              </File.Download>
-            </Button>
+                <span className="flex min-w-0 items-center gap-1.5 text-emerald-800 dark:text-emerald-300">
+                  <CheckCircle2Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                  <span className="truncate" title={syncState.relativePath}>
+                    已保存到工作区 · {syncState.relativePath}
+                  </span>
+                </span>
+                {bridge && syncState.relativePath && (
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-2 text-xs"
+                      onClick={() =>
+                        void bridge
+                          .openPath(desktop.folder!.path, syncState.relativePath!)
+                          .catch(() => {})
+                      }
+                    >
+                      <ExternalLinkIcon aria-hidden="true" className="size-3" />
+                      打开
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-2 text-xs"
+                      onClick={() =>
+                        void bridge
+                          .revealInFolder(desktop.folder!.path, syncState.relativePath!)
+                          .catch(() => {})
+                      }
+                    >
+                      <FolderOpenIcon aria-hidden="true" className="size-3" />
+                      定位
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+            {desktopLocalActive && syncState?.status === "error" && syncState.error && (
+              <p role="status" className="text-destructive text-xs">
+                {syncState.error}
+              </p>
+            )}
           </div>
         )}
         {!busy && !error && job && (

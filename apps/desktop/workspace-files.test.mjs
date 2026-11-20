@@ -9,6 +9,8 @@ import {
   performFileTask,
   readLocalPreview,
   safeSegments,
+  sanitizeArtifactFilename,
+  saveBinaryToWorkspace,
 } from "./workspace-files.mjs";
 import { shutdownPdfEngine } from "./workspace-parsers.mjs";
 
@@ -283,6 +285,32 @@ describe("桌面本地工作区文件执行器与本地解析", () => {
       const pdfPreview = await readLocalPreview(dir, "manual.pdf");
       assert.equal(pdfPreview.kind, "pdf");
       assert.ok(pdfPreview.base64.length > 20);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("安全落盘云端生成的办公文档并自动处理同名编号与非法文件名", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "eap-artifact-save-"));
+    try {
+      assert.equal(sanitizeArtifactFilename("../dir/季度汇报?.pptx"), "季度汇报_.pptx");
+      assert.equal(sanitizeArtifactFilename("CON.pptx"), "eap-CON.pptx");
+      assert.equal(sanitizeArtifactFilename(".env"), "env");
+      assert.equal(sanitizeArtifactFilename("id_rsa.pem"), "eap-id_rsa.bin");
+
+      const first = await saveBinaryToWorkspace(dir, "hello-world.pptx", makeSampleDocx());
+      assert.equal(first.relativePath, "hello-world.pptx");
+
+      const second = await saveBinaryToWorkspace(dir, "hello-world.pptx", makeSampleDocx());
+      assert.equal(second.relativePath, "hello-world (1).pptx");
+
+      const third = await saveBinaryToWorkspace(dir, "hello-world.pptx", makeSampleDocx());
+      assert.equal(third.relativePath, "hello-world (2).pptx");
+
+      const entries = await listDirectory(dir, ".");
+      assert.ok(entries.some((e) => e.name === "hello-world.pptx"));
+      assert.ok(entries.some((e) => e.name === "hello-world (1).pptx"));
+      assert.ok(entries.some((e) => e.name === "hello-world (2).pptx"));
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -955,4 +955,12 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 - **按需多格式预览器（`local-file-preview.tsx`）**：按文件类型按需渲染本地 Markdown（GFM 渲染/源码切换与复制）、代码与 JSON（带行号及格式化切换）、Excel/CSV（多工作表切换与固定表头只读表格）、本地 PDF（Base64 转 Blob URL 复用按需 `PdfReader` 并即时 `URL.revokeObjectURL`）、本地图片（适应窗口/原始大小缩放）以及二进制文件打开/定位兜底。
 - **本会话变更 Diff 与轻量多页签（`workspace-context.tsx` / `workspace-panel.tsx`）**：从 `tool.completed` 的 `workspace_change` 自动汇总本会话文件变更并展示「变更 N」页签与红绿 `DiffViewer`，支持一键跳转「查看当前文件」；同时打开 2 项及以上资料时顶部展示语义化 `tablist`/`tab` 轻量多页签条（最多 8 项，同资源去重），兼容全部既有 Web 资料面板断言。
 - **离线打包加固与文档同步**：更新 `apps/desktop/electron-builder.config.mjs` 自动复用本地 `node_modules/electron/dist` 并在 `asarUnpack` 中解包 `@embedpdf` WASM；同步更新 `docs/workspace-panel.md`、`docs/desktop-workspace-design.md` 与 `docs/progress.md`。
-- **验证**：`pnpm --filter chat build` 构建通过；Playwright 桌面 24 项回归（`desktop-workspace.spec.ts` 3 项、`artifact-preview.spec.ts` 3 项、`interaction-tools.spec.ts` 15 项、`web-sources.spec.ts` 3 项）全部通过，并核对本地文件树、Excel 多工作表预览与变更 Diff 截图；离线执行 Windows x64 NSIS 打包生成 `apps/desktop/dist/EAP-Desktop-0.1.0-win-x64.exe`（未签名试用包）；完整 `pnpm check` 门禁通过。提交可通过 `git log -1 --oneline -- apps/chat/src/components/assistant-ui/elements/local-file-preview.tsx` 查询。
+- **验证**：`pnpm --filter chat build` 构建通过；Playwright 桌面 24 项回归（`desktop-workspace.spec.ts` 3 项、`artifact-preview.spec.ts` 3 项、`interaction-tools.spec.ts` 15 项、`web-sources.spec.ts` 3 项）全部通过，并核对本地文件树、Excel 多工作表预览与变更 Diff 截图；离线执行 Windows x64 NSIS 打包生成 `apps/desktop/dist/EAP-Desktop-0.1.0-win-x64.exe`（未签名试用包）；完整 `pnpm check` 门禁通过。提交为 `123dbbe`。
+
+## IMP-098 桌面输入框外部工作区栏与办公产物落盘本地工作区
+
+2026-11-20，真机联调桌面端发现两项体验问题并同步闭环修复：
+
+- **输入框去拥挤重构（`thread.aui.tsx` / `App.tsx` / `desktop-workspace-controls.tsx`）**：新增 `ComposerBelow` 槽位，将桌面端「云端/本地电脑 · 文件夹 · 权限档位」移至输入框圆角壳正下方的无框轻量底栏，并将桌面主列 `--thread-max-width` 由 `44rem` 适度放宽至 `48rem`；输入框内部仅保留对话级控件，彻底消除模型选择器与发送按钮被挤换行的问题，Web 端零改动。
+- **云端办公文档落盘本地工作区（`workspace-files.mjs` / `main.mjs` / `preload.cjs` / `office-tool.aui.tsx` / `workspace-approval-card.tsx` / `workspace.py`）**：新增 `eap:save-artifact` 受限 IPC，仅允许从当前同源 `/api/v1/artifacts/{id}/download` 拉取 ≤50 MB 产物，清洗非法/保留文件名并采用排他写入与 `(1)`/`(2)` 自动编号防覆盖。桌面本地模式下，新生成的 `.docx`/`.xlsx`/`.pptx` 按方案 A 权限自动同步（`allow` 自动写入，`guarded`/`ask` 复用底部 `InteractionDock` 确认），历史文档或拒绝后仍支持卡片一键「保存到工作区」；保存后展示「已保存到工作区 · 打开 / 定位」并自动刷新右侧「工作区」目录树（同时让桌面本地模式点击「文件与资料」始终默认进入「工作区」页签）。同步更新 `WORKSPACE_GUIDANCE`，避免模型再回复“办公文件无法放进本地文件夹”。
+- **验证**：桌面本地文件单测增至 4 项、前端 Vitest 增至 107 项，Playwright 桌面回归 27 项全部通过并核对新输入框与办公文档落盘截图；完整 `pnpm check`、本地 Compose 服务重建及 Windows x64 安装包重打通过。提交可通过 `git log -1 --oneline -- apps/chat/src/components/assistant-ui/elements/office-tool.aui.tsx` 查询。

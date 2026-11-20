@@ -153,7 +153,6 @@ function ComposerOptions() {
   const available = agents.some((agent) => agent.id === value && agent.web_search_available);
   return (
     <>
-      <DesktopWorkspaceControls />
       <AgentSelector />
       {available && (
         <Button
@@ -397,7 +396,7 @@ function WorkspaceBody({
     <div
       data-slot="run-notice"
       role="status"
-      className="fade-in animate-in mx-auto flex max-h-[40dvh] w-full max-w-[44rem] flex-col gap-1.5 px-4 pb-1 text-sm duration-200 motion-reduce:animate-none"
+      className="fade-in animate-in mx-auto flex max-h-[40dvh] w-full max-w-[48rem] flex-col gap-1.5 px-4 pb-1 text-sm duration-200 motion-reduce:animate-none"
     >
       {desktopWorkspace?.notice && (
         <ErrorState title="本地工作区提示" detail={desktopWorkspace.notice} />
@@ -535,6 +534,7 @@ function WorkspaceBody({
                               components={{
                                 ComposerExtra: ComposerOptions,
                                 ComposerEnd: ComposerModelSelector,
+                                ComposerBelow: DesktopWorkspaceControls,
                                 ComposerPanel: ComposerDockPanel,
                                 ThreadNotice: ThreadNoticeSlot,
                               }}

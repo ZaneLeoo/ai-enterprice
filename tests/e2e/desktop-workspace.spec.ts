@@ -23,13 +23,16 @@ test.describe("桌面端本地工作区控件与审批卡片", () => {
           json: [
             {
               id: "agent-1",
-              name: "办公助手",
-              description: "支持本地工作区",
+              name: "通用Agent",
+              description: "支持本地工作区与联网",
               published_version: 1,
               ui_components: [],
-              web_search_available: false,
+              web_search_available: true,
               local_workspace_available: true,
-              models: [{ id: "m1", name: "DeepSeek" }],
+              models: [
+                { id: "m1", name: "deepseek" },
+                { id: "m2", name: "qwen" },
+              ],
             },
           ],
         });
@@ -125,13 +128,16 @@ test.describe("桌面端本地工作区控件与审批卡片", () => {
           json: [
             {
               id: "agent-1",
-              name: "办公助手",
-              description: "支持本地工作区",
+              name: "通用Agent",
+              description: "支持本地工作区与联网",
               published_version: 1,
               ui_components: [],
-              web_search_available: false,
+              web_search_available: true,
               local_workspace_available: true,
-              models: [{ id: "m1", name: "DeepSeek" }],
+              models: [
+                { id: "m1", name: "deepseek" },
+                { id: "m2", name: "qwen" },
+              ],
             },
           ],
         });
@@ -226,6 +232,18 @@ test.describe("桌面端本地工作区控件与审批卡片", () => {
     await expect(permTrigger).toBeVisible();
     await expect(permTrigger).toHaveAttribute("data-mode", "guarded");
     await expect(permTrigger).toContainText("写入确认");
+
+    // 确认工作区控件已移至输入框圆角壳正下方，且输入框内底栏保持干净单行不折行
+    const shellBox = await page.locator('[data-slot="aui_composer-shell"]').boundingBox();
+    const controlsBox = await controls.boundingBox();
+    const webSearchBox = await page.getByRole("button", { name: "联网搜索" }).boundingBox();
+    const sendBox = await page.getByRole("button", { name: "发送消息" }).boundingBox();
+    expect(shellBox).not.toBeNull();
+    expect(controlsBox).not.toBeNull();
+    expect(webSearchBox).not.toBeNull();
+    expect(sendBox).not.toBeNull();
+    expect(controlsBox!.y).toBeGreaterThanOrEqual(shellBox!.y + shellBox!.height - 1);
+    expect(Math.abs(webSearchBox!.y - sendBox!.y)).toBeLessThan(12);
 
     await page.screenshot({
       path: testInfo.outputPath("desktop-local-controls.png"),
@@ -468,13 +486,16 @@ test.describe("桌面端本地工作区控件与审批卡片", () => {
           json: [
             {
               id: "agent-1",
-              name: "办公助手",
-              description: "支持本地工作区",
+              name: "通用Agent",
+              description: "支持本地工作区与联网",
               published_version: 1,
               ui_components: [],
-              web_search_available: false,
+              web_search_available: true,
               local_workspace_available: true,
-              models: [{ id: "m1", name: "DeepSeek" }],
+              models: [
+                { id: "m1", name: "deepseek" },
+                { id: "m2", name: "qwen" },
+              ],
             },
           ],
         });
@@ -615,5 +636,314 @@ test.describe("桌面端本地工作区控件与审批卡片", () => {
 
     await changeDetail.getByRole("button", { name: "查看当前文件" }).click();
     await expect(sidebar.locator('[data-slot="local-file-preview"]')).toContainText("notes.md");
+  });
+
+  test("桌面本地模式下生成的办公文档按权限触发确认落盘、显示已保存状态并自动刷新右侧工作区", async ({
+    page,
+  }, testInfo) => {
+    const officeSessionId = "55555555-5555-4555-8555-555555555555";
+    const jobId = "66666666-6666-4666-8666-666666666666";
+    const nowIso = new Date().toISOString();
+    const artifact = {
+      id: jobId,
+      filename: "hello-world.pptx",
+      mime_type: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      bytes: 59494,
+      version: 1,
+      download_url: `/api/v1/artifacts/${jobId}/download`,
+      preview_url: `/api/v1/artifacts/${jobId}/preview`,
+      thumbnail_url: `/api/v1/artifacts/${jobId}/thumbnail`,
+    };
+    const run = {
+      id: "run-office-local-1",
+      session_id: officeSessionId,
+      idempotency_key: "k-office-local",
+      fingerprint: "f-office-local",
+      input: "顺便帮我生成一个PPT在里面",
+      user_message_id: "m-u-office",
+      retry_of: null,
+      runtime_thread_id: "rt-office",
+      status: "succeeded",
+      output: "已生成 hello-world.pptx，将在你确认后直接保存到本地工作区。",
+      error_code: null,
+      snapshot: { web_search_enabled: false, model_id: "m1", workspace_id: workspaceId },
+      seq: 2,
+      execution_ms: 900,
+      created_at: nowIso,
+      finished_at: nowIso,
+    };
+    const events = parseTranscriptEvents([
+      {
+        run_id: run.id,
+        seq: 1,
+        kind: "tool.completed",
+        created_at: nowIso,
+        data: {
+          tool_call_id: "tc-pptx-1",
+          name: "create_presentation",
+          category: "tool",
+          artifact_job: { job_id: jobId, status: "queued" },
+        },
+      },
+      {
+        run_id: run.id,
+        seq: 2,
+        kind: "message.completed",
+        created_at: nowIso,
+        data: { text: run.output },
+      },
+    ]);
+
+    await page.addInitScript(
+      ({ wsId, sid }) => {
+        window.localStorage.setItem(
+          "eap.desktop.session_workspaces.v1",
+          JSON.stringify({
+            [sid]: {
+              mode: "local",
+              folderPath: "C:\\Users\\demo\\local-computer-test",
+              folderName: "local-computer-test",
+              permissionMode: "guarded",
+            },
+          }),
+        );
+        const approvalListeners = new Set<(req: unknown) => void>();
+        const pendingResolvers = new Map<
+          string,
+          (decision: { approved: boolean; switchMode?: string }) => void
+        >();
+        const filesInDir = [
+          {
+            name: "hello-world.txt",
+            relativePath: "hello-world.txt",
+            type: "file",
+            size: 12,
+            mtimeMs: Date.now(),
+            ext: ".txt",
+          },
+        ];
+
+        (window as unknown as Record<string, unknown>).eapDesktop = {
+          isDesktop: true,
+          platform: "win32",
+          selectDirectory: async () => ({
+            path: "C:\\Users\\demo\\local-computer-test",
+            name: "local-computer-test",
+          }),
+          recentDirectories: async () => [
+            {
+              path: "C:\\Users\\demo\\local-computer-test",
+              name: "local-computer-test",
+              exists: true,
+            },
+          ],
+          activateDirectory: async (dirPath: string) => ({
+            path: dirPath,
+            name: dirPath.split(/[\\/]/).pop() || dirPath,
+          }),
+          lease: async (dirPath: string, mode: "ask" | "guarded" | "allow") => ({
+            workspaceId: wsId,
+            root: dirPath,
+            name: "local-computer-test",
+            mode,
+          }),
+          updateMode: async (_sid: string, mode: "ask" | "guarded" | "allow") => ({
+            ok: true,
+            mode,
+          }),
+          release: async () => undefined,
+          clear: async () => undefined,
+          respondApproval: async (
+            approvalId: string,
+            decision: { approved: boolean; switchMode?: string },
+          ) => {
+            const resolve = pendingResolvers.get(approvalId);
+            pendingResolvers.delete(approvalId);
+            resolve?.(decision);
+            return { resolved: true };
+          },
+          onApprovalRequest: (cb: (req: unknown) => void) => {
+            approvalListeners.add(cb);
+            return () => approvalListeners.delete(cb);
+          },
+          onApprovalDismissed: () => () => {},
+          listDir: async () => [...filesInDir],
+          readPreview: async () => ({
+            kind: "binary",
+            relativePath: "hello-world.pptx",
+            size: 59494,
+            mtimeMs: Date.now(),
+            ext: ".pptx",
+            message: "二进制文件",
+          }),
+          revealInFolder: async () => ({ ok: true }),
+          openPath: async () => ({ ok: true }),
+          saveArtifactToWorkspace: async (params: {
+            filename: string;
+            sessionId: string;
+            artifactId: string;
+            mode: string;
+            bytes?: number;
+            auto?: boolean;
+          }) => {
+            if (params.auto && params.mode !== "allow") {
+              const decision = await new Promise<{ approved: boolean; switchMode?: string }>(
+                (resolve) => {
+                  const approvalId = `appr-save-${params.artifactId}`;
+                  pendingResolvers.set(approvalId, resolve);
+                  for (const fn of approvalListeners) {
+                    fn({
+                      approvalId,
+                      sessionId: params.sessionId,
+                      runId: "",
+                      taskId: params.artifactId,
+                      operation: "save_artifact",
+                      path: params.filename,
+                      artifactBytes: params.bytes,
+                      mode: params.mode,
+                    });
+                  }
+                },
+              );
+              if (!decision.approved) return { saved: false, declined: true };
+            }
+            if (!filesInDir.some((item) => item.name === params.filename)) {
+              filesInDir.push({
+                name: params.filename,
+                relativePath: params.filename,
+                type: "file",
+                size: params.bytes ?? 59494,
+                mtimeMs: Date.now(),
+                ext: ".pptx",
+              });
+            }
+            return { saved: true, relativePath: params.filename, bytes: params.bytes ?? 59494 };
+          },
+        };
+      },
+      { wsId: workspaceId, sid: officeSessionId },
+    );
+
+    await page.route("**/api/v1/**", async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith("/auth/session")) {
+        await route.fulfill({
+          json: { authenticated: true, tenant_id: "t1", user_id: "u1", display_name: "测试用户" },
+        });
+      } else if (path.endsWith("/agents")) {
+        await route.fulfill({
+          json: [
+            {
+              id: "agent-1",
+              name: "通用Agent",
+              description: "支持本地工作区",
+              published_version: 1,
+              ui_components: [],
+              web_search_available: true,
+              local_workspace_available: true,
+              models: [{ id: "m1", name: "deepseek" }],
+            },
+          ],
+        });
+      } else if (path.endsWith("/sessions")) {
+        await route.fulfill({
+          json: [
+            {
+              id: officeSessionId,
+              tenant_id: "t1",
+              user_id: "u1",
+              thread_id: "t-office",
+              title: "生成本地 PPT",
+              agent_id: "agent-1",
+              status: "regular",
+              created_at: nowIso,
+              updated_at: nowIso,
+            },
+          ],
+        });
+      } else if (path.endsWith(`/sessions/${officeSessionId}/runs`)) {
+        await route.fulfill({ json: [run] });
+      } else if (path.endsWith(`/sessions/${officeSessionId}/transcript-events`)) {
+        await route.fulfill({ json: events });
+      } else if (path.endsWith(`/sessions/${officeSessionId}`)) {
+        await route.fulfill({
+          json: {
+            id: officeSessionId,
+            tenant_id: "t1",
+            user_id: "u1",
+            thread_id: "t-office",
+            title: "生成本地 PPT",
+            agent_id: "agent-1",
+            status: "regular",
+            created_at: nowIso,
+            updated_at: nowIso,
+            messages: [
+              {
+                id: "m-u-office",
+                session_id: officeSessionId,
+                run_id: run.id,
+                role: "user",
+                content: run.input,
+                status: "complete",
+                created_at: nowIso,
+              },
+              {
+                id: "m-a-office",
+                session_id: officeSessionId,
+                run_id: run.id,
+                role: "assistant",
+                content: run.output,
+                status: "complete",
+                created_at: nowIso,
+              },
+            ],
+          },
+        });
+      } else if (path.endsWith(`/artifacts/jobs/${jobId}`)) {
+        await route.fulfill({
+          json: {
+            id: jobId,
+            title: "hello-world.pptx",
+            format: "pptx",
+            status: "succeeded",
+            attempt: 1,
+            error_code: null,
+            created_at: nowIso,
+            finished_at: nowIso,
+            artifact,
+          },
+        });
+      } else {
+        await route.fulfill({ json: [] });
+      }
+    });
+
+    await page.goto(`${chatUrl}/?session=${officeSessionId}`);
+
+    // 第二档「写入确认」自动触发底部保存确认卡片
+    const approvalCard = page.locator('[data-slot="workspace-approval-card"]');
+    await expect(approvalCard).toBeVisible();
+    await expect(approvalCard).toContainText("保存文档到工作区");
+    await expect(approvalCard).toContainText("hello-world.pptx");
+    await expect(approvalCard.getByRole("button", { name: "停止生成" })).toHaveCount(0);
+    await page.screenshot({
+      path: testInfo.outputPath("desktop-artifact-save-approval.png"),
+      animations: "disabled",
+    });
+
+    // 允许保存后，卡片切换为已保存到工作区，右侧工作区自动出现 hello-world.pptx
+    await approvalCard.getByRole("button", { name: "允许本次" }).click();
+    await expect(approvalCard).toHaveCount(0);
+    const savedBadge = page.locator('[data-slot="artifact-local-saved"]');
+    await expect(savedBadge).toBeVisible();
+    await expect(savedBadge).toContainText("已保存到工作区 · hello-world.pptx");
+
+    await page.getByRole("button", { name: /打开资料面板/ }).click();
+    const explorer = page.locator('[data-slot="local-file-explorer"]');
+    await expect(explorer.getByText("hello-world.pptx")).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath("desktop-artifact-saved.png"),
+      animations: "disabled",
+    });
   });
 });

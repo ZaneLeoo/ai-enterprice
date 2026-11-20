@@ -179,6 +179,7 @@ export type ThreadComponents = {
   TaskGroup?: ComponentType<{ group: ThreadGroupPart }> | undefined;
   ComposerExtra?: ComponentType | undefined;
   ComposerEnd?: ComponentType | undefined;
+  ComposerBelow?: ComponentType | undefined;
   ComposerPanel?: ComponentType<PropsWithChildren> | undefined;
   /** Run-level notice rendered inside the viewport footer, above the composer. */
   ThreadNotice?: ComponentType | undefined;
@@ -270,7 +271,7 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
     <ThreadPrimitive.Root
       className="aui-root aui-thread-root bg-background @container flex h-full flex-col"
       style={{
-        ["--thread-max-width" as string]: "44rem",
+        ["--thread-max-width" as string]: "48rem",
         ["--composer-bg" as string]: "color-mix(in oklab, var(--color-muted) 30%, transparent)",
         ["--composer-radius" as string]: "1rem",
         ["--composer-padding" as string]: "8px",
@@ -557,6 +558,7 @@ const ThreadSuggestionItem: FC = () => {
 
 const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
   const hasConversation = useAuiState((s) => s.thread.messages.length > 0);
+  const { ComposerBelow } = useContext(ThreadComponentsContext);
 
   return (
     <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col">
@@ -578,6 +580,7 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
           <ComposerAction />
         </div>
       </ComposerPrimitive.AttachmentDropzone>
+      {ComposerBelow && <ComposerBelow />}
     </ComposerPrimitive.Root>
   );
 };

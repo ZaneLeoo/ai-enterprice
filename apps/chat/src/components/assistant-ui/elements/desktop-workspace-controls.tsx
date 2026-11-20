@@ -22,6 +22,7 @@ import {
 import { Button } from "../../ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover";
 import { cn } from "@/lib/utils";
+import type { GeneratedArtifact } from "../../../api";
 import {
   DEFAULT_PERMISSION_MODE,
   PERMISSION_TIERS,
@@ -35,6 +36,12 @@ import {
   type ExecutionMode,
 } from "../../../lib/desktop-bridge";
 
+export type ArtifactSyncRecord = {
+  status: "saving" | "saved" | "declined" | "error";
+  relativePath?: string | undefined;
+  error?: string | undefined;
+};
+
 export type DesktopWorkspaceState = {
   isDesktop: boolean;
   mode: ExecutionMode;
@@ -45,12 +52,15 @@ export type DesktopWorkspaceState = {
   notice: string;
   localWorkspaceAvailable: boolean;
   disabled: boolean;
+  localFilesRevision: number;
   setMode: (next: ExecutionMode) => Promise<void>;
   chooseFolder: () => Promise<DesktopFolder | null>;
   selectRecentFolder: (folder: DesktopRecentFolder) => Promise<void>;
   setPermissionMode: (next: DesktopPermissionMode) => Promise<void>;
   prepareWorkspaceForRun: (targetSessionId: string) => Promise<string | undefined>;
   respondApproval: (approved: boolean, switchMode?: DesktopPermissionMode) => Promise<void>;
+  getArtifactSyncState: (artifactId: string) => ArtifactSyncRecord | undefined;
+  saveArtifactToLocal: (artifact: GeneratedArtifact, options?: { auto?: boolean }) => Promise<void>;
   releaseSession: (targetSessionId: string) => Promise<void>;
   clearAll: () => Promise<void>;
 };
@@ -86,7 +96,11 @@ export function DesktopWorkspaceProvider({
   );
   const [pendingApproval, setPendingApproval] = useState<DesktopApprovalRequest | null>(null);
   const [notice, setNotice] = useState("");
+  const [localFilesRevision, setLocalFilesRevision] = useState(0);
+  const [artifactSync, setArtifactSync] = useState<Record<string, ArtifactSyncRecord>>({});
   const currentSessionRef = useRef<string | null>(sessionId);
+  const autoAttemptedRef = useRef<Set<string>>(new Set());
+  const inFlightArtifactRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     currentSessionRef.current = sessionId;
@@ -277,6 +291,70 @@ export function DesktopWorkspaceProvider({
     [bridge, folder, pendingApproval, persistCurrent],
   );
 
+  const getArtifactSyncState = useCallback(
+    (artifactId: string): ArtifactSyncRecord | undefined => {
+      if (!folder) return undefined;
+      return artifactSync[`${artifactId}:${folder.path}`];
+    },
+    [artifactSync, folder],
+  );
+
+  const saveArtifactToLocal = useCallback(
+    async (artifact: GeneratedArtifact, options?: { auto?: boolean }) => {
+      if (!bridge?.saveArtifactToWorkspace || mode !== "local" || !folder) return;
+      const key = `${artifact.id}:${folder.path}`;
+      const isAuto = Boolean(options?.auto);
+      if (isAuto) {
+        if (autoAttemptedRef.current.has(key)) return;
+        autoAttemptedRef.current.add(key);
+      }
+      if (inFlightArtifactRef.current.has(key)) return;
+      inFlightArtifactRef.current.add(key);
+      setArtifactSync((prev) => ({ ...prev, [key]: { status: "saving" } }));
+      try {
+        const result = await bridge.saveArtifactToWorkspace({
+          rootPath: folder.path,
+          downloadUrl: new URL(artifact.download_url, window.location.origin).href,
+          filename: artifact.filename,
+          sessionId: currentSessionRef.current ?? "",
+          artifactId: artifact.id,
+          mode: permissionMode,
+          bytes: artifact.bytes,
+          auto: isAuto,
+        });
+        if (result.switchMode) {
+          setPermissionModeState(result.switchMode);
+          persistCurrent(currentSessionRef.current, "local", folder, result.switchMode);
+        }
+        if (result.saved) {
+          setArtifactSync((prev) => ({
+            ...prev,
+            [key]: { status: "saved", relativePath: result.relativePath ?? artifact.filename },
+          }));
+          setLocalFilesRevision((value) => value + 1);
+        } else if (result.declined) {
+          setArtifactSync((prev) => ({ ...prev, [key]: { status: "declined" } }));
+        } else {
+          setArtifactSync((prev) => ({
+            ...prev,
+            [key]: { status: "error", error: "未能保存到本地工作区，请重试。" },
+          }));
+        }
+      } catch (error) {
+        setArtifactSync((prev) => ({
+          ...prev,
+          [key]: {
+            status: "error",
+            error: error instanceof Error ? error.message : "保存到本地工作区失败。",
+          },
+        }));
+      } finally {
+        inFlightArtifactRef.current.delete(key);
+      }
+    },
+    [bridge, folder, mode, permissionMode, persistCurrent],
+  );
+
   const releaseSession = useCallback(
     async (targetSessionId: string) => {
       if (!bridge) return;
@@ -302,12 +380,15 @@ export function DesktopWorkspaceProvider({
       notice,
       localWorkspaceAvailable,
       disabled,
+      localFilesRevision,
       setMode,
       chooseFolder,
       selectRecentFolder,
       setPermissionMode,
       prepareWorkspaceForRun,
       respondApproval,
+      getArtifactSyncState,
+      saveArtifactToLocal,
       releaseSession,
       clearAll,
     }),
@@ -321,12 +402,15 @@ export function DesktopWorkspaceProvider({
       notice,
       localWorkspaceAvailable,
       disabled,
+      localFilesRevision,
       setMode,
       chooseFolder,
       selectRecentFolder,
       setPermissionMode,
       prepareWorkspaceForRun,
       respondApproval,
+      getArtifactSyncState,
+      saveArtifactToLocal,
       releaseSession,
       clearAll,
     ],
@@ -342,7 +426,7 @@ export function useDesktopWorkspace() {
 }
 
 /**
- * Bottom-left composer controls for Desktop mode:
+ * Bottom utility bar directly below the composer card in Desktop mode:
  * - Cloud / Local Computer selector
  * - When Local Computer is active: ALWAYS shows Folder picker & 3-tier Permission menu (default Tier 2).
  */
@@ -358,21 +442,24 @@ export function DesktopWorkspaceControls() {
     PERMISSION_TIERS.find((item) => item.value === ws.permissionMode) ?? PERMISSION_TIERS[1]!;
 
   return (
-    <div data-slot="desktop-workspace-controls" className="flex flex-wrap items-center gap-1.5">
+    <div
+      data-slot="desktop-workspace-controls"
+      className="mt-1.5 flex flex-wrap items-center gap-1 px-1"
+    >
       {/* 1. 云端 / 本地电脑 切换 */}
       <Popover open={modeOpen} onOpenChange={setModeOpen}>
         <PopoverTrigger asChild>
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             size="sm"
             aria-label="选择运行环境"
             disabled={ws.disabled}
             className={cn(
-              "h-7 gap-1.5 rounded-full bg-transparent px-2.5 text-xs shadow-none",
+              "h-7 gap-1.5 rounded-lg px-2 text-xs font-medium shadow-none",
               ws.mode === "local"
-                ? "border-primary/40 bg-primary-soft text-primary-soft-foreground hover:bg-primary-soft-hover"
-                : "text-muted-foreground",
+                ? "bg-primary-soft/75 text-primary-soft-foreground hover:bg-primary-soft"
+                : "text-muted-foreground hover:text-foreground",
             )}
           >
             {ws.mode === "local" ? (
@@ -381,7 +468,7 @@ export function DesktopWorkspaceControls() {
               <CloudIcon aria-hidden="true" className="size-3.5" />
             )}
             <span>{ws.mode === "local" ? "本地电脑" : "云端"}</span>
-            <ChevronDownIcon aria-hidden="true" className="size-3 opacity-70" />
+            <ChevronDownIcon aria-hidden="true" className="size-3 opacity-65" />
           </Button>
         </PopoverTrigger>
         <PopoverContent align="start" side="top" sideOffset={8} className="w-64 rounded-xl p-1.5">
@@ -443,20 +530,21 @@ export function DesktopWorkspaceControls() {
       {/* 2. 本地电脑模式下：始终显示 文件夹选择 与 三档权限（默认第二档） */}
       {ws.mode === "local" && (
         <>
+          <span aria-hidden="true" className="bg-border/80 mx-0.5 h-3.5 w-px" />
           <Popover open={folderOpen} onOpenChange={setFolderOpen}>
             <PopoverTrigger asChild>
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 aria-label="选择本地工作区文件夹"
                 title={ws.folder?.path ?? "点击选择本地文件夹"}
                 disabled={ws.disabled}
-                className="text-foreground h-7 max-w-[12rem] gap-1.5 rounded-full bg-transparent px-2.5 text-xs shadow-none"
+                className="text-foreground/85 hover:text-foreground h-7 max-w-[16rem] gap-1.5 rounded-lg px-2 text-xs shadow-none"
               >
                 <FolderIcon aria-hidden="true" className="text-primary size-3.5 shrink-0" />
                 <span className="truncate">{ws.folder?.name ?? "选择文件夹"}</span>
-                <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0 opacity-70" />
+                <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0 opacity-65" />
               </Button>
             </PopoverTrigger>
             <PopoverContent
@@ -518,20 +606,21 @@ export function DesktopWorkspaceControls() {
             </PopoverContent>
           </Popover>
 
+          <span aria-hidden="true" className="bg-border/80 mx-0.5 h-3.5 w-px" />
           <Popover open={permOpen} onOpenChange={setPermOpen}>
             <PopoverTrigger asChild>
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 aria-label="本地文件权限档位"
                 data-slot="desktop-permission-trigger"
                 data-mode={ws.permissionMode}
-                className="text-muted-foreground hover:text-foreground h-7 gap-1.5 rounded-full bg-transparent px-2.5 text-xs shadow-none"
+                className="text-muted-foreground hover:text-foreground h-7 gap-1.5 rounded-lg px-2 text-xs shadow-none"
               >
                 <ShieldCheckIcon aria-hidden="true" className="size-3.5 shrink-0" />
                 <span>{activeTier.label}</span>
-                <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0 opacity-70" />
+                <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0 opacity-65" />
               </Button>
             </PopoverTrigger>
             <PopoverContent

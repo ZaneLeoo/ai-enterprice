@@ -5,16 +5,22 @@ import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from "electro
 import parseChatUrl from "./chat-url.mjs";
 import { loadDesktopState, rememberFolder, saveDesktopState } from "./window-state.mjs";
 import {
+  MAX_ARTIFACT_BYTES,
   PERMISSION_MODES,
   inspect,
   listDirectory,
   performFileTask,
+  pickAvailableRelativePath,
   readLocalPreview,
   readRawFilePath,
+  sanitizeArtifactFilename,
+  saveBinaryToWorkspace,
 } from "./workspace-files.mjs";
 import { shutdownPdfEngine } from "./workspace-parsers.mjs";
 
 const UUID_RE = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
+const ARTIFACT_DOWNLOAD_PATH_RE =
+  /^\/api\/v1\/artifacts\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/download$/iu;
 
 function protectNavigation(contents, chatOrigin) {
   const isChatOrigin = (value) => {
@@ -156,7 +162,7 @@ async function start() {
     for (const [approvalId, pending] of pendingApprovals.entries()) {
       if (pending.sessionId !== sessionId) continue;
       pendingApprovals.delete(approvalId);
-      clearInterval(pending.heartbeat);
+      if (pending.heartbeat) clearInterval(pending.heartbeat);
       pending.resolve({ approved: false });
       if (!contents.isDestroyed()) {
         contents.send("eap:approval-dismissed", { approvalId, reason });
@@ -402,7 +408,7 @@ async function start() {
     const entry = pendingApprovals.get(approvalId);
     if (!entry) return { resolved: false };
     pendingApprovals.delete(approvalId);
-    clearInterval(entry.heartbeat);
+    if (entry.heartbeat) clearInterval(entry.heartbeat);
     entry.resolve({
       approved: Boolean(decision?.approved),
       switchMode:
@@ -411,6 +417,105 @@ async function start() {
           : undefined,
     });
     return { resolved: true };
+  });
+
+  function requestArtifactSaveApproval({ sessionId, artifactId, targetPath, mode, bytes }) {
+    return new Promise((resolve) => {
+      if (contents.isDestroyed()) {
+        resolve({ approved: false });
+        return;
+      }
+      const approvalId = randomUUID();
+      pendingApprovals.set(approvalId, {
+        sessionId: sessionId || "",
+        lease: null,
+        heartbeat: null,
+        resolve,
+      });
+      if (!window.isDestroyed() && !window.isFocused()) {
+        window.flashFrame(true);
+      }
+      contents.send("eap:approval-request", {
+        approvalId,
+        sessionId: sessionId || "",
+        runId: "",
+        taskId: artifactId || approvalId,
+        operation: "save_artifact",
+        path: targetPath,
+        newPath: null,
+        exists: false,
+        diff: null,
+        query: null,
+        artifactBytes: typeof bytes === "number" ? bytes : undefined,
+        mode,
+      });
+    });
+  }
+
+  handle("eap:save-artifact", async (params) => {
+    const {
+      rootPath,
+      downloadUrl,
+      filename,
+      sessionId = "",
+      artifactId = "",
+      mode = "guarded",
+      bytes,
+      auto = false,
+    } = params ?? {};
+    const root = requireAuthorizedRoot(rootPath);
+    const parsedUrl = URL.parse(String(downloadUrl ?? ""), chatUrl.origin);
+    if (
+      !parsedUrl ||
+      parsedUrl.origin !== chatUrl.origin ||
+      !ARTIFACT_DOWNLOAD_PATH_RE.test(parsedUrl.pathname)
+    ) {
+      throw new Error("办公文档下载地址无效或不在当前服务域内。");
+    }
+    const lease = typeof sessionId === "string" ? leases.get(sessionId) : undefined;
+    const effectiveMode = lease?.mode ?? (PERMISSION_MODES.has(mode) ? mode : "guarded");
+    const safeName = sanitizeArtifactFilename(filename);
+    const previewPath = await pickAvailableRelativePath(root, safeName);
+
+    let switchMode;
+    if (auto && effectiveMode !== "allow") {
+      const decision = await requestArtifactSaveApproval({
+        sessionId,
+        artifactId,
+        targetPath: previewPath,
+        mode: effectiveMode,
+        bytes,
+      });
+      if (!decision?.approved) {
+        return { saved: false, declined: true };
+      }
+      if (decision.switchMode && PERMISSION_MODES.has(decision.switchMode)) {
+        switchMode = decision.switchMode;
+        if (lease) lease.mode = switchMode;
+      }
+    }
+
+    const response = await webSession.fetch(parsedUrl.href, {
+      method: "GET",
+      credentials: "include",
+      redirect: "error",
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (!response.ok) {
+      throw new Error(`下载办公文档失败（HTTP ${response.status}）。`);
+    }
+    const declaredLength = Number(response.headers.get("content-length") ?? "0");
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_ARTIFACT_BYTES) {
+      throw new Error("办公文档体积超过 50 MB 限制。");
+    }
+    const buffer = Buffer.from(await response.arrayBuffer());
+    const result = await saveBinaryToWorkspace(root, safeName, buffer);
+    return {
+      saved: true,
+      relativePath: result.relativePath,
+      bytes: result.bytes,
+      ...(switchMode ? { switchMode } : {}),
+    };
   });
 
   // Direct local file exploration & preview for Right-Side Workspace Panel.
