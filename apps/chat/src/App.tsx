@@ -31,6 +31,7 @@ import {
 } from "./components/assistant-ui/elements/knowledge-sources";
 import { PresentToolUI } from "./components/assistant-ui/elements/present-tool.aui";
 import { OfficeToolUIs } from "./components/assistant-ui/elements/office-tool.aui";
+import { SandboxToolUI } from "./components/assistant-ui/elements/sandbox-tool.aui";
 import {
   QuestionComposer,
   QuestionToolProvider,
@@ -539,6 +540,7 @@ function WorkspaceBody({
           <WorkOrderCardToolUI />
           <PresentToolUI />
           <OfficeToolUIs />
+          <SandboxToolUI />
           <QuestionToolUI />
           <TodoToolUI />
           <SidebarProvider className="h-dvh min-h-0 overflow-hidden">

@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from eap_api.control_tools import VersionRef
 from eap_api.interaction_contract import Question
+from eap_api.sandbox_contract import SandboxExecutionReceipt
 from eap_api.workspace import WorkspaceFileChange
 
 RunStatus = Literal[
@@ -195,6 +196,7 @@ class ToolData(EventData):
     sources: list[KnowledgeCitation | WebSource] | None = None
     web_previews: list[WebPreviewContent] | None = None
     workspace_change: WorkspaceFileChange | None = None
+    sandbox_execution: SandboxExecutionReceipt | None = None
 
 
 class ToolStartedData(ToolData):

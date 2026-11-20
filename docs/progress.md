@@ -1,10 +1,16 @@
 # EAP 开发进度
 
-更新日期：2026-11-20（Asia/Shanghai）。本文件随任务推进更新，是当前状态入口；历史阶段证据另存验收文档。
+更新日期：2026-11-21（Asia/Shanghai）。本文件随任务推进更新，是当前状态入口；历史阶段证据另存验收文档。
 
-## 当前工作区回归（2026-11-20）
+## 当前工作区回归（2026-11-21）
 
-- Chat 与管理后台登录页已按负责人选定的「风格 A · 极净留白」1:1 落地并统一主题色主按钮（IMP-102 提交 `dc5c0b8`，IMP-103 接续统一 Chat 主按钮）：移除分栏与功能宣传语，统一为纯净瓷白底（顶部极轻 `#1952e6` 环境微光）+ 居中 44px 品牌 Logo、克制标题与精简居中表单；Chat 与 Admin 登录主按钮、输入框聚焦环及勾选框均统一采用企好AI 主题蓝 `#1952e6`，桌面与移动端视觉与语义保持统一，保留自动租户识别、多租户胶囊与记住密码。前端 107 项单测与 `foundation.spec.ts` 桌面/移动 6 项回归全部通过并核对截图。
+- **V2 路线定稿与第 1 项 `V2-10` 统一沙箱与受控 Python 数据分析工具已完成并完成真实浏览器端到端验收**（IMP-104，详见 [v2-roadmap.md](v2-roadmap.md)）：
+  - **统一沙箱底座（`infra/artifacts/` + `compose.yaml`）**：将现有 `artifact-runner` 升级为统一断网 Docker 沙箱 Runner（可配置并发槽位 `EAP_ARTIFACT_RUNNER_SLOTS`，默认 3；支持 `mode="office"` 与新增 `mode="python"`；单次执行即毁 + 文件接力；严格保持 `--network=none`、非 root `10001`、只读根文件系统、`cap_drop=ALL`、`no-new-privileges` 与资源硬限）。镜像 `eap/office-sandbox:dev` 预装锁定哈希的 `numpy / pandas / matplotlib / seaborn / scipy / pypdf` 与既有办公库及中文字体（修正 Debian `NotoSansCJK-Regular.ttc` 在 Matplotlib 中的注册族名 `Noto Sans CJK JP`，确保首次无 `rcParams` 绘图即零警告正确渲染中文）。
+  - **后端服务与契约（`0037_sandbox_files` + `sandbox_contract.py` / `sandbox_service.py` / `sandbox_routes.py`）**：在管理后台注册内置工具 `builtin:run_python`（「Python 数据分析沙箱」）；支持从本会话既有沙箱产出与办公产物挂载只读输入到 `/work/inputs/`（并预留 `extra_input_resolver` 直通下一项 `V2-01` 上传附件）；对 `/work/outputs/` 产出执行严格魔数/PDF 活动动作/OOXML 安全校验与个人配额控制后落盘 `sandbox_files` 并通过受鉴权 `/api/v1/sandbox/files/{id}/download|content` 提供 `no-store` 访问；同时升级 `ArtifactService`，办公生成自动挂载本轮沙箱产出文件并告知可用数据分析库，零破坏现有办公工具 v1 绑定；共享契约 `@eap/contracts` 已同步重新生成。
+  - **Chat 前端与桌面端（`sandbox-tool.aui.tsx` / `artifact-preview.tsx` / `apps/desktop/main.mjs`）**：严格复用 assistant-ui 官方 `makeAssistantToolUI`、`ImageZoom`/`ImagePreview`、`ArtifactCard`、`File` 与 shadcn `Button`；仅在产出图片或文件时在正文展示内嵌图表与文件卡片（纯计算留在 `RunActivity`），并统一登记到右侧「文件与资料」支持图片/CSV/JSON/PDF/文本侧栏预览；桌面端 `eap:save-artifact` 放行同源 `/api/v1/sandbox/files/{id}/download`，支持沙箱图表/数据一键保存到本地工作区。
+  - **验证**：全量 `pnpm check` 通过（前端 109 项、桌面 5 项、API 453 项、RAG 11 项、契约一致性/ESLint/Prettier/TypeScript/Ruff/Pyright 全绿）；Playwright 桌面 19 项回归（含新增 `sandbox.spec.ts` 及同步补齐 `artifacts.spec.ts` 事件时间戳与错误体）全部通过；真实 Docker 沙箱集成实测覆盖 `pandas` 统计、`matplotlib` 首次零警告中文绘图、断网拦截、跨容器文件接力、`ZeroDivisionError` 报错回传自修复、既有 Office 流水线无回归与零残留容器；真实浏览器端到端验收覆盖 Admin（`8080`）绑定 `Python 数据分析沙箱` 发布至 `通用Agent` v6 → Chat（`8081`）真实 DeepSeek 调用 `run_python` 绘图与产出 `dept_revenue.csv` → 正文中文图表渲染与右侧 CSV 预览全通，无控制台及网络错误。
+  - **后续完善备忘（V2-01 讨论已确认）**：下一项 `V2-01` 聊天临时附件采用 `apps/api` 轻量解析（不走 Docling），纯扫描件（无文字层图片型 PDF）首版暂不提供 OCR，将明确提示用户并留作后续专项完善项。
+- Chat 与管理后台登录页已按负责人选定的「风格 A · 极净留白」1:1 落地并统一主题色主按钮（IMP-102 提交 `dc5c0b8`，IMP-103 提交 `01a15c3`）：移除分栏与功能宣传语，统一为纯净瓷白底（顶部极轻 `#1952e6` 环境微光）+ 居中 44px 品牌 Logo、克制标题与精简居中表单；Chat 与 Admin 登录主按钮、输入框聚焦环及勾选框均统一采用企好AI 主题蓝 `#1952e6`，桌面与移动端视觉与语义保持统一，保留自动租户识别、多租户胶囊与记住密码。前端 107 项单测与 `foundation.spec.ts` 桌面/移动 6 项回归全部通过并核对截图。
 - 品牌更名「企好AI」与内部试用前 4 项桌面端打磨已完成（IMP-099 提交 `74780b7`，IMP-100 提交 `e3a6043`）：
   - 全端（Chat / Admin / Electron 桌面端）更换为用户提供的蓝色圆角品牌 Logo，并将产品名称统一为「企好AI」（提供多分辨率 `apps/desktop/assets/icon.ico` 与 `icon.png` 及一键内网打包脚本 `scripts/build-desktop.ps1`）。
   - 补齐纯本地 `.pptx` 逐页文字、表格与演讲备注解析（覆盖 `workspace_read`、`workspace_search` 与右侧工作区速览，零外部依赖）。

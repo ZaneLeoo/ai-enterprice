@@ -996,4 +996,13 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 
 ## IMP-103 Chat 登录页主按钮统一为企好AI 主题蓝
 
-2026-11-20，按负责人要求将 Chat 登录页主按钮与“记住密码”勾选框统一调整为企好AI 品牌主题蓝（`#1952e6`，悬停 `#1445c4`，品牌投影 `rgba(25,82,230,0.65)`），与管理后台登录页主按钮及聚焦态保持完全一致的视觉标识。前端单测、`foundation.spec.ts` 截图核对、完整 `pnpm check` 门禁通过，同步重建本地 `chat` 容器。提交可通过 `git log -1 --oneline -- apps/chat/src/components/login-screen.tsx` 查询。
+2026-11-20，按负责人要求将 Chat 登录页主按钮与“记住密码”勾选框统一调整为企好AI 品牌主题蓝（`#1952e6`，悬停 `#1445c4`，品牌投影 `rgba(25,82,230,0.65)`），与管理后台登录页主按钮及聚焦态保持完全一致的视觉标识。前端单测、`foundation.spec.ts` 截图核对、完整 `pnpm check` 门禁通过，同步重建本地 `chat` 容器。提交为 `01a15c3`。
+
+## IMP-104 V2-10 统一沙箱升级与受控 Python 数据分析工具 (`builtin:run_python`)
+
+2026-11-21，按已定稿的 V2 首批路线（[v2-roadmap.md](v2-roadmap.md)）完成第 1 项 `V2-10`：
+
+- **统一沙箱底座（`infra/artifacts/`）**：升级 `runner.py` 支持 `mode="office"` 与 `mode="python"`（可配置并发槽位 `EAP_ARTIFACT_RUNNER_SLOTS=3`、单次执行即毁、文件接力）；在 `sandbox.Dockerfile` 预装锁定哈希的 `numpy / pandas / matplotlib / seaborn / scipy / pypdf` 与既有办公库；新增 `python_task.py`（自动写入 `/tmp/matplotlib/matplotlibrc` 配置 `Noto Sans CJK JP` 与 `Agg`，首轮零警告正常渲染简体中文）与 `python_collect.py`（`SIGSTOP` 冻结残留子进程并按白名单回收 `/work/outputs/`）。
+- **后端闭环（`0037_sandbox_files` + `sandbox_contract.py` / `sandbox_service.py` / `sandbox_routes.py`）**：登记内置工具 `builtin:run_python`（「Python 数据分析沙箱」）；严格校验产出魔数/PDF 活动内容/OOXML 安全与个人 200 MB 存储配额；提供受鉴权 `GET /api/v1/sandbox/files/{id}`、`download` 与 `content` 接口；升级 `ArtifactService` 在办公文件生成时自动挂载当前 Run 的沙箱产出文件并放宽库说明，保持既有办公工具 v1 绑定零破坏；同步生成 `@eap/contracts`。
+- **Chat 前端与桌面端（`sandbox-tool.aui.tsx` / `artifact-preview.tsx` / `apps/desktop/main.mjs`）**：复用 assistant-ui 官方 `makeAssistantToolUI`、`ImageZoom`/`ImagePreview`、`ArtifactCard`、`File` 与 shadcn `Button`，在正文展示图表与数据文件卡片并接入右侧「文件与资料」多格式预览；同步放行桌面端 `eap:save-artifact` 保存沙箱文件至本地工作区。
+- **验证**：全量 `pnpm check`（前端 109 项、桌面 5 项、API 453 项、RAG 11 项及静态检查）通过；Playwright 桌面 19 项（含新增 `sandbox.spec.ts` 及同步补齐 `artifacts.spec.ts` 事件时间戳与错误体）全部通过；真实 Docker 沙箱实测验证 `pandas` 计算、首次零警告中文图表渲染、`--network=none` 断网隔离、跨容器文件接力、异常 `stderr` 回传、Office 模式兼容与零残留容器；真实浏览器端到端验收在 `8080` 后台绑定发布 `通用Agent` v6 并在 `8081` Chat 用真实 DeepSeek 跑通绘图与右侧 CSV 预览。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/sandbox_service.py` 查询。

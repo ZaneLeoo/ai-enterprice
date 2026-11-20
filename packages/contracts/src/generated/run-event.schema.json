@@ -384,6 +384,52 @@
       "title": "RunningData",
       "type": "object"
     },
+    "SandboxExecutionReceipt": {
+      "additionalProperties": false,
+      "properties": {
+        "duration_ms": { "minimum": 0, "title": "Duration Ms", "type": "integer" },
+        "exit_code": { "title": "Exit Code", "type": "integer" },
+        "files": {
+          "items": { "$ref": "#/$defs/SandboxOutputFile" },
+          "title": "Files",
+          "type": "array"
+        },
+        "ok": { "title": "Ok", "type": "boolean" },
+        "stderr": { "default": "", "title": "Stderr", "type": "string" },
+        "stderr_truncated": { "default": false, "title": "Stderr Truncated", "type": "boolean" },
+        "stdout": { "default": "", "title": "Stdout", "type": "string" },
+        "stdout_truncated": { "default": false, "title": "Stdout Truncated", "type": "boolean" },
+        "timed_out": { "default": false, "title": "Timed Out", "type": "boolean" },
+        "title": { "title": "Title", "type": "string" }
+      },
+      "required": ["title", "ok", "exit_code", "duration_ms"],
+      "title": "SandboxExecutionReceipt",
+      "type": "object"
+    },
+    "SandboxOutputFile": {
+      "additionalProperties": false,
+      "properties": {
+        "bytes": { "minimum": 1, "title": "Bytes", "type": "integer" },
+        "content_url": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Content Url"
+        },
+        "download_url": { "title": "Download Url", "type": "string" },
+        "extension": { "title": "Extension", "type": "string" },
+        "filename": { "title": "Filename", "type": "string" },
+        "id": { "title": "Id", "type": "string" },
+        "kind": {
+          "enum": ["image", "data", "document", "text"],
+          "title": "Kind",
+          "type": "string"
+        },
+        "mime_type": { "title": "Mime Type", "type": "string" }
+      },
+      "required": ["id", "filename", "extension", "mime_type", "bytes", "kind", "download_url"],
+      "title": "SandboxOutputFile",
+      "type": "object"
+    },
     "ToolData": {
       "additionalProperties": true,
       "properties": {
@@ -419,6 +465,10 @@
         },
         "name": { "title": "Name", "type": "string" },
         "result": { "default": null, "title": "Result" },
+        "sandbox_execution": {
+          "anyOf": [{ "$ref": "#/$defs/SandboxExecutionReceipt" }, { "type": "null" }],
+          "default": null
+        },
         "skill_path": {
           "anyOf": [{ "type": "string" }, { "type": "null" }],
           "default": null,
@@ -503,6 +553,10 @@
         },
         "name": { "title": "Name", "type": "string" },
         "result": { "default": null, "title": "Result" },
+        "sandbox_execution": {
+          "anyOf": [{ "$ref": "#/$defs/SandboxExecutionReceipt" }, { "type": "null" }],
+          "default": null
+        },
         "skill_path": {
           "anyOf": [{ "type": "string" }, { "type": "null" }],
           "default": null,

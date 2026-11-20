@@ -7,12 +7,13 @@ RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && apt-get update && apt-get install -y --no-install-recommends \
        libreoffice-writer libreoffice-calc libreoffice-impress poppler-utils fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/*
+ENV MPLBACKEND=Agg MPLCONFIGDIR=/tmp/matplotlib XDG_CACHE_HOME=/tmp/.cache
 WORKDIR /opt/eap
 COPY infra/artifacts/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt
 COPY infra/artifacts/package.json infra/artifacts/package-lock.json ./
 RUN npm ci --ignore-scripts --omit=dev && npm cache clean --force
-COPY infra/artifacts/task.py infra/artifacts/collect.py ./
+COPY infra/artifacts/task.py infra/artifacts/collect.py infra/artifacts/python_task.py infra/artifacts/python_collect.py ./
 COPY apps/api/src/eap_api/resources/office_skills ./skills
 RUN useradd --uid 10001 --no-create-home sandbox
 USER 10001:10001

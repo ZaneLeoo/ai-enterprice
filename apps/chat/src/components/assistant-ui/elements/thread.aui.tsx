@@ -15,6 +15,7 @@ import { webSourceFromPart } from "../../../webSources";
 import { hostOf } from "../utils/href";
 import { formatElapsedZh } from "../utils/task";
 import { isRenderablePresentToolCall } from "./present-schema";
+import { isRenderableSandboxToolCall } from "./sandbox-tool.aui";
 import { isRenderableWorkOrderToolCall } from "./work-order-schema";
 import { officeJobId } from "./office-tool.aui";
 import { OfficeJobsProvider } from "../../../OfficeJobsProvider";
@@ -846,6 +847,7 @@ const ActivityAssistantPartsView: FC<{
       const isPresentTool = part.type === "tool-call" && part.toolName === "present";
       const isWorkOrderTool = part.type === "tool-call" && part.toolName === "mes_get_work_order";
       const isTodoTool = part.type === "tool-call" && part.toolName === "write_todos";
+      const isSandboxTool = part.type === "tool-call" && part.toolName === "run_python";
       const jobId = officeJobId(part);
       const isOfficeTool = jobId != null;
       const firstJobCard = jobId != null && !shownJobs.has(jobId);
@@ -854,6 +856,7 @@ const ActivityAssistantPartsView: FC<{
         !attention &&
         (isRenderablePresentToolCall(part) ||
           isRenderableWorkOrderToolCall(part) ||
+          isRenderableSandboxToolCall(part) ||
           firstJobCard ||
           (isTodoTool && index === latestTodoIndex));
       const toolDisplayName =
@@ -887,7 +890,7 @@ const ActivityAssistantPartsView: FC<{
               components={{
                 ...activityPartComponents,
                 tools:
-                  isPresentTool || isWorkOrderTool || isOfficeTool || isTodoTool
+                  isPresentTool || isWorkOrderTool || isOfficeTool || isTodoTool || isSandboxTool
                     ? { Override: ToolFallbackComponent }
                     : { Fallback: ToolFallbackComponent },
               }}

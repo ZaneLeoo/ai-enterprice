@@ -24,7 +24,7 @@ import { shutdownPdfEngine } from "./workspace-parsers.mjs";
 
 const UUID_RE = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
 const ARTIFACT_DOWNLOAD_PATH_RE =
-  /^\/api\/v1\/artifacts\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/download$/iu;
+  /^\/api\/v1\/(?:artifacts|sandbox\/files)\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/download$/iu;
 
 function protectNavigation(contents, chatOrigin) {
   const isChatOrigin = (value) => {

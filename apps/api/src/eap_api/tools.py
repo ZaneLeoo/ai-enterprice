@@ -11,6 +11,7 @@ from eap_api.artifact_contract import SubmitArtifact, office_tools
 from eap_api.generative_ui import COMPONENT_ID, normalize_node, present_parameters
 from eap_api.interaction_contract import AskQuestion, interaction_tools
 from eap_api.model_config import ModelSettings
+from eap_api.sandbox_contract import ExecutePythonSandbox, sandbox_tools
 from eap_api.web_search import create_web_tools
 from eap_api.workspace import local_workspace_catalog_tool
 
@@ -106,6 +107,7 @@ def builtin_tools(
     model_settings: ModelSettings | None = None,
     artifact_submit: SubmitArtifact | None = None,
     ask_question: AskQuestion | None = None,
+    sandbox_execute: ExecutePythonSandbox | None = None,
 ) -> list[BaseTool]:
     return [
         get_current_time,
@@ -113,6 +115,7 @@ def builtin_tools(
         present,
         *create_web_tools(model_settings=model_settings),
         *office_tools(artifact_submit),
+        *sandbox_tools(sandbox_execute),
         *interaction_tools(ask_question),
         local_workspace_catalog_tool(),
     ]

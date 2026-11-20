@@ -88,6 +88,7 @@ for (const { mode, format, tool, mime, icon } of cases) {
         run_id: run.id,
         seq: 1,
         kind: "tool.started",
+        created_at: "2026-11-21T00:00:00Z",
         data: {
           tool_call_id: "office-call",
           name: tool,
@@ -100,6 +101,7 @@ for (const { mode, format, tool, mime, icon } of cases) {
         run_id: run.id,
         seq: 2,
         kind: "tool.completed",
+        created_at: "2026-11-21T00:00:01Z",
         data: {
           tool_call_id: "office-call",
           name: tool,
@@ -114,12 +116,14 @@ for (const { mode, format, tool, mime, icon } of cases) {
         run_id: run.id,
         seq: 3,
         kind: "message.completed",
+        created_at: "2026-11-21T00:00:02Z",
         data: { part_id: "answer", text: run.output },
       },
       {
         run_id: run.id,
         seq: 4,
         kind: "tool.completed",
+        created_at: "2026-11-21T00:00:03Z",
         data: {
           tool_call_id: "different-call-same-file",
           name: tool,
@@ -147,7 +151,16 @@ for (const { mode, format, tool, mime, icon } of cases) {
       } else if (path.endsWith(`/jobs/${jobId}`)) {
         await route.fulfill(
           revoked
-            ? { status: 404, json: { error: { code: "artifact_not_found" } } }
+            ? {
+                status: 404,
+                json: {
+                  error: {
+                    code: "artifact_not_found",
+                    message: "文件已过期、已删除或当前账号无权访问。",
+                    request_id: "req-revoked",
+                  },
+                },
+              }
             : { json: job },
         );
       } else if (path.endsWith(`/${artifactId}/preview`)) {

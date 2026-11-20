@@ -27,6 +27,7 @@ from eap_api.mcp_catalog import (
 )
 from eap_api.mcp_policy import check_mcp_scope
 from eap_api.model_config import ModelSettings
+from eap_api.sandbox_contract import ExecutePythonSandbox
 from eap_api.store import ChatStore, Identity
 from eap_api.tools import builtin_tools
 from eap_api.workspace import (
@@ -56,6 +57,7 @@ async def bound_tools(
     model_settings: ModelSettings | None = None,
     artifact_submit: SubmitArtifact | None = None,
     ask_question: AskQuestion | None = None,
+    sandbox_execute: ExecutePythonSandbox | None = None,
     workspace_execute: ExecuteWorkspace | None = None,
     on_workspace_image: Callable[[str, str], None] | None = None,
 ) -> list[BaseTool]:
@@ -64,6 +66,7 @@ async def bound_tools(
         for tool in builtin_tools(
             model_settings=model_settings,
             artifact_submit=artifact_submit,
+            sandbox_execute=sandbox_execute,
         )
     }
     if ask_question is not None and "builtin:ask_user_question" in builtins:

@@ -6,6 +6,7 @@ import {
   type QuestionRequest,
   type Run,
   type RunEvent,
+  type SandboxExecutionReceipt,
   type UiComponentRef,
   type WorkspaceFileChange,
 } from "./api";
@@ -157,6 +158,7 @@ function assistantParts(
           meta?: Record<string, unknown>;
           question?: QuestionRequest;
           workspaceChange?: WorkspaceFileChange;
+          sandboxExecution?: SandboxExecutionReceipt;
         };
         const category = data.category ?? priorArtifact.category;
         const displayName = data.display_name ?? priorArtifact.displayName;
@@ -191,6 +193,9 @@ function assistantParts(
             ...(matchedWebPreviews.length ? { webPreviews: matchedWebPreviews } : {}),
             ...(data.workspace_change
               ? { workspaceChange: data.workspace_change as WorkspaceFileChange }
+              : {}),
+            ...(data.sandbox_execution
+              ? { sandboxExecution: data.sandbox_execution as SandboxExecutionReceipt }
               : {}),
             ...((failed || kind === "tool.cancelled") &&
             priorArtifact.question?.status === "pending"

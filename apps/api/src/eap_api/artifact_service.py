@@ -36,6 +36,7 @@ from eap_api.control_tools import VersionRef, active_tool
 from eap_api.identity import Principal, resolve_principal
 from eap_api.model_adapter import create_chat_model
 from eap_api.model_config import ModelSettings, load_model_settings
+from eap_api.sandbox_service import SandboxService
 from eap_api.secret_vault import unseal
 from eap_api.session_routes import ensure_session_access
 from eap_api.store import ChatStore, Identity
@@ -57,9 +58,9 @@ LIVE_JOBS = ("queued", "generating", "executing", "validating", "cancelling")
 CODE_GUIDANCE = """你是办公文件生成器。仅输出一份可直接运行的完整代码，用 python 或 javascript 代码围栏包裹。
 根据用户完整要求和已给数据生成真正可编辑的 Office 文件；不可用整页图片冒充幻灯片/表格。
 EAP 执行环境规定优先于附带格式参考：无网络、不可安装依赖、不可访问宿主或任何凭据。
-预装 Python3.12、python-docx1.2、openpyxl3.1.5、python-pptx1.0.2、Pillow；
-Node24、docx9.15.3、pptxgenjs4.0.1。仅这些库可用，不存在上游 scripts、markitdown、pandas、react-icons、sharp。
-只写 /work/output/result.{format}；临时文件放 /work。输入文件清单见用户消息，均在 /work/inputs。
+预装 Python3.12、python-docx1.2、openpyxl3.1.5、python-pptx1.0.2、Pillow、pypdf、pandas、numpy、matplotlib、seaborn、scipy；
+Node24、docx9.15.3、pptxgenjs4.0.1。仅这些库可用，不存在上游 scripts、markitdown、react-icons、sharp。
+只写 /work/output/result.{format}；临时文件放 /work。输入文件清单见用户消息（包含修改源文件及本轮沙箱数据文件），均在 /work/inputs。
 平台随后自动使用 LibreOffice 重算 Excel 公式、转换 PDF 并生成缩略图，无需你调用这些命令或上游脚本。
 采用 Noto Sans CJK SC 中文字体，Word 设置东亚字体，幻灯片内容需留安全边距避免溢出。
 表格计算使用真实公式且无错误/外部数据源，Excel 设置打印区域、横向和 fitToPage 避免无意义分页。
@@ -83,11 +84,16 @@ def extract_code(text: str) -> tuple[str, str]:
 
 class ArtifactService:
     def __init__(
-        self, store: ChatStore, settings: Settings, provider: ExecutionProvider | None = None
+        self,
+        store: ChatStore,
+        settings: Settings,
+        provider: ExecutionProvider | None = None,
+        sandbox: SandboxService | None = None,
     ) -> None:
         self.store, self.settings = store, settings
         self.storage = ArtifactStorage(settings.artifact_storage_dir)
         self.provider = provider or DockerProvider(settings)
+        self.sandbox = sandbox
         self.loop_task: asyncio.Task[None] | None = None
         self.current: tuple[str, asyncio.Task[None]] | None = None
         self.stopping = False
@@ -385,6 +391,7 @@ class ArtifactService:
         model_settings: ModelSettings,
         feedback: str,
         previous: str,
+        extra_input_paths: list[str] | None = None,
     ) -> tuple[str, str]:
         skill = (RESOURCE_ROOT / job["format"] / "SKILL.md").read_text(encoding="utf-8")
         guidance = CODE_GUIDANCE.replace("{format}", job["format"])
@@ -396,21 +403,17 @@ class ArtifactService:
             if job.get("source_artifact_id")
             else "无"
         )
-        messages: list[AnyMessage] = [
-            HumanMessage(
-                content=json.dumps(
-                    {
-                        "title": job["title"],
-                        "instructions": job["instructions"],
-                        "format": job["format"],
-                        "input_file": source,
-                        "previous_code": previous,
-                        "execution_diagnostic": feedback,
-                    },
-                    ensure_ascii=False,
-                )
-            )
-        ]
+        payload: dict[str, Any] = {
+            "title": job["title"],
+            "instructions": job["instructions"],
+            "format": job["format"],
+            "input_file": source,
+            "previous_code": previous,
+            "execution_diagnostic": feedback,
+        }
+        if extra_input_paths:
+            payload["extra_input_files"] = extra_input_paths
+        messages: list[AnyMessage] = [HumanMessage(content=json.dumps(payload, ensure_ascii=False))]
         with (
             tracing_context(enabled=False),
             httpx.Client(follow_redirects=False, trust_env=False) as sync_client,
@@ -459,6 +462,7 @@ class ArtifactService:
                     update={"thinking": job.get("generation_options", {}).get("thinking", False)}
                 )
                 inputs: list[dict[str, str]] = []
+                used_input_names: set[str] = set()
                 if job.get("source_artifact_id"):
                     principal = await self.guard(job)
                     source = await self.artifact(
@@ -467,18 +471,37 @@ class ArtifactService:
                     data = await asyncio.to_thread(
                         self.storage.file(source["id"], "result." + source["format"]).read_bytes
                     )
+                    src_name = source["id"] + "." + source["format"]
+                    used_input_names.add(src_name.lower())
                     inputs.append(
                         {
-                            "name": source["id"] + "." + source["format"],
+                            "name": src_name,
                             "data": base64.b64encode(data).decode(),
                         }
                     )
+                extra_input_paths: list[str] = []
+                if self.sandbox is not None:
+                    extra_inputs = await self.sandbox.recent_run_inputs(
+                        str(job["session_id"]),
+                        str(job["run_id"]),
+                        Identity(str(job["tenant_id"]), str(job["user_id"])),
+                        used_names=used_input_names,
+                    )
+                    inputs.extend(extra_inputs)
+                    extra_input_paths = [f"/work/inputs/{item['name']}" for item in extra_inputs]
                 for attempt in range(1, 4):
                     await self.state(job["id"], "generating", attempt=attempt)
                     await self.guard(job)
                     try:
                         language, previous = await self.monitored(
-                            job, self.code(job, model_settings, feedback, previous)
+                            job,
+                            self.code(
+                                job,
+                                model_settings,
+                                feedback,
+                                previous,
+                                extra_input_paths=extra_input_paths or None,
+                            ),
                         )
                         async with self.store.pool.connection() as conn:
                             await conn.execute(
@@ -713,6 +736,7 @@ class ArtifactService:
                 if (
                     directory.is_dir()
                     and not directory.is_symlink()
+                    and directory.name != "sandbox_files"
                     and directory.name not in alive
                     and time.time() - directory.stat().st_mtime > 60
                 ):
@@ -720,6 +744,8 @@ class ArtifactService:
                         await self.storage.remove(directory.name)
                     except ValueError:
                         continue
+        if self.sandbox is not None:
+            await self.sandbox.cleanup()
 
     async def close(self) -> None:
         self.stopping = True

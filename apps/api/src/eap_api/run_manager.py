@@ -33,6 +33,8 @@ from eap_api.model_config import ModelSettings
 from eap_api.questions import QuestionService, answer_question
 from eap_api.run_store import RunStore
 from eap_api.runtime_bindings import bound_tools, tool_refs_for_ui
+from eap_api.sandbox_contract import SANDBOX_TOOL_ID, SANDBOX_TOOL_NAME
+from eap_api.sandbox_service import SandboxService
 from eap_api.secret_vault import unseal
 from eap_api.store import ChatStore, Identity, StoreError
 from eap_api.web_contract import WEB_TOOL_IDS
@@ -55,7 +57,8 @@ class RunManager:
         self.owner: AsyncConnection[dict[str, Any]] | None = None
         self.stopping = False
         self.expiry_task: asyncio.Task[None] | None = None
-        self.artifacts = ArtifactService(store, settings)
+        self.sandbox = SandboxService(store, settings)
+        self.artifacts = ArtifactService(store, settings, sandbox=self.sandbox)
         self.workspace = WorkspaceBroker(
             Redis.from_url(settings.redis_url.get_secret_value())  # pyright: ignore[reportUnknownMemberType]
         )
@@ -182,12 +185,17 @@ class RunManager:
                 if isinstance(snapshot.get("workspace_id"), str) and snapshot.get("workspace_id")
                 else None
             )
+            refs = [VersionRef.model_validate(ref) for ref in snapshot.get("tool_refs", [])]
+            has_sandbox = any(ref.id == SANDBOX_TOOL_ID for ref in refs)
             base_timeout = (
-                max(limits.timeout_seconds, 240.0) if workspace_id else limits.timeout_seconds
+                max(limits.timeout_seconds, 240.0)
+                if workspace_id
+                else max(limits.timeout_seconds, 180.0)
+                if has_sandbox
+                else limits.timeout_seconds
             )
             remaining = base_timeout - run.get("execution_ms", 0) / 1000
             async with asyncio.timeout(max(0.001, remaining)):
-                refs = [VersionRef.model_validate(ref) for ref in snapshot.get("tool_refs", [])]
                 identity = Identity(
                     snapshot["identity"]["tenant_id"], snapshot["identity"]["user_id"]
                 )
@@ -276,16 +284,24 @@ class RunManager:
                         run["id"], name, payload, call_id
                     ),
                     ask_question=questions.ask,
+                    sandbox_execute=lambda payload, call_id: self.sandbox.execute_python(
+                        run["id"], payload, call_id
+                    ),
                     workspace_execute=workspace_execute if workspace_id else None,
                     on_workspace_image=record_workspace_image if workspace_id else None,
                 )
                 prompt = snapshot.get("prompt")
-                if any(tool.name in FORMATS for tool in tools):
+                uses_files = any(
+                    tool.name in FORMATS or tool.name == SANDBOX_TOOL_NAME for tool in tools
+                )
+                if uses_files:
                     file_context = await self.artifacts.context(run["session_id"], identity)
-                    if file_context:
+                    sandbox_context = await self.sandbox.context(run["session_id"], identity)
+                    combined_context = file_context + sandbox_context
+                    if combined_context:
                         prompt = (
                             prompt or "你是企业工作助手，准确、简洁地用中文回答。"
-                        ) + file_context
+                        ) + combined_context
                 if any(ref.id == KNOWLEDGE_TOOL_ID for ref in refs):
                     prompt = (
                         (prompt or "你是企业工作助手，准确、简洁地用中文回答。")

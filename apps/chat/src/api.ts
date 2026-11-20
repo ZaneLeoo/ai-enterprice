@@ -34,6 +34,8 @@ export type Run = Pick<
 
 export type KnowledgeSourceDetail = components["schemas"]["KnowledgeSourceDetail"];
 export type WorkspaceFileChange = components["schemas"]["WorkspaceFileChange"];
+export type SandboxOutputFile = components["schemas"]["SandboxOutputFile"];
+export type SandboxExecutionReceipt = components["schemas"]["SandboxExecutionReceipt"];
 export type QuestionRequest = {
   question_id: string;
   run_id: string;
@@ -51,6 +53,8 @@ export type GeneratedArtifact = {
   download_url: string;
   preview_url: string;
   thumbnail_url: string;
+  source?: "artifact" | "sandbox";
+  content_url?: string | null;
 };
 export type ArtifactJob = {
   id: string;
@@ -118,6 +122,10 @@ export const controlErrors: Record<string, string> = {
   tool_gate_removed: "此次运行已因工具配置更新而中断，请重新发送消息。",
   agent_unavailable: "此会话的 Agent 已不可用，请联系管理员或另开会话。",
   permission_denied: "当前账号没有执行此操作的权限。",
+  sandbox_unavailable: "Python 数据分析沙箱尚未启用。",
+  sandbox_busy: "沙箱正在执行其他任务，请稍后重试。",
+  sandbox_input_not_found: "请求的输入文件不存在、已过期或无权访问。",
+  sandbox_input_too_large: "沙箱输入文件超出大小限制。",
   resource_forbidden: "当前账号没有使用该资源的权限。",
   user_auth_required: "请先登录工作助手。",
   invalid_credentials: "账号或密码不正确。",

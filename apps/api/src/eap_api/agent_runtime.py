@@ -56,6 +56,12 @@ from eap_api.process_adapter import (
     emit_tool_failure,
     redact_tool_error_json,
 )
+from eap_api.sandbox_contract import (
+    SANDBOX_GUIDANCE,
+    SANDBOX_TOOL_NAME,
+    sandbox_receipt,
+    sandbox_result_slot,
+)
 from eap_api.web_contract import WEB_GUIDANCE, WEB_TOOL_NAMES, web_previews, web_sources
 from eap_api.workspace import (
     WORKSPACE_GUIDANCE,
@@ -213,6 +219,8 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         artifact_token = artifact_call_id.set(str(request.tool_call["id"]))
         change_slot: dict[str, Any] = {}
         change_token = workspace_change_slot.set(change_slot)
+        sb_slot: dict[str, Any] = {}
+        sb_token = sandbox_result_slot.set(sb_slot)
         raw_timeout = metadata.get("eap_tool_timeout")
         effective_timeout = (
             max(self.tool_timeout, float(raw_timeout))
@@ -269,6 +277,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
                 content="工具调用失败", tool_call_id=request.tool_call["id"], status="error"
             )
         finally:
+            sandbox_result_slot.reset(sb_token)
             workspace_change_slot.reset(change_token)
             artifact_call_id.reset(artifact_token)
         failed = isinstance(result, ToolMessage) and result.status == "error"
@@ -327,6 +336,14 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             receipt = workspace_change_receipt(change_slot["change"])
             if receipt:
                 terminal["workspace_change"] = receipt
+        if (
+            not failed
+            and info["name"] == SANDBOX_TOOL_NAME
+            and isinstance(sb_slot.get("execution"), dict)
+        ):
+            sb_receipt = sandbox_receipt(sb_slot["execution"])
+            if sb_receipt:
+                terminal["sandbox_execution"] = sb_receipt
         if (
             not failed
             and info["name"] == "present"
@@ -440,6 +457,11 @@ class AgentRuntime:
             and ARTIFACT_GUIDANCE not in system_prompt_text
         ):
             system_prompt_text = f"{system_prompt_text}\n{ARTIFACT_GUIDANCE}"
+        if (
+            any(tool.name == SANDBOX_TOOL_NAME for tool in tools)
+            and SANDBOX_GUIDANCE not in system_prompt_text
+        ):
+            system_prompt_text = f"{system_prompt_text}\n{SANDBOX_GUIDANCE}"
         if any(tool.name == "ask_user_question" for tool in tools):
             system_prompt_text = f"{system_prompt_text}\n{QUESTION_GUIDANCE}"
         if (
