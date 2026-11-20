@@ -992,4 +992,8 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 2026-11-20，为负责人提供 4 套交互式登录页设计方案（A 极净留白、B 浅色极光玻璃、C 产品实景浅色分栏、D 整页暗夜星曜）后，按负责人最终选定的「风格 A · 极净留白」1:1 落地到 Chat 与 Admin：
 
 - **统一极简居中排版**：去除左右分栏与所有宣传性文字列表，以 `#fafafb` 瓷白底配合顶部极轻 `#1952e6` 微光，正中呈现 44px 圆角品牌 Logo、简洁标题（`登录 企好AI` / `企好AI 管理平台`）、一行极短引导语与高对比实心主按钮（Chat 深墨黑 `#0f172a` 突出蓝绿 Logo，Admin 品牌蓝 `#1952e6`），彻底消除模板感与首屏淡灰禁用态。
-- **验证**：前端 Vitest 107 项与 `tests/e2e/foundation.spec.ts` 桌面/移动共 6 项全部通过并逐一核对截图，完整 `pnpm check` 门禁通过，同步重建本地 `admin` 与 `chat` 容器。提交可通过 `git log -1 --oneline -- apps/admin/src/AdminLoginScreen.tsx` 查询。
+- **验证**：前端 Vitest 107 项与 `tests/e2e/foundation.spec.ts` 桌面/移动共 6 项全部通过并逐一核对截图，完整 `pnpm check` 门禁通过，同步重建本地 `admin` 与 `chat` 容器。提交为 `dc5c0b8`。
+
+## IMP-103 Chat 登录页主按钮统一为企好AI 主题蓝
+
+2026-11-20，按负责人要求将 Chat 登录页主按钮与“记住密码”勾选框统一调整为企好AI 品牌主题蓝（`#1952e6`，悬停 `#1445c4`，品牌投影 `rgba(25,82,230,0.65)`），与管理后台登录页主按钮及聚焦态保持完全一致的视觉标识。前端单测、`foundation.spec.ts` 截图核对、完整 `pnpm check` 门禁通过，同步重建本地 `chat` 容器。提交可通过 `git log -1 --oneline -- apps/chat/src/components/login-screen.tsx` 查询。

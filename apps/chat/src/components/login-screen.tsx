@@ -266,7 +266,7 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: (session: UserSession)
                   setRemember(event.target.checked);
                   if (!event.target.checked) clearSavedLogin();
                 }}
-                className="accent-primary size-3.5 cursor-pointer rounded"
+                className="size-3.5 cursor-pointer rounded accent-[#1952e6]"
                 aria-label="记住密码"
               />
               记住密码
@@ -285,7 +285,7 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: (session: UserSession)
 
           <Button
             type="submit"
-            className="mt-1 h-10.5 w-full rounded-xl bg-[#0f172a] text-[13.5px] font-medium text-white shadow-[0_6px_16px_-8px_rgba(15,23,42,0.45)] transition-colors hover:bg-[#1e293b] dark:bg-primary dark:text-primary-foreground dark:hover:bg-primary/90"
+            className="mt-1 h-10.5 w-full rounded-xl bg-[#1952e6] text-[13.5px] font-medium text-white shadow-[0_8px_20px_-10px_rgba(25,82,230,0.65)] transition-colors hover:bg-[#1445c4] active:bg-[#1039a6] dark:bg-[#1952e6] dark:text-white dark:hover:bg-[#1445c4]"
             disabled={submitting}
           >
             {submitting && <LoaderCircleIcon className="size-4 animate-spin" />}
