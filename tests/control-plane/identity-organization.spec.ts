@@ -181,7 +181,7 @@ test("身份目录、角色资料与人员分组 CRUD", async ({ page }) => {
   );
   await page.getByRole("button", { name: "登录", exact: true }).click();
   expect((await loginResponse).status()).toBe(200);
-  await expect(page.getByRole("heading", { name: "登录 E-AI" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "登录 企好AI" })).toHaveCount(0);
   const catalog = await page.request.get(`${chat}/api/v1/agents`);
   expect(catalog.status()).toBe(200);
   expect(await catalog.json()).toContainEqual(expect.objectContaining({ id: agent.id }));

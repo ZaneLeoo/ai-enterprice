@@ -687,24 +687,14 @@ function Console() {
             <Flex vertical gap={14}>
               <Flex align="center" justify="space-between" style={{ paddingInline: 6 }}>
                 <Space size={10}>
-                  <span
-                    style={{
-                      width: 30,
-                      height: 30,
-                      borderRadius: 8,
-                      background: "#155eef",
-                      color: "#fff",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      fontWeight: 700,
-                      fontSize: 14,
-                    }}
-                  >
-                    E
-                  </span>
+                  <img
+                    src="/brand-mark.png"
+                    alt=""
+                    aria-hidden="true"
+                    style={{ width: 30, height: 30, borderRadius: 7, objectFit: "contain" }}
+                  />
                   <Typography.Title level={1} style={{ fontSize: 16, margin: 0 }}>
-                    企业 Agent 平台
+                    企好AI 管理平台
                   </Typography.Title>
                 </Space>
               </Flex>

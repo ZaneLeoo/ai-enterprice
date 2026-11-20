@@ -13,7 +13,7 @@ import { toThreadMessages } from "./transcript";
 
 it("未登录时渲染独立登录页而不是工作区", () => {
   const html = renderToStaticMarkup(<App />);
-  expect(html).toContain("登录 E-AI");
+  expect(html).toContain("登录 企好AI");
   expect(html).toContain("用户名");
   expect(html).not.toContain("租户编码");
   expect(html).toContain("企业知识");

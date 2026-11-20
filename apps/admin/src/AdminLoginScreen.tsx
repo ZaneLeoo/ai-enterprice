@@ -38,14 +38,14 @@ export function AdminLoginScreen({
         <aside className="eap-login-brand">
           <div className="eap-login-lockup">
             <img src="/brand-mark.png" alt="" aria-hidden="true" className="eap-login-mark" />
-            <span className="eap-login-wordmark">E-AI</span>
+            <span className="eap-login-wordmark">企好AI</span>
             <span className="eap-login-separator" aria-hidden="true" />
             <span className="eap-login-suffix">管理控制台</span>
           </div>
 
           <div className="eap-login-pitch">
             <Title level={1} className="eap-login-title">
-              企业 Agent 平台
+              企好AI 管理平台
             </Title>
             <Paragraph className="eap-login-lead">
               统一管理模型接入、Agent 发布、知识库与组织资料。
@@ -72,7 +72,7 @@ export function AdminLoginScreen({
           <Card className="eap-login-card" variant="borderless">
             <div className="eap-login-lockup eap-login-mobile-lockup">
               <img src="/brand-mark.png" alt="" aria-hidden="true" className="eap-login-mark" />
-              <span className="eap-login-wordmark">E-AI</span>
+              <span className="eap-login-wordmark">企好AI</span>
               <span className="eap-login-separator" aria-hidden="true" />
               <span className="eap-login-suffix">管理控制台</span>
             </div>

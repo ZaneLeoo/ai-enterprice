@@ -49,7 +49,7 @@ function BrandLockup({ compact = false }: { compact?: boolean }) {
           compact ? "text-[17px] leading-none" : "text-[20px] leading-none",
         )}
       >
-        E-AI
+        企好AI
       </span>
     </div>
   );
@@ -272,7 +272,7 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: (session: UserSession)
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between gap-3">
                 <h1 className="text-[23px] leading-tight font-semibold tracking-tight">
-                  登录 E-AI
+                  登录 企好AI
                 </h1>
                 {renderTenantChip()}
               </div>

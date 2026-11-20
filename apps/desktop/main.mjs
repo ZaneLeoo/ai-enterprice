@@ -67,7 +67,8 @@ async function start() {
   let desktopState = await loadDesktopState(userDataDir);
 
   const window = new BrowserWindow({
-    title: "EAP 工作助手",
+    title: "企好AI",
+    icon: join(import.meta.dirname, "build", "icon.png"),
     width: desktopState.width,
     height: desktopState.height,
     minWidth: 820,
@@ -555,8 +556,8 @@ async function start() {
     if (!window.isDestroyed()) {
       await dialog.showMessageBox(window, {
         type: "error",
-        message: "无法打开 EAP Chat",
-        detail: `请检查 EAP 服务及网络连接。\n${chatUrl.origin}`,
+        message: "无法打开企好AI",
+        detail: `请检查企好AI服务及网络连接。\n${chatUrl.origin}`,
       });
       window.close();
     }
@@ -572,7 +573,7 @@ if (gotLock) {
     .whenReady()
     .then(start)
     .catch((error) => {
-      dialog.showErrorBox("无法启动 EAP 工作助手", error.message);
+      dialog.showErrorBox("无法启动企好AI", error.message);
       app.quit();
     });
 }

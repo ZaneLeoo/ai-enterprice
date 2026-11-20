@@ -4,10 +4,10 @@ for (const target of [
   {
     name: "admin",
     url: "http://127.0.0.1:5173",
-    title: "EAP 管理后台",
-    heading: "企业 Agent 平台",
+    title: "企好AI 管理后台",
+    heading: "企好AI 管理平台",
   },
-  { name: "chat", url: "http://127.0.0.1:5174", title: "EAP 工作助手", heading: "登录 E-AI" },
+  { name: "chat", url: "http://127.0.0.1:5174", title: "企好AI", heading: "登录 企好AI" },
 ]) {
   test(`${target.name} 页面可渲染且无横向溢出`, async ({ page }, testInfo) => {
     const errors: string[] = [];
@@ -29,5 +29,5 @@ test("未知管理路径支持键盘返回首页", async ({ page }) => {
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "返回首页" })).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "企业 Agent 平台" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "企好AI 管理平台" })).toBeVisible();
 });

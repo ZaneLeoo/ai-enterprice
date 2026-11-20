@@ -11,10 +11,10 @@ const localElectronDist = path.join(
 );
 
 export default {
-  appId: "com.eap.desktop",
-  productName: "EAP 工作助手",
-  artifactName: "EAP-Desktop-${version}-win-${arch}.${ext}",
-  directories: { output: "dist" },
+  appId: "com.qihaoai.desktop",
+  productName: "企好AI",
+  artifactName: "QiHaoAI-Desktop-${version}-win-${arch}.${ext}",
+  directories: { output: "dist", buildResources: "build" },
   ...(fs.existsSync(path.join(localElectronDist, "electron.exe"))
     ? { electronDist: localElectronDist }
     : {}),
@@ -26,8 +26,18 @@ export default {
     "window-state.mjs",
     "workspace-files.mjs",
     "workspace-parsers.mjs",
+    "build/icon.png",
     "package.json",
   ],
   extraMetadata: { eapChatUrl: parseChatUrl(process.env.EAP_CHAT_URL).href },
-  win: { signAndEditExecutable: false },
+  win: {
+    icon: "build/icon.ico",
+    signAndEditExecutable: false,
+  },
+  nsis: {
+    installerIcon: "build/icon.ico",
+    uninstallerIcon: "build/icon.ico",
+    shortcutName: "企好AI",
+    uninstallDisplayName: "企好AI",
+  },
 };

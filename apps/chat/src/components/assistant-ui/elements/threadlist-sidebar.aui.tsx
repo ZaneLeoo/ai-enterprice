@@ -31,7 +31,7 @@ export function ThreadListSidebar({
           <div className="flex min-w-0 items-center gap-2">
             <BrandMark className="aui-sidebar-header-mark size-8 shrink-0 object-contain" />
             <span className="aui-sidebar-header-title min-w-0 truncate text-[17px] leading-none font-semibold tracking-tight">
-              E-AI
+              企好AI
             </span>
           </div>
           <SidebarTrigger

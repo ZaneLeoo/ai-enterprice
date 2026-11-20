@@ -33,7 +33,7 @@ async function loginIfRequired(page: Page) {
     await page.request.post("http://127.0.0.1:5174/api/v1/auth/logout");
   }
   await page.goto("http://127.0.0.1:5174");
-  const loginHeading = page.getByRole("heading", { name: "登录 E-AI" });
+  const loginHeading = page.getByRole("heading", { name: "登录 企好AI" });
   await expect(loginHeading).toBeVisible();
   await page.getByRole("textbox", { name: "用户名" }).fill(TEST_USER.username);
   await page.getByLabel("密码", { exact: true }).fill(TEST_USER.password);

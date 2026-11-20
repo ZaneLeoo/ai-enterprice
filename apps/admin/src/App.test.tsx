@@ -30,7 +30,7 @@ describe("管理后台基础布局", () => {
         <App />
       </MemoryRouter>,
     );
-    expect(html).toContain("企业 Agent 平台");
+    expect(html).toContain("企好AI 管理平台");
     expect(html).toContain("管理后台");
   });
 
