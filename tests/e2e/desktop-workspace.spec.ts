@@ -69,6 +69,13 @@ test.describe("桌面端本地工作区控件与审批卡片", () => {
         (window as unknown as Record<string, unknown>).eapDesktop = {
           isDesktop: true,
           platform: "win32",
+          capabilities: {
+            saveArtifact: true,
+            pptxRead: true,
+            undoChange: true,
+            watchDir: true,
+            dropPath: true,
+          },
           selectDirectory: async () => ({ path: "C:\\Users\\demo\\项目资料", name: "项目资料" }),
           recentDirectories: async () => [
             { path: "C:\\Users\\demo\\项目资料", name: "项目资料", exists: true },
@@ -367,6 +374,13 @@ test.describe("桌面端本地工作区控件与审批卡片", () => {
         (window as unknown as Record<string, unknown>).eapDesktop = {
           isDesktop: true,
           platform: "win32",
+          capabilities: {
+            saveArtifact: true,
+            pptxRead: true,
+            undoChange: true,
+            watchDir: true,
+            dropPath: true,
+          },
           selectDirectory: async () => ({ path: "C:\\Users\\demo\\项目资料", name: "项目资料" }),
           recentDirectories: async () => [
             { path: "C:\\Users\\demo\\项目资料", name: "项目资料", exists: true },
@@ -390,6 +404,32 @@ test.describe("桌面端本地工作区控件与审批卡片", () => {
           respondApproval: async () => ({ resolved: true }),
           onApprovalRequest: () => () => {},
           onApprovalDismissed: () => () => {},
+          listUndoEntries: async () => [
+            {
+              undoId: "undo-notes-1",
+              path: "notes.md",
+              newPath: null,
+              action: "edited",
+              createdAt: 1730000000000,
+              undone: Boolean((window as unknown as Record<string, unknown>).__eapTestNotesUndone),
+            },
+          ],
+          undoFileChange: async () => {
+            (window as unknown as Record<string, unknown>).__eapTestNotesUndone = true;
+            return {
+              ok: true,
+              message: "已将 notes.md 恢复至修改前版本",
+            };
+          },
+          watchDirectory: async () => ({ ok: true }),
+          unwatchDirectory: async () => ({ ok: true }),
+          onDirChanged: (cb: (payload: { root: string; relativePath: string }) => void) => {
+            (window as unknown as Record<string, unknown>).__eapTestEmitDirChange = () => {
+              (window as unknown as Record<string, unknown>).__eapTestExternalAdded = true;
+              cb({ root: "C:\\Users\\demo\\项目资料", relativePath: "." });
+            };
+            return () => {};
+          },
           listDir: async (_root: string, rel = ".") => {
             if (rel === "docs") {
               return [
@@ -403,7 +443,7 @@ test.describe("桌面端本地工作区控件与审批卡片", () => {
                 },
               ];
             }
-            return [
+            const base = [
               {
                 name: "docs",
                 relativePath: "docs",
@@ -429,6 +469,17 @@ test.describe("桌面端本地工作区控件与审批卡片", () => {
                 ext: ".xlsx",
               },
             ];
+            if ((window as unknown as Record<string, unknown>).__eapTestExternalAdded) {
+              base.push({
+                name: "external.pptx",
+                relativePath: "external.pptx",
+                type: "file",
+                size: 20480,
+                mtimeMs: 1730000001000,
+                ext: ".pptx",
+              });
+            }
+            return base;
           },
           readPreview: async (_root: string, rel: string) => {
             if (rel === "sales.xlsx") {
@@ -588,12 +639,26 @@ test.describe("桌面端本地工作区控件与审批卡片", () => {
     await explorer.getByRole("button", { name: "返回上一级目录" }).click();
     await expect(explorer.getByText("sales.xlsx")).toBeVisible();
 
-    // 筛选文件名 + @引用到输入框
+    // 筛选文件名 + @引用到输入框 + 外部目录监听自动刷新 + 拖拽文件引用
     await explorer.getByLabel("筛选本地文件").fill("notes");
     await expect(explorer.getByText("sales.xlsx")).toHaveCount(0);
     await explorer.getByRole("button", { name: "引用 notes.md" }).click();
     await expect(page.getByLabel("发送给工作助手")).toHaveValue(/notes\.md/);
     await explorer.getByLabel("筛选本地文件").fill("");
+
+    await page.evaluate(() => {
+      const fn = (window as unknown as { __eapTestEmitDirChange?: () => void })
+        .__eapTestEmitDirChange;
+      fn?.();
+    });
+    await expect(explorer.getByText("external.pptx")).toBeVisible();
+
+    await page.locator('[data-slot="composer-drop-zone"]').evaluate((el) => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.setData("application/x-eap-workspace-path", "sales.xlsx");
+      el.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+    });
+    await expect(page.getByLabel("发送给工作助手")).toHaveValue(/@sales\.xlsx/);
 
     // 预览 Markdown（渲染态 + 源码态）
     await explorer.getByRole("button", { name: /^notes\.md/ }).click();
@@ -629,6 +694,13 @@ test.describe("桌面端本地工作区控件与审批卡片", () => {
     await expect(changeDetail).toBeVisible();
     await expect(changeDetail).toContainText("-目标：Q3 梳理");
     await expect(changeDetail).toContainText("+目标：Q4 交付冲刺");
+
+    // 一键撤销此次修改
+    await changeDetail.getByRole("button", { name: "撤销此次修改" }).click();
+    await expect(changeDetail).toContainText("已将 notes.md 恢复至修改前版本");
+    await expect(changeDetail.locator('[data-slot="workspace-change-undone"]')).toContainText(
+      "已撤销",
+    );
     await page.screenshot({
       path: testInfo.outputPath("desktop-right-panel-changes.png"),
       animations: "disabled",
@@ -726,6 +798,13 @@ test.describe("桌面端本地工作区控件与审批卡片", () => {
         (window as unknown as Record<string, unknown>).eapDesktop = {
           isDesktop: true,
           platform: "win32",
+          capabilities: {
+            saveArtifact: true,
+            pptxRead: true,
+            undoChange: true,
+            watchDir: true,
+            dropPath: true,
+          },
           selectDirectory: async () => ({
             path: "C:\\Users\\demo\\local-computer-test",
             name: "local-computer-test",
@@ -945,5 +1024,211 @@ test.describe("桌面端本地工作区控件与审批卡片", () => {
       path: testInfo.outputPath("desktop-artifact-saved.png"),
       animations: "disabled",
     });
+  });
+
+  test("旧版桌面壳缺少新桥接能力时显示重启提示且点击保存到工作区给出明确错误", async ({ page }) => {
+    const oldSessionId = "77777777-7777-4777-8777-777777777777";
+    const jobId = "88888888-8888-4888-8888-888888888888";
+    const oldIso = "2026-11-19T00:00:00Z";
+    const run = {
+      id: "run-old-shell",
+      session_id: oldSessionId,
+      idempotency_key: "k-old",
+      fingerprint: "f-old",
+      input: "生成报告",
+      user_message_id: "m-u-old",
+      retry_of: null,
+      runtime_thread_id: "rt-old",
+      status: "succeeded",
+      output: "报告已生成。",
+      error_code: null,
+      snapshot: { web_search_enabled: false, model_id: "m1" },
+      seq: 2,
+      execution_ms: 500,
+      created_at: oldIso,
+      finished_at: oldIso,
+    };
+    const events = parseTranscriptEvents([
+      {
+        run_id: run.id,
+        seq: 1,
+        kind: "tool.completed",
+        created_at: oldIso,
+        data: {
+          tool_call_id: "tc-old-1",
+          name: "create_presentation",
+          category: "tool",
+          artifact_job: { job_id: jobId, status: "queued" },
+        },
+      },
+      {
+        run_id: run.id,
+        seq: 2,
+        kind: "message.completed",
+        created_at: oldIso,
+        data: { text: run.output },
+      },
+    ]);
+
+    await page.addInitScript(
+      ({ sid }) => {
+        window.localStorage.setItem(
+          "eap.desktop.session_workspaces.v1",
+          JSON.stringify({
+            [sid]: {
+              mode: "local",
+              folderPath: "C:\\Users\\demo\\old-shell",
+              folderName: "old-shell",
+              permissionMode: "guarded",
+            },
+          }),
+        );
+        // Intentionally omit `capabilities` and `saveArtifactToWorkspace` to simulate an older shell.
+        (window as unknown as Record<string, unknown>).eapDesktop = {
+          isDesktop: true,
+          platform: "win32",
+          selectDirectory: async () => ({ path: "C:\\Users\\demo\\old-shell", name: "old-shell" }),
+          recentDirectories: async () => [
+            { path: "C:\\Users\\demo\\old-shell", name: "old-shell", exists: true },
+          ],
+          activateDirectory: async (dirPath: string) => ({ path: dirPath, name: "old-shell" }),
+          lease: async () => ({
+            workspaceId: "33333333-3333-4333-8333-333333333333",
+            root: "C:\\Users\\demo\\old-shell",
+            name: "old-shell",
+            mode: "guarded",
+          }),
+          updateMode: async () => ({ ok: true, mode: "guarded" }),
+          release: async () => undefined,
+          clear: async () => undefined,
+          respondApproval: async () => ({ resolved: true }),
+          onApprovalRequest: () => () => {},
+          onApprovalDismissed: () => () => {},
+          listDir: async () => [],
+          readPreview: async () => ({
+            kind: "code",
+            relativePath: "a.txt",
+            size: 1,
+            mtimeMs: 0,
+            ext: ".txt",
+            content: "a",
+          }),
+          revealInFolder: async () => ({ ok: true }),
+          openPath: async () => ({ ok: true }),
+        };
+      },
+      { sid: oldSessionId },
+    );
+
+    await page.route("**/api/v1/**", async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith("/auth/session")) {
+        await route.fulfill({
+          json: { authenticated: true, tenant_id: "t1", user_id: "u1", display_name: "测试用户" },
+        });
+      } else if (path.endsWith("/agents")) {
+        await route.fulfill({
+          json: [
+            {
+              id: "agent-1",
+              name: "通用Agent",
+              description: "支持本地工作区",
+              published_version: 1,
+              ui_components: [],
+              web_search_available: false,
+              local_workspace_available: true,
+              models: [{ id: "m1", name: "deepseek" }],
+            },
+          ],
+        });
+      } else if (path.endsWith("/sessions")) {
+        await route.fulfill({
+          json: [
+            {
+              id: oldSessionId,
+              tenant_id: "t1",
+              user_id: "u1",
+              thread_id: "t-old",
+              title: "旧壳检测",
+              agent_id: "agent-1",
+              status: "regular",
+              created_at: oldIso,
+              updated_at: oldIso,
+            },
+          ],
+        });
+      } else if (path.endsWith(`/sessions/${oldSessionId}/runs`)) {
+        await route.fulfill({ json: [run] });
+      } else if (path.endsWith(`/sessions/${oldSessionId}/transcript-events`)) {
+        await route.fulfill({ json: events });
+      } else if (path.endsWith(`/sessions/${oldSessionId}`)) {
+        await route.fulfill({
+          json: {
+            id: oldSessionId,
+            tenant_id: "t1",
+            user_id: "u1",
+            thread_id: "t-old",
+            title: "旧壳检测",
+            agent_id: "agent-1",
+            status: "regular",
+            created_at: oldIso,
+            updated_at: oldIso,
+            messages: [
+              {
+                id: "m-u-old",
+                session_id: oldSessionId,
+                run_id: run.id,
+                role: "user",
+                content: run.input,
+                status: "complete",
+                created_at: oldIso,
+              },
+              {
+                id: "m-a-old",
+                session_id: oldSessionId,
+                run_id: run.id,
+                role: "assistant",
+                content: run.output,
+                status: "complete",
+                created_at: oldIso,
+              },
+            ],
+          },
+        });
+      } else if (path.endsWith(`/artifacts/jobs/${jobId}`)) {
+        await route.fulfill({
+          json: {
+            id: jobId,
+            title: "report.pptx",
+            format: "pptx",
+            status: "succeeded",
+            attempt: 1,
+            error_code: null,
+            created_at: oldIso,
+            finished_at: oldIso,
+            artifact: {
+              id: jobId,
+              filename: "report.pptx",
+              mime_type:
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+              bytes: 20480,
+              version: 1,
+              download_url: `/api/v1/artifacts/${jobId}/download`,
+              preview_url: `/api/v1/artifacts/${jobId}/preview`,
+              thumbnail_url: `/api/v1/artifacts/${jobId}/thumbnail`,
+            },
+          },
+        });
+      } else {
+        await route.fulfill({ json: [] });
+      }
+    });
+
+    await page.goto(`${chatUrl}/?session=${oldSessionId}`);
+    await expect(page.locator('[data-slot="desktop-shell-outdated"]')).toContainText(
+      "请重启新版客户端",
+    );
+    await page.getByRole("button", { name: "保存到工作区" }).click();
+    await expect(page.getByText(/请完全退出并启动新版「企好AI」客户端/)).toBeVisible();
   });
 });

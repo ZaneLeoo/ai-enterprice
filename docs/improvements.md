@@ -963,4 +963,18 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 
 - **输入框去拥挤重构（`thread.aui.tsx` / `App.tsx` / `desktop-workspace-controls.tsx`）**：新增 `ComposerBelow` 槽位，将桌面端「云端/本地电脑 · 文件夹 · 权限档位」移至输入框圆角壳正下方的无框轻量底栏，并将桌面主列 `--thread-max-width` 由 `44rem` 适度放宽至 `48rem`；输入框内部仅保留对话级控件，彻底消除模型选择器与发送按钮被挤换行的问题，Web 端零改动。
 - **云端办公文档落盘本地工作区（`workspace-files.mjs` / `main.mjs` / `preload.cjs` / `office-tool.aui.tsx` / `workspace-approval-card.tsx` / `workspace.py`）**：新增 `eap:save-artifact` 受限 IPC，仅允许从当前同源 `/api/v1/artifacts/{id}/download` 拉取 ≤50 MB 产物，清洗非法/保留文件名并采用排他写入与 `(1)`/`(2)` 自动编号防覆盖。桌面本地模式下，新生成的 `.docx`/`.xlsx`/`.pptx` 按方案 A 权限自动同步（`allow` 自动写入，`guarded`/`ask` 复用底部 `InteractionDock` 确认），历史文档或拒绝后仍支持卡片一键「保存到工作区」；保存后展示「已保存到工作区 · 打开 / 定位」并自动刷新右侧「工作区」目录树（同时让桌面本地模式点击「文件与资料」始终默认进入「工作区」页签）。同步更新 `WORKSPACE_GUIDANCE`，避免模型再回复“办公文件无法放进本地文件夹”。
-- **验证**：桌面本地文件单测增至 4 项、前端 Vitest 增至 107 项，Playwright 桌面回归 27 项全部通过并核对新输入框与办公文档落盘截图；完整 `pnpm check`、本地 Compose 服务重建及 Windows x64 安装包重打通过。提交可通过 `git log -1 --oneline -- apps/chat/src/components/assistant-ui/elements/office-tool.aui.tsx` 查询。
+- **验证**：桌面本地文件单测增至 4 项、前端 Vitest 增至 107 项，Playwright 桌面回归 27 项全部通过并核对新输入框与办公文档落盘截图；完整 `pnpm check`、本地 Compose 服务重建及 Windows x64 安装包重打通过。提交为 `bcdfbc5`。
+
+## IMP-099 品牌 Logo 替换与产品名称统一为「企好AI」
+
+2026-11-20，按负责人提供的品牌 Logo 生成圆角 256px 品牌标、64px Favicon 及多分辨率 Windows `.ico`（16–256px），将 Chat 登录页/侧栏/页签标题、Admin 登录页/导航栏/页签标题及 Electron 桌面端窗口标题/安装包名称统一更新为「企好AI」，并新增一键内网打包脚本 `scripts/build-desktop.ps1`。同步更新前端与 E2E 品牌断言并通过 `foundation.spec.ts` 截图核对与完整 `pnpm check`。提交为 `74780b7`。
+
+## IMP-100 桌面端试用前打磨：本地 PPTX 解析、变更一键撤销、目录监听、拖拽引用与旧壳提示
+
+2026-11-20，补齐面向内部同事试用前的四项核心打磨能力，并将桌面图标移至受 Git 跟踪的 `apps/desktop/assets/` 目录：
+
+- **纯本地 PPTX 解析（`workspace-parsers.mjs` / `workspace-files.mjs` / `workspace.py`）**：基于现有纯 Node ZIP 解析器新增 `extractPptxSlides`，提取幻灯片正文、DrawingML 表格与演讲备注，接入 `workspace_read`（分页）、`workspace_search`（定位页码）与右侧「工作区」Markdown 速览。
+- **本地变更快照与一键撤销（`workspace-files.mjs` / `main.mjs` / `workspace-panel.tsx`）**：Electron 主进程在执行 `edit`/`write`/`rename`/`delete` 前于本地记录操作前快照（不上传服务端，最多保留 50 条），通过 `eap:undo-list` / `eap:undo-apply` 在右侧「变更 N」详情页提供「撤销此次修改」安全回滚并自动刷新目录树。
+- **目录实时监听与拖拽 `@path` 引用（`main.mjs` / `preload.cjs` / `local-file-explorer.tsx` / `App.tsx`）**：新增 `fs.watch` 250ms 防抖目录监听，外部资源管理器增删文件自动刷新右侧列表；支持将右侧文件行或 Windows 资源管理器中已授权目录内的文件拖入输入框，自动插入 `@相对路径`（越界文件拒绝并明确提示）。
+- **桌面壳能力检测与非静默升级提示（`preload.cjs` / `desktop-workspace-controls.tsx`）**：暴露 `capabilities` 与 `getAppInfo`，旧版桌面壳运行新版前端时显示「请重启新版客户端」提示，点击「保存到工作区」明确提示重启新版「企好AI」客户端而不再静默无响应。
+- **验证**：`pnpm --filter @eap/desktop test` 增至 5 项全部通过，`tests/e2e/desktop-workspace.spec.ts`（5 项）与 `foundation.spec.ts`（3 项）共 8 项桌面回归通过并核对撤销反馈与品牌截图，完整 `pnpm check` 门禁通过。提交可通过 `git log -1 --oneline -- apps/desktop/assets/icon.ico` 查询。

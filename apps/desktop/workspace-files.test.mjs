@@ -11,6 +11,7 @@ import {
   safeSegments,
   sanitizeArtifactFilename,
   saveBinaryToWorkspace,
+  undoWorkspaceChange,
 } from "./workspace-files.mjs";
 import { shutdownPdfEngine } from "./workspace-parsers.mjs";
 
@@ -311,6 +312,94 @@ describe("桌面本地工作区文件执行器与本地解析", () => {
       assert.ok(entries.some((e) => e.name === "hello-world.pptx"));
       assert.ok(entries.some((e) => e.name === "hello-world (1).pptx"));
       assert.ok(entries.some((e) => e.name === "hello-world (2).pptx"));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("纯本地解析 PPTX 幻灯片与备注并支持全部变更类型一键撤销", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "eap-pptx-undo-"));
+    try {
+      const samplePptx = buildZip({
+        "ppt/slides/slide1.xml":
+          "<p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>企好AI 季度汇报</a:t></a:r></a:p><a:p><a:r><a:t>核心指标达成 112%</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>",
+        "ppt/slides/slide2.xml":
+          "<p:sld><p:cSld><p:spTree><p:graphicFrame><a:tbl><a:tr><a:tc><a:p><a:r><a:t>部门</a:t></a:r></a:p></a:tc><a:tc><a:p><a:r><a:t>进度</a:t></a:r></a:p></a:tc></a:tr><a:tr><a:tc><a:p><a:r><a:t>研发</a:t></a:r></a:p></a:tc><a:tc><a:p><a:r><a:t>已完成</a:t></a:r></a:p></a:tc></a:tr></a:tbl></p:graphicFrame></p:spTree></p:cSld></p:sld>",
+        "ppt/notesSlides/notesSlide1.xml":
+          "<p:notes><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>强调客户满意度提升</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>",
+      });
+      await writeFile(join(dir, "deck.pptx"), samplePptx);
+
+      const readRes = await performFileTask(
+        dir,
+        "guarded",
+        { operation: "read", path: "deck.pptx", page_start: 1, page_end: 2, expires_at: future() },
+        async () => ({ approved: true }),
+      );
+      assert.match(readRes.text, /企好AI 季度汇报/);
+      assert.match(readRes.text, /强调客户满意度提升/);
+      assert.match(readRes.text, /\| 研发 \| 已完成 \|/);
+
+      const searchRes = await performFileTask(
+        dir,
+        "guarded",
+        { operation: "search", path: ".", query: "112%", expires_at: future() },
+        async () => ({ approved: true }),
+      );
+      assert.match(searchRes.text, /deck\.pptx \(第 1 页\)/);
+
+      const preview = await readLocalPreview(dir, "deck.pptx");
+      assert.equal(preview.kind, "markdown");
+      assert.match(preview.content, /## 第 1 页/);
+      assert.match(preview.content, /## 第 2 页/);
+
+      // Undo edit -> restores original text
+      await writeFile(join(dir, "plan.md"), "旧计划\n", "utf8");
+      const edited = await performFileTask(
+        dir,
+        "allow",
+        {
+          operation: "edit",
+          path: "plan.md",
+          old_text: "旧计划",
+          new_text: "新计划",
+          expires_at: future(),
+        },
+        async () => ({ approved: true }),
+      );
+      assert.equal(await readFile(join(dir, "plan.md"), "utf8"), "新计划\n");
+      await undoWorkspaceChange(dir, edited.undoSnapshot);
+      assert.equal(await readFile(join(dir, "plan.md"), "utf8"), "旧计划\n");
+
+      // Undo create -> removes created file
+      const created = await performFileTask(
+        dir,
+        "allow",
+        { operation: "write", path: "temp.md", content: "临时\n", expires_at: future() },
+        async () => ({ approved: true }),
+      );
+      await undoWorkspaceChange(dir, created.undoSnapshot);
+      assert.ok(!(await listDirectory(dir, ".")).some((e) => e.name === "temp.md"));
+
+      // Undo rename -> restores old name
+      const renamed = await performFileTask(
+        dir,
+        "allow",
+        { operation: "rename", path: "plan.md", new_path: "plan-v2.md", expires_at: future() },
+        async () => ({ approved: true }),
+      );
+      await undoWorkspaceChange(dir, renamed.undoSnapshot);
+      assert.ok((await listDirectory(dir, ".")).some((e) => e.name === "plan.md"));
+
+      // Undo delete -> recreates exact file
+      const deleted = await performFileTask(
+        dir,
+        "allow",
+        { operation: "delete", path: "plan.md", expires_at: future() },
+        async () => ({ approved: true }),
+      );
+      await undoWorkspaceChange(dir, deleted.undoSnapshot);
+      assert.equal(await readFile(join(dir, "plan.md"), "utf8"), "旧计划\n");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

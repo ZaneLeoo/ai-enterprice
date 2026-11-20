@@ -14,7 +14,7 @@ export default {
   appId: "com.qihaoai.desktop",
   productName: "企好AI",
   artifactName: "QiHaoAI-Desktop-${version}-win-${arch}.${ext}",
-  directories: { output: "dist", buildResources: "build" },
+  directories: { output: "dist", buildResources: "assets" },
   ...(fs.existsSync(path.join(localElectronDist, "electron.exe"))
     ? { electronDist: localElectronDist }
     : {}),
@@ -26,17 +26,17 @@ export default {
     "window-state.mjs",
     "workspace-files.mjs",
     "workspace-parsers.mjs",
-    "build/icon.png",
+    "assets/icon.png",
     "package.json",
   ],
   extraMetadata: { eapChatUrl: parseChatUrl(process.env.EAP_CHAT_URL).href },
   win: {
-    icon: "build/icon.ico",
+    icon: "assets/icon.ico",
     signAndEditExecutable: false,
   },
   nsis: {
-    installerIcon: "build/icon.ico",
-    uninstallerIcon: "build/icon.ico",
+    installerIcon: "assets/icon.ico",
+    uninstallerIcon: "assets/icon.ico",
     shortcutName: "企好AI",
     uninstallDisplayName: "企好AI",
   },

@@ -105,6 +105,15 @@ export function LocalFileExplorer({
     };
   }, [bridge, root, dir, key]);
 
+  // Live fs.watch subscription for the currently browsed folder.
+  useEffect(() => {
+    if (!bridge?.watchDirectory) return;
+    void bridge.watchDirectory(root, dir).catch(() => {});
+    return () => {
+      void bridge.unwatchDirectory?.().catch(() => {});
+    };
+  }, [bridge, root, dir]);
+
   const changeByPath = useMemo(() => {
     const map = new Map<string, WorkspaceChangeItem>();
     for (const item of changes) {
@@ -258,6 +267,21 @@ export function LocalFileExplorer({
               return (
                 <div
                   key={entry.relativePath}
+                  draggable={entry.type === "file"}
+                  onDragStart={(event) => {
+                    if (entry.type !== "file") return;
+                    event.dataTransfer.setData(
+                      "application/x-eap-workspace-path",
+                      entry.relativePath,
+                    );
+                    event.dataTransfer.setData("text/plain", `@${entry.relativePath}`);
+                    event.dataTransfer.effectAllowed = "copy";
+                  }}
+                  title={
+                    entry.type === "file"
+                      ? `${entry.relativePath}（点击预览，或拖拽到输入框引用）`
+                      : entry.relativePath
+                  }
                   className="group hover:bg-accent/70 flex items-center gap-1 rounded-lg px-2 py-1.5 transition-colors"
                 >
                   <button

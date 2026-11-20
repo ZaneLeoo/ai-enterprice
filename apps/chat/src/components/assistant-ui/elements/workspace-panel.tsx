@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Dialog } from "radix-ui";
 import {
   ArrowLeftIcon,
@@ -14,6 +14,7 @@ import {
   Minimize2Icon,
   PanelRightCloseIcon,
   PanelRightOpenIcon,
+  Undo2Icon,
   XIcon,
 } from "lucide-react";
 import { Badge } from "../../ui/badge";
@@ -22,6 +23,7 @@ import { Sheet, SheetContent, SheetTitle } from "../../ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/tabs";
 import { useSidebar } from "../../ui/sidebar";
 import { cn } from "@/lib/utils";
+import { getDesktopBridge, type DesktopUndoEntry } from "../../../lib/desktop-bridge";
 import { displayFileName } from "../../../lib/filename";
 import { ArtifactPreview } from "./artifact-preview";
 import { CanvasSplitDocument } from "./canvas-split";
@@ -218,11 +220,67 @@ export function ReferenceInspectorSidebar() {
 function WorkspaceContent() {
   const sidebar = useReferenceSidebar()!;
   const desktop = useDesktopWorkspace();
+  const bridge = getDesktopBridge();
   const hasLocal = Boolean(desktop?.isDesktop && desktop.mode === "local" && desktop.folder);
   const localFolder = hasLocal ? desktop!.folder! : null;
   const knowledge = sidebar.sources.filter((source) => !source.web);
   const web = sidebar.sources.filter((source) => source.web);
   const hasChanges = sidebar.workspaceChanges.length > 0;
+  const [undoEntries, setUndoEntries] = useState<DesktopUndoEntry[]>([]);
+  const [undoBusyId, setUndoBusyId] = useState<string | null>(null);
+  const [undoNotice, setUndoNotice] = useState<{
+    changeId: string;
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  const localRootPath = localFolder?.path ?? null;
+  const localRev = desktop?.localFilesRevision ?? 0;
+
+  useEffect(() => {
+    if (!localRootPath || !hasChanges || !bridge?.listUndoEntries) return;
+    let cancelled = false;
+    void bridge
+      .listUndoEntries(localRootPath)
+      .then((entries) => {
+        if (!cancelled) setUndoEntries(entries);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [bridge, hasChanges, localRev, localRootPath, sidebar.workspaceChanges.length]);
+
+  function findUndoEntry(item: WorkspaceChangeItem): DesktopUndoEntry | undefined {
+    return undoEntries.find(
+      (entry) =>
+        entry.path === item.path &&
+        entry.action === item.action &&
+        (item.new_path ? entry.newPath === item.new_path : true),
+    );
+  }
+
+  async function handleUndo(item: WorkspaceChangeItem, entry: DesktopUndoEntry) {
+    if (!localRootPath || !bridge?.undoFileChange || undoBusyId) return;
+    setUndoBusyId(entry.undoId);
+    setUndoNotice(null);
+    try {
+      const result = await bridge.undoFileChange(localRootPath, entry.undoId);
+      setUndoEntries((prev) =>
+        prev.map((e) => (e.undoId === entry.undoId ? { ...e, undone: true } : e)),
+      );
+      setUndoNotice({ changeId: item.id, ok: true, message: result.message });
+      desktop?.notifyLocalFilesChanged();
+    } catch (error) {
+      setUndoNotice({
+        changeId: item.id,
+        ok: false,
+        message: error instanceof Error ? error.message : "撤销修改失败。",
+      });
+    } finally {
+      setUndoBusyId(null);
+    }
+  }
 
   let activeTab: WorkspaceCategory = sidebar.category;
   if (activeTab === "local" && !hasLocal) activeTab = "files";
@@ -379,19 +437,59 @@ function WorkspaceContent() {
                     <ArrowLeftIcon />
                     返回变更列表
                   </Button>
-                  {hasLocal && selectedChange.action !== "deleted" && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="rounded-lg shadow-none"
-                      onClick={() =>
-                        sidebar.openLocalFile(selectedChange.new_path ?? selectedChange.path)
-                      }
-                    >
-                      查看当前文件
-                    </Button>
-                  )}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(() => {
+                      const undoEntry = findUndoEntry(selectedChange);
+                      if (!hasLocal || !undoEntry) return null;
+                      return undoEntry.undone ? (
+                        <Badge
+                          variant="outline"
+                          data-slot="workspace-change-undone"
+                          className="border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 rounded-md px-2 py-1 text-xs"
+                        >
+                          已撤销
+                        </Badge>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={undoBusyId === undoEntry.undoId}
+                          className="rounded-lg shadow-none"
+                          onClick={() => void handleUndo(selectedChange, undoEntry)}
+                        >
+                          <Undo2Icon className="size-3.5" />
+                          {undoBusyId === undoEntry.undoId ? "正在撤销…" : "撤销此次修改"}
+                        </Button>
+                      );
+                    })()}
+                    {hasLocal && selectedChange.action !== "deleted" && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="rounded-lg shadow-none"
+                        onClick={() =>
+                          sidebar.openLocalFile(selectedChange.new_path ?? selectedChange.path)
+                        }
+                      >
+                        查看当前文件
+                      </Button>
+                    )}
+                  </div>
                 </div>
+                {undoNotice?.changeId === selectedChange.id && (
+                  <p
+                    role="status"
+                    className={cn(
+                      "rounded-lg border px-2.5 py-1.5 text-xs",
+                      undoNotice.ok
+                        ? "border-emerald-500/25 bg-emerald-500/8 text-emerald-800 dark:text-emerald-300"
+                        : "border-destructive/25 bg-destructive/8 text-destructive",
+                    )}
+                  >
+                    {undoNotice.message}
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge
                     variant="outline"

@@ -61,6 +61,8 @@ export type DesktopWorkspaceState = {
   respondApproval: (approved: boolean, switchMode?: DesktopPermissionMode) => Promise<void>;
   getArtifactSyncState: (artifactId: string) => ArtifactSyncRecord | undefined;
   saveArtifactToLocal: (artifact: GeneratedArtifact, options?: { auto?: boolean }) => Promise<void>;
+  notifyLocalFilesChanged: () => void;
+  reportNotice: (text: string) => void;
   releaseSession: (targetSessionId: string) => Promise<void>;
   clearAll: () => Promise<void>;
 };
@@ -149,7 +151,7 @@ export function DesktopWorkspaceProvider({
     };
   }, [bridge, sessionId]);
 
-  // Subscribe to Electron main-process approval requests and dismissals.
+  // Subscribe to Electron main-process approval requests, dismissals, and directory changes.
   useEffect(() => {
     if (!bridge) return;
     const unsubRequest = bridge.onApprovalRequest((request) => {
@@ -160,9 +162,13 @@ export function DesktopWorkspaceProvider({
     const unsubDismiss = bridge.onApprovalDismissed(({ approvalId }) => {
       setPendingApproval((current) => (current?.approvalId === approvalId ? null : current));
     });
+    const unsubDir = bridge.onDirChanged?.(() => {
+      setLocalFilesRevision((value) => value + 1);
+    });
     return () => {
       unsubRequest();
       unsubDismiss();
+      unsubDir?.();
     };
   }, [bridge]);
 
@@ -299,11 +305,31 @@ export function DesktopWorkspaceProvider({
     [artifactSync, folder],
   );
 
+  const notifyLocalFilesChanged = useCallback(() => {
+    setLocalFilesRevision((value) => value + 1);
+  }, []);
+
+  const reportNotice = useCallback((text: string) => {
+    setNotice(text);
+  }, []);
+
   const saveArtifactToLocal = useCallback(
     async (artifact: GeneratedArtifact, options?: { auto?: boolean }) => {
-      if (!bridge?.saveArtifactToWorkspace || mode !== "local" || !folder) return;
+      if (!bridge || mode !== "local" || !folder) return;
       const key = `${artifact.id}:${folder.path}`;
       const isAuto = Boolean(options?.auto);
+      if (!bridge.saveArtifactToWorkspace) {
+        if (!isAuto) {
+          setArtifactSync((prev) => ({
+            ...prev,
+            [key]: {
+              status: "error",
+              error: "当前运行的桌面端版本较旧，请完全退出并启动新版「企好AI」客户端后再试。",
+            },
+          }));
+        }
+        return;
+      }
       if (isAuto) {
         if (autoAttemptedRef.current.has(key)) return;
         autoAttemptedRef.current.add(key);
@@ -389,6 +415,8 @@ export function DesktopWorkspaceProvider({
       respondApproval,
       getArtifactSyncState,
       saveArtifactToLocal,
+      notifyLocalFilesChanged,
+      reportNotice,
       releaseSession,
       clearAll,
     }),
@@ -411,6 +439,8 @@ export function DesktopWorkspaceProvider({
       respondApproval,
       getArtifactSyncState,
       saveArtifactToLocal,
+      notifyLocalFilesChanged,
+      reportNotice,
       releaseSession,
       clearAll,
     ],
@@ -438,6 +468,8 @@ export function DesktopWorkspaceControls() {
 
   if (!ws || !ws.isDesktop) return null;
 
+  const bridge = getDesktopBridge();
+  const outdatedShell = Boolean(bridge && !bridge.capabilities?.saveArtifact);
   const activeTier =
     PERMISSION_TIERS.find((item) => item.value === ws.permissionMode) ?? PERMISSION_TIERS[1]!;
 
@@ -659,6 +691,15 @@ export function DesktopWorkspaceControls() {
               </div>
             </PopoverContent>
           </Popover>
+          {outdatedShell && (
+            <span
+              data-slot="desktop-shell-outdated"
+              title="当前运行的桌面壳缺少最新桥接能力，请完全退出并启动新版「企好AI」客户端。"
+              className="border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 ms-1 rounded-md border px-1.5 py-0.5 text-[11px]"
+            >
+              请重启新版客户端
+            </span>
+          )}
         </>
       )}
     </div>

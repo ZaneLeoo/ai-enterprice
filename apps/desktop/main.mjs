@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { watch as fsWatch } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from "electron";
@@ -7,14 +8,17 @@ import { loadDesktopState, rememberFolder, saveDesktopState } from "./window-sta
 import {
   MAX_ARTIFACT_BYTES,
   PERMISSION_MODES,
+  checkedRelative,
   inspect,
   listDirectory,
   performFileTask,
   pickAvailableRelativePath,
   readLocalPreview,
   readRawFilePath,
+  safeSegments,
   sanitizeArtifactFilename,
   saveBinaryToWorkspace,
+  undoWorkspaceChange,
 } from "./workspace-files.mjs";
 import { shutdownPdfEngine } from "./workspace-parsers.mjs";
 
@@ -68,7 +72,7 @@ async function start() {
 
   const window = new BrowserWindow({
     title: "企好AI",
-    icon: join(import.meta.dirname, "build", "icon.png"),
+    icon: join(import.meta.dirname, "assets", "icon.png"),
     width: desktopState.width,
     height: desktopState.height,
     minWidth: 820,
@@ -126,10 +130,48 @@ async function start() {
   });
   protectNavigation(contents, chatUrl.origin);
 
-  // Authorized folders, active session leases, and pending in-Chat approval promises.
+  // Authorized folders, active session leases, undo history, watcher, and pending approvals.
   const authorizedRoots = new Set();
   const leases = new Map();
   const pendingApprovals = new Map();
+  const undoHistory = new Map();
+  let activeWatch = null;
+
+  function closeActiveWatch() {
+    if (!activeWatch) return;
+    clearTimeout(activeWatch.timer);
+    try {
+      activeWatch.watcher.close();
+    } catch {
+      // Ignore watcher close errors.
+    }
+    activeWatch = null;
+  }
+
+  function notifyDirChanged(root, relativePath = ".") {
+    if (!contents.isDestroyed()) {
+      contents.send("eap:dir-changed", { root, relativePath });
+    }
+  }
+
+  function recordUndoSnapshot(root, snapshot) {
+    if (!snapshot) return;
+    const undoId = randomUUID();
+    undoHistory.set(undoId, {
+      undoId,
+      root,
+      path: snapshot.path,
+      newPath: snapshot.newPath ?? null,
+      action: snapshot.action,
+      createdAt: Date.now(),
+      undone: false,
+      snapshot,
+    });
+    if (undoHistory.size > 50) {
+      const oldest = undoHistory.keys().next().value;
+      if (oldest) undoHistory.delete(oldest);
+    }
+  }
 
   function handle(channel, action) {
     ipcMain.handle(channel, async (event, ...args) => {
@@ -275,6 +317,10 @@ async function start() {
               nativeImageApi: nativeImage,
             },
           );
+          if (outcome.undoSnapshot) {
+            recordUndoSnapshot(lease.root, outcome.undoSnapshot);
+            notifyDirChanged(lease.root, ".");
+          }
           payload = {
             success: true,
             text: outcome.text,
@@ -511,12 +557,98 @@ async function start() {
     }
     const buffer = Buffer.from(await response.arrayBuffer());
     const result = await saveBinaryToWorkspace(root, safeName, buffer);
+    notifyDirChanged(root, ".");
     return {
       saved: true,
       relativePath: result.relativePath,
       bytes: result.bytes,
       ...(switchMode ? { switchMode } : {}),
     };
+  });
+
+  handle("eap:app-info", async () => ({
+    name: "企好AI",
+    version: String(manifest.version ?? "0.1.0"),
+  }));
+
+  handle("eap:undo-list", async (rootPath) => {
+    const root = requireAuthorizedRoot(rootPath);
+    const items = [];
+    for (const entry of undoHistory.values()) {
+      if (entry.root !== root) continue;
+      items.push({
+        undoId: entry.undoId,
+        path: entry.path,
+        newPath: entry.newPath,
+        action: entry.action,
+        createdAt: entry.createdAt,
+        undone: entry.undone,
+      });
+    }
+    return items.reverse();
+  });
+
+  handle("eap:undo-apply", async (rootPath, undoId) => {
+    const root = requireAuthorizedRoot(rootPath);
+    const entry = typeof undoId === "string" ? undoHistory.get(undoId) : undefined;
+    if (!entry || entry.root !== root) {
+      throw new Error("未找到可撤销的本地快照，可能已过期或来自之前的客户端会话。");
+    }
+    if (entry.undone) {
+      return { ok: true, message: "本次修改此前已撤销。" };
+    }
+    const result = await undoWorkspaceChange(root, entry.snapshot);
+    entry.undone = true;
+    notifyDirChanged(root, ".");
+    return result;
+  });
+
+  handle("eap:fs-watch", async (rootPath, relPath = ".") => {
+    const root = requireAuthorizedRoot(rootPath);
+    const target = await inspect(root, relPath);
+    closeActiveWatch();
+    if (!target.stat?.isDirectory()) return { ok: false };
+    try {
+      let debounceTimer = null;
+      const watcher = fsWatch(target.path, () => {
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => notifyDirChanged(root, target.relativePath), 250);
+        if (activeWatch) activeWatch.timer = debounceTimer;
+      });
+      watcher.on("error", () => closeActiveWatch());
+      activeWatch = { watcher, root, relativePath: target.relativePath, timer: debounceTimer };
+      return { ok: true };
+    } catch {
+      return { ok: false };
+    }
+  });
+
+  handle("eap:fs-unwatch", async () => {
+    closeActiveWatch();
+    return { ok: true };
+  });
+
+  handle("eap:fs-resolve-drop", async (rootPath, rawFilePath) => {
+    const root = requireAuthorizedRoot(rootPath);
+    if (typeof rawFilePath !== "string" || !rawFilePath.trim()) {
+      throw new Error("无法识别拖入的文件路径。");
+    }
+    let resolved;
+    try {
+      resolved = await realpath(rawFilePath);
+    } catch {
+      throw new Error("拖入的文件不存在或无权访问。");
+    }
+    let rel;
+    try {
+      rel = checkedRelative(root, resolved);
+      if (rel === ".") throw new Error("请拖入文件夹内的具体文件。");
+      safeSegments(rel);
+      await inspect(root, rel);
+    } catch {
+      throw new Error("请拖入当前已授权工作区文件夹内的文件。");
+    }
+    return { relativePath: rel };
   });
 
   // Direct local file exploration & preview for Right-Side Workspace Panel.
@@ -547,6 +679,7 @@ async function start() {
 
   window.on("closed", () => {
     clearTimeout(saveTimer);
+    closeActiveWatch();
     void clearAllLeases();
   });
 

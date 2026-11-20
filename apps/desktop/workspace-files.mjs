@@ -18,6 +18,7 @@ import {
   encodeImageForVision,
   extractDocxLines,
   extractPdfPages,
+  extractPptxSlides,
   extractXlsxWorkbook,
   formatRowsAsMarkdown,
   parseCsvRows,
@@ -304,6 +305,17 @@ async function searchFiles(root, relPath, query, pattern) {
             hits.push(`${file.relativePath}:${i + 1}: ${lines[i].slice(0, 180)}`);
           }
         }
+      } else if (ext === ".pptx" && file.stat.size <= MAX_OFFICE_READ_BYTES) {
+        const buf = await readBoundedBuffer(file.fullPath, file.stat, MAX_OFFICE_READ_BYTES);
+        const deck = extractPptxSlides(buf);
+        for (const slide of deck.slides) {
+          if (hits.length >= 40) break;
+          const idx = slide.text.toLowerCase().indexOf(needle);
+          if (idx >= 0) {
+            const snippet = slide.text.slice(Math.max(0, idx - 60), idx + 140).replace(/\s+/g, " ");
+            hits.push(`${file.relativePath} (第 ${slide.slide} 页): ${snippet}`);
+          }
+        }
       } else if (ext === ".xlsx" && file.stat.size <= MAX_OFFICE_READ_BYTES) {
         const buf = await readBoundedBuffer(file.fullPath, file.stat, MAX_OFFICE_READ_BYTES);
         const wb = extractXlsxWorkbook(buf);
@@ -390,6 +402,24 @@ async function readWorkspaceFile(root, task, nativeImageApi = null) {
     return {
       text: `Word 文档 ${target.relativePath}（已本地提取为 Markdown）：\n${paginateLines(lines, task.start_line ?? 1, task.line_count ?? 180)}`,
     };
+  }
+
+  if (ext === ".pptx") {
+    const buf = await readBoundedBuffer(target.path, target.stat, MAX_OFFICE_READ_BYTES);
+    const deck = extractPptxSlides(buf);
+    const start = Math.max(1, Math.min(task.page_start ?? 1, deck.totalSlides));
+    const end = Math.max(start, Math.min(task.page_end ?? start + 9, start + 19, deck.totalSlides));
+    const selected = deck.slides.slice(start - 1, end);
+    const sections = selected.map(
+      (item) =>
+        `--- 第 ${item.slide} / ${deck.totalSlides} 页 ---\n${item.text || "（本页无可选文本）"}`,
+    );
+    const body = sections.join("\n\n").slice(0, MAX_TOOL_OUTPUT_CHARS);
+    const more =
+      end < deck.totalSlides
+        ? `\n\n[已读取第 ${start}–${end} 页，共 ${deck.totalSlides} 页；如需继续请传 page_start=${end + 1}]`
+        : `\n\n[共 ${deck.totalSlides} 页，已读完]`;
+    return { text: `PPT 文档 ${target.relativePath}（已本地提取文本与表格）：\n\n${body}${more}` };
   }
 
   if (ext === ".xlsx") {
@@ -479,6 +509,23 @@ export async function readLocalPreview(root, relPath) {
       kind: "markdown",
       content: lines.join("\n\n").slice(0, MAX_PREVIEW_BYTES),
       truncated: lines.join("\n\n").length > MAX_PREVIEW_BYTES,
+    };
+  }
+
+  if (ext === ".pptx") {
+    const buf = await readBoundedBuffer(target.path, target.stat, MAX_OFFICE_READ_BYTES);
+    const deck = extractPptxSlides(buf);
+    const rendered = deck.slides
+      .map(
+        (slide) =>
+          `## 第 ${slide.slide} 页\n\n${slide.lines.length ? slide.lines.join("\n\n") : "（本页无文本）"}`,
+      )
+      .join("\n\n---\n\n");
+    return {
+      ...base,
+      kind: "markdown",
+      content: rendered.slice(0, MAX_PREVIEW_BYTES),
+      truncated: rendered.length > MAX_PREVIEW_BYTES,
     };
   }
 
@@ -577,6 +624,7 @@ export async function performFileTask(
   let target;
   let diff = null;
   let nextContent = null;
+  let previousContent = null;
   let renameTarget = null;
   let existed = false;
 
@@ -596,6 +644,7 @@ export async function performFileTask(
     if (before.indexOf(task.old_text, first + 1) >= 0) {
       throw new Error("old_text 在文件中出现多次，请补充更多上下文以确保唯一匹配。");
     }
+    previousContent = before;
     nextContent =
       before.slice(0, first) + task.new_text + before.slice(first + task.old_text.length);
     if (Buffer.byteLength(nextContent, "utf8") > MAX_WRITE_BYTES) {
@@ -618,6 +667,7 @@ export async function performFileTask(
       const existingBuf = await readBoundedBuffer(target.path, target.stat, MAX_WRITE_BYTES);
       before = decodeUtf8Strict(existingBuf);
       if (before === null) throw new Error("不允许覆盖二进制文件。");
+      previousContent = before;
       existed = true;
     }
     nextContent = task.content;
@@ -719,6 +769,10 @@ export async function performFileTask(
         diff: diff ?? undefined,
         bytes,
       },
+      undoSnapshot:
+        action === "created"
+          ? { action: "created", path: current.relativePath }
+          : { action, path: current.relativePath, previousContent: previousContent ?? "" },
     };
   }
 
@@ -737,6 +791,11 @@ export async function performFileTask(
         action: "renamed",
         new_path: freshTarget.relativePath,
       },
+      undoSnapshot: {
+        action: "renamed",
+        path: target.relativePath,
+        newPath: freshTarget.relativePath,
+      },
     };
   }
 
@@ -745,6 +804,15 @@ export async function performFileTask(
   if (fresh.stat?.ino !== target.stat?.ino || fresh.stat?.mtimeMs !== target.stat?.mtimeMs) {
     throw new Error("确认期间文件发生变化，已中止删除。");
   }
+  let deletedBase64 = null;
+  if (fresh.stat && fresh.stat.size <= MAX_WRITE_BYTES) {
+    try {
+      const buf = await readBoundedBuffer(fresh.path, fresh.stat, MAX_WRITE_BYTES);
+      deletedBase64 = buf.toString("base64");
+    } catch {
+      deletedBase64 = null;
+    }
+  }
   await unlink(fresh.path);
   return {
     text: `已删除 ${fresh.relativePath}`,
@@ -752,7 +820,55 @@ export async function performFileTask(
       path: fresh.relativePath,
       action: "deleted",
     },
+    ...(deletedBase64 !== null
+      ? {
+          undoSnapshot: {
+            action: "deleted",
+            path: fresh.relativePath,
+            previousBufferBase64: deletedBase64,
+          },
+        }
+      : {}),
   };
+}
+
+export async function undoWorkspaceChange(root, snapshot) {
+  if (!snapshot || typeof snapshot !== "object") {
+    throw new Error("缺少可恢复的文件快照。");
+  }
+  if (snapshot.action === "created") {
+    const target = await inspect(root, snapshot.path);
+    if (!target.stat?.isFile()) {
+      throw new Error(`文件 ${snapshot.path} 已不存在，无需撤销。`);
+    }
+    await unlink(target.path);
+    return { ok: true, message: `已撤销新建并移除 ${target.relativePath}` };
+  }
+  if (snapshot.action === "edited" || snapshot.action === "written") {
+    await ensureParentDirs(root, snapshot.path);
+    const target = await inspect(root, snapshot.path, { create: true, allowMissingParents: true });
+    if (target.stat?.isDirectory()) throw new Error("目标路径已变为目录，无法恢复。");
+    await atomicWriteUtf8(target.path, String(snapshot.previousContent ?? ""), target.stat);
+    return { ok: true, message: `已将 ${target.relativePath} 恢复至修改前版本` };
+  }
+  if (snapshot.action === "renamed") {
+    const from = await inspect(root, snapshot.newPath);
+    if (!from.stat) throw new Error(`文件 ${snapshot.newPath} 已不存在，无法恢复原文件名。`);
+    await ensureParentDirs(root, snapshot.path);
+    const to = await inspect(root, snapshot.path, { create: true, allowMissingParents: true });
+    if (to.stat) throw new Error(`原路径 ${snapshot.path} 已存在同名文件，已中止恢复。`);
+    await rename(from.path, to.path);
+    return { ok: true, message: `已将 ${from.relativePath} 恢复为 ${to.relativePath}` };
+  }
+  if (snapshot.action === "deleted" && typeof snapshot.previousBufferBase64 === "string") {
+    await ensureParentDirs(root, snapshot.path);
+    const target = await inspect(root, snapshot.path, { create: true, allowMissingParents: true });
+    if (target.stat) throw new Error(`原路径 ${snapshot.path} 已存在新文件，已中止恢复。`);
+    const buf = Buffer.from(snapshot.previousBufferBase64, "base64");
+    await writeFile(target.path, buf, { flag: "wx", mode: 0o600 });
+    return { ok: true, message: `已恢复被删除的文件 ${target.relativePath}` };
+  }
+  throw new Error("当前变更不支持一键恢复。");
 }
 
 export async function readRawFilePath(root, relPath) {

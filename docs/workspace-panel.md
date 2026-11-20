@@ -7,14 +7,14 @@
 - 面板内容壳采用 assistant-ui 官方 `CanvasSplitDocument`，网页内容壳采用官方 `WebPreview`，文件图标、名称和下载复用官方 File 元素；分类使用 shadcn/Radix Tabs，轻量多页签条使用标准 `tablist`/`tab` 语义。保留默认灰阶与品牌蓝强调主题，官方来源见 [组件记录](assistant-ui.md)。
 - PDF 阅读器采用 Apache-2.0 的 `@embedpdf/viewer-react@3.1.0`。PDFium WASM 和 Worker 随构建本地分发，阅读器按需加载，同时支持云端生成的办公文件 PDF 与桌面本地 PDF 预览，不使用浏览器原生深色 PDF 页或外部在线 Office 查看服务。
 - Word、Excel、PPT 云端产物继续展示现有沙箱生成的 PDF 预览，原文件下载保持 DOCX/XLSX/PPTX 格式。阅读器支持翻页、缩略图、搜索、缩放、文本选择。
-- **桌面本地文件树与多格式预览（IMP-097）**：桌面端「工作区」页签通过受限 Electron IPC（`listDir` / `readPreview` / `revealInFolder` / `openPath`）直接在本机读取授权目录，不上传原始二进制到服务端。支持面包屑与返回上级、实时文件名筛选、变更状态徽标（新建/已编辑/已更新/重命名/已删除）、一键 `@path` 引用进输入框，以及按需多格式预览：
-  - Markdown：GFM 渲染视图与带行号源码视图切换、一键复制。
+- **桌面本地文件树与多格式预览（IMP-097 / IMP-100）**：桌面端「工作区」页签通过受限 Electron IPC（`listDir` / `readPreview` / `revealInFolder` / `openPath` / `watchDirectory`）直接在本机读取与实时监听授权目录（外部资源管理器增删文件约 250ms 内自动刷新），不上传原始二进制到服务端。支持面包屑与返回上级、实时文件名筛选、变更状态徽标、一键 `@path` 引用与拖拽文件（含从右侧工作区或系统资源管理器拖入输入框）插入 `@path`，以及按需多格式预览：
+  - Markdown / 本地 DOCX / 本地 PPTX：DOCX 抽取标题与表格、PPTX 按页抽取文字/表格/演讲备注，均支持 GFM 渲染与带行号源码切换、一键复制。
   - 代码与 JSON：带行号等宽视图，JSON 支持格式化/原文切换。
   - 本地 Excel / CSV（`.xlsx` / `.csv`）：纯本地解析多工作表切换与固定表头只读表格预览。
   - 本地 PDF：基于本地 Base64 转 Blob URL 复用按需加载的 `PdfReader`（组件卸载或切换时即时 `URL.revokeObjectURL`），保留阅读页码与缩放记忆。
   - 本地图片（PNG / JPEG / WebP）：适应窗口 / 原始大小缩放切换。
-  - 二进制或其他格式（如 DOCX/PPTX）：提供本地摘录或「在资源管理器中显示」「用系统默认软件打开」入口。
-- **本会话变更与 Diff 清单（IMP-097）**：从 `tool.completed` 事件的 `workspace_change` 自动汇总本次对话中 Agent 对本地工作区的新建、编辑、覆写、重命名与删除记录；点击任意记录查看与审批卡片同源的红绿 `DiffViewer`，支持一键跳转「查看当前文件」。
+  - 二进制或其他格式：提供「在资源管理器中显示」「用系统默认软件打开」入口。
+- **本会话变更、Diff 与一键撤销（IMP-097 / IMP-100）**：从 `tool.completed` 事件的 `workspace_change` 自动汇总本次对话中 Agent 对本地工作区的新建、编辑、覆写、重命名与删除记录；点击任意记录查看与审批卡片同源的红绿 `DiffViewer`，支持一键跳转「查看当前文件」；Electron 主进程在本地保留操作前快照（不上传服务端），详情页提供「撤销此次修改」一键恢复改前版本并刷新右侧目录树。
 - 网页只展示授权工具已经返回的正文或搜索摘要，明确标记内容类别与截断状态。仅有链接的历史记录提示打开原网页。面板不会为打开资料自动调用搜索、读取网页或加载远程 iframe。
 - 知识引用继续通过既有鉴权端点读取完整片段，显示原文件、版本和分段位置。它不是文档全文阅读器。
 

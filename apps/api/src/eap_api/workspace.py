@@ -54,7 +54,7 @@ _RELEASE_SENTINEL = "__released__"
 WORKSPACE_GUIDANCE = (
     "当前会话已连接用户的本地工作区文件夹。请按需探索本地文件，不要假设未读取的文件内容："
     "先用 workspace_list 了解目录结构，再用 workspace_search 按关键词定位相关文件与行号/页码，"
-    "最后用 workspace_read 按行段、PDF 页码或 Excel 工作表分页读取所需片段（支持读取文本、代码、PDF、Word、Excel 及视觉图片）。"
+    "最后用 workspace_read 按行段、PDF/PPT 页码或 Excel 工作表分页读取所需片段（支持读取文本、代码、PDF、Word、Excel、PPT 及视觉图片）。"
     "修改已有文本文件优先使用 workspace_edit 做局部精确替换；新建、覆写、重命名或删除文本文件使用 workspace_write。"
     "若用户希望在当前本地工作区生成 Word（.docx）、Excel（.xlsx）或 PPT（.pptx）等办公文档，"
     "请直接调用已绑定的办公文件生成工具（如 create_document、create_spreadsheet、create_presentation），"

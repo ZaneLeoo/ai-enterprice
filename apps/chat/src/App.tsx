@@ -11,6 +11,7 @@ import {
 import {
   AssistantRuntimeProvider,
   type ExternalStoreThreadListAdapter,
+  useAui,
   useExternalStoreRuntime,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
@@ -134,7 +135,10 @@ const RunStopContext = createContext<() => void>(() => {});
 
 function ComposerDockPanel({ children }: { children?: ReactNode }) {
   const ws = useDesktopWorkspace();
+  const aui = useAui();
   const stopRun = useContext(RunStopContext);
+  const [dragOver, setDragOver] = useState(false);
+
   if (ws?.pendingApproval) {
     return (
       <WorkspaceApprovalCard
@@ -144,7 +148,83 @@ function ComposerDockPanel({ children }: { children?: ReactNode }) {
       />
     );
   }
-  return <QuestionComposer>{children}</QuestionComposer>;
+
+  const canDropLocal = Boolean(ws?.isDesktop && ws.mode === "local" && ws.folder);
+
+  function appendMentions(paths: string[]) {
+    if (!paths.length) return;
+    try {
+      const existing = aui.composer().getState().text;
+      const mentions = paths.map((item) => `@${item}`).join(" ");
+      const next = existing.trim() ? `${existing} ${mentions} ` : `请查看 ${mentions} `;
+      aui.composer().setText(next);
+    } catch {
+      // Ignore when composer is not mounted.
+    }
+  }
+
+  async function handleDrop(event: React.DragEvent<HTMLDivElement>) {
+    if (!canDropLocal || !ws?.folder) return;
+    const workspaceRel = event.dataTransfer.getData("application/x-eap-workspace-path").trim();
+    const droppedFiles = Array.from(event.dataTransfer.files ?? []);
+    if (!workspaceRel && droppedFiles.length === 0) return;
+    event.preventDefault();
+    setDragOver(false);
+
+    if (workspaceRel) {
+      appendMentions([workspaceRel]);
+      return;
+    }
+
+    const bridge = getDesktopBridge();
+    if (!bridge?.getDroppedFilePath || !bridge.resolveDroppedPath) return;
+    const resolved: string[] = [];
+    let rejected = false;
+    for (const file of droppedFiles.slice(0, 6)) {
+      const rawPath = bridge.getDroppedFilePath(file);
+      if (!rawPath) {
+        rejected = true;
+        continue;
+      }
+      try {
+        const result = await bridge.resolveDroppedPath(ws.folder.path, rawPath);
+        if (result.relativePath) resolved.push(result.relativePath);
+      } catch {
+        rejected = true;
+      }
+    }
+    if (resolved.length) appendMentions(resolved);
+    if (rejected) {
+      ws.reportNotice("仅支持拖入当前已授权工作区文件夹内的文件。");
+    }
+  }
+
+  return (
+    <div
+      data-slot="composer-drop-zone"
+      data-drag-over={dragOver ? "true" : undefined}
+      onDragOver={(event) => {
+        if (!canDropLocal) return;
+        const types = Array.from(event.dataTransfer.types ?? []);
+        if (types.includes("application/x-eap-workspace-path") || types.includes("Files")) {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+          if (!dragOver) setDragOver(true);
+        }
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setDragOver(false);
+        }
+      }}
+      onDrop={(event) => void handleDrop(event)}
+      className={
+        dragOver ? "ring-primary/40 rounded-2xl ring-2 ring-offset-2 transition-shadow" : ""
+      }
+    >
+      <QuestionComposer>{children}</QuestionComposer>
+    </div>
+  );
 }
 
 function ComposerOptions() {

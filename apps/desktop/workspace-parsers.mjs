@@ -142,6 +142,88 @@ export function extractDocxLines(buffer) {
   return lines;
 }
 
+function drawingParagraphText(xml) {
+  const pieces = [];
+  for (const match of xml.matchAll(/<a:t\b[^>]*>([\s\S]*?)<\/a:t>/g)) {
+    pieces.push(decodeXml(match[1]));
+  }
+  return pieces.join("").replace(/\s+/g, " ").trim();
+}
+
+function extractDrawingBlocks(xml) {
+  const lines = [];
+  // Extract DrawingML tables and paragraphs in slide order.
+  const withoutTables = xml.replace(/<a:tbl\b[^>]*>[\s\S]*?<\/a:tbl>/g, (tableChunk) => {
+    const rows = [];
+    for (const tr of tableChunk.matchAll(/<a:tr\b[^>]*>([\s\S]*?)<\/a:tr>/g)) {
+      const cells = [];
+      for (const tc of tr[1].matchAll(/<a:tc\b[^>]*>([\s\S]*?)<\/a:tc>/g)) {
+        const paras = [];
+        for (const p of tc[1].matchAll(/<a:p\b[^>]*>([\s\S]*?)<\/a:p>/g)) {
+          const text = drawingParagraphText(p[0]);
+          if (text) paras.push(text);
+        }
+        cells.push(paras.join(" ").replace(/\|/g, "\\|").trim());
+      }
+      if (cells.length) rows.push(cells);
+    }
+    if (rows.length) {
+      const width = Math.max(...rows.map((r) => r.length));
+      const pad = (row) => Array.from({ length: width }, (_, i) => row[i] ?? "");
+      lines.push(`| ${pad(rows[0]).join(" | ")} |`);
+      lines.push(`| ${Array.from({ length: width }, () => "---").join(" | ")} |`);
+      for (const row of rows.slice(1)) lines.push(`| ${pad(row).join(" | ")} |`);
+    }
+    return "";
+  });
+
+  for (const p of withoutTables.matchAll(/<a:p\b[^>]*>([\s\S]*?)<\/a:p>/g)) {
+    const text = drawingParagraphText(p[0]);
+    if (text) lines.push(text);
+  }
+  return lines;
+}
+
+/**
+ * Pure-Node OOXML PPTX extractor: parses slide text, tables, and optional speaker notes.
+ */
+export function extractPptxSlides(buffer) {
+  const zip = readZipEntries(buffer);
+  const slideEntries = zip
+    .names()
+    .map((name) => {
+      const match = /^ppt\/slides\/slide(\d+)\.xml$/i.exec(name);
+      return match ? { name, index: Number.parseInt(match[1], 10) } : null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.index - b.index);
+
+  if (!slideEntries.length) {
+    throw new Error("PPTX 缺少幻灯片内容。");
+  }
+
+  const slides = [];
+  for (const entry of slideEntries) {
+    const slideXml = zip.readText(entry.name) ?? "";
+    const lines = extractDrawingBlocks(slideXml);
+    const notesXml = zip.readText(`ppt/notesSlides/notesSlide${entry.index}.xml`);
+    if (notesXml) {
+      const noteLines = extractDrawingBlocks(notesXml).filter(
+        (line) => line !== String(entry.index),
+      );
+      if (noteLines.length) {
+        lines.push(`> 演讲备注：${noteLines.join(" ")}`);
+      }
+    }
+    slides.push({
+      slide: entry.index,
+      lines,
+      text: lines.join("\n"),
+    });
+  }
+  return { totalSlides: slides.length, slides };
+}
+
 function colRefToIndex(ref) {
   let index = 0;
   for (const ch of ref) {

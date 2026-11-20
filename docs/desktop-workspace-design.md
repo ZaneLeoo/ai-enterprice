@@ -50,7 +50,7 @@ flowchart TB
 
 Electron 加载同一 EAP 部署提供的 Chat 页面，使用同源登录、会话、Run 和 SSE。Web 端检测不到 `window.eapDesktop` 时自动保持纯云端体验；桌面端检测到 `window.eapDesktop` 时解锁左下角「云端 / 本地电脑」切换、目录选择、三档权限与右侧本地文件树。
 
-Windows 开发机执行 `pnpm --filter @eap/desktop start` 本地试用，执行 `pnpm --filter @eap/desktop package:win` 生成安装包。默认连接 Compose Chat 的 `http://127.0.0.1:8081`。面向员工部署时，打包前将 `EAP_CHAT_URL` 设置为公司 Chat 的 HTTPS 地址，安装包输出到 `apps/desktop/dist`。
+Windows 开发机执行 `pnpm --filter @eap/desktop start` 本地试用，执行 `pwsh -NoProfile -File scripts/build-desktop.ps1 -ChatUrl https://your-company-host`（默认 `http://127.0.0.1:8081`）一键打包带「企好AI」品牌图标的 Windows x64 安装包，输出至 `apps/desktop/dist/QiHaoAI-Desktop-0.1.0-win-x64.exe`。
 
 ## 第二步：本地工作区闭环设计
 
@@ -75,7 +75,7 @@ Windows 开发机执行 `pnpm --filter @eap/desktop start` 本地试用，执行
 
 ### 3. 本地办公文档解析与图片 Vision
 
-- **纯本地执行**：PDF、DOCX、XLSX 的文本/Markdown 抽取全部在员工电脑的 Electron 主进程（Node）中完成，原始二进制文件不上传 EAP 服务端，仅把模型本轮需要查看的页面/行段回传。
+- **纯本地执行**：PDF、DOCX、XLSX、PPTX 的文本/表格/Markdown 抽取全部在员工电脑的 Electron 主进程（Node）中完成（PPTX 支持按页读取、搜索、备注提取与右侧速览），原始二进制文件不上传 EAP 服务端，仅把模型本轮需要查看的页面/行段回传。
 - **暂不接远端 Docling 兜底**：遇到无文本层的纯扫描件 PDF 时直接返回明确提示，保持链路简单可控。
 - **本地图片直接走 Vision**：当当前所选推理模型支持图片输入（读取模型库已登记的视觉能力标记）时，`workspace_read` 可读取本地图片（PNG/JPEG/WebP），在 Electron 侧校验格式并缩放压缩（长边限制与体积上限）后传回，由 Runtime 作为视觉消息块提交给模型；数据库 Run 事件仅记录图片元数据与摘要，不持久化大体积 Base64；若当前模型不支持图片输入，返回清晰提示。
 - **云端办公产物落盘本地工作区（IMP-098）**：桌面端「本地电脑」模式下，`create_document` / `create_spreadsheet` / `create_presentation` 仍在服务端办公沙箱生成 `.docx` / `.xlsx` / `.pptx`；生成完成后按当前权限档位自动同步至本地工作区根目录（第 3 档 `allow` 自动落盘，第 2 档 `guarded` 与第 1 档 `ask` 在底部 `InteractionDock` 弹窗确认），自动对重名文件编号避免误覆盖，产物卡片同步展示「已保存到工作区 · 打开 / 定位」或一键「保存到工作区」按钮，并自动刷新右侧「工作区」目录树。

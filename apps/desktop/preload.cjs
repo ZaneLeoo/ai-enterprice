@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 function subscribe(channel, callback) {
   if (typeof callback !== "function") return () => {};
@@ -10,6 +10,14 @@ function subscribe(channel, callback) {
 contextBridge.exposeInMainWorld("eapDesktop", {
   isDesktop: true,
   platform: process.platform,
+  capabilities: {
+    saveArtifact: true,
+    pptxRead: true,
+    undoChange: true,
+    watchDir: true,
+    dropPath: true,
+  },
+  getAppInfo: () => ipcRenderer.invoke("eap:app-info"),
   selectDirectory: () => ipcRenderer.invoke("eap:choose-folder"),
   recentDirectories: () => ipcRenderer.invoke("eap:recent-folders"),
   activateDirectory: (dirPath) => ipcRenderer.invoke("eap:activate-folder", dirPath),
@@ -27,4 +35,20 @@ contextBridge.exposeInMainWorld("eapDesktop", {
   revealInFolder: (root, relativePath) => ipcRenderer.invoke("eap:fs-reveal", root, relativePath),
   openPath: (root, relativePath) => ipcRenderer.invoke("eap:fs-open", root, relativePath),
   saveArtifactToWorkspace: (params) => ipcRenderer.invoke("eap:save-artifact", params),
+  listUndoEntries: (root) => ipcRenderer.invoke("eap:undo-list", root),
+  undoFileChange: (root, undoId) => ipcRenderer.invoke("eap:undo-apply", root, undoId),
+  watchDirectory: (root, relativePath = ".") =>
+    ipcRenderer.invoke("eap:fs-watch", root, relativePath),
+  unwatchDirectory: () => ipcRenderer.invoke("eap:fs-unwatch"),
+  onDirChanged: (callback) => subscribe("eap:dir-changed", callback),
+  getDroppedFilePath: (file) => {
+    try {
+      return webUtils && typeof webUtils.getPathForFile === "function"
+        ? webUtils.getPathForFile(file)
+        : "";
+    } catch {
+      return "";
+    }
+  },
+  resolveDroppedPath: (root, filePath) => ipcRenderer.invoke("eap:fs-resolve-drop", root, filePath),
 });

@@ -114,9 +114,33 @@ export type DesktopLeaseReceipt = {
   mode: DesktopPermissionMode;
 };
 
+export type DesktopCapabilities = {
+  saveArtifact?: boolean | undefined;
+  pptxRead?: boolean | undefined;
+  undoChange?: boolean | undefined;
+  watchDir?: boolean | undefined;
+  dropPath?: boolean | undefined;
+};
+
+export type DesktopAppInfo = {
+  name: string;
+  version: string;
+};
+
+export type DesktopUndoEntry = {
+  undoId: string;
+  path: string;
+  newPath?: string | null | undefined;
+  action: "created" | "edited" | "written" | "renamed" | "deleted";
+  createdAt: number;
+  undone: boolean;
+};
+
 export type DesktopBridge = {
   isDesktop: true;
   platform: string;
+  capabilities?: DesktopCapabilities | undefined;
+  getAppInfo?: () => Promise<DesktopAppInfo>;
   selectDirectory: () => Promise<DesktopFolder | null>;
   recentDirectories: () => Promise<DesktopRecentFolder[]>;
   activateDirectory: (dirPath: string) => Promise<DesktopFolder>;
@@ -146,6 +170,15 @@ export type DesktopBridge = {
   saveArtifactToWorkspace?: (
     params: DesktopArtifactSaveParams,
   ) => Promise<DesktopArtifactSaveResult>;
+  listUndoEntries?: (root: string) => Promise<DesktopUndoEntry[]>;
+  undoFileChange?: (root: string, undoId: string) => Promise<{ ok: boolean; message: string }>;
+  watchDirectory?: (root: string, relativePath?: string) => Promise<{ ok: boolean }>;
+  unwatchDirectory?: () => Promise<{ ok: boolean }>;
+  onDirChanged?: (
+    callback: (payload: { root: string; relativePath: string }) => void,
+  ) => () => void;
+  getDroppedFilePath?: (file: File) => string;
+  resolveDroppedPath?: (root: string, filePath: string) => Promise<{ relativePath: string }>;
 };
 
 export const PERMISSION_TIERS: readonly {
