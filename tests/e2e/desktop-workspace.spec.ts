@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { parseTranscriptEvents } from "@eap/contracts";
 
 const chatUrl = process.env.EAP_CHAT_TEST_URL ?? "http://127.0.0.1:5174";
 const sessionId = "22222222-2222-4222-8222-222222222222";
@@ -278,5 +279,341 @@ test.describe("桌面端本地工作区控件与审批卡片", () => {
     expect(approvalDecisions).toEqual([
       { approvalId: "appr-edit-1", decision: { approved: true }, mode: "guarded" },
     ]);
+  });
+
+  test("桌面端右侧工作栏支持本地目录浏览、多格式预览、会话变更 Diff 与轻量多页签切换", async ({
+    page,
+  }, testInfo) => {
+    const panelSessionId = "44444444-4444-4444-8444-444444444444";
+    const run = {
+      id: "run-panel-1",
+      session_id: panelSessionId,
+      idempotency_key: "k-panel",
+      fingerprint: "f-panel",
+      input: "更新季度汇报提纲",
+      user_message_id: "m-u-panel",
+      retry_of: null,
+      runtime_thread_id: "rt-panel",
+      status: "succeeded",
+      output: "已按要求更新 notes.md，你可以直接在右侧工作栏查看目录、表格或变更对比。",
+      error_code: null,
+      snapshot: { web_search_enabled: false, model_id: "m1", workspace_id: workspaceId },
+      seq: 2,
+      execution_ms: 420,
+      created_at: "2026-11-20T01:00:00Z",
+      finished_at: "2026-11-20T01:00:01Z",
+    };
+    const events = parseTranscriptEvents([
+      {
+        run_id: run.id,
+        seq: 1,
+        kind: "tool.completed",
+        created_at: run.created_at,
+        data: {
+          tool_call_id: "tc-edit-notes",
+          name: "workspace_edit",
+          display_name: "编辑本地文件",
+          category: "tool",
+          args: { path: "notes.md" },
+          summary: "已修改 notes.md",
+          workspace_change: {
+            path: "notes.md",
+            action: "edited",
+            bytes: 128,
+            diff: "--- a/notes.md\n+++ b/notes.md\n@@ -1,3 +1,3 @@\n # 季度汇报提纲\n-目标：Q3 梳理\n+目标：Q4 交付冲刺",
+          },
+        },
+      },
+      {
+        run_id: run.id,
+        seq: 2,
+        kind: "message.completed",
+        created_at: run.finished_at,
+        data: { text: run.output },
+      },
+    ]);
+
+    await page.addInitScript(
+      ({ wsId, sid }) => {
+        window.localStorage.setItem(
+          "eap.desktop.session_workspaces.v1",
+          JSON.stringify({
+            [sid]: {
+              mode: "local",
+              folderPath: "C:\\Users\\demo\\项目资料",
+              folderName: "项目资料",
+              permissionMode: "guarded",
+            },
+          }),
+        );
+        (window as unknown as Record<string, unknown>).eapDesktop = {
+          isDesktop: true,
+          platform: "win32",
+          selectDirectory: async () => ({ path: "C:\\Users\\demo\\项目资料", name: "项目资料" }),
+          recentDirectories: async () => [
+            { path: "C:\\Users\\demo\\项目资料", name: "项目资料", exists: true },
+          ],
+          activateDirectory: async (dirPath: string) => ({
+            path: dirPath,
+            name: dirPath.split(/[\\/]/).pop() || dirPath,
+          }),
+          lease: async (dirPath: string, mode: "ask" | "guarded" | "allow") => ({
+            workspaceId: wsId,
+            root: dirPath,
+            name: "项目资料",
+            mode,
+          }),
+          updateMode: async (_sid: string, mode: "ask" | "guarded" | "allow") => ({
+            ok: true,
+            mode,
+          }),
+          release: async () => undefined,
+          clear: async () => undefined,
+          respondApproval: async () => ({ resolved: true }),
+          onApprovalRequest: () => () => {},
+          onApprovalDismissed: () => () => {},
+          listDir: async (_root: string, rel = ".") => {
+            if (rel === "docs") {
+              return [
+                {
+                  name: "spec.md",
+                  relativePath: "docs/spec.md",
+                  type: "file",
+                  size: 512,
+                  mtimeMs: 1730000000000,
+                  ext: ".md",
+                },
+              ];
+            }
+            return [
+              {
+                name: "docs",
+                relativePath: "docs",
+                type: "directory",
+                size: 0,
+                mtimeMs: 1730000000000,
+                ext: "",
+              },
+              {
+                name: "notes.md",
+                relativePath: "notes.md",
+                type: "file",
+                size: 128,
+                mtimeMs: 1730000000000,
+                ext: ".md",
+              },
+              {
+                name: "sales.xlsx",
+                relativePath: "sales.xlsx",
+                type: "file",
+                size: 8420,
+                mtimeMs: 1730000000000,
+                ext: ".xlsx",
+              },
+            ];
+          },
+          readPreview: async (_root: string, rel: string) => {
+            if (rel === "sales.xlsx") {
+              return {
+                kind: "spreadsheet",
+                relativePath: rel,
+                size: 8420,
+                mtimeMs: 1730000000000,
+                ext: ".xlsx",
+                sheets: [
+                  {
+                    name: "Q1 汇总",
+                    totalRows: 3,
+                    rows: [
+                      ["区域", "营收(万)", "达成率"],
+                      ["华东", "420", "105%"],
+                      ["华南", "310", "98%"],
+                    ],
+                  },
+                  {
+                    name: "Q2 预测",
+                    totalRows: 2,
+                    rows: [
+                      ["区域", "目标(万)"],
+                      ["华东", "480"],
+                    ],
+                  },
+                ],
+              };
+            }
+            return {
+              kind: "markdown",
+              relativePath: rel,
+              size: 128,
+              mtimeMs: 1730000000000,
+              ext: ".md",
+              content: "# 季度汇报提纲\n\n目标：Q4 交付冲刺\n\n- 完成桌面端验收\n- 同步客户样例",
+            };
+          },
+          revealInFolder: async () => ({ ok: true }),
+          openPath: async () => ({ ok: true }),
+        };
+      },
+      { wsId: workspaceId, sid: panelSessionId },
+    );
+
+    await page.route("**/api/v1/**", async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith("/auth/session")) {
+        await route.fulfill({
+          json: { authenticated: true, tenant_id: "t1", user_id: "u1", display_name: "测试用户" },
+        });
+      } else if (path.endsWith("/agents")) {
+        await route.fulfill({
+          json: [
+            {
+              id: "agent-1",
+              name: "办公助手",
+              description: "支持本地工作区",
+              published_version: 1,
+              ui_components: [],
+              web_search_available: false,
+              local_workspace_available: true,
+              models: [{ id: "m1", name: "DeepSeek" }],
+            },
+          ],
+        });
+      } else if (path.endsWith("/sessions")) {
+        await route.fulfill({
+          json: [
+            {
+              id: panelSessionId,
+              tenant_id: "t1",
+              user_id: "u1",
+              thread_id: "t-panel",
+              title: "季度汇报整理",
+              agent_id: "agent-1",
+              status: "regular",
+              created_at: run.created_at,
+              updated_at: run.finished_at,
+            },
+          ],
+        });
+      } else if (path.endsWith(`/sessions/${panelSessionId}/runs`)) {
+        await route.fulfill({ json: [run] });
+      } else if (path.endsWith(`/sessions/${panelSessionId}/transcript-events`)) {
+        await route.fulfill({ json: events });
+      } else if (path.endsWith(`/sessions/${panelSessionId}`)) {
+        await route.fulfill({
+          json: {
+            id: panelSessionId,
+            tenant_id: "t1",
+            user_id: "u1",
+            thread_id: "t-panel",
+            title: "季度汇报整理",
+            agent_id: "agent-1",
+            status: "regular",
+            created_at: run.created_at,
+            updated_at: run.finished_at,
+            messages: [
+              {
+                id: "m-u-panel",
+                session_id: panelSessionId,
+                run_id: run.id,
+                role: "user",
+                content: run.input,
+                status: "complete",
+                created_at: run.created_at,
+              },
+              {
+                id: "m-a-panel",
+                session_id: panelSessionId,
+                run_id: run.id,
+                role: "assistant",
+                content: run.output,
+                status: "complete",
+                created_at: run.finished_at,
+              },
+            ],
+          },
+        });
+      } else {
+        await route.fulfill({ json: [] });
+      }
+    });
+
+    await page.goto(chatUrl);
+    await page.getByRole("button", { name: "季度汇报整理" }).click();
+    await expect(page.getByText(run.output)).toBeVisible();
+
+    // 打开右侧「文件与资料」面板，默认进入「工作区」页签
+    await page.getByRole("button", { name: /打开资料面板/ }).click();
+    const sidebar = page.locator('[data-slot="reference-sidebar"]');
+    await expect(sidebar).toBeVisible();
+    await expect(sidebar.getByRole("tab", { name: "工作区" })).toHaveAttribute(
+      "data-state",
+      "active",
+    );
+    await expect(sidebar.getByRole("tab", { name: "变更 1" })).toBeVisible();
+
+    const explorer = sidebar.locator('[data-slot="local-file-explorer"]');
+    await expect(explorer).toBeVisible();
+    await expect(explorer.getByText("notes.md")).toBeVisible();
+    await expect(explorer.getByText("已编辑")).toBeVisible();
+    await expect(explorer.getByText("sales.xlsx")).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath("desktop-right-panel-explorer.png"),
+      animations: "disabled",
+    });
+
+    // 进入子目录并返回上一级
+    await explorer.getByRole("button", { name: /^docs$/ }).click();
+    await expect(explorer.getByText("spec.md")).toBeVisible();
+    await explorer.getByRole("button", { name: "返回上一级目录" }).click();
+    await expect(explorer.getByText("sales.xlsx")).toBeVisible();
+
+    // 筛选文件名 + @引用到输入框
+    await explorer.getByLabel("筛选本地文件").fill("notes");
+    await expect(explorer.getByText("sales.xlsx")).toHaveCount(0);
+    await explorer.getByRole("button", { name: "引用 notes.md" }).click();
+    await expect(page.getByLabel("发送给工作助手")).toHaveValue(/notes\.md/);
+    await explorer.getByLabel("筛选本地文件").fill("");
+
+    // 预览 Markdown（渲染态 + 源码态）
+    await explorer.getByRole("button", { name: /^notes\.md/ }).click();
+    const preview = sidebar.locator('[data-slot="local-file-preview"]');
+    await expect(preview.getByRole("heading", { name: "季度汇报提纲" })).toBeVisible();
+    await preview.getByRole("button", { name: "源码" }).click();
+    await expect(preview.getByText("# 季度汇报提纲")).toBeVisible();
+
+    // 返回目录并预览 Excel 多工作表，同时触发轻量多页签条
+    await preview.getByRole("button", { name: "返回本地目录" }).click();
+    await explorer.getByRole("button", { name: /^sales\.xlsx/ }).click();
+    await expect(preview.getByText("华东")).toBeVisible();
+    await expect(preview.getByText("105%")).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath("desktop-right-panel-spreadsheet.png"),
+      animations: "disabled",
+    });
+    await preview.getByRole("button", { name: "Q2 预测" }).click();
+    await expect(preview.getByText("480")).toBeVisible();
+
+    // 轻量多页签：切回 notes.md，再关闭 sales.xlsx
+    const openTabs = sidebar.locator('[data-slot="workspace-open-tabs"]');
+    await expect(openTabs).toBeVisible();
+    await openTabs.getByRole("tab", { name: "notes.md", exact: true }).click();
+    await expect(preview.getByRole("heading", { name: "季度汇报提纲" })).toBeVisible();
+    await openTabs.locator('[data-close-tab="sales.xlsx"]').click();
+    await expect(openTabs).toHaveCount(0);
+
+    // 切换至「变更 1」查看 Diff 并跳转当前文件
+    await sidebar.getByRole("tab", { name: "变更 1" }).click();
+    await sidebar.locator('[data-slot="workspace-change-list"]').getByText("notes.md").click();
+    const changeDetail = sidebar.locator('[data-slot="workspace-change-detail"]');
+    await expect(changeDetail).toBeVisible();
+    await expect(changeDetail).toContainText("-目标：Q3 梳理");
+    await expect(changeDetail).toContainText("+目标：Q4 交付冲刺");
+    await page.screenshot({
+      path: testInfo.outputPath("desktop-right-panel-changes.png"),
+      animations: "disabled",
+    });
+
+    await changeDetail.getByRole("button", { name: "查看当前文件" }).click();
+    await expect(sidebar.locator('[data-slot="local-file-preview"]')).toContainText("notes.md");
   });
 });

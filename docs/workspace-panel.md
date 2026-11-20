@@ -1,12 +1,20 @@
 # 会话资料面板
 
-2026-11-12，IMP-050。负责人选择「轻量预览面板」：聊天右上角的「文件与资料」打开统一右栏，按文件、网页、引用分类；列表进入单项阅读，返回按钮回到当前分类。桌面支持拖动或方向键调整宽度、放大/还原、关闭/重开，聊天分栏保留至少 480px。空间不足时沿用已有 shadcn Sheet，不额外建设移动端工作台。
+2026-11-12，IMP-050；2026-11-20，IMP-097 扩展桌面本地工作区与多格式预览。聊天右上角的「文件与资料」打开统一右栏，Web 端按「文件、网页、引用」分类；桌面端切换至「本地电脑」并绑定目录后，额外展示「工作区」本地文件树，本会话产生本地文件变更时自动展示「变更 N」页签。列表进入单项阅读，返回按钮回到当前分类；同时打开 2 项及以上资料时顶部展示轻量多页签条（最多 8 个，同资源去重），方便对照切换。桌面支持拖动或方向键调整宽度、放大/还原、关闭/重开，聊天分栏保留至少 480px。空间不足时沿用已有 shadcn Sheet，不额外建设移动端工作台。
 
 ## 组件与内容
 
-- 面板内容壳采用 assistant-ui 官方 `CanvasSplitDocument`，网页内容壳采用官方 `WebPreview`，文件图标、名称和下载复用官方 File 元素；分类使用 shadcn/Radix Tabs。保留默认灰阶主题，官方来源见 [组件记录](assistant-ui.md)。
-- PDF 阅读器采用 Apache-2.0 的 `@embedpdf/viewer-react@3.1.0`。PDFium WASM 和 Worker 随构建本地分发，阅读器按需加载，不使用浏览器原生深色 PDF 页或外部在线 Office 查看服务。
-- Word、Excel、PPT 继续展示现有沙箱生成的 PDF 预览，原文件下载保持 DOCX/XLSX/PPTX 格式。阅读器支持翻页、缩略图、搜索、缩放、文本选择；本轮不提供 Office 在线编辑或专用表格网格。
+- 面板内容壳采用 assistant-ui 官方 `CanvasSplitDocument`，网页内容壳采用官方 `WebPreview`，文件图标、名称和下载复用官方 File 元素；分类使用 shadcn/Radix Tabs，轻量多页签条使用标准 `tablist`/`tab` 语义。保留默认灰阶与品牌蓝强调主题，官方来源见 [组件记录](assistant-ui.md)。
+- PDF 阅读器采用 Apache-2.0 的 `@embedpdf/viewer-react@3.1.0`。PDFium WASM 和 Worker 随构建本地分发，阅读器按需加载，同时支持云端生成的办公文件 PDF 与桌面本地 PDF 预览，不使用浏览器原生深色 PDF 页或外部在线 Office 查看服务。
+- Word、Excel、PPT 云端产物继续展示现有沙箱生成的 PDF 预览，原文件下载保持 DOCX/XLSX/PPTX 格式。阅读器支持翻页、缩略图、搜索、缩放、文本选择。
+- **桌面本地文件树与多格式预览（IMP-097）**：桌面端「工作区」页签通过受限 Electron IPC（`listDir` / `readPreview` / `revealInFolder` / `openPath`）直接在本机读取授权目录，不上传原始二进制到服务端。支持面包屑与返回上级、实时文件名筛选、变更状态徽标（新建/已编辑/已更新/重命名/已删除）、一键 `@path` 引用进输入框，以及按需多格式预览：
+  - Markdown：GFM 渲染视图与带行号源码视图切换、一键复制。
+  - 代码与 JSON：带行号等宽视图，JSON 支持格式化/原文切换。
+  - 本地 Excel / CSV（`.xlsx` / `.csv`）：纯本地解析多工作表切换与固定表头只读表格预览。
+  - 本地 PDF：基于本地 Base64 转 Blob URL 复用按需加载的 `PdfReader`（组件卸载或切换时即时 `URL.revokeObjectURL`），保留阅读页码与缩放记忆。
+  - 本地图片（PNG / JPEG / WebP）：适应窗口 / 原始大小缩放切换。
+  - 二进制或其他格式（如 DOCX/PPTX）：提供本地摘录或「在资源管理器中显示」「用系统默认软件打开」入口。
+- **本会话变更与 Diff 清单（IMP-097）**：从 `tool.completed` 事件的 `workspace_change` 自动汇总本次对话中 Agent 对本地工作区的新建、编辑、覆写、重命名与删除记录；点击任意记录查看与审批卡片同源的红绿 `DiffViewer`，支持一键跳转「查看当前文件」。
 - 网页只展示授权工具已经返回的正文或搜索摘要，明确标记内容类别与截断状态。仅有链接的历史记录提示打开原网页。面板不会为打开资料自动调用搜索、读取网页或加载远程 iframe。
 - 知识引用继续通过既有鉴权端点读取完整片段，显示原文件、版本和分段位置。它不是文档全文阅读器。
 
@@ -46,7 +54,7 @@
 . ./scripts/activate-tools.ps1
 pnpm check
 pnpm --filter chat build
-pnpm exec playwright test tests/e2e/artifact-preview.spec.ts tests/e2e/web-sources.spec.ts tests/e2e/streaming-sources.spec.ts tests/e2e/composer-layout.spec.ts tests/e2e/interaction-tools.spec.ts --project=desktop
+pnpm exec playwright test tests/e2e/desktop-workspace.spec.ts tests/e2e/artifact-preview.spec.ts tests/e2e/web-sources.spec.ts tests/e2e/streaming-sources.spec.ts tests/e2e/composer-layout.spec.ts tests/e2e/interaction-tools.spec.ts --project=desktop
 ```
 
-浏览器样例使用实际可解析的两页 PDF 和受控 SSE，覆盖显示/翻页/页码缩放恢复、切换资料/会话、异常重试、退出释放、分类键盘操作以及输入框布局。它验证真实前端和阅读器，但不代表新增真实模型生成质量验收。交互工具的数据库、暂停/恢复和并发验证见 [内置提问与任务清单](interaction-tools.md)。
+浏览器样例使用实际可解析的两页 PDF、受控 SSE 与模拟桌面桥接，覆盖云端文档预览/翻页/页码缩放恢复、本地文件树浏览/筛选/`@`引用、Markdown 渲染与源码切换、Excel 多工作表预览、会话变更 Diff 跳转、轻量多页签切换、异常重试、退出释放以及分类键盘操作。它验证真实前端和阅读器，但不代表新增真实模型生成质量验收。交互工具的数据库、暂停/恢复和并发验证见 [内置提问与任务清单](interaction-tools.md)，桌面本地工作区架构见 [桌面端与本地工作区方案](desktop-workspace-design.md)。

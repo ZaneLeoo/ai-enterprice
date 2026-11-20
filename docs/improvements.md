@@ -945,4 +945,14 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 
 - **Electron 桌面引擎（`apps/desktop`）**：新增 `preload.cjs` 受限 `window.eapDesktop` 桥接、`window-state.mjs` 窗口与最近目录持久化、`workspace-parsers.mjs` 纯本地解析器（复用现有 `@embedpdf/engine` PDFium WASM 解析文本型 PDF、纯 Node `zlib` 解析 DOCX 与 XLSX、Electron `nativeImage` 压缩本地图片用于 Vision、紧凑 Unified Diff 生成）以及 `workspace-files.mjs` 加固文件执行器（覆盖 `list`/`search`/`read`/`edit`/`write`/`rename`/`delete`、方案 A 三档权限 `ask`/`guarded`/`allow`、目录穿越/符号链接/硬链接/凭据文件与 Windows 保留名拦截，并暴露右栏直读预览与系统打开 IPC）。`main.mjs` 升级为单实例锁、长轮询 `claim` 与审批期间心跳续期，并同步更新 `electron-builder.config.mjs`。
 - **Chat 一套 UI 接入（`apps/chat`）**：新增 `desktop-bridge.ts`、`desktop-workspace-controls.tsx` 与 `workspace-approval-card.tsx`。浏览器访问时零改动；桌面端在输入框左下角展示「云端 / 本地电脑」切换，本地模式下始终展示已选目录胶囊与三档权限选择器（默认第 2 档「写入确认」）。需要人工确认时复用 `InteractionDock` 在底部内嵌展示操作类型、路径、红绿 Diff 与「拒绝 / 允许并切为完全允许 / 允许本次」操作；退出登录自动释放全部桌面租约。
-- **质量门禁与验证**：将 `pnpm --filter @eap/desktop test` 纳入 `scripts/check.mjs`。`workspace-files.test.mjs` 3 项（覆盖真实 DOCX/XLSX/PDF/PNG 解析、搜索、三档权限、Diff 与安全边界）、前端 106 项单测及 `tests/e2e/desktop-workspace.spec.ts` 2 项桌面回归（核对左下角控件与 Diff 审批截图）与完整 `pnpm check` 全部通过。提交可通过 `git log -1 --oneline -- apps/desktop/workspace-files.mjs` 查询。
+- **质量门禁与验证**：将 `pnpm --filter @eap/desktop test` 纳入 `scripts/check.mjs`。`workspace-files.test.mjs` 3 项（覆盖真实 DOCX/XLSX/PDF/PNG 解析、搜索、三档权限、Diff 与安全边界）、前端 106 项单测及 `tests/e2e/desktop-workspace.spec.ts` 2 项桌面回归（核对左下角控件与 Diff 审批截图）与完整 `pnpm check` 全部通过。提交为 `79c4599`。
+
+## IMP-097 右侧工作栏升级（本地文件树、多格式预览、会话变更 Diff 与轻量多页签）与桌面打包
+
+2026-11-20，按确认顺序完成桌面端与 Web 共用的右侧「文件与资料」工作栏升级并同步完善文档与安装包配置：
+
+- **本地文件浏览与 `@path` 引用（`local-file-explorer.tsx`）**：桌面本地模式下在右侧新增「工作区」页签（默认切入），通过 Electron 受限 IPC 直读本地目录，不经由服务端中转原始文件；提供面包屑导航、上一级返回、刷新、资源管理器定位、实时文件名筛选、会话改动状态徽标以及一键 `@path` 引用到输入框。
+- **按需多格式预览器（`local-file-preview.tsx`）**：按文件类型按需渲染本地 Markdown（GFM 渲染/源码切换与复制）、代码与 JSON（带行号及格式化切换）、Excel/CSV（多工作表切换与固定表头只读表格）、本地 PDF（Base64 转 Blob URL 复用按需 `PdfReader` 并即时 `URL.revokeObjectURL`）、本地图片（适应窗口/原始大小缩放）以及二进制文件打开/定位兜底。
+- **本会话变更 Diff 与轻量多页签（`workspace-context.tsx` / `workspace-panel.tsx`）**：从 `tool.completed` 的 `workspace_change` 自动汇总本会话文件变更并展示「变更 N」页签与红绿 `DiffViewer`，支持一键跳转「查看当前文件」；同时打开 2 项及以上资料时顶部展示语义化 `tablist`/`tab` 轻量多页签条（最多 8 项，同资源去重），兼容全部既有 Web 资料面板断言。
+- **离线打包加固与文档同步**：更新 `apps/desktop/electron-builder.config.mjs` 自动复用本地 `node_modules/electron/dist` 并在 `asarUnpack` 中解包 `@embedpdf` WASM；同步更新 `docs/workspace-panel.md`、`docs/desktop-workspace-design.md` 与 `docs/progress.md`。
+- **验证**：`pnpm --filter chat build` 构建通过；Playwright 桌面 24 项回归（`desktop-workspace.spec.ts` 3 项、`artifact-preview.spec.ts` 3 项、`interaction-tools.spec.ts` 15 项、`web-sources.spec.ts` 3 项）全部通过，并核对本地文件树、Excel 多工作表预览与变更 Diff 截图；离线执行 Windows x64 NSIS 打包生成 `apps/desktop/dist/EAP-Desktop-0.1.0-win-x64.exe`（未签名试用包）；完整 `pnpm check` 门禁通过。提交可通过 `git log -1 --oneline -- apps/chat/src/components/assistant-ui/elements/local-file-preview.tsx` 查询。
