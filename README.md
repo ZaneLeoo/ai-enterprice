@@ -1,6 +1,6 @@
 # 企业 Agent 平台 EAP
 
-企业内部 Agent 平台。已实现桌面聊天、Deep Agents、流式运行与恢复、后台资源版本管理、本地账号与授权、知识检索和 Generative UI 工程。Phase 3 治理后端已补齐审计、用户确认、积分与配额，Chat 与后台页面交由 Gemini 统一接入。最新状态见 [开发进度](docs/progress.md)。
+企业内部 Agent 平台。已实现桌面聊天、Deep Agents、流式运行与恢复、后台资源版本管理、本地组织身份、知识检索和 Generative UI 工程。登录用户可以使用本租户内已启用且已发布的 Agent，Agent 的模型、工具、Skill 和知识库由发布版本固定。最新状态见 [开发进度](docs/progress.md)。
 
 ## 快速查看
 
@@ -50,13 +50,13 @@ pwsh -NoProfile -File scripts/ci-check.ps1 -IncludeE2E -IncludeDocker
 - [改进记录](docs/improvements.md)：开发与验收中额外发现的问题、发现阶段、补充实现和验证结果。
 - [开发指南](docs/development.md)：安装、启动、检查与常见问题。
 - [架构说明](docs/architecture.md)：目录职责、API 与安全边界。
-- [桌面端与本地工作区方案](docs/desktop-workspace-design.md)（待评审）记录共用 EAP Chat、本地与云端会话、扩展复用和断网验收。
+- [桌面端与本地工作区方案](docs/desktop-workspace-design.md)涵盖 Windows 打包、共用 EAP Chat、后台 Agent 和模型配置、工作区文件工具与三档权限。
 - [架构与代码规范审查](docs/architecture-review-2026-11-12.md)：2026-11-12 的模块边界、生产运行、模型目录和缺失能力审查。
 - [Phase 0 验收记录](docs/phase-0-acceptance.md)：测试证据、提交清单与已知限制。
 - [Phase 1 验收记录](docs/phase-1-acceptance.md)：真实链路、重启恢复、检查命令与演示步骤。
 - [Phase 2 验收记录](docs/phase-2-acceptance.md)：后台配置、版本绑定、官方选择器和真实运行验收。
-- [Phase 3 治理验收记录](docs/phase-3-acceptance.md)：审计、确认、配额、安全合同及前端待接入范围。
-- [Phase 3 治理接口与联调](docs/phase-3-governance-design.md)：与 Gemini 评审确认的状态机和接口字段。
+- [Phase 3 历史验收记录](docs/phase-3-acceptance.md)：已退役治理能力的历史证据和当前替代说明。
+- [Phase 3 治理退役说明](docs/phase-3-governance-design.md)：权限分配、用量积分、限额限流和独立审计的退役范围。
 - [Phase 4 验收记录](docs/phase-4-acceptance.md)：知识库工程交付、真实外部服务验证及待补充的企业评测。
 - [Run 接口契约](docs/run-api.md)：会话、幂等、SSE、取消和重试。
 - [聊天组件来源](docs/assistant-ui.md)：官方 Chat Starter、默认主题和 EAP 接入边界。

@@ -1,8 +1,8 @@
 # Phase 1 Runtime 能力核查
 
-2026-11-19 补充。已核查当前 `deepagents==0.7.34` 中的 `FilesystemBackend` 和 `LocalShellBackend`，文件工具访问运行进程所在的文件系统。Windows 试用方案建议用本机 Python 子进程复用 Deep Agents，接入受控本机模型和本机持久化。[桌面端与本地工作区方案](desktop-workspace-design.md)（待评审）
+2026-11-19 补充。已核查当前 `deepagents==0.7.34` 中的 `FilesystemBackend` 和 `LocalShellBackend`，文件工具访问运行进程所在的文件系统。桌面方案建议在现有 Run Worker 执行 Agent，通过拟新增的任务通道调用 Electron 主进程里的本机文件工具。后端沿用 Agent 发布、版本解析和模型配置。[桌面端与本地工作区方案](desktop-workspace-design.md)
 
-2026-11-13 补充（IMP-060）。角色仅授予 Agent，工具和 Skill 等能力来自所选 Agent 的发布配置。工具读写分类、写入许可和调用确认已移除。新建聊天必须指定 Agent，模型修订和工具版本固定在 Run 快照。当前边界见身份与权限模型及 Run API，以下阶段记录保留当时的核查结论。
+2026-11-20 更新。角色维护人员分组。新建聊天必须指定本租户的已发布 Agent，模型修订和工具版本固定在 Run 快照。工具与 Skill 来自 Agent 发布配置。当前边界见 [身份与 Agent 使用模型](identity-and-permissions.md) 和 [Run API](run-api.md)。以下阶段记录保留当时的核查结论。
 
 2026-11-12补充（IMP-050）：新增受注册表和精确资源授权管理的 `ask_user_question` 与 `write_todos`。提问由产品表 `user_questions` 保存决定，LangGraph interrupt 真正暂停原运行，回答后在同一 Checkpoint Thread 恢复；取消、过期、重启和重复提交有独立控制。任务清单复用 LangChain TodoListMiddleware 的状态/提示能力，工具实现与版本仍由 EAP 注册表唯一提供，后续 Run 从同会话持久化状态加载。两者是受管交互/会话状态效果，不开放任意业务写操作。详见 [交互工具](interaction-tools.md)，下文阶段历史不作为当前未实现判断。
 
