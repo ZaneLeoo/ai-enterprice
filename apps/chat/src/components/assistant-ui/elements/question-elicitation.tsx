@@ -39,8 +39,17 @@ export function ElicitationForm({
   const hasAnswers = fields.some((item) => item.value);
   const summary = (
     <>
-      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-      <span>{statusLabel}</span>
+      <Icon
+        aria-hidden="true"
+        className={cn(
+          "size-3.5 shrink-0",
+          state === "request" && "text-primary",
+          state === "accepted" && "text-emerald-600 dark:text-emerald-400",
+        )}
+      />
+      <span className={cn(state === "request" && "text-primary-soft-foreground font-medium")}>
+        {statusLabel}
+      </span>
       {hasAnswers && <span>· {fields.filter((item) => item.value).length} 项回答</span>}
     </>
   );
@@ -58,24 +67,33 @@ export function ElicitationForm({
             type="button"
             variant="ghost"
             size="sm"
-            className="h-auto w-fit max-w-full justify-start gap-1.5 px-1 py-1 text-xs font-normal whitespace-normal"
+            className="group/elicit bg-muted/50 hover:bg-muted h-auto w-fit max-w-full justify-start gap-1.5 rounded-lg px-2.5 py-1 text-xs font-normal whitespace-normal"
             aria-label="查看已提交的回答"
           >
             {summary}
-            <ChevronDownIcon aria-hidden="true" className="size-3.5" />
+            <ChevronDownIcon
+              aria-hidden="true"
+              className="size-3.5 transition-transform group-data-[state=open]/elicit:rotate-180"
+            />
           </Button>
         </Collapsible.Trigger>
       ) : (
-        <p role="status" className="flex items-center gap-1.5 py-1">
+        <p
+          role="status"
+          className={cn(
+            "flex w-fit items-center gap-1.5 rounded-lg px-2.5 py-1",
+            state === "request" ? "bg-primary-soft/60" : "bg-muted/40",
+          )}
+        >
           {summary}
         </p>
       )}
-      <Collapsible.Content className="flex flex-col gap-3 pl-5">
+      <Collapsible.Content className="border-border/70 ml-2 flex flex-col gap-2.5 border-l-2 pl-3">
         {fields
           .filter((item) => item.value)
           .map((item) => (
             <div key={item.name} className="flex min-w-0 flex-col gap-0.5">
-              <p>{item.description}</p>
+              <p className="text-muted-foreground text-xs">{item.description}</p>
               <p className="text-foreground text-sm whitespace-pre-wrap break-words">
                 {item.value}
               </p>

@@ -922,3 +922,11 @@ Agent 发布和知识模型绑定校验已登记的用途，图片描述还校�
 2026-11-19，补齐 API 的存活与就绪语义。原 `/api/v1/health` 只代表进程能够响应，容器无法据此判断聊天数据库、Run 管理器和知识索引 Worker 是否完成初始化。新增 `/api/v1/ready`，在启用 Chat 时检查这些能力均已挂载，未完成时返回 503 及脱敏的检查状态，Chat 未启用时只检查应用本身。现有 health 接口保持轻量存活检查。
 
 Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，避免 API 在依赖尚未初始化时被 Worker 认为健康。OpenAPI 和共享 TypeScript 契约同步生成，新增 API 合同测试和 readiness 响应覆盖。`uv run --project apps/api pytest apps/api/tests/test_api.py -q`、Ruff 检查及契约生成通过。
+
+## IMP-094 Chat 底部交互暂停卡片重构
+
+2026-11-20，负责人反馈现有底部提问卡片视觉较粗糙，希望参考 ZCode 的清爽质感优化，并为后续桌面端本地文件操作审批复用统一底部交互容器。
+
+新增 `InteractionDock` 系列组件（`apps/chat/src/components/assistant-ui/elements/interaction-dock.tsx`），重构 `QuestionFlow`、`OptionList`、`QuestionComposer` 恢复态和 `ElicitationForm` 回执胶囊：去除厚重顶栏分割线，主题标签与问题并排展示并限高滚动，右侧改为紧凑分段页码切换与停止按钮；选项改为无框轻高亮行、左侧隐藏序号（保留精确无障碍名称）、品牌浅蓝选中态与右侧勾选圆标；新增非输入态下的数字键 `1`–`9` 快选与 `Ctrl+Enter` / `Cmd+Enter` 推进提交，自定义多行输入继续保留 `Enter` 换行。
+
+验证：前端 Vitest 104 项（新增 `question-flow.test.tsx`）、`tests/e2e/interaction-tools.spec.ts` 15 项桌面 Playwright 回归（含长问题 390px 窄屏与快捷键用例）及完整 `pnpm check` 门禁通过。提交可通过 `git log -1 --oneline -- apps/chat/src/components/assistant-ui/elements/interaction-dock.tsx` 查询。

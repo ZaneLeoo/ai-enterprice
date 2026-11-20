@@ -13,12 +13,12 @@ import {
   type ThreadMessageLike,
   type ToolCallMessagePartComponent,
 } from "@assistant-ui/react";
-import { Loader2Icon } from "lucide-react";
 import { z } from "zod";
 import type { QuestionAnswerResponse, QuestionRequest } from "../../../api";
 import { Button } from "../../ui/button";
 import { useIsomorphicLayoutEffect } from "../utils/useIsomorphicLayoutEffect";
 import { ElicitationForm } from "./question-elicitation";
+import { InteractionDockNotice } from "./interaction-dock";
 import { QuestionFlow } from "./question-flow";
 import { ToolFallback } from "./tool-fallback.aui";
 
@@ -219,27 +219,24 @@ export function QuestionComposer({ children }: PropsWithChildren) {
           onStop={() => void runtime.onStop()}
         />
       ) : runtime?.recovering ? (
-        <div className="bg-background flex items-center gap-3 rounded-2xl border p-4">
-          <Loader2Icon
-            aria-hidden="true"
-            className="text-muted-foreground size-4 shrink-0 animate-spin motion-reduce:animate-none"
-          />
-          <span role="status" className="text-sm">
-            正在恢复提问…
-          </span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="ms-auto"
-            onClick={() => void runtime.onReload()}
-          >
-            重试
-          </Button>
-          <Button type="button" variant="ghost" size="sm" onClick={() => void runtime.onStop()}>
-            停止生成
-          </Button>
-        </div>
+        <InteractionDockNotice
+          label="正在恢复提问…"
+          actions={
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void runtime.onReload()}
+              >
+                重试
+              </Button>
+              <Button type="button" variant="ghost" size="sm" onClick={() => void runtime.onStop()}>
+                停止生成
+              </Button>
+            </>
+          }
+        />
       ) : (
         children
       )}

@@ -4,8 +4,9 @@
 
 ## 当前工作区回归（2026-11-20）
 
+- 底部交互暂停卡片 UI 已完成重构（IMP-094）：抽离统一的 `InteractionDock` 底部浮层容器（后续复用至本地工作区文件操作审批），升级 `QuestionFlow`、`OptionList` 与 `ElicitationForm` 视觉层次，采用紧凑主题标签、分段题号切换、无框序号选项行与品牌浅蓝选中态，新增数字键快选与 `Ctrl+Enter` 确认，保留既有可访问性语义、多行自定义输入换行及窄屏滚动约束。前端 104 项单测与 `tests/e2e/interaction-tools.spec.ts` 15 项桌面回归全部通过。
 - 原生 EAP 已退役权限分配、用量与积分、业务限额与限流、独立审计和 Run Trace（提交 `4631f50`）。已登录且启用的用户可以使用本租户内已启用且已发布的 Agent，角色用于人员分组。迁移与兼容规则见 [治理退役说明](phase-3-governance-design.md)。
-- 桌面端技术方案已定型并归档（2026-11-20）：放弃直接适配 DSH / ZCode 上游客户端，沿用 EAP Chat 一套 UI 打包 Electron 桌面端，采用「服务端 Deep Agents + Electron 本机执行器」架构。后台登记单一工具集 `builtin:local_workspace`，运行时展开为 5 个原子文件工具，本地解析 PDF/DOCX/XLSX 并支持 Vision 图片读取；输入框左下角提供「云端 / 本地电脑」切换，本地模式下始终显示目录与三档权限（方案 A，默认第 2 档「写入确认」）。随后按「① 优化底部交互暂停卡 UI → ② 桌面端本地工作区闭环 → ③ 右侧工作栏升级」顺序推进，详见 [桌面端与本地工作区方案](desktop-workspace-design.md)。
+- 桌面端技术方案已定型并归档（2026-11-20，基线提交 `93355e9`）：放弃直接适配 DSH / ZCode 上游客户端，沿用 EAP Chat 一套 UI 打包 Electron 桌面端，采用「服务端 Deep Agents + Electron 本机执行器」架构。后台登记单一工具集 `builtin:local_workspace`，运行时展开为 5 个原子文件工具，本地解析 PDF/DOCX/XLSX 并支持 Vision 图片读取；输入框左下角提供「云端 / 本地电脑」切换，本地模式下始终显示目录与三档权限（方案 A，默认第 2 档「写入确认」）。随后按「① 优化底部交互暂停卡 UI → ② 桌面端本地工作区闭环 → ③ 右侧工作栏升级」顺序推进，详见 [桌面端与本地工作区方案](desktop-workspace-design.md)。
 - `pnpm check` 通过，包含前端 103 项、API 440 项和 RAG 11 项。控制台 5 项 Playwright 用例通过，隔离 PostgreSQL 验证了迁移往返、身份目录、知识 MCP 和交互工具。已重建本地服务，9 个容器健康，Admin、Chat 和 API 就绪接口返回 200，已退役的查询接口返回 404。
 - 接续 IMP-089 至 IMP-092 的未提交改动，完成一次本地门禁复核。共享 API 契约生成一致，ESLint、Prettier、TypeScript、前端 107 项测试、API 453 项测试、RAG 11 项测试、Ruff 与 Pyright 全部通过。
 - Playwright 已通过知识库工作台的任务阶段、重试、排名分数与发布回归（桌面 1 项，移动端按既定范围跳过），以及 Chat 的推理模型切换、联网开关、流式知识引用、表格渲染、图片预览和撤权回归（桌面 5 项，移动端按既定范围跳过）。

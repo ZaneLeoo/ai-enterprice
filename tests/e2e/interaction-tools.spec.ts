@@ -719,4 +719,23 @@ test.describe("结构化提问与任务清单", () => {
       await harness.close();
     }
   });
+
+  test("数字键快速选择选项并支持 Ctrl+Enter 提交", async ({ page }) => {
+    const harness = await interactionHarness(page, true, defaultQuestions.slice(0, 1));
+    try {
+      await page.goto(`${chatUrl}/?session=${harness.run.session_id}`);
+      const card = page.locator('[data-slot="question-flow"]');
+      await expect(card).toBeVisible();
+      await page.keyboard.press("2");
+      await expect(
+        card.getByRole("radio", { name: "演示文稿 适合会议展示", exact: true }),
+      ).toBeChecked();
+      await page.keyboard.press("Control+Enter");
+      await expect(card).toHaveCount(0);
+      expect(harness.submissions).toHaveLength(1);
+      expect(harness.submissions[0]!.answers).toEqual({ format: "演示文稿" });
+    } finally {
+      await harness.close();
+    }
+  });
 });
