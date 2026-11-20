@@ -458,6 +458,10 @@
           ],
           "default": null,
           "title": "Web Previews"
+        },
+        "workspace_change": {
+          "anyOf": [{ "$ref": "#/$defs/WorkspaceFileChange" }, { "type": "null" }],
+          "default": null
         }
       },
       "required": ["tool_call_id", "name"],
@@ -538,6 +542,10 @@
           ],
           "default": null,
           "title": "Web Previews"
+        },
+        "workspace_change": {
+          "anyOf": [{ "$ref": "#/$defs/WorkspaceFileChange" }, { "type": "null" }],
+          "default": null
         }
       },
       "required": ["tool_call_id", "name", "args"],
@@ -597,6 +605,35 @@
       },
       "required": ["source_type", "citation_id", "url", "title"],
       "title": "WebSource",
+      "type": "object"
+    },
+    "WorkspaceFileChange": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": ["created", "edited", "written", "renamed", "deleted"],
+          "title": "Action",
+          "type": "string"
+        },
+        "bytes": {
+          "anyOf": [{ "minimum": 0, "type": "integer" }, { "type": "null" }],
+          "default": null,
+          "title": "Bytes"
+        },
+        "diff": {
+          "anyOf": [{ "maxLength": 12000, "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Diff"
+        },
+        "new_path": {
+          "anyOf": [{ "maxLength": 512, "minLength": 1, "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "New Path"
+        },
+        "path": { "maxLength": 512, "minLength": 1, "title": "Path", "type": "string" }
+      },
+      "required": ["path", "action"],
+      "title": "WorkspaceFileChange",
       "type": "object"
     }
   },

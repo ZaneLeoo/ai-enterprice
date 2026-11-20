@@ -21,7 +21,7 @@ from langchain.agents.middleware import ModelCallLimitMiddleware
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
 from langchain.agents.middleware.todo import Todo
 from langchain.agents.middleware.types import AgentMiddleware, ModelRequest, ModelResponse
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -57,6 +57,12 @@ from eap_api.process_adapter import (
     redact_tool_error_json,
 )
 from eap_api.web_contract import WEB_GUIDANCE, WEB_TOOL_NAMES, web_previews, web_sources
+from eap_api.workspace import (
+    WORKSPACE_GUIDANCE,
+    WORKSPACE_TOOL_NAMES,
+    workspace_change_receipt,
+    workspace_change_slot,
+)
 
 
 class AgentSettings(BaseSettings):
@@ -102,6 +108,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         *,
         ui_components: Sequence[dict[str, Any]] = (),
         tool_timeout: float = 15,
+        pending_images: list[tuple[str, str]] | None = None,
     ) -> None:
         tools = [tool for tool in tools if tool.name != "present" or has_component(ui_components)]
         self.documents = documents or {}
@@ -111,6 +118,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         self.guard = guard
         self.failure_state = ToolFailureState()
         self.tool_timeout = tool_timeout
+        self.pending_images = pending_images if pending_images is not None else []
         self.tool_metadata = {tool.name: tool.metadata or {} for tool in tools}
         self.display_names = {
             tool.name: str(
@@ -157,7 +165,24 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             for tool in request.tools
             if (tool.name if isinstance(tool, BaseTool) else tool.get("name")) in self.allowed
         ]
-        request = request.override(tools=filtered)
+        if self.pending_images:
+            images = self.pending_images[:4]
+            self.pending_images.clear()
+            blocks: list[str | dict[Any, Any]] = [
+                {
+                    "type": "text",
+                    "text": "以下是刚读取的本地工作区图片（"
+                    + "、".join(path for path, _ in images)
+                    + "），请直接观察图片内容并结合上下文回答用户。",
+                },
+                *({"type": "image_url", "image_url": {"url": url}} for _, url in images),
+            ]
+            request = request.override(
+                tools=filtered,
+                messages=[*request.messages, HumanMessage(content=blocks)],
+            )
+        else:
+            request = request.override(tools=filtered)
         return await handler(request)
 
     async def awrap_tool_call(
@@ -186,11 +211,19 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         )
         started_at = perf_counter()
         artifact_token = artifact_call_id.set(str(request.tool_call["id"]))
+        change_slot: dict[str, Any] = {}
+        change_token = workspace_change_slot.set(change_slot)
+        raw_timeout = metadata.get("eap_tool_timeout")
+        effective_timeout = (
+            max(self.tool_timeout, float(raw_timeout))
+            if isinstance(raw_timeout, (int, float))
+            else self.tool_timeout
+        )
         try:
             await emit_event("tool.started", {**info, "args": request.tool_call["args"]})
             if self.guard:
                 await self.guard()
-            async with asyncio.timeout(self.tool_timeout):
+            async with asyncio.timeout(effective_timeout):
                 result = await handler(request)
         except asyncio.CancelledError:
             await emit_event(
@@ -236,6 +269,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
                 content="工具调用失败", tool_call_id=request.tool_call["id"], status="error"
             )
         finally:
+            workspace_change_slot.reset(change_token)
             artifact_call_id.reset(artifact_token)
         failed = isinstance(result, ToolMessage) and result.status == "error"
         message = result if isinstance(result, ToolMessage) else None
@@ -285,6 +319,14 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
                 receipt = None
             if receipt:
                 terminal["artifact_job"] = receipt
+        if (
+            not failed
+            and info["name"] in WORKSPACE_TOOL_NAMES
+            and isinstance(change_slot.get("change"), dict)
+        ):
+            receipt = workspace_change_receipt(change_slot["change"])
+            if receipt:
+                terminal["workspace_change"] = receipt
         if (
             not failed
             and info["name"] == "present"
@@ -340,6 +382,7 @@ class AgentRuntime:
         checkpointer: BaseCheckpointSaver[Any] | None = None,
         ui_components: Sequence[dict[str, Any]] = (),
         todos: list[Todo] | None = None,
+        pending_images: list[tuple[str, str]] | None = None,
     ) -> None:
         tools = [tool for tool in tools if tool.name != "present" or has_component(ui_components)]
         self.settings = settings or AgentSettings()
@@ -399,12 +442,18 @@ class AgentRuntime:
             system_prompt_text = f"{system_prompt_text}\n{ARTIFACT_GUIDANCE}"
         if any(tool.name == "ask_user_question" for tool in tools):
             system_prompt_text = f"{system_prompt_text}\n{QUESTION_GUIDANCE}"
+        if (
+            any(tool.name in WORKSPACE_TOOL_NAMES for tool in tools)
+            and WORKSPACE_GUIDANCE not in system_prompt_text
+        ):
+            system_prompt_text = f"{system_prompt_text}\n{WORKSPACE_GUIDANCE}"
         self.has_tools = bool(tools or self.skill_documents)
         self.tool_middleware = AllowedToolsMiddleware(
             tools,
             self.skill_documents,
             guard,
             ui_components=ui_components,
+            pending_images=pending_images,
         )
         self.graph = create_deep_agent(
             model=self.model,

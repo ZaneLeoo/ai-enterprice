@@ -19,6 +19,7 @@ from eap_api.knowledge_contract import KNOWLEDGE_TOOL_NAME, source_cards
 from eap_api.redaction import redact
 from eap_api.store import ChatStore, Identity, StoreError
 from eap_api.web_contract import WEB_TOOL_NAMES, validated_web_previews, web_source_cards
+from eap_api.workspace import WORKSPACE_TOOL_NAMES, workspace_change_receipt
 
 TERMINAL = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
 SnapshotFactory = Callable[
@@ -92,6 +93,11 @@ def tool_event_data(kind: str, data: dict[str, Any]) -> dict[str, Any]:
     sources = cleaned_data.pop("sources", None)
     artifact_job = cleaned_data.pop("artifact_job", None)
     raw_web_previews = cleaned_data.pop("web_previews", None)
+    raw_workspace_change = cleaned_data.pop("workspace_change", None)
+    if kind == "tool.completed" and data.get("name") in WORKSPACE_TOOL_NAMES:
+        change = workspace_change_receipt(raw_workspace_change)
+        if change:
+            cleaned_data["workspace_change"] = change
     if kind == "tool.completed" and data.get("name") in INTERACTION_NAMES:
         try:
             cleaned_data["result"] = interaction_result(str(data["name"]), result)
@@ -150,6 +156,7 @@ class RunStore:
         *,
         web_search_enabled: bool = False,
         model_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
         request = [message, retry_of]
         if model_id is not None:
@@ -172,6 +179,7 @@ class RunStore:
                 if (
                     existing["fingerprint"] != fingerprint
                     or existing["snapshot"].get("web_search_enabled", False) != web_search_enabled
+                    or existing["snapshot"].get("workspace_id") != workspace_id
                 ):
                     raise StoreError("idempotency_conflict")
                 return existing, False
@@ -198,6 +206,8 @@ class RunStore:
             # working even after an administrator changes or disables resources.
             resolved = await snapshot(conn, session) if callable(snapshot) else snapshot
             resolved = {**resolved, "web_search_enabled": web_search_enabled}
+            if workspace_id is not None:
+                resolved["workspace_id"] = workspace_id
             run_id = str(uuid4())
             if not retry_of:
                 await conn.execute(

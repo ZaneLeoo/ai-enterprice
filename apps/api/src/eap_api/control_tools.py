@@ -20,6 +20,7 @@ from eap_api.interaction_contract import INTERACTION_NAMES, QuestionResult, Todo
 from eap_api.pagination import CatalogQueryDep, PageView, catalog_list
 from eap_api.store import ChatStore
 from eap_api.tools import builtin_tools
+from eap_api.workspace import WORKSPACE_TOOL_LABELS
 
 router = APIRouter(
     prefix=f"{ADMIN_PATH}/tools", dependencies=[Depends(require_admin)], tags=["admin-tools"]
@@ -148,6 +149,7 @@ BUILTIN_LABELS = {
     "create_presentation": "生成 PowerPoint 幻灯片",
     "ask_user_question": "向用户提问",
     "write_todos": "更新任务清单",
+    **WORKSPACE_TOOL_LABELS,
 }
 # Bump the corresponding contract when changing a tool's implementation.
 BUILTIN_CONTRACTS = {
@@ -161,6 +163,7 @@ BUILTIN_CONTRACTS = {
     "create_presentation": "artifact:1",
     "ask_user_question": "code:user_input:1",
     "write_todos": "code:session_state:1",
+    "local_workspace": "workspace:1",
 }
 
 

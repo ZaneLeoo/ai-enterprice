@@ -42,6 +42,7 @@ class RunInput(BaseModel):
     retry_of: str | None = None
     web_search_enabled: bool = Field(default=False, strict=True)
     model_id: str | None = Field(default=None, min_length=1, max_length=80)
+    workspace_id: UUID | None = None
 
     @field_validator("message")
     @classmethod
@@ -97,6 +98,7 @@ async def create_run(
         payload.retry_of,
         web_search_enabled=payload.web_search_enabled,
         model_id=payload.model_id,
+        workspace_id=str(payload.workspace_id) if payload.workspace_id is not None else None,
     )
 
 

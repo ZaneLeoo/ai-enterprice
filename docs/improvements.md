@@ -929,4 +929,12 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 
 新增 `InteractionDock` 系列组件（`apps/chat/src/components/assistant-ui/elements/interaction-dock.tsx`），重构 `QuestionFlow`、`OptionList`、`QuestionComposer` 恢复态和 `ElicitationForm` 回执胶囊：去除厚重顶栏分割线，主题标签与问题并排展示并限高滚动，右侧改为紧凑分段页码切换与停止按钮；选项改为无框轻高亮行、左侧隐藏序号（保留精确无障碍名称）、品牌浅蓝选中态与右侧勾选圆标；新增非输入态下的数字键 `1`–`9` 快选与 `Ctrl+Enter` / `Cmd+Enter` 推进提交，自定义多行输入继续保留 `Enter` 换行。
 
-验证：前端 Vitest 104 项（新增 `question-flow.test.tsx`）、`tests/e2e/interaction-tools.spec.ts` 15 项桌面 Playwright 回归（含长问题 390px 窄屏与快捷键用例）及完整 `pnpm check` 门禁通过。提交可通过 `git log -1 --oneline -- apps/chat/src/components/assistant-ui/elements/interaction-dock.tsx` 查询。
+验证：前端 Vitest 104 项（新增 `question-flow.test.tsx`）、`tests/e2e/interaction-tools.spec.ts` 15 项桌面 Playwright 回归（含长问题 390px 窄屏与快捷键用例）及完整 `pnpm check` 门禁通过。提交为 `253bad8`。
+
+## IMP-095 桌面本地工作区后端工具集与任务信箱
+
+2026-11-20，按确认方案落地本地工作区服务端底座：管理后台仅登记单一工具集 `builtin:local_workspace`（`contract=workspace:1`），`PublicAgentView` 暴露 `local_workspace_available`，`RunInput` 与 `RunSnapshot` 新增可选 `workspace_id`。未提供 `workspace_id` 时云端会话自动剥离本地工作区工具；提供时校验 Agent 绑定与 Redis 租约，运行时展开为 `workspace_list`、`workspace_search`、`workspace_read`、`workspace_edit`、`workspace_write` 五个原子工具并附加探索引导词。
+
+新增 `apps/api/src/eap_api/workspace.py` 与 `workspace_routes.py`：基于 Redis 短期租约、长轮询 `BLPOP` 实时接单、审批期间心跳续期与结果即时唤醒，将本地文件工具超时调整至 180 秒以避免人工确认超时；将模型库的 `vision` 标记传递至 `ModelSettings`，支持 Vision 模型通过临时内部多模态消息直接查看本地图片（事件与 Checkpoint 仅保留文本摘要，拒绝未开启视觉的模型传图）；`tool.completed` 持久化经脱敏与体积约束的 `workspace_change`（含路径、动作与 Diff）。
+
+验证：共享契约已重新生成并一致，新增 `apps/api/tests/test_workspace.py` 6 项单测（覆盖单一工具集注册、Redis 租约/长轮询/心跳/完成、非视觉拒图、5 工具展开、真实 HTTP Mock 视觉消息注入与 `workspace_change` 脱敏持久化），完整 `pnpm check` 门禁通过。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/workspace.py` 查询。

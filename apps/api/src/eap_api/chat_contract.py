@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from eap_api.control_tools import VersionRef
 from eap_api.interaction_contract import Question
+from eap_api.workspace import WorkspaceFileChange
 
 RunStatus = Literal[
     "queued",
@@ -59,6 +60,7 @@ class RunSnapshot(BaseModel):
     model_config = ConfigDict(extra="allow")
     web_search_enabled: bool = False
     model_id: str | None = None
+    workspace_id: str | None = None
 
 
 class RunView(BaseModel):
@@ -92,6 +94,7 @@ class PublicAgentView(BaseModel):
     published_version: int
     ui_components: list[VersionRef] = Field(default_factory=list[VersionRef])
     web_search_available: bool = False
+    local_workspace_available: bool = False
     models: list[PublicAgentModel] = Field(default_factory=list[PublicAgentModel])
 
 
@@ -191,6 +194,7 @@ class ToolData(EventData):
     ui_components: list[VersionRef] | None = None
     sources: list[KnowledgeCitation | WebSource] | None = None
     web_previews: list[WebPreviewContent] | None = None
+    workspace_change: WorkspaceFileChange | None = None
 
 
 class ToolStartedData(ToolData):

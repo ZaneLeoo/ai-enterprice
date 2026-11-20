@@ -29,6 +29,11 @@ from eap_api.mcp_policy import check_mcp_scope
 from eap_api.model_config import ModelSettings
 from eap_api.store import ChatStore, Identity
 from eap_api.tools import builtin_tools
+from eap_api.workspace import (
+    WORKSPACE_TOOL_ID,
+    ExecuteWorkspace,
+    workspace_runtime_tools,
+)
 
 
 def tool_refs_for_ui(
@@ -51,6 +56,8 @@ async def bound_tools(
     model_settings: ModelSettings | None = None,
     artifact_submit: SubmitArtifact | None = None,
     ask_question: AskQuestion | None = None,
+    workspace_execute: ExecuteWorkspace | None = None,
+    on_workspace_image: Callable[[str, str], None] | None = None,
 ) -> list[BaseTool]:
     builtins = {
         f"builtin:{tool.name}": tool
@@ -71,6 +78,18 @@ async def bound_tools(
                 implementation = builtins.get(ref.id)
                 if implementation is None or builtin_spec(implementation) != version.spec:
                     raise ControlError(409, "tool_version_unavailable", "内置工具版本不兼容。")
+                if ref.id == WORKSPACE_TOOL_ID:
+                    if workspace_execute is None:
+                        continue
+                    tools.extend(
+                        workspace_runtime_tools(
+                            workspace_execute,
+                            tool_version=ref.version,
+                            allow_vision=bool(model_settings and model_settings.vision is True),
+                            on_image=on_workspace_image,
+                        )
+                    )
+                    continue
                 implementation = implementation.model_copy(
                     update={
                         "metadata": {

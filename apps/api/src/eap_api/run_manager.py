@@ -6,6 +6,7 @@ from time import perf_counter
 from typing import Any, Literal
 
 from psycopg import AsyncConnection
+from redis.asyncio import Redis
 
 from eap_api.agent_catalog import (
     agent_binds,
@@ -35,6 +36,7 @@ from eap_api.runtime_bindings import bound_tools, tool_refs_for_ui
 from eap_api.secret_vault import unseal
 from eap_api.store import ChatStore, Identity, StoreError
 from eap_api.web_contract import WEB_TOOL_IDS
+from eap_api.workspace import WORKSPACE_TOOL_ID, WorkspaceBroker
 
 
 class RunManager:
@@ -54,6 +56,9 @@ class RunManager:
         self.stopping = False
         self.expiry_task: asyncio.Task[None] | None = None
         self.artifacts = ArtifactService(store, settings)
+        self.workspace = WorkspaceBroker(
+            Redis.from_url(settings.redis_url.get_secret_value())  # pyright: ignore[reportUnknownMemberType]
+        )
 
     async def open(self) -> None:
         if self.process_role == "worker":
@@ -80,6 +85,7 @@ class RunManager:
         *,
         web_search_enabled: bool = False,
         model_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> dict[str, Any]:
         async def snapshot(
             conn: AsyncConnection[dict[str, Any]], session: dict[str, Any]
@@ -95,6 +101,16 @@ class RunManager:
             refs = tool_refs_for_ui(refs, ui_components)
             if not web_search_enabled:
                 refs = [ref for ref in refs if ref.id not in WEB_TOOL_IDS]
+            if workspace_id is not None:
+                if not any(ref.id == WORKSPACE_TOOL_ID for ref in refs):
+                    raise ControlError(
+                        403,
+                        "workspace_not_bound",
+                        "当前 Agent 未绑定本地工作区工具，请在管理后台配置后使用。",
+                    )
+                await self.workspace.require(principal.identity, workspace_id, session_id)
+            else:
+                refs = [ref for ref in refs if ref.id != WORKSPACE_TOOL_ID]
             return {
                 "model": model.name,
                 "provider": model.resolved_provider,
@@ -124,6 +140,7 @@ class RunManager:
             snapshot,
             web_search_enabled=web_search_enabled,
             model_id=model_id,
+            workspace_id=workspace_id,
         )
         return await self.runs.get(run["id"], principal.identity)
 
@@ -159,14 +176,43 @@ class RunManager:
                 return
             if not claimed and not await self.runs.start(run["id"], resume=resume):
                 return
-            remaining = limits.timeout_seconds - run.get("execution_ms", 0) / 1000
+            snapshot = run["snapshot"]
+            workspace_id = (
+                str(snapshot["workspace_id"])
+                if isinstance(snapshot.get("workspace_id"), str) and snapshot.get("workspace_id")
+                else None
+            )
+            base_timeout = (
+                max(limits.timeout_seconds, 240.0) if workspace_id else limits.timeout_seconds
+            )
+            remaining = base_timeout - run.get("execution_ms", 0) / 1000
             async with asyncio.timeout(max(0.001, remaining)):
-                snapshot = run["snapshot"]
                 refs = [VersionRef.model_validate(ref) for ref in snapshot.get("tool_refs", [])]
                 identity = Identity(
                     snapshot["identity"]["tenant_id"], snapshot["identity"]["user_id"]
                 )
                 questions = QuestionService(self.store, run["id"], identity)
+                pending_images: list[tuple[str, str]] = []
+
+                def record_workspace_image(path: str, data_url: str) -> None:
+                    if len(pending_images) < 4:
+                        pending_images.append((path, data_url))
+
+                async def workspace_execute(
+                    operation: Any,
+                    path: str,
+                    **kwargs: Any,
+                ) -> Any:
+                    assert workspace_id is not None
+                    return await self.workspace.execute(
+                        identity,
+                        workspace_id,
+                        run["session_id"],
+                        run["id"],
+                        operation,
+                        path,
+                        **kwargs,
+                    )
 
                 async def guard() -> None:
                     async with self.store.pool.connection() as conn:
@@ -230,6 +276,8 @@ class RunManager:
                         run["id"], name, payload, call_id
                     ),
                     ask_question=questions.ask,
+                    workspace_execute=workspace_execute if workspace_id else None,
+                    on_workspace_image=record_workspace_image if workspace_id else None,
                 )
                 prompt = snapshot.get("prompt")
                 if any(tool.name in FORMATS for tool in tools):
@@ -258,6 +306,7 @@ class RunManager:
                     )
                     if not resume and any(tool.name == "write_todos" for tool in tools)
                     else None,
+                    pending_images=pending_images,
                 )
                 history = await self.runs.history(run["session_id"])
                 reply = await runtime.invoke(
@@ -368,6 +417,7 @@ class RunManager:
             await self.owner.execute("SELECT pg_advisory_unlock(694230116)")
             await self.store.pool.putconn(self.owner)
             self.owner = None
+        await self.workspace.aclose()
 
 
 def require_manager(value: object) -> RunManager:

@@ -87,6 +87,7 @@ class ModelConfig(BaseModel):
                 timeout_seconds=self.timeout_seconds,
                 probe_max_tokens=self.probe_max_tokens,
                 temperature=self.temperature,
+                vision=self.vision,
             )
         except ValidationError:
             raise ControlError(

@@ -4,7 +4,8 @@
 
 ## 当前工作区回归（2026-11-20）
 
-- 底部交互暂停卡片 UI 已完成重构（IMP-094）：抽离统一的 `InteractionDock` 底部浮层容器（后续复用至本地工作区文件操作审批），升级 `QuestionFlow`、`OptionList` 与 `ElicitationForm` 视觉层次，采用紧凑主题标签、分段题号切换、无框序号选项行与品牌浅蓝选中态，新增数字键快选与 `Ctrl+Enter` 确认，保留既有可访问性语义、多行自定义输入换行及窄屏滚动约束。前端 104 项单测与 `tests/e2e/interaction-tools.spec.ts` 15 项桌面回归全部通过。
+- 桌面本地工作区后端闭环已完成（IMP-095）：在管理后台登记单一内置工具集 `builtin:local_workspace`（「本地工作区」），运行时仅在桌面会话绑定有效本地工作区时展开为 5 个原子工具（`workspace_list`、`workspace_search`、`workspace_read`、`workspace_edit`、`workspace_write`）。新增基于 Redis 短期租约、长轮询 `BLPOP` 与心跳续期的 `WorkspaceBroker` 及 `/api/v1/desktop-workspaces` 路由；放宽本地文件操作超时避免人工审批超时；支持 Vision 模型查看本地图片（图片经内部视觉消息注入，不膨胀事件与 Checkpoint）；在 `tool.completed` 持久化受控 `workspace_change` 变更与 Diff 供右侧工作栏展示。共享契约已同步生成，后端新增 6 项专项单测。
+- 底部交互暂停卡片 UI 已完成重构（IMP-094，提交 `253bad8`）：抽离统一的 `InteractionDock` 底部浮层容器（后续复用至本地工作区文件操作审批），升级 `QuestionFlow`、`OptionList` 与 `ElicitationForm` 视觉层次，采用紧凑主题标签、分段题号切换、无框序号选项行与品牌浅蓝选中态，新增数字键快选与 `Ctrl+Enter` 确认，保留既有可访问性语义、多行自定义输入换行及窄屏滚动约束。前端 104 项单测与 `tests/e2e/interaction-tools.spec.ts` 15 项桌面回归全部通过。
 - 原生 EAP 已退役权限分配、用量与积分、业务限额与限流、独立审计和 Run Trace（提交 `4631f50`）。已登录且启用的用户可以使用本租户内已启用且已发布的 Agent，角色用于人员分组。迁移与兼容规则见 [治理退役说明](phase-3-governance-design.md)。
 - 桌面端技术方案已定型并归档（2026-11-20，基线提交 `93355e9`）：放弃直接适配 DSH / ZCode 上游客户端，沿用 EAP Chat 一套 UI 打包 Electron 桌面端，采用「服务端 Deep Agents + Electron 本机执行器」架构。后台登记单一工具集 `builtin:local_workspace`，运行时展开为 5 个原子文件工具，本地解析 PDF/DOCX/XLSX 并支持 Vision 图片读取；输入框左下角提供「云端 / 本地电脑」切换，本地模式下始终显示目录与三档权限（方案 A，默认第 2 档「写入确认」）。随后按「① 优化底部交互暂停卡 UI → ② 桌面端本地工作区闭环 → ③ 右侧工作栏升级」顺序推进，详见 [桌面端与本地工作区方案](desktop-workspace-design.md)。
 - `pnpm check` 通过，包含前端 103 项、API 440 项和 RAG 11 项。控制台 5 项 Playwright 用例通过，隔离 PostgreSQL 验证了迁移往返、身份目录、知识 MCP 和交互工具。已重建本地服务，9 个容器健康，Admin、Chat 和 API 就绪接口返回 200，已退役的查询接口返回 404。

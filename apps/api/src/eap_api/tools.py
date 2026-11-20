@@ -12,6 +12,7 @@ from eap_api.generative_ui import COMPONENT_ID, normalize_node, present_paramete
 from eap_api.interaction_contract import AskQuestion, interaction_tools
 from eap_api.model_config import ModelSettings
 from eap_api.web_search import create_web_tools
+from eap_api.workspace import local_workspace_catalog_tool
 
 
 def calculate(expression: str) -> str:
@@ -113,4 +114,5 @@ def builtin_tools(
         *create_web_tools(model_settings=model_settings),
         *office_tools(artifact_submit),
         *interaction_tools(ask_question),
+        local_workspace_catalog_tool(),
     ]

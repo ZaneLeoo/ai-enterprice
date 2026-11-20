@@ -49,6 +49,7 @@ from eap_api.run_routes import router as run_router
 from eap_api.schemas import ErrorDetail, ErrorResponse
 from eap_api.session_routes import router as session_router
 from eap_api.store import ChatStore, StoreError
+from eap_api.workspace_routes import router as workspace_router
 
 logger = logging.getLogger("eap.api")
 if not logger.handlers:
@@ -224,4 +225,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(session_router)
         app.include_router(run_router)
         app.include_router(artifact_router)
+        app.include_router(workspace_router)
     return app
