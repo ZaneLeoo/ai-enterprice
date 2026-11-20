@@ -17,6 +17,11 @@ import {
 import { GlobeIcon } from "lucide-react";
 import { AgentStatus } from "./components/assistant-ui/elements/agent-status";
 import { ConnectionState } from "./components/assistant-ui/elements/connection-state";
+import {
+  DesktopWorkspaceControls,
+  DesktopWorkspaceProvider,
+  useDesktopWorkspace,
+} from "./components/assistant-ui/elements/desktop-workspace-controls";
 import { ErrorState } from "./components/assistant-ui/elements/error-state";
 import {
   ReferenceInspectorSidebar,
@@ -35,6 +40,8 @@ import { Thread } from "./components/assistant-ui/elements/thread.aui";
 import { LoginScreen } from "./components/login-screen";
 import { ThreadListSidebar } from "./components/assistant-ui/elements/threadlist-sidebar.aui";
 import { WorkOrderCardToolUI } from "./components/assistant-ui/elements/work-order-card.aui";
+import { WorkspaceApprovalCard } from "./components/assistant-ui/elements/workspace-approval-card";
+import { getDesktopBridge } from "./lib/desktop-bridge";
 import { Button } from "./components/ui/button";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "./components/ui/sidebar";
 import {
@@ -123,12 +130,30 @@ function ComposerModelSelector() {
   );
 }
 
+const RunStopContext = createContext<() => void>(() => {});
+
+function ComposerDockPanel({ children }: { children?: ReactNode }) {
+  const ws = useDesktopWorkspace();
+  const stopRun = useContext(RunStopContext);
+  if (ws?.pendingApproval) {
+    return (
+      <WorkspaceApprovalCard
+        request={ws.pendingApproval}
+        onRespond={ws.respondApproval}
+        onStop={stopRun}
+      />
+    );
+  }
+  return <QuestionComposer>{children}</QuestionComposer>;
+}
+
 function ComposerOptions() {
   const { agents, value, webSearchEnabled, webSearchDisabled, onWebSearchChange } =
     useContext(AgentSelection);
   const available = agents.some((agent) => agent.id === value && agent.web_search_available);
   return (
     <>
+      <DesktopWorkspaceControls />
       <AgentSelector />
       {available && (
         <Button
@@ -180,23 +205,7 @@ function AgentSelector() {
   );
 }
 
-function Workspace({
-  sessionId,
-  select,
-  switchSession,
-  refresh,
-  sessions,
-  create,
-  sidebarError,
-  agents,
-  selectedAgent,
-  setSelectedAgent,
-  reportError,
-  user,
-  authRequired,
-  onLogout,
-  onAuthRequired,
-}: {
+type WorkspaceProps = {
   sessionId: string | null;
   select: (id: string) => void;
   switchSession: (id: string) => void;
@@ -212,15 +221,59 @@ function Workspace({
   authRequired: boolean;
   onLogout: () => void;
   onAuthRequired: () => void;
-}) {
+};
+
+function Workspace(props: WorkspaceProps) {
   const chat = useConversation(
-    sessionId,
-    select,
-    refresh,
-    selectedAgent,
-    onAuthRequired,
-    authRequired,
+    props.sessionId,
+    props.select,
+    props.refresh,
+    props.selectedAgent,
+    props.onAuthRequired,
+    props.authRequired,
   );
+  const running = isActive(chat.run);
+  const activeAgentId = props.sessionId
+    ? (chat.sessionAgent ?? props.sessions.find((s) => s.id === props.sessionId)?.agent_id ?? null)
+    : props.selectedAgent;
+  const activeAgent = props.agents.find((agent) => agent.id === activeAgentId);
+  return (
+    <DesktopWorkspaceProvider
+      sessionId={props.sessionId}
+      localWorkspaceAvailable={Boolean(activeAgent?.local_workspace_available)}
+      disabled={chat.loading || chat.sending || running}
+    >
+      <WorkspaceBody
+        {...props}
+        chat={chat}
+        activeAgentId={activeAgentId}
+        activeAgent={activeAgent}
+      />
+    </DesktopWorkspaceProvider>
+  );
+}
+
+function WorkspaceBody({
+  sessionId,
+  switchSession,
+  refresh,
+  sessions,
+  create,
+  sidebarError,
+  agents,
+  setSelectedAgent,
+  reportError,
+  user,
+  onLogout,
+  chat,
+  activeAgentId,
+  activeAgent,
+}: WorkspaceProps & {
+  chat: ReturnType<typeof useConversation>;
+  activeAgentId: string | null;
+  activeAgent: Agent | undefined;
+}) {
+  const desktopWorkspace = useDesktopWorkspace();
   const running = isActive(chat.run);
   const [webSearchAgent, setWebSearchAgent] = useState<string | null>(null);
   const [selectedModel, setSelectedModel] = useState<string>();
@@ -231,10 +284,6 @@ function Workspace({
     () => convertMessages(chat.messages, chat.runs, chat.run, chat.events),
     [convertMessages, chat.messages, chat.runs, chat.run, chat.events],
   );
-  const activeAgentId = sessionId
-    ? (chat.sessionAgent ?? sessions.find((s) => s.id === sessionId)?.agent_id ?? null)
-    : selectedAgent;
-  const activeAgent = agents.find((agent) => agent.id === activeAgentId);
   const activeAgentName = activeAgent?.name ?? (activeAgentId ? "已绑定 Agent" : "选择 Agent");
   const models = activeAgent?.models ?? [];
   const preferredModel = selectedModel ?? chat.run?.snapshot?.model_id;
@@ -328,17 +377,31 @@ function Workspace({
         .filter((part) => part.type === "text")
         .map((part) => part.text)
         .join("\n");
-      if (text.trim()) await chat.send(text, undefined, webSearchEnabled, modelId);
+      if (text.trim())
+        await chat.send(
+          text,
+          undefined,
+          webSearchEnabled,
+          modelId,
+          desktopWorkspace?.prepareWorkspaceForRun,
+        );
     },
     onCancel: chat.cancel,
   });
-  const hasRunNotice = Boolean(chat.error) || (!chat.connected && running) || showRunOutcome;
+  const hasRunNotice =
+    Boolean(chat.error) ||
+    Boolean(desktopWorkspace?.notice) ||
+    (!chat.connected && running) ||
+    showRunOutcome;
   const runNotice = hasRunNotice ? (
     <div
       data-slot="run-notice"
       role="status"
       className="fade-in animate-in mx-auto flex max-h-[40dvh] w-full max-w-[44rem] flex-col gap-1.5 px-4 pb-1 text-sm duration-200 motion-reduce:animate-none"
     >
+      {desktopWorkspace?.notice && (
+        <ErrorState title="本地工作区提示" detail={desktopWorkspace.notice} />
+      )}
       {chat.error && (
         <ErrorState
           title="请求异常"
@@ -363,7 +426,14 @@ function Workspace({
       <RunOutcome
         run={chat.run}
         onRetry={() => {
-          if (chat.run) void chat.send(chat.run.input, chat.run.id, webSearchEnabled, modelId);
+          if (chat.run)
+            void chat.send(
+              chat.run.input,
+              chat.run.id,
+              webSearchEnabled,
+              modelId,
+              desktopWorkspace?.prepareWorkspaceForRun,
+            );
         }}
         disabled={chat.sending}
       />
@@ -458,17 +528,19 @@ function Workspace({
                           onChange: setSelectedModel,
                         }}
                       >
-                        <RunNoticeContext.Provider value={runNotice}>
-                          <Thread
-                            autoFocus={false}
-                            components={{
-                              ComposerExtra: ComposerOptions,
-                              ComposerEnd: ComposerModelSelector,
-                              ComposerPanel: QuestionComposer,
-                              ThreadNotice: ThreadNoticeSlot,
-                            }}
-                          />
-                        </RunNoticeContext.Provider>
+                        <RunStopContext.Provider value={() => void chat.cancel()}>
+                          <RunNoticeContext.Provider value={runNotice}>
+                            <Thread
+                              autoFocus={false}
+                              components={{
+                                ComposerExtra: ComposerOptions,
+                                ComposerEnd: ComposerModelSelector,
+                                ComposerPanel: ComposerDockPanel,
+                                ThreadNotice: ThreadNoticeSlot,
+                              }}
+                            />
+                          </RunNoticeContext.Provider>
+                        </RunStopContext.Provider>
                       </ComposerModel.Provider>
                     </QuestionToolProvider>
                   </MessageFallback>
@@ -598,6 +670,9 @@ export function App() {
     window.history.replaceState(null, "", window.location.pathname);
   }
   async function logout() {
+    void getDesktopBridge()
+      ?.clear()
+      .catch(() => undefined);
     try {
       await api("/auth/logout", { method: "POST" });
     } catch {

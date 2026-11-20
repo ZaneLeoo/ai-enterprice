@@ -937,4 +937,12 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 
 新增 `apps/api/src/eap_api/workspace.py` 与 `workspace_routes.py`：基于 Redis 短期租约、长轮询 `BLPOP` 实时接单、审批期间心跳续期与结果即时唤醒，将本地文件工具超时调整至 180 秒以避免人工确认超时；将模型库的 `vision` 标记传递至 `ModelSettings`，支持 Vision 模型通过临时内部多模态消息直接查看本地图片（事件与 Checkpoint 仅保留文本摘要，拒绝未开启视觉的模型传图）；`tool.completed` 持久化经脱敏与体积约束的 `workspace_change`（含路径、动作与 Diff）。
 
-验证：共享契约已重新生成并一致，新增 `apps/api/tests/test_workspace.py` 6 项单测（覆盖单一工具集注册、Redis 租约/长轮询/心跳/完成、非视觉拒图、5 工具展开、真实 HTTP Mock 视觉消息注入与 `workspace_change` 脱敏持久化），完整 `pnpm check` 门禁通过。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/workspace.py` 查询。
+验证：共享契约已重新生成并一致，新增 `apps/api/tests/test_workspace.py` 6 项单测（覆盖单一工具集注册、Redis 租约/长轮询/心跳/完成、非视觉拒图、5 工具展开、真实 HTTP Mock 视觉消息注入与 `workspace_change` 脱敏持久化），完整 `pnpm check` 门禁通过。提交为 `8b46f93`。
+
+## IMP-096 桌面本地工作区客户端引擎、本地解析与内嵌 Diff 审批
+
+2026-11-20，完成 Electron 桌面端与 EAP Chat 同一套 UI 的本地工作区闭环：
+
+- **Electron 桌面引擎（`apps/desktop`）**：新增 `preload.cjs` 受限 `window.eapDesktop` 桥接、`window-state.mjs` 窗口与最近目录持久化、`workspace-parsers.mjs` 纯本地解析器（复用现有 `@embedpdf/engine` PDFium WASM 解析文本型 PDF、纯 Node `zlib` 解析 DOCX 与 XLSX、Electron `nativeImage` 压缩本地图片用于 Vision、紧凑 Unified Diff 生成）以及 `workspace-files.mjs` 加固文件执行器（覆盖 `list`/`search`/`read`/`edit`/`write`/`rename`/`delete`、方案 A 三档权限 `ask`/`guarded`/`allow`、目录穿越/符号链接/硬链接/凭据文件与 Windows 保留名拦截，并暴露右栏直读预览与系统打开 IPC）。`main.mjs` 升级为单实例锁、长轮询 `claim` 与审批期间心跳续期，并同步更新 `electron-builder.config.mjs`。
+- **Chat 一套 UI 接入（`apps/chat`）**：新增 `desktop-bridge.ts`、`desktop-workspace-controls.tsx` 与 `workspace-approval-card.tsx`。浏览器访问时零改动；桌面端在输入框左下角展示「云端 / 本地电脑」切换，本地模式下始终展示已选目录胶囊与三档权限选择器（默认第 2 档「写入确认」）。需要人工确认时复用 `InteractionDock` 在底部内嵌展示操作类型、路径、红绿 Diff 与「拒绝 / 允许并切为完全允许 / 允许本次」操作；退出登录自动释放全部桌面租约。
+- **质量门禁与验证**：将 `pnpm --filter @eap/desktop test` 纳入 `scripts/check.mjs`。`workspace-files.test.mjs` 3 项（覆盖真实 DOCX/XLSX/PDF/PNG 解析、搜索、三档权限、Diff 与安全边界）、前端 106 项单测及 `tests/e2e/desktop-workspace.spec.ts` 2 项桌面回归（核对左下角控件与 Diff 审批截图）与完整 `pnpm check` 全部通过。提交可通过 `git log -1 --oneline -- apps/desktop/workspace-files.mjs` 查询。

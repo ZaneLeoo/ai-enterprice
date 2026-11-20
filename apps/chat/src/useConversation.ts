@@ -48,6 +48,7 @@ export function useConversation(
     retryOf?: string | undefined;
     webSearchEnabled: boolean;
     modelId: string | undefined;
+    workspaceId?: string | undefined;
   } | null>(null);
   const questionKeys = useRef(new Map<string, string>());
   const questionSubmissions = useRef(new Set<string>());
@@ -167,6 +168,7 @@ export function useConversation(
     retryOf?: string,
     webSearchEnabled = false,
     modelId?: string,
+    prepareWorkspace?: (targetSessionId: string) => Promise<string | undefined>,
   ) {
     if (sendLock.current || isActive(run)) return;
     if ((!sessionId && !agentId) || (sessionId && sessionAgent === null)) {
@@ -203,14 +205,26 @@ export function useConversation(
             body: JSON.stringify({ agent_id: agentId! } satisfies SessionInput),
           })
         ).id;
+      const workspaceId = prepareWorkspace
+        ? await prepareWorkspace(id)
+        : pending.current?.workspaceId;
       const key =
         pending.current?.message === message &&
         pending.current.retryOf === retryOf &&
         pending.current.webSearchEnabled === webSearchEnabled &&
-        pending.current.modelId === modelId
+        pending.current.modelId === modelId &&
+        pending.current.workspaceId === workspaceId
           ? pending.current.key
           : crypto.randomUUID();
-      pending.current = { sessionId: id, message, key, retryOf, webSearchEnabled, modelId };
+      pending.current = {
+        sessionId: id,
+        message,
+        key,
+        retryOf,
+        webSearchEnabled,
+        modelId,
+        workspaceId,
+      };
       const created = await api<RunView>(`/sessions/${id}/runs`, {
         method: "POST",
         headers: { "Idempotency-Key": key },
@@ -219,6 +233,7 @@ export function useConversation(
           retry_of: retryOf ?? null,
           web_search_enabled: webSearchEnabled,
           ...(modelId ? { model_id: modelId } : {}),
+          ...(workspaceId ? { workspace_id: workspaceId } : {}),
         } satisfies RunInput),
       });
       pending.current = null;
@@ -243,7 +258,13 @@ export function useConversation(
           onAuthRequired?.();
           return;
         }
-        setError(errorText(failure));
+        setError(
+          failure instanceof ApiError || failure instanceof TypeError
+            ? errorText(failure)
+            : failure instanceof Error
+              ? failure.message
+              : errorText(failure),
+        );
         setRequestId(failure instanceof ApiError ? failure.requestId : null);
       }
     } finally {

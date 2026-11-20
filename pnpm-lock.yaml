@@ -207,6 +207,10 @@ importers:
         version: 8.3.6(@types/node@26.6.6)(jiti@2.7.0)
 
   apps/desktop:
+    dependencies:
+      '@embedpdf/engine':
+        specifier: 3.1.0
+        version: 3.1.0
     devDependencies:
       electron:
         specifier: 45.4.1

@@ -1,7 +1,20 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { app, BrowserWindow, dialog, session, shell } from "electron";
+import { randomBytes, randomUUID } from "node:crypto";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from "electron";
 import parseChatUrl from "./chat-url.mjs";
+import { loadDesktopState, rememberFolder, saveDesktopState } from "./window-state.mjs";
+import {
+  PERMISSION_MODES,
+  inspect,
+  listDirectory,
+  performFileTask,
+  readLocalPreview,
+  readRawFilePath,
+} from "./workspace-files.mjs";
+import { shutdownPdfEngine } from "./workspace-parsers.mjs";
+
+const UUID_RE = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
 
 function protectNavigation(contents, chatOrigin) {
   const isChatOrigin = (value) => {
@@ -15,6 +28,7 @@ function protectNavigation(contents, chatOrigin) {
   contents.on("will-redirect", (event) => {
     if (event.isMainFrame && !isChatOrigin(event.url)) event.preventDefault();
   });
+  contents.on("will-attach-webview", (event) => event.preventDefault());
   contents.setWindowOpenHandler(({ url }) => {
     if (isChatOrigin(url)) return { action: "allow" };
     const target = URL.parse(url);
@@ -26,26 +40,410 @@ function protectNavigation(contents, chatOrigin) {
   contents.on("did-create-window", (child) => protectNavigation(child.webContents, chatOrigin));
 }
 
+async function normalizeDirectory(rawPath) {
+  const root = await realpath(rawPath);
+  if (dirname(root) === root || root.startsWith("\\\\")) {
+    throw new Error("请选择具体的本机工作区目录，不能选择磁盘根目录或网络共享目录。");
+  }
+  await inspect(root, ".");
+  return root;
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+}
+
 async function start() {
-  const manifest = JSON.parse(readFileSync(join(app.getAppPath(), "package.json"), "utf8"));
+  const manifest = JSON.parse(await readFile(join(app.getAppPath(), "package.json"), "utf8"));
   const chatUrl = parseChatUrl(app.isPackaged ? manifest.eapChatUrl : process.env.EAP_CHAT_URL);
+  const userDataDir = app.getPath("userData");
+  let desktopState = await loadDesktopState(userDataDir);
+
   const window = new BrowserWindow({
     title: "EAP 工作助手",
-    width: 1240,
-    height: 840,
+    width: desktopState.width,
+    height: desktopState.height,
+    minWidth: 820,
+    minHeight: 600,
     autoHideMenuBar: true,
-    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+    webPreferences: {
+      preload: join(import.meta.dirname, "preload.cjs"),
+      partition: "persist:eap-desktop",
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      webviewTag: false,
+    },
+  });
+  if (desktopState.maximized) window.maximize();
+
+  app.on("second-instance", () => {
+    if (window.isDestroyed()) return;
+    if (window.isMinimized()) window.restore();
+    window.focus();
   });
 
+  const persistState = async () => {
+    if (window.isDestroyed()) return;
+    const maximized = window.isMaximized();
+    const bounds = maximized ? window.getNormalBounds() : window.getBounds();
+    desktopState = {
+      ...desktopState,
+      width: bounds.width,
+      height: bounds.height,
+      maximized,
+    };
+    await saveDesktopState(userDataDir, desktopState).catch(() => {});
+  };
+  let saveTimer = null;
+  const scheduleSave = () => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => void persistState(), 400);
+  };
+  window.on("resize", scheduleSave);
+  window.on("maximize", scheduleSave);
+  window.on("unmaximize", scheduleSave);
+
+  const contents = window.webContents;
+  const webSession = contents.session;
+  const isTrusted = (address) => URL.parse(address)?.origin === chatUrl.origin;
+
   const allowPermission = (permission, address) =>
-    permission === "clipboard-sanitized-write" && URL.parse(address)?.origin === chatUrl.origin;
-  session.defaultSession.setPermissionCheckHandler((_contents, permission, origin) =>
+    permission === "clipboard-sanitized-write" && isTrusted(address);
+  webSession.setPermissionCheckHandler((_contents, permission, origin) =>
     allowPermission(permission, origin),
   );
-  session.defaultSession.setPermissionRequestHandler((_contents, permission, respond, details) => {
+  webSession.setPermissionRequestHandler((_contents, permission, respond, details) => {
     respond(allowPermission(permission, details.requestingUrl));
   });
-  protectNavigation(window.webContents, chatUrl.origin);
+  protectNavigation(contents, chatUrl.origin);
+
+  // Authorized folders, active session leases, and pending in-Chat approval promises.
+  const authorizedRoots = new Set();
+  const leases = new Map();
+  const pendingApprovals = new Map();
+
+  function handle(channel, action) {
+    ipcMain.handle(channel, async (event, ...args) => {
+      if (
+        event.sender !== contents ||
+        event.senderFrame !== contents.mainFrame ||
+        !isTrusted(event.senderFrame.url)
+      ) {
+        throw new Error("无效的桌面请求来源。");
+      }
+      return action(...args);
+    });
+  }
+
+  async function workspaceApi(path, payload, timeoutMs = 10_000) {
+    const response = await webSession.fetch(`${chatUrl.origin}/api/v1/desktop-workspaces${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      throw new Error(`工作区服务返回 ${response.status}`);
+    }
+    return response.status === 204 ? null : response.json();
+  }
+
+  function dismissSessionApprovals(sessionId, reason = "released") {
+    for (const [approvalId, pending] of pendingApprovals.entries()) {
+      if (pending.sessionId !== sessionId) continue;
+      pendingApprovals.delete(approvalId);
+      clearInterval(pending.heartbeat);
+      pending.resolve({ approved: false });
+      if (!contents.isDestroyed()) {
+        contents.send("eap:approval-dismissed", { approvalId, reason });
+      }
+    }
+  }
+
+  async function releaseLease(sessionId) {
+    dismissSessionApprovals(sessionId, "released");
+    const lease = leases.get(sessionId);
+    if (!lease) return;
+    leases.delete(sessionId);
+    lease.stopped = true;
+    clearTimeout(lease.timer);
+    await workspaceApi(`/${lease.id}/release`, { secret: lease.secret }).catch(() => undefined);
+  }
+
+  async function clearAllLeases() {
+    const activeSessions = [...leases.keys()];
+    authorizedRoots.clear();
+    await Promise.all(activeSessions.map((id) => releaseLease(id)));
+  }
+
+  function requireAuthorizedRoot(rootPath) {
+    if (typeof rootPath !== "string" || !authorizedRoots.has(rootPath)) {
+      throw new Error("请先在桌面端选择该本地工作区文件夹。");
+    }
+    return rootPath;
+  }
+
+  function requestInChatApproval(lease, task, details) {
+    return new Promise((resolve) => {
+      const approvalId = randomUUID();
+      const heartbeat = setInterval(() => {
+        if (lease.stopped || contents.isDestroyed()) {
+          dismissSessionApprovals(lease.sessionId, "stopped");
+          return;
+        }
+        void workspaceApi(`/${lease.id}/tasks/${task.task_id}/validate`, {
+          secret: lease.secret,
+        }).catch(() => {
+          const entry = pendingApprovals.get(approvalId);
+          if (!entry) return;
+          pendingApprovals.delete(approvalId);
+          clearInterval(entry.heartbeat);
+          entry.resolve({ approved: false });
+          if (!contents.isDestroyed()) {
+            contents.send("eap:approval-dismissed", { approvalId, reason: "expired" });
+          }
+        });
+      }, 12_000);
+
+      pendingApprovals.set(approvalId, {
+        sessionId: lease.sessionId,
+        lease,
+        heartbeat,
+        resolve,
+      });
+
+      if (!window.isDestroyed() && !window.isFocused()) {
+        window.flashFrame(true);
+      }
+      contents.send("eap:approval-request", {
+        approvalId,
+        sessionId: lease.sessionId,
+        runId: task.run_id,
+        taskId: task.task_id,
+        operation: details.operation,
+        path: details.path,
+        newPath: details.newPath ?? null,
+        exists: Boolean(details.exists),
+        diff: details.diff ?? null,
+        query: details.query ?? null,
+        mode: lease.mode,
+      });
+    });
+  }
+
+  async function claimLoop(lease) {
+    const alive = () =>
+      !lease.stopped && leases.get(lease.sessionId) === lease && !contents.isDestroyed();
+    if (!alive()) return;
+    try {
+      const task = await workspaceApi(
+        `/${lease.id}/claim`,
+        { secret: lease.secret, wait_seconds: 15 },
+        25_000,
+      );
+      if (task && alive()) {
+        let payload;
+        try {
+          const outcome = await performFileTask(
+            lease.root,
+            lease.mode,
+            task,
+            async (details) => {
+              const decision = await requestInChatApproval(lease, task, details);
+              if (decision?.switchMode && PERMISSION_MODES.has(decision.switchMode)) {
+                lease.mode = decision.switchMode;
+              }
+              return decision;
+            },
+            {
+              alive,
+              validate: () =>
+                workspaceApi(`/${lease.id}/tasks/${task.task_id}/validate`, {
+                  secret: lease.secret,
+                }),
+              nativeImageApi: nativeImage,
+            },
+          );
+          payload = {
+            success: true,
+            text: outcome.text,
+            ...(outcome.image_data_url ? { image_data_url: outcome.image_data_url } : {}),
+            ...(outcome.change ? { change: outcome.change } : {}),
+          };
+        } catch (error) {
+          payload = {
+            success: false,
+            text: error instanceof Error && !error.code ? error.message : "本地文件操作失败。",
+          };
+        }
+        if (alive()) {
+          await workspaceApi(`/${lease.id}/tasks/${task.task_id}`, {
+            secret: lease.secret,
+            ...payload,
+          }).catch(() => undefined);
+        }
+      }
+      lease.failures = 0;
+    } catch {
+      lease.failures += 1;
+      if (lease.failures >= 4 && alive()) {
+        void releaseLease(lease.sessionId);
+        return;
+      }
+    }
+    if (alive()) {
+      const delay = lease.failures > 0 ? 1500 : 80;
+      lease.timer = setTimeout(() => void claimLoop(lease), delay);
+    }
+  }
+
+  handle("eap:choose-folder", async () => {
+    const choice = await dialog.showOpenDialog(window, {
+      properties: ["openDirectory"],
+      title: "选择本地工作区文件夹",
+    });
+    if (choice.canceled || !choice.filePaths[0]) return null;
+    const root = await normalizeDirectory(choice.filePaths[0]);
+    authorizedRoots.add(root);
+    desktopState = {
+      ...desktopState,
+      recentFolders: rememberFolder(desktopState.recentFolders, root),
+    };
+    await saveDesktopState(userDataDir, desktopState).catch(() => {});
+    return { path: root, name: basename(root) };
+  });
+
+  handle("eap:recent-folders", async () => {
+    const items = [];
+    for (const folder of desktopState.recentFolders) {
+      let exists;
+      try {
+        const info = await stat(folder);
+        exists = info.isDirectory();
+      } catch {
+        exists = false;
+      }
+      items.push({ path: folder, name: basename(folder), exists });
+    }
+    return items;
+  });
+
+  handle("eap:activate-folder", async (dirPath) => {
+    if (typeof dirPath !== "string" || !dirPath.trim()) {
+      throw new Error("无效的工作区路径。");
+    }
+    const inRecent = desktopState.recentFolders.some((item) =>
+      process.platform === "win32"
+        ? item.toLowerCase() === dirPath.toLowerCase()
+        : item === dirPath,
+    );
+    if (!authorizedRoots.has(dirPath) && !inRecent) {
+      throw new Error("请通过文件夹选择器授权该目录。");
+    }
+    const root = await normalizeDirectory(dirPath);
+    authorizedRoots.add(root);
+    desktopState = {
+      ...desktopState,
+      recentFolders: rememberFolder(desktopState.recentFolders, root),
+    };
+    await saveDesktopState(userDataDir, desktopState).catch(() => {});
+    return { path: root, name: basename(root) };
+  });
+
+  handle("eap:workspace-lease", async (dirPath, mode, sessionId) => {
+    const root = requireAuthorizedRoot(dirPath);
+    if (!PERMISSION_MODES.has(mode) || typeof sessionId !== "string" || !UUID_RE.test(sessionId)) {
+      throw new Error("工作区授权参数无效。");
+    }
+    const existing = leases.get(sessionId);
+    if (existing && existing.root === root && !existing.stopped) {
+      existing.mode = mode;
+      return { workspaceId: existing.id, root, name: basename(root), mode };
+    }
+    await releaseLease(sessionId);
+    const lease = {
+      id: randomUUID(),
+      secret: randomBytes(32).toString("base64url"),
+      root,
+      mode,
+      sessionId,
+      failures: 0,
+      stopped: false,
+      timer: null,
+    };
+    await workspaceApi("", {
+      workspace_id: lease.id,
+      session_id: sessionId,
+      secret: lease.secret,
+    });
+    leases.set(sessionId, lease);
+    void claimLoop(lease);
+    return { workspaceId: lease.id, root, name: basename(root), mode };
+  });
+
+  handle("eap:workspace-mode", async (sessionId, mode) => {
+    if (!PERMISSION_MODES.has(mode)) throw new Error("无效的权限档位。");
+    const lease = leases.get(sessionId);
+    if (lease) lease.mode = mode;
+    return { ok: true, mode };
+  });
+
+  handle("eap:workspace-release", async (sessionId) => {
+    if (typeof sessionId === "string") await releaseLease(sessionId);
+  });
+
+  handle("eap:workspace-clear", clearAllLeases);
+
+  handle("eap:approval-respond", async (approvalId, decision) => {
+    const entry = pendingApprovals.get(approvalId);
+    if (!entry) return { resolved: false };
+    pendingApprovals.delete(approvalId);
+    clearInterval(entry.heartbeat);
+    entry.resolve({
+      approved: Boolean(decision?.approved),
+      switchMode:
+        typeof decision?.switchMode === "string" && PERMISSION_MODES.has(decision.switchMode)
+          ? decision.switchMode
+          : undefined,
+    });
+    return { resolved: true };
+  });
+
+  // Direct local file exploration & preview for Right-Side Workspace Panel.
+  handle("eap:fs-list", async (rootPath, relPath = ".") => {
+    const root = requireAuthorizedRoot(rootPath);
+    return listDirectory(root, relPath);
+  });
+
+  handle("eap:fs-preview", async (rootPath, relPath) => {
+    const root = requireAuthorizedRoot(rootPath);
+    return readLocalPreview(root, relPath);
+  });
+
+  handle("eap:fs-reveal", async (rootPath, relPath) => {
+    const root = requireAuthorizedRoot(rootPath);
+    const full = await readRawFilePath(root, relPath);
+    shell.showItemInFolder(full);
+    return { ok: true };
+  });
+
+  handle("eap:fs-open", async (rootPath, relPath) => {
+    const root = requireAuthorizedRoot(rootPath);
+    const full = await readRawFilePath(root, relPath);
+    const err = await shell.openPath(full);
+    if (err) throw new Error(err);
+    return { ok: true };
+  });
+
+  window.on("closed", () => {
+    clearTimeout(saveTimer);
+    void clearAllLeases();
+  });
+
   try {
     await window.loadURL(chatUrl.href);
   } catch {
@@ -60,11 +458,16 @@ async function start() {
   }
 }
 
-app.on("window-all-closed", () => app.quit());
-void app
-  .whenReady()
-  .then(start)
-  .catch((error) => {
-    dialog.showErrorBox("无法启动 EAP 工作助手", error.message);
-    app.quit();
-  });
+app.on("window-all-closed", () => {
+  void shutdownPdfEngine().finally(() => app.quit());
+});
+
+if (gotLock) {
+  void app
+    .whenReady()
+    .then(start)
+    .catch((error) => {
+      dialog.showErrorBox("无法启动 EAP 工作助手", error.message);
+      app.quit();
+    });
+}

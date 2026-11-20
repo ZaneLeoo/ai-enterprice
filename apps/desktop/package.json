@@ -7,7 +7,11 @@
   "main": "main.mjs",
   "scripts": {
     "start": "electron .",
+    "test": "node --test workspace-files.test.mjs",
     "package:win": "electron-builder --config electron-builder.config.mjs --win nsis --x64"
+  },
+  "dependencies": {
+    "@embedpdf/engine": "3.1.0"
   },
   "devDependencies": {
     "electron": "45.4.1",

@@ -7,6 +7,7 @@ import {
   type Run,
   type RunEvent,
   type UiComponentRef,
+  type WorkspaceFileChange,
 } from "./api";
 import { knowledgeSources } from "./knowledgeSources";
 import { webPreviews, webSourcePart, webSources } from "./webSources";
@@ -155,6 +156,7 @@ function assistantParts(
           webPreviews?: ReturnType<typeof webPreviews>;
           meta?: Record<string, unknown>;
           question?: QuestionRequest;
+          workspaceChange?: WorkspaceFileChange;
         };
         const category = data.category ?? priorArtifact.category;
         const displayName = data.display_name ?? priorArtifact.displayName;
@@ -187,6 +189,9 @@ function assistantParts(
             ...(data.artifact_job ? { artifactJob: data.artifact_job } : {}),
             ...(matchedWebSources.length ? { webSources: matchedWebSources } : {}),
             ...(matchedWebPreviews.length ? { webPreviews: matchedWebPreviews } : {}),
+            ...(data.workspace_change
+              ? { workspaceChange: data.workspace_change as WorkspaceFileChange }
+              : {}),
             ...((failed || kind === "tool.cancelled") &&
             priorArtifact.question?.status === "pending"
               ? { question: { ...priorArtifact.question, status: "inactive" } }

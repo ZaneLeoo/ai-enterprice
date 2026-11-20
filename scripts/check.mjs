@@ -17,6 +17,7 @@ function run(command, args, cwd = root) {
 for (const script of ["contracts:check", "lint", "format:check", "typecheck", "test"]) {
   run(process.execPath, [pnpm, script]);
 }
+run(process.execPath, [pnpm, "--filter", "@eap/desktop", "test"]);
 for (const directory of [api, rag]) {
   for (const args of [
     ["ruff", "check", "."],

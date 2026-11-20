@@ -33,6 +33,7 @@ export type Run = Pick<
   Partial<Pick<RunView, "user_message_id" | "execution_ms" | "snapshot">>;
 
 export type KnowledgeSourceDetail = components["schemas"]["KnowledgeSourceDetail"];
+export type WorkspaceFileChange = components["schemas"]["WorkspaceFileChange"];
 export type QuestionRequest = {
   question_id: string;
   run_id: string;
@@ -134,6 +135,11 @@ export const controlErrors: Record<string, string> = {
   question_parameters_changed: "问题内容已改变，请重新发起请求。",
   invalid_question_answers: "请为每个问题选择一个选项或填写自定义回答。",
   tool_timeout: "工具执行超时；若涉及写操作，请先核实业务结果后再决定是否重试。",
+  workspace_offline: "本地工作区连接已失效，请重新选择本地文件夹后再试。",
+  workspace_not_bound: "当前 Agent 未在后台绑定「本地工作区」工具，请切回云端模式或更换 Agent。",
+  workspace_timeout: "本地文件操作等待超时，请核对文件后重试。",
+  workspace_operation_rejected: "本地文件操作未获允许或执行失败。",
+  model_vision_required: "当前推理模型未启用图片输入能力，请切换至视觉模型或在后台开启。",
 };
 
 export function errorText(error: unknown): string {
