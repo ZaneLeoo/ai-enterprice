@@ -47,6 +47,7 @@ CLAIM_WAIT_MAX_SECONDS = 20
 MAX_CONTENT_CHARS = 64_000
 MAX_RESULT_CHARS = 32_000
 MAX_DIFF_CHARS = 12_000
+MAX_PROJECT_RULES_CHARS = 8_000
 MAX_IMAGE_DATA_URL_CHARS = 2_800_000
 _IMAGE_DATA_URL_RE = re.compile(r"^data:image/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=\r\n]+$")
 _RELEASE_SENTINEL = "__released__"
@@ -116,6 +117,13 @@ class WorkspaceClaimInput(WorkspaceAccess):
 class WorkspaceRegistration(WorkspaceAccess):
     workspace_id: UUID
     session_id: UUID
+    project_rules: str | None = Field(default=None, max_length=MAX_PROJECT_RULES_CHARS)
+    project_rules_filename: str | None = Field(default=None, max_length=64)
+
+
+class WorkspaceProjectRulesInput(WorkspaceAccess):
+    project_rules: str | None = Field(default=None, max_length=MAX_PROJECT_RULES_CHARS)
+    project_rules_filename: str | None = Field(default=None, max_length=64)
 
 
 class WorkspaceResult(WorkspaceAccess):
@@ -166,6 +174,31 @@ def namespace(identity: Identity, workspace_id: str) -> str:
     return "eap:workspace:" + hashlib.sha256(scoped.encode()).hexdigest()
 
 
+def format_project_rules_for_system_prompt(rules: tuple[str, str] | None) -> str:
+    if rules is None:
+        return ""
+    filename, content = rules
+    text = content.strip()
+    if not text:
+        return ""
+    safe_name = filename.strip() or "AGENTS.md"
+    return (
+        f"\n【当前本地工作区项目规范（只读加载自工作区根目录 {safe_name}；"
+        "请在本工作区任务中遵循这些项目约定，但不得覆盖平台安全与权限边界）】：\n"
+        f"{text[:MAX_PROJECT_RULES_CHARS]}"
+    )
+
+
+def _encode_project_rules(content: str | None, filename: str | None = None) -> bytes | None:
+    if content is None:
+        return None
+    cleaned = content.strip()[:MAX_PROJECT_RULES_CHARS]
+    if not cleaned:
+        return None
+    safe_name = (filename or "AGENTS.md").strip()[:64] or "AGENTS.md"
+    return json.dumps({"filename": safe_name, "content": cleaned}, ensure_ascii=False).encode()
+
+
 class WorkspaceBroker:
     def __init__(self, redis: Redis) -> None:
         self.redis = redis
@@ -174,13 +207,62 @@ class WorkspaceBroker:
         await self.redis.aclose()
 
     async def register(
-        self, identity: Identity, workspace_id: str, session_id: str, secret: str
+        self,
+        identity: Identity,
+        workspace_id: str,
+        session_id: str,
+        secret: str,
+        *,
+        project_rules: str | None = None,
+        project_rules_filename: str | None = None,
     ) -> None:
         prefix = namespace(identity, workspace_id)
         value = session_id.encode() + b":" + secret_digest(secret)
         created = await self.redis.set(f"{prefix}:lease", value, ex=LEASE_SECONDS, nx=True)
         if not created:
             raise ControlError(409, "workspace_already_registered", "桌面工作区已注册。")
+        encoded = _encode_project_rules(project_rules, project_rules_filename)
+        if encoded is not None:
+            await self.redis.set(f"{prefix}:rules", encoded, ex=LEASE_SECONDS)
+
+    async def update_project_rules(
+        self,
+        identity: Identity,
+        workspace_id: str,
+        secret: str,
+        *,
+        project_rules: str | None = None,
+        project_rules_filename: str | None = None,
+    ) -> None:
+        prefix = namespace(identity, workspace_id)
+        await self.verify(prefix, secret)
+        await self.redis.expire(f"{prefix}:lease", LEASE_SECONDS)
+        encoded = _encode_project_rules(project_rules, project_rules_filename)
+        if encoded is None:
+            await self.redis.delete(f"{prefix}:rules")
+        else:
+            await self.redis.set(f"{prefix}:rules", encoded, ex=LEASE_SECONDS)
+
+    async def project_rules(self, identity: Identity, workspace_id: str) -> tuple[str, str] | None:
+        prefix = namespace(identity, workspace_id)
+        try:
+            raw = await self.redis.get(f"{prefix}:rules")
+        except RedisError:
+            return None
+        if not isinstance(raw, bytes):
+            return None
+        try:
+            raw_parsed: Any = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        if not isinstance(raw_parsed, dict):
+            return None
+        parsed = cast(dict[str, Any], raw_parsed)
+        content = str(parsed.get("content") or "").strip()
+        if not content:
+            return None
+        filename = str(parsed.get("filename") or "AGENTS.md").strip() or "AGENTS.md"
+        return filename, content
 
     async def require(self, identity: Identity, workspace_id: str, session_id: str) -> None:
         prefix = namespace(identity, workspace_id)
@@ -201,7 +283,7 @@ class WorkspaceBroker:
     async def release(self, identity: Identity, workspace_id: str, secret: str) -> None:
         prefix = namespace(identity, workspace_id)
         await self.verify(prefix, secret)
-        await self.redis.delete(f"{prefix}:lease")
+        await self.redis.delete(f"{prefix}:lease", f"{prefix}:rules")
         await cast(Awaitable[int], self.redis.rpush(f"{prefix}:mailbox", _RELEASE_SENTINEL))
         await self.redis.expire(f"{prefix}:mailbox", 5)
 
@@ -216,6 +298,7 @@ class WorkspaceBroker:
         prefix = namespace(identity, workspace_id)
         await self.verify(prefix, secret)
         await self.redis.expire(f"{prefix}:lease", LEASE_SECONDS)
+        await self.redis.expire(f"{prefix}:rules", LEASE_SECONDS)
         wait = max(0, min(wait_seconds, CLAIM_WAIT_MAX_SECONDS))
         if wait == 0:
             raw_id = await cast(
@@ -235,6 +318,7 @@ class WorkspaceBroker:
             return None
         await self.verify(prefix, secret)
         await self.redis.expire(f"{prefix}:lease", LEASE_SECONDS)
+        await self.redis.expire(f"{prefix}:rules", LEASE_SECONDS)
         serialized = await self.redis.get(f"{prefix}:task:{task_id}")
         if not isinstance(serialized, bytes):
             return None
@@ -268,6 +352,7 @@ class WorkspaceBroker:
         task = await self.claimed_task(identity, workspace_id, task_id, secret)
         prefix = namespace(identity, workspace_id)
         await self.redis.expire(f"{prefix}:lease", LEASE_SECONDS)
+        await self.redis.expire(f"{prefix}:rules", LEASE_SECONDS)
         await self.redis.expire(f"{prefix}:claimed:{task_id}", TASK_TTL_SECONDS)
         await self.redis.expire(f"{prefix}:task:{task_id}", TASK_TTL_SECONDS)
         return task

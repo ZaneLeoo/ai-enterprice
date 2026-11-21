@@ -41,6 +41,7 @@ from eap_api.knowledge_index import router as knowledge_index_router
 from eap_api.knowledge_permissions import public_router as knowledge_public_router
 from eap_api.knowledge_retrieval import router as knowledge_retrieval_router
 from eap_api.knowledge_workflow import router as knowledge_workflow_router
+from eap_api.memory_routes import router as memory_router
 from eap_api.model_config import ModelConfigurationError
 from eap_api.request_context import request_id_context
 from eap_api.resource_public_routes import skill_router, tool_router
@@ -100,6 +101,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 app.state.artifacts = manager.artifacts
                 app.state.attachments = manager.attachments
                 app.state.compaction = manager.compaction
+                app.state.memories = manager.memories
                 app.state.sandbox = manager.sandbox
                 app.state.run_manager = manager
             yield
@@ -152,7 +154,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response.headers["X-Request-ID"] = request_id
         request_id_context.reset(context_token)
         if request.url.path.startswith(
-            (ADMIN_PATH, "/api/v1/artifacts", "/api/v1/sandbox", "/api/v1/attachments")
+            (
+                ADMIN_PATH,
+                "/api/v1/artifacts",
+                "/api/v1/sandbox",
+                "/api/v1/attachments",
+                "/api/v1/memories",
+            )
         ):
             response.headers["Cache-Control"] = "no-store"
         logger.info(
@@ -233,6 +241,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(run_router)
         app.include_router(artifact_router)
         app.include_router(attachment_router)
+        app.include_router(memory_router)
         app.include_router(sandbox_router)
         app.include_router(workspace_router)
     return app

@@ -14,6 +14,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   CloudIcon,
+  FileTextIcon,
   FolderIcon,
   FolderOpenIcon,
   LaptopIcon,
@@ -32,6 +33,7 @@ import {
   type DesktopApprovalRequest,
   type DesktopFolder,
   type DesktopPermissionMode,
+  type DesktopProjectRules,
   type DesktopRecentFolder,
   type ExecutionMode,
 } from "../../../lib/desktop-bridge";
@@ -53,6 +55,7 @@ export type DesktopWorkspaceState = {
   localWorkspaceAvailable: boolean;
   disabled: boolean;
   localFilesRevision: number;
+  projectRules: DesktopProjectRules | null;
   setMode: (next: ExecutionMode) => Promise<void>;
   chooseFolder: () => Promise<DesktopFolder | null>;
   selectRecentFolder: (folder: DesktopRecentFolder) => Promise<void>;
@@ -99,6 +102,10 @@ export function DesktopWorkspaceProvider({
   const [pendingApproval, setPendingApproval] = useState<DesktopApprovalRequest | null>(null);
   const [notice, setNotice] = useState("");
   const [localFilesRevision, setLocalFilesRevision] = useState(0);
+  const [loadedRules, setLoadedRules] = useState<{
+    folderPath: string;
+    rules: DesktopProjectRules | null;
+  } | null>(null);
   const [artifactSync, setArtifactSync] = useState<Record<string, ArtifactSyncRecord>>({});
   const currentSessionRef = useRef<string | null>(sessionId);
   const autoAttemptedRef = useRef<Set<string>>(new Set());
@@ -150,6 +157,30 @@ export function DesktopWorkspaceProvider({
       cancelled = true;
     };
   }, [bridge, sessionId]);
+
+  // Read-only refresh of workspace-root AGENTS.md when folder or local files change.
+  useEffect(() => {
+    if (!bridge || mode !== "local" || !folder || !bridge.readProjectRules) {
+      return;
+    }
+    const targetPath = folder.path;
+    let cancelled = false;
+    void bridge
+      .readProjectRules(targetPath)
+      .then((rules) => {
+        if (!cancelled) setLoadedRules({ folderPath: targetPath, rules: rules ?? null });
+      })
+      .catch(() => {
+        if (!cancelled) setLoadedRules({ folderPath: targetPath, rules: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [bridge, mode, folder, localFilesRevision]);
+  const projectRules =
+    mode === "local" && folder && loadedRules?.folderPath === folder.path
+      ? loadedRules.rules
+      : null;
 
   // Subscribe to Electron main-process approval requests, dismissals, and directory changes.
   useEffect(() => {
@@ -278,6 +309,9 @@ export function DesktopWorkspaceProvider({
       }
       persistCurrent(targetSessionId, "local", activeFolder, permissionMode);
       const lease = await bridge.lease(activeFolder.path, permissionMode, targetSessionId);
+      if (lease.projectRules !== undefined) {
+        setLoadedRules({ folderPath: activeFolder.path, rules: lease.projectRules ?? null });
+      }
       return lease.workspaceId;
     },
     [bridge, chooseFolder, folder, localWorkspaceAvailable, mode, permissionMode, persistCurrent],
@@ -407,6 +441,7 @@ export function DesktopWorkspaceProvider({
       localWorkspaceAvailable,
       disabled,
       localFilesRevision,
+      projectRules,
       setMode,
       chooseFolder,
       selectRecentFolder,
@@ -431,6 +466,7 @@ export function DesktopWorkspaceProvider({
       localWorkspaceAvailable,
       disabled,
       localFilesRevision,
+      projectRules,
       setMode,
       chooseFolder,
       selectRecentFolder,
@@ -691,6 +727,16 @@ export function DesktopWorkspaceControls() {
               </div>
             </PopoverContent>
           </Popover>
+          {ws.projectRules && (
+            <span
+              data-slot="desktop-project-rules-badge"
+              title={`已只读加载工作区根目录 ${ws.projectRules.filename} 项目规范（${ws.projectRules.bytes} 字节${ws.projectRules.truncated ? "，已截断" : ""}）`}
+              className="border-border/80 bg-muted/50 text-muted-foreground ms-1 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px]"
+            >
+              <FileTextIcon aria-hidden="true" className="size-3 shrink-0" />
+              <span>{ws.projectRules.filename}</span>
+            </span>
+          )}
           {outdatedShell && (
             <span
               data-slot="desktop-shell-outdated"

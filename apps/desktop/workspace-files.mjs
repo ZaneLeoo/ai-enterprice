@@ -32,6 +32,8 @@ const MAX_OFFICE_READ_BYTES = 25 * 1024 * 1024;
 const MAX_PREVIEW_BYTES = 512 * 1024;
 const MAX_PDF_PREVIEW_BYTES = 16 * 1024 * 1024;
 const MAX_TOOL_OUTPUT_CHARS = 28_000;
+const MAX_PROJECT_RULES_BYTES = 32 * 1024;
+const MAX_PROJECT_RULES_CHARS = 8_000;
 const SKIP_WALK_DIRS = new Set(["node_modules", ".venv", "__pycache__", "dist", "build", ".next"]);
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
 
@@ -882,6 +884,58 @@ export async function readSmallFileText(root, relPath) {
   if (!target.stat?.isFile()) throw new Error("目标不是文件。");
   const buf = await readFile(target.path);
   return decodeUtf8Strict(buf);
+}
+
+/**
+ * Read-only loader for workspace-root AGENTS.md project rules (V2-06).
+ * Rejects symlinks/hardlinks/binary files and enforces strict size & char bounds.
+ */
+export async function readWorkspaceProjectRules(root) {
+  const rootCheck = await inspect(root, ".");
+  if (!rootCheck.stat?.isDirectory()) return null;
+  const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
+  const exact = entries.find((entry) => entry.isFile() && entry.name === "AGENTS.md");
+  const fallback =
+    exact ?? entries.find((entry) => entry.isFile() && entry.name.toLowerCase() === "agents.md");
+  if (!fallback) return null;
+  let inspected;
+  try {
+    inspected = await inspect(root, fallback.name);
+  } catch {
+    return null;
+  }
+  if (!inspected.stat?.isFile()) return null;
+  let buf;
+  let truncatedByBytes = false;
+  if (inspected.stat.size > MAX_PROJECT_RULES_BYTES) {
+    const handle = await open(inspected.path, constants.O_RDONLY);
+    try {
+      const slice = Buffer.alloc(MAX_PROJECT_RULES_BYTES);
+      const { bytesRead } = await handle.read(slice, 0, MAX_PROJECT_RULES_BYTES, 0);
+      buf = slice.subarray(0, bytesRead);
+      truncatedByBytes = true;
+    } finally {
+      await handle.close();
+    }
+  } else {
+    buf = await readFile(inspected.path);
+  }
+  if (buf.includes(0)) return null;
+  let text;
+  try {
+    text = new TextDecoder("utf-8", { fatal: !truncatedByBytes }).decode(buf);
+  } catch {
+    return null;
+  }
+  const trimmed = text.replace(/^\uFEFF/, "").trim();
+  if (!trimmed) return null;
+  const truncated = truncatedByBytes || trimmed.length > MAX_PROJECT_RULES_CHARS;
+  return {
+    filename: fallback.name,
+    content: trimmed.slice(0, MAX_PROJECT_RULES_CHARS).trimEnd(),
+    bytes: inspected.stat.size,
+    truncated,
+  };
 }
 
 export function sanitizeArtifactFilename(rawName) {

@@ -17,6 +17,7 @@ from eap_api.workspace import (
     WORKSPACE_TOOL_ID,
     WorkspaceAccess,
     WorkspaceClaimInput,
+    WorkspaceProjectRulesInput,
     WorkspaceRegistration,
     WorkspaceRequest,
     WorkspaceResult,
@@ -51,7 +52,34 @@ async def register_workspace(
     await ensure_session_access(manager.store, principal, str(payload.session_id))
     try:
         await manager.workspace.register(
-            principal.identity, str(payload.workspace_id), str(payload.session_id), payload.secret
+            principal.identity,
+            str(payload.workspace_id),
+            str(payload.session_id),
+            payload.secret,
+            project_rules=payload.project_rules,
+            project_rules_filename=payload.project_rules_filename,
+        )
+    except RedisError:
+        raise ControlError(503, "workspace_unavailable", "工作区服务不可用。") from None
+    return Response(status_code=204)
+
+
+@router.post("/{workspace_id}/rules", status_code=204)
+async def update_workspace_rules(
+    workspace_id: UUID,
+    payload: WorkspaceProjectRulesInput,
+    request: Request,
+    manager: ManagerDep,
+    principal: PrincipalDep,
+) -> Response:
+    check_origin(request)
+    try:
+        await manager.workspace.update_project_rules(
+            principal.identity,
+            str(workspace_id),
+            payload.secret,
+            project_rules=payload.project_rules,
+            project_rules_filename=payload.project_rules_filename,
         )
     except RedisError:
         raise ControlError(503, "workspace_unavailable", "工作区服务不可用。") from None

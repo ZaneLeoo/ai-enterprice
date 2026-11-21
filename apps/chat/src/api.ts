@@ -17,6 +17,14 @@ export type {
 // UI projections also represent optimistic records before the server assigns metadata.
 export type ChatAttachment = components["schemas"]["ChatAttachmentView"];
 export type ContextSummary = components["schemas"]["ContextSummaryView"];
+export type UserMemory = components["schemas"]["UserMemoryView"];
+export type UserMemoryCategory = UserMemory["category"];
+export type UserMemorySource = UserMemory["source"];
+export type UserMemorySettings = components["schemas"]["UserMemorySettingsView"];
+export type UserMemoryList = components["schemas"]["UserMemoryListView"];
+export type UserMemoryCreate = components["schemas"]["UserMemoryCreateInput"];
+export type UserMemoryUpdate = components["schemas"]["UserMemoryUpdateInput"];
+export type UserMemorySettingsUpdate = components["schemas"]["UserMemorySettingsUpdateInput"];
 export type Session = Pick<SessionView, "id" | "title" | "updated_at" | "agent_id" | "status">;
 export type ChatMessage = Pick<ChatMessageView, "id" | "role" | "content" | "status" | "run_id"> &
   Partial<Pick<ChatMessageView, "created_at" | "attachments">>;
@@ -156,6 +164,41 @@ export async function compactSession(sessionId: string): Promise<ContextSummary>
   });
 }
 
+export async function listMemories(): Promise<UserMemoryList> {
+  return api<UserMemoryList>("/memories");
+}
+
+export async function updateMemorySettings(
+  patch: UserMemorySettingsUpdate,
+): Promise<UserMemorySettings> {
+  return api<UserMemorySettings>("/memories/settings", {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function createMemory(input: UserMemoryCreate): Promise<UserMemory> {
+  return api<UserMemory>("/memories", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateMemory(memoryId: string, patch: UserMemoryUpdate): Promise<UserMemory> {
+  return api<UserMemory>(`/memories/${encodeURIComponent(memoryId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteMemory(memoryId: string): Promise<void> {
+  await api<void>(`/memories/${encodeURIComponent(memoryId)}`, { method: "DELETE" });
+}
+
+export async function clearMemories(): Promise<void> {
+  await api<void>("/memories", { method: "DELETE" });
+}
+
 export const controlErrors: Record<string, string> = {
   agent_required: "请先选择一个可用的 Agent 并新建对话。",
   tool_gate_removed: "此次运行已因工具配置更新而中断，请重新发送消息。",
@@ -205,6 +248,11 @@ export const controlErrors: Record<string, string> = {
   compaction_not_needed: "当前对话轮次较少或已是最新压缩状态，暂无需压缩。",
   compaction_failed: "上下文摘要生成失败，请稍后重试。",
   compaction_unavailable: "上下文压缩服务尚未就绪。",
+  memory_duplicate: "已存在相同内容的个人记忆。",
+  memory_sensitive_content: "为保障安全，个人记忆不允许保存密码、密钥或令牌等敏感凭据。",
+  memory_limit_exceeded: "个人记忆数量已达上限（最多 100 条），请先清理旧条目。",
+  memory_not_found: "该条个人记忆不存在或无权访问。",
+  memories_unavailable: "个人记忆服务尚未就绪。",
 };
 
 export function errorText(error: unknown): string {

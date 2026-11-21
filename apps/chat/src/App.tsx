@@ -41,6 +41,7 @@ import {
 import { TodoToolUI } from "./components/assistant-ui/elements/todo-tool.aui";
 import { Thread } from "./components/assistant-ui/elements/thread.aui";
 import { LoginScreen } from "./components/login-screen";
+import { SettingsDialog, type SettingsTab } from "./components/settings-dialog";
 import { ThreadListSidebar } from "./components/assistant-ui/elements/threadlist-sidebar.aui";
 import { WorkOrderCardToolUI } from "./components/assistant-ui/elements/work-order-card.aui";
 import { WorkspaceApprovalCard } from "./components/assistant-ui/elements/workspace-approval-card";
@@ -397,6 +398,7 @@ function WorkspaceBody({
   reportError,
   user,
   onLogout,
+  onAuthRequired,
   chat,
   activeAgentId,
   activeAgent,
@@ -410,6 +412,8 @@ function WorkspaceBody({
   const [webSearchAgent, setWebSearchAgent] = useState<string | null>(null);
   const [selectedModel, setSelectedModel] = useState<string>();
   const [attachmentNotice, setAttachmentNotice] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const showRunOutcome = chat.run != null && !running && chat.run.status !== "succeeded";
   const waitingInput = chat.run?.status === "waiting_input";
   const convertMessages = useMemo(() => createThreadMessageConverter(), []);
@@ -661,7 +665,23 @@ function WorkspaceBody({
           <QuestionToolUI />
           <TodoToolUI />
           <SidebarProvider className="h-dvh min-h-0 overflow-hidden">
-            <ThreadListSidebar user={user} onLogout={onLogout} />
+            <ThreadListSidebar
+              user={user}
+              onLogout={onLogout}
+              onOpenSettings={(nextTab) => {
+                setSettingsTab(nextTab);
+                setSettingsOpen(true);
+              }}
+            />
+            <SettingsDialog
+              open={settingsOpen}
+              onOpenChange={setSettingsOpen}
+              tab={settingsTab}
+              onTabChange={setSettingsTab}
+              user={user}
+              onLogout={onLogout}
+              onAuthRequired={onAuthRequired}
+            />
             <SidebarInset className="min-h-0 min-w-0 flex-row overflow-hidden">
               <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                 <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b px-5">

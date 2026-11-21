@@ -1,5 +1,5 @@
-import type * as React from "react";
-import { LogOutIcon } from "lucide-react";
+import { useState, type ComponentProps } from "react";
+import { BrainIcon, ChevronsUpDownIcon, LogOutIcon, SettingsIcon } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -8,19 +8,24 @@ import {
   SidebarRail,
   SidebarTrigger,
 } from "@/components/ui/sidebar";
-import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Separator } from "@/components/ui/separator";
 import { BrandMark } from "@/components/brand-mark";
 import { ThreadList } from "@/components/assistant-ui/elements/thread-list.aui";
+import type { SettingsTab } from "@/components/settings-dialog";
 import type { UserSession } from "@/api";
 
 export function ThreadListSidebar({
   user,
   onLogout,
+  onOpenSettings,
   ...props
-}: React.ComponentProps<typeof Sidebar> & {
+}: ComponentProps<typeof Sidebar> & {
   user?: UserSession | null | undefined;
   onLogout?: (() => void) | undefined;
+  onOpenSettings?: ((tab: SettingsTab) => void) | undefined;
 }) {
+  const [accountOpen, setAccountOpen] = useState(false);
   const displayName = user?.display_name || user?.username;
   const userInitial = (displayName || "·").trim().slice(0, 1).toUpperCase();
 
@@ -45,40 +50,105 @@ export function ThreadListSidebar({
         <ThreadList />
       </SidebarContent>
       {props.collapsible !== "none" && <SidebarRail />}
-      <SidebarFooter className="aui-sidebar-footer border-t px-3 py-3">
+      <SidebarFooter className="aui-sidebar-footer border-t px-2 py-2.5">
         {user?.authenticated && (user.display_name || user.username) ? (
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="bg-primary-soft text-primary-soft-foreground flex size-7 shrink-0 items-center justify-center rounded-full text-[11px] font-medium">
-                {userInitial}
-              </span>
-              <div className="flex min-w-0 flex-col">
-                <span className="truncate text-xs font-medium">
-                  {user.display_name || user.username}
-                </span>
-                {user.username && (
-                  <span className="text-muted-foreground truncate font-mono text-[11px]">
-                    @{user.username}
+          <Popover open={accountOpen} onOpenChange={setAccountOpen}>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                aria-label="账户菜单"
+                data-slot="eap_account-menu-trigger"
+                className="hover:bg-sidebar-accent focus-visible:ring-ring flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors outline-none focus-visible:ring-2"
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="bg-primary-soft text-primary-soft-foreground flex size-7 shrink-0 items-center justify-center rounded-full text-[11px] font-medium">
+                    {userInitial}
                   </span>
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate text-xs font-medium">{displayName}</span>
+                    {user.username && (
+                      <span className="text-muted-foreground truncate font-mono text-[11px]">
+                        @{user.username}
+                      </span>
+                    )}
+                  </span>
+                </span>
+                <ChevronsUpDownIcon
+                  aria-hidden="true"
+                  className="text-muted-foreground size-3.5 shrink-0"
+                />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent
+              side="top"
+              align="start"
+              sideOffset={8}
+              data-slot="eap_account-menu"
+              className="w-56 rounded-xl p-1.5"
+            >
+              <div className="px-2.5 py-2">
+                <p className="truncate text-xs font-medium">{displayName}</p>
+                {user.username && (
+                  <p className="text-muted-foreground truncate font-mono text-[11px]">
+                    @{user.username}
+                  </p>
                 )}
               </div>
-            </div>
-            {onLogout && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="text-muted-foreground hover:text-foreground size-7 shrink-0 rounded-full"
-                onClick={onLogout}
-                aria-label="退出登录"
-                title="退出登录"
-              >
-                <LogOutIcon className="size-3.5" />
-              </Button>
-            )}
-          </div>
+              <Separator className="my-1" />
+              <div className="flex flex-col gap-0.5">
+                {onOpenSettings && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountOpen(false);
+                        onOpenSettings("general");
+                      }}
+                      className="hover:bg-accent flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors"
+                    >
+                      <SettingsIcon
+                        aria-hidden="true"
+                        className="text-muted-foreground size-3.5 shrink-0"
+                      />
+                      <span>设置</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountOpen(false);
+                        onOpenSettings("memory");
+                      }}
+                      className="hover:bg-accent flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors"
+                    >
+                      <BrainIcon
+                        aria-hidden="true"
+                        className="text-muted-foreground size-3.5 shrink-0"
+                      />
+                      <span>个人记忆</span>
+                    </button>
+                  </>
+                )}
+                {onLogout && (
+                  <>
+                    {onOpenSettings && <Separator className="my-1" />}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountOpen(false);
+                        onLogout();
+                      }}
+                      className="hover:bg-destructive/10 hover:text-destructive flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors"
+                    >
+                      <LogOutIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                      <span>退出登录</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </PopoverContent>
+          </Popover>
         ) : (
-          <p className="text-muted-foreground text-xs">未登录 · 请使用企业账号登录</p>
+          <p className="text-muted-foreground px-1 text-xs">未登录 · 请使用企业账号登录</p>
         )}
       </SidebarFooter>
     </Sidebar>

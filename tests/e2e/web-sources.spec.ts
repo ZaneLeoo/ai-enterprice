@@ -534,6 +534,8 @@ test("仅归档会话也能搜索并按日期分组，退出与重新登录清�
   await expect(sidebar.getByRole("button", { name: "以前的归档", exact: true })).toBeVisible();
   await page.locator('[data-slot="knowledge-sources"]').getByRole("link").click();
   await expect(page.getByRole("dialog")).toContainText("账号原文内容");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "账户菜单" }).click();
   await page.getByRole("button", { name: "退出登录" }).click();
   await expect(page.getByRole("textbox", { name: "用户名", exact: true })).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);

@@ -1,0 +1,717 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import {
+  BrainIcon,
+  CheckIcon,
+  FileTextIcon,
+  Loader2Icon,
+  LogOutIcon,
+  MonitorIcon,
+  MoonIcon,
+  PencilIcon,
+  PlusIcon,
+  SlidersHorizontalIcon,
+  SunIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
+
+import {
+  ApiError,
+  clearMemories,
+  createMemory,
+  deleteMemory,
+  errorText,
+  listMemories,
+  updateMemory,
+  updateMemorySettings,
+  type UserMemory,
+  type UserMemoryCategory,
+  type UserMemorySettings,
+  type UserSession,
+} from "@/api";
+import {
+  MEMORY_CATEGORY_LABELS,
+  MEMORY_CATEGORY_OPTIONS,
+  MEMORY_SOURCE_LABELS,
+} from "@/lib/memory-labels";
+import { useDesktopWorkspace } from "@/components/assistant-ui/elements/desktop-workspace-controls";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
+
+export type SettingsTab = "general" | "memory" | "project-rules";
+
+function formatMemoryDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString("zh-CN", {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+export type SettingsDialogProps = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  tab: SettingsTab;
+  onTabChange: (tab: SettingsTab) => void;
+  user: UserSession | null;
+  onLogout?: (() => void) | undefined;
+  onAuthRequired?: (() => void) | undefined;
+};
+
+export function SettingsDialog({
+  open,
+  onOpenChange,
+  tab,
+  onTabChange,
+  user,
+  onLogout,
+  onAuthRequired,
+}: SettingsDialogProps) {
+  const desktop = useDesktopWorkspace();
+  const isDesktop = Boolean(desktop?.isDesktop);
+  const effectiveTab: SettingsTab = tab === "project-rules" && !isDesktop ? "general" : tab;
+
+  const [loading, setLoading] = useState(false);
+  const [loadedOnce, setLoadedOnce] = useState(false);
+  const [memories, setMemories] = useState<UserMemory[]>([]);
+  const [settings, setSettings] = useState<UserMemorySettings | null>(null);
+  const [maxItems, setMaxItems] = useState(100);
+  const [memoryError, setMemoryError] = useState("");
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  const [draftContent, setDraftContent] = useState("");
+  const [draftCategory, setDraftCategory] = useState<UserMemoryCategory>("preference");
+  const [adding, setAdding] = useState(false);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingContent, setEditingContent] = useState("");
+  const [editingCategory, setEditingCategory] = useState<UserMemoryCategory>("general");
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
+
+  const handleFailure = useCallback(
+    (failure: unknown) => {
+      if (failure instanceof ApiError && failure.code === "user_auth_required") {
+        onOpenChange(false);
+        onAuthRequired?.();
+        return;
+      }
+      setMemoryError(errorText(failure));
+    },
+    [onAuthRequired, onOpenChange],
+  );
+
+  const refreshMemories = useCallback(async () => {
+    setLoading(true);
+    setMemoryError("");
+    try {
+      const data = await listMemories();
+      setSettings(data.settings);
+      setMemories(data.items ?? []);
+      setMaxItems(data.max_items ?? 100);
+      setLoadedOnce(true);
+    } catch (failure) {
+      handleFailure(failure);
+    } finally {
+      setLoading(false);
+    }
+  }, [handleFailure]);
+
+  useEffect(() => {
+    if (!open) return;
+    // Fetch fresh personal memories whenever the Settings dialog opens.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void refreshMemories();
+  }, [open, refreshMemories]);
+
+  async function handleToggle(patch: { enabled?: boolean; auto_extract?: boolean }) {
+    if (savingSettings) return;
+    setSavingSettings(true);
+    setMemoryError("");
+    try {
+      const updated = await updateMemorySettings(patch);
+      setSettings(updated);
+    } catch (failure) {
+      handleFailure(failure);
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
+  async function handleAdd(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = draftContent.trim();
+    if (!trimmed || adding) return;
+    setAdding(true);
+    setMemoryError("");
+    try {
+      const created = await createMemory({ content: trimmed, category: draftCategory });
+      setMemories((prev) => [created, ...prev]);
+      setDraftContent("");
+    } catch (failure) {
+      handleFailure(failure);
+    } finally {
+      setAdding(false);
+    }
+  }
+
+  function startEdit(item: UserMemory) {
+    setEditingId(item.id);
+    setEditingContent(item.content);
+    setEditingCategory(item.category);
+    setMemoryError("");
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setEditingContent("");
+  }
+
+  async function handleSaveEdit(memoryId: string) {
+    const trimmed = editingContent.trim();
+    if (!trimmed || savingEdit) return;
+    setSavingEdit(true);
+    setMemoryError("");
+    try {
+      const updated = await updateMemory(memoryId, {
+        content: trimmed,
+        category: editingCategory,
+      });
+      setMemories((prev) => prev.map((item) => (item.id === memoryId ? updated : item)));
+      setEditingId(null);
+      setEditingContent("");
+    } catch (failure) {
+      handleFailure(failure);
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleDelete(memoryId: string) {
+    if (deletingId) return;
+    setDeletingId(memoryId);
+    setMemoryError("");
+    try {
+      await deleteMemory(memoryId);
+      setMemories((prev) => prev.filter((item) => item.id !== memoryId));
+      if (editingId === memoryId) cancelEdit();
+    } catch (failure) {
+      handleFailure(failure);
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  async function handleClearAll() {
+    if (clearing) return;
+    setClearing(true);
+    setMemoryError("");
+    try {
+      await clearMemories();
+      setMemories([]);
+      setConfirmClear(false);
+      cancelEdit();
+    } catch (failure) {
+      handleFailure(failure);
+    } finally {
+      setClearing(false);
+    }
+  }
+
+  const navItems: Array<{
+    id: SettingsTab;
+    label: string;
+    icon: typeof SlidersHorizontalIcon;
+    count?: number | undefined;
+  }> = [
+    { id: "general", label: "通用", icon: SlidersHorizontalIcon },
+    {
+      id: "memory",
+      label: "个人记忆",
+      icon: BrainIcon,
+      count: loadedOnce ? memories.length : undefined,
+    },
+    ...(isDesktop
+      ? [
+          {
+            id: "project-rules" as const,
+            label: "项目规范",
+            icon: FileTextIcon,
+          },
+        ]
+      : []),
+  ];
+
+  const enabled = settings?.enabled ?? true;
+  const autoExtract = settings?.auto_extract ?? true;
+  const displayName = user?.display_name || user?.username || "当前用户";
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        data-slot="eap_settings-dialog"
+        className="flex h-[560px] max-h-[85dvh] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-[740px] sm:flex-row"
+      >
+        <DialogDescription className="sr-only">
+          管理企好AI 账号信息、外观主题与跨会话个人记忆设置。
+        </DialogDescription>
+
+        {/* Left Navigation Rail */}
+        <aside className="bg-muted/30 flex shrink-0 flex-row items-center gap-1 border-b px-3 py-2.5 sm:w-48 sm:flex-col sm:items-stretch sm:border-r sm:border-b-0 sm:p-3">
+          <DialogTitle className="hidden px-2.5 pt-1 pb-2.5 text-base font-semibold sm:block">
+            设置
+          </DialogTitle>
+          <nav
+            aria-label="设置分类"
+            role="tablist"
+            className="flex flex-1 flex-row gap-1 sm:flex-col"
+          >
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = effectiveTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    setConfirmClear(false);
+                    onTabChange(item.id);
+                  }}
+                  className={cn(
+                    "flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition-colors",
+                    active
+                      ? "bg-background text-foreground font-medium shadow-xs"
+                      : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                  )}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Icon aria-hidden="true" className="size-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.count !== undefined && (
+                    <Badge variant="secondary" className="h-5 px-1.5 text-[11px]">
+                      {item.count}
+                    </Badge>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+
+        {/* Right Detail Panel */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {effectiveTab === "general" && (
+            <div className="flex flex-1 flex-col gap-5 overflow-y-auto p-6">
+              <div>
+                <h2 className="text-base font-semibold">通用设置</h2>
+                <p className="text-muted-foreground mt-1 text-xs">
+                  查看当前登录账号信息与界面外观偏好。
+                </p>
+              </div>
+
+              <section className="rounded-xl border p-4">
+                <h3 className="text-sm font-medium">当前账号</h3>
+                <div className="mt-3 flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="bg-primary-soft text-primary-soft-foreground flex size-9 shrink-0 items-center justify-center rounded-full text-sm font-semibold">
+                      {displayName.trim().slice(0, 1).toUpperCase()}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">{displayName}</p>
+                      <p className="text-muted-foreground truncate text-xs">
+                        {user?.username ? `@${user.username}` : "企业账号"} ·{" "}
+                        {isDesktop ? "企好AI 桌面端" : "企好AI 网页端"}
+                      </p>
+                    </div>
+                  </div>
+                  {onLogout && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        onOpenChange(false);
+                        onLogout();
+                      }}
+                    >
+                      <LogOutIcon aria-hidden="true" />
+                      <span>退出登录</span>
+                    </Button>
+                  )}
+                </div>
+              </section>
+
+              <section className="rounded-xl border p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-medium">外观主题</h3>
+                  <Badge variant="secondary" className="text-[11px]">
+                    深色模式预留中
+                  </Badge>
+                </div>
+                <div className="mt-3 grid grid-cols-3 gap-2.5">
+                  <div
+                    data-slot="theme-option-light"
+                    aria-current="true"
+                    className="border-primary bg-primary-soft/40 flex flex-col gap-1 rounded-lg border px-3 py-2.5"
+                  >
+                    <div className="flex items-center justify-between">
+                      <SunIcon aria-hidden="true" className="text-primary size-4" />
+                      <CheckIcon aria-hidden="true" className="text-primary size-3.5" />
+                    </div>
+                    <span className="text-xs font-medium">浅色</span>
+                    <span className="text-muted-foreground text-[11px]">当前默认</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled
+                    className="border-border/70 bg-muted/20 flex cursor-not-allowed flex-col gap-1 rounded-lg border px-3 py-2.5 text-left opacity-60"
+                  >
+                    <MoonIcon aria-hidden="true" className="text-muted-foreground size-4" />
+                    <span className="text-xs font-medium">深色</span>
+                    <span className="text-muted-foreground text-[11px]">即将支持</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled
+                    className="border-border/70 bg-muted/20 flex cursor-not-allowed flex-col gap-1 rounded-lg border px-3 py-2.5 text-left opacity-60"
+                  >
+                    <MonitorIcon aria-hidden="true" className="text-muted-foreground size-4" />
+                    <span className="text-xs font-medium">跟随系统</span>
+                    <span className="text-muted-foreground text-[11px]">即将支持</span>
+                  </button>
+                </div>
+                <p className="text-muted-foreground mt-2.5 text-[11px]">
+                  界面已预留暗色语义 Token，深色主题将在后续版本统一开放切换。
+                </p>
+              </section>
+            </div>
+          )}
+
+          {effectiveTab === "memory" && (
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-6">
+              <div className="shrink-0">
+                <h2 className="text-base font-semibold">跨会话个人记忆</h2>
+                <p className="text-muted-foreground mt-1 text-xs">
+                  跨会话记住你的长期工作偏好、岗位背景与常用项目，所有记忆仅你本人可见并可随时编辑或删除。
+                </p>
+              </div>
+
+              <div className="mt-4 shrink-0 space-y-3 rounded-xl border p-3.5">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">开启个人记忆</p>
+                    <p className="text-muted-foreground text-xs">
+                      关闭后新对话不再注入或写入任何个人记忆。
+                    </p>
+                  </div>
+                  <Switch
+                    aria-label="开启个人记忆"
+                    checked={enabled}
+                    disabled={savingSettings || loading}
+                    onCheckedChange={(checked) => void handleToggle({ enabled: checked })}
+                  />
+                </div>
+                <Separator />
+                <div className="flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">对话后自动提炼</p>
+                    <p className="text-muted-foreground text-xs">
+                      自动从对话中提炼稳定的偏好与背景并语义去重；关闭后仍支持显式说「请记住…」。
+                    </p>
+                  </div>
+                  <Switch
+                    aria-label="对话后自动提炼"
+                    checked={autoExtract}
+                    disabled={!enabled || savingSettings || loading}
+                    onCheckedChange={(checked) => void handleToggle({ auto_extract: checked })}
+                  />
+                </div>
+              </div>
+
+              <form
+                onSubmit={(e) => void handleAdd(e)}
+                className="mt-3.5 flex shrink-0 items-center gap-2"
+              >
+                <Input
+                  value={draftContent}
+                  onChange={(e) => setDraftContent(e.target.value)}
+                  maxLength={500}
+                  disabled={adding}
+                  aria-label="新增个人记忆内容"
+                  placeholder="手动添加一条记忆，例如：汇报偏好结论先行并使用表格…"
+                  className="h-9 flex-1 text-sm"
+                />
+                <select
+                  aria-label="记忆分类"
+                  value={draftCategory}
+                  onChange={(e) => setDraftCategory(e.target.value as UserMemoryCategory)}
+                  disabled={adding}
+                  className="border-input bg-background focus-visible:ring-ring h-9 shrink-0 rounded-md border px-2.5 py-1 text-sm outline-none focus-visible:ring-2"
+                >
+                  {MEMORY_CATEGORY_OPTIONS.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {MEMORY_CATEGORY_LABELS[cat]}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  type="submit"
+                  size="sm"
+                  className="h-9 shrink-0"
+                  disabled={adding || !draftContent.trim()}
+                >
+                  {adding ? <Loader2Icon className="animate-spin" /> : <PlusIcon />}
+                  <span>添加</span>
+                </Button>
+              </form>
+
+              {memoryError && (
+                <p
+                  role="alert"
+                  className="text-destructive bg-destructive/10 mt-2.5 shrink-0 rounded-lg px-3 py-2 text-xs"
+                >
+                  {memoryError}
+                </p>
+              )}
+
+              <div className="mt-3.5 min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+                {loading && !loadedOnce ? (
+                  <div className="space-y-2">
+                    <Skeleton className="h-14 w-full rounded-lg" />
+                    <Skeleton className="h-14 w-full rounded-lg" />
+                  </div>
+                ) : memories.length === 0 ? (
+                  <div className="border-border/70 bg-muted/20 flex flex-col items-center justify-center rounded-xl border border-dashed px-4 py-8 text-center">
+                    <BrainIcon
+                      aria-hidden="true"
+                      className="text-muted-foreground/60 mb-2 size-6"
+                    />
+                    <p className="text-sm font-medium">还没有保存个人记忆</p>
+                    <p className="text-muted-foreground mt-1 max-w-sm text-xs">
+                      可以在上方手动添加，或在任意对话中直接说「请记住以后汇报优先给结论」。
+                    </p>
+                  </div>
+                ) : (
+                  memories.map((item) => {
+                    const isEditing = editingId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        data-slot="eap_memory-item"
+                        className="bg-card rounded-lg border px-3.5 py-2.5"
+                      >
+                        {isEditing ? (
+                          <div className="space-y-2">
+                            <Textarea
+                              value={editingContent}
+                              onChange={(e) => setEditingContent(e.target.value)}
+                              maxLength={500}
+                              rows={2}
+                              aria-label="编辑记忆内容"
+                              className="min-h-14 text-sm"
+                            />
+                            <div className="flex items-center justify-between gap-2">
+                              <select
+                                aria-label="编辑记忆分类"
+                                value={editingCategory}
+                                onChange={(e) =>
+                                  setEditingCategory(e.target.value as UserMemoryCategory)
+                                }
+                                className="border-input bg-background h-8 rounded-md border px-2 text-xs"
+                              >
+                                {MEMORY_CATEGORY_OPTIONS.map((cat) => (
+                                  <option key={cat} value={cat}>
+                                    {MEMORY_CATEGORY_LABELS[cat]}
+                                  </option>
+                                ))}
+                              </select>
+                              <div className="flex items-center gap-1.5">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={savingEdit}
+                                  onClick={cancelEdit}
+                                >
+                                  <XIcon />
+                                  <span>取消</span>
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={savingEdit || !editingContent.trim()}
+                                  onClick={() => void handleSaveEdit(item.id)}
+                                >
+                                  {savingEdit ? (
+                                    <Loader2Icon className="animate-spin" />
+                                  ) : (
+                                    <CheckIcon />
+                                  )}
+                                  <span>保存</span>
+                                </Button>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm leading-relaxed break-words">{item.content}</p>
+                              <div className="text-muted-foreground mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                                <Badge variant="secondary" className="h-4.5 px-1.5 text-[10px]">
+                                  {MEMORY_CATEGORY_LABELS[item.category]}
+                                </Badge>
+                                <span>{MEMORY_SOURCE_LABELS[item.source]}</span>
+                                {item.updated_at && (
+                                  <span>· {formatMemoryDate(item.updated_at)}</span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-0.5">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                aria-label="编辑记忆"
+                                title="编辑记忆"
+                                className="text-muted-foreground hover:text-foreground size-7"
+                                onClick={() => startEdit(item)}
+                              >
+                                <PencilIcon className="size-3.5" />
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                aria-label="删除记忆"
+                                title="删除记忆"
+                                disabled={deletingId === item.id}
+                                className="text-muted-foreground hover:text-destructive size-7"
+                                onClick={() => void handleDelete(item.id)}
+                              >
+                                {deletingId === item.id ? (
+                                  <Loader2Icon className="size-3.5 animate-spin" />
+                                ) : (
+                                  <Trash2Icon className="size-3.5" />
+                                )}
+                              </Button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="mt-3 flex shrink-0 items-center justify-between border-t pt-3 text-xs">
+                <span className="text-muted-foreground">
+                  已保存 {memories.length} / {maxItems} 条
+                </span>
+                {memories.length > 0 &&
+                  (confirmClear ? (
+                    <div className="flex items-center gap-2">
+                      <span className="text-destructive">确认清空全部个人记忆？</span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 text-xs"
+                        disabled={clearing}
+                        onClick={() => setConfirmClear(false)}
+                      >
+                        取消
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        className="h-7 px-2.5 text-xs"
+                        disabled={clearing}
+                        onClick={() => void handleClearAll()}
+                      >
+                        {clearing ? <Loader2Icon className="animate-spin" /> : null}
+                        <span>确认清空</span>
+                      </Button>
+                    </div>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="text-muted-foreground hover:text-destructive h-7 px-2 text-xs"
+                      onClick={() => setConfirmClear(true)}
+                    >
+                      <Trash2Icon className="size-3.5" />
+                      <span>清空全部</span>
+                    </Button>
+                  ))}
+              </div>
+            </div>
+          )}
+
+          {effectiveTab === "project-rules" && isDesktop && (
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden p-6">
+              <div className="shrink-0">
+                <h2 className="text-base font-semibold">桌面工作区项目规范</h2>
+                <p className="text-muted-foreground mt-1 text-xs">
+                  在本地电脑模式下，系统会自动只读加载工作区根目录的 <code>AGENTS.md</code>{" "}
+                  并注入对话上下文（不会上传至知识库）。
+                </p>
+              </div>
+              {desktop?.mode === "local" && desktop.folder && desktop.projectRules ? (
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border">
+                  <div className="bg-muted/30 flex shrink-0 items-center justify-between gap-2 border-b px-3.5 py-2 text-xs">
+                    <span className="flex items-center gap-1.5 font-medium">
+                      <FileTextIcon aria-hidden="true" className="size-3.5" />
+                      <span>
+                        {desktop.folder.name} / {desktop.projectRules.filename}
+                      </span>
+                    </span>
+                    <span className="text-muted-foreground">
+                      只读生效 · {desktop.projectRules.bytes} 字节
+                      {desktop.projectRules.truncated ? "（已按上限截断）" : ""}
+                    </span>
+                  </div>
+                  <pre className="min-h-0 flex-1 overflow-auto p-3.5 font-mono text-xs leading-relaxed whitespace-pre-wrap">
+                    {desktop.projectRules.content}
+                  </pre>
+                </div>
+              ) : (
+                <div className="border-border/70 bg-muted/20 flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed px-6 text-center">
+                  <FileTextIcon
+                    aria-hidden="true"
+                    className="text-muted-foreground/60 mb-2 size-6"
+                  />
+                  <p className="text-sm font-medium">当前未检测到项目规范文件</p>
+                  <p className="text-muted-foreground mt-1 max-w-md text-xs">
+                    切换到「本地电脑」模式并在所选目录根路径放置 <code>AGENTS.md</code>{" "}
+                    文件后，企好AI 将自动只读加载并在后续对话中遵循该规范。
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

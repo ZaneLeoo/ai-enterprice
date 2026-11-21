@@ -34,6 +34,7 @@ from eap_api.interaction_contract import QuestionAnswer
 from eap_api.knowledge_context import runtime_ticket
 from eap_api.knowledge_contract import KNOWLEDGE_GUIDANCE, KNOWLEDGE_TOOL_ID
 from eap_api.mcp_policy import check_mcp_scope
+from eap_api.memory_service import MemoryService
 from eap_api.model_config import ModelSettings
 from eap_api.questions import QuestionService, answer_question
 from eap_api.run_store import RunStore
@@ -43,7 +44,11 @@ from eap_api.sandbox_service import SandboxService
 from eap_api.secret_vault import unseal
 from eap_api.store import ChatStore, Identity, StoreError
 from eap_api.web_contract import WEB_TOOL_IDS
-from eap_api.workspace import WORKSPACE_TOOL_ID, WorkspaceBroker
+from eap_api.workspace import (
+    WORKSPACE_TOOL_ID,
+    WorkspaceBroker,
+    format_project_rules_for_system_prompt,
+)
 
 
 class RunManager:
@@ -60,10 +65,12 @@ class RunManager:
         self.process_role = process_role
         self.tasks: dict[str, asyncio.Task[None]] = {}
         self.compaction_tasks: set[asyncio.Task[None]] = set()
+        self.memory_tasks: set[asyncio.Task[None]] = set()
         self.owner: AsyncConnection[dict[str, Any]] | None = None
         self.stopping = False
         self.expiry_task: asyncio.Task[None] | None = None
         self.compaction = ContextCompactionService(store, settings)
+        self.memories = MemoryService(store, settings)
         self.attachments = AttachmentService(store, settings)
         self.sandbox = SandboxService(
             store, settings, extra_input_resolver=self.attachments.resolve_for_sandbox
@@ -360,6 +367,14 @@ class RunManager:
                 summary_context = format_summary_for_system_prompt(summary_row)
                 if summary_context:
                     extra_context_parts.insert(0, summary_context)
+                memory_context = await self.memories.prompt_context(identity)
+                if memory_context:
+                    extra_context_parts.insert(0, memory_context)
+                if workspace_id is not None:
+                    project_rules = await self.workspace.project_rules(identity, workspace_id)
+                    rules_context = format_project_rules_for_system_prompt(project_rules)
+                    if rules_context:
+                        extra_context_parts.append(rules_context)
                 if extra_context_parts:
                     prompt = (prompt or "你是企业工作助手，准确、简洁地用中文回答。") + "".join(
                         extra_context_parts
@@ -416,6 +431,9 @@ class RunManager:
                 )
                 await self.runs.finish(run["id"], "succeeded", final_output=reply.reply)
                 self._schedule_compaction(run["session_id"], identity, model)
+                self._schedule_memory_extraction(
+                    run["session_id"], identity, model, str(run["input"]), reply.reply
+                )
         except AgentPaused:
             pass
         except asyncio.CancelledError:
@@ -517,6 +535,31 @@ class RunManager:
         self.compaction_tasks.add(task)
         task.add_done_callback(self.compaction_tasks.discard)
 
+    def _schedule_memory_extraction(
+        self,
+        session_id: str,
+        identity: Identity,
+        model: ModelSettings,
+        user_input: str,
+        assistant_output: str,
+    ) -> None:
+        if self.stopping:
+            return
+
+        async def run_extraction() -> None:
+            try:
+                await self.memories.extract_from_turn(
+                    session_id, identity, model, user_input, assistant_output
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 -- background memory must never break or log secrets.
+                logging.getLogger("eap.api").warning('{"event":"memories.background_failed"}')
+
+        task = asyncio.create_task(run_extraction(), name=f"eap-memory-{session_id[:8]}")
+        self.memory_tasks.add(task)
+        task.add_done_callback(self.memory_tasks.discard)
+
     async def close(self) -> None:
         self.stopping = True
         if self.expiry_task:
@@ -527,6 +570,11 @@ class RunManager:
             for task in pending_compactions:
                 task.cancel()
             await asyncio.gather(*pending_compactions, return_exceptions=True)
+        if self.memory_tasks:
+            pending_memories = list(self.memory_tasks)
+            for task in pending_memories:
+                task.cancel()
+            await asyncio.gather(*pending_memories, return_exceptions=True)
         if self.process_role == "worker":
             run_ids = list(self.tasks)
             tasks = list(self.tasks.values())

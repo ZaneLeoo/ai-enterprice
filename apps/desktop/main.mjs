@@ -15,6 +15,7 @@ import {
   pickAvailableRelativePath,
   readLocalPreview,
   readRawFilePath,
+  readWorkspaceProjectRules,
   safeSegments,
   sanitizeArtifactFilename,
   saveBinaryToWorkspace,
@@ -412,10 +413,22 @@ async function start() {
     if (!PERMISSION_MODES.has(mode) || typeof sessionId !== "string" || !UUID_RE.test(sessionId)) {
       throw new Error("工作区授权参数无效。");
     }
+    const rules = await readWorkspaceProjectRules(root).catch(() => null);
     const existing = leases.get(sessionId);
     if (existing && existing.root === root && !existing.stopped) {
       existing.mode = mode;
-      return { workspaceId: existing.id, root, name: basename(root), mode };
+      await workspaceApi(`/${existing.id}/rules`, {
+        secret: existing.secret,
+        project_rules: rules?.content ?? null,
+        project_rules_filename: rules?.filename ?? null,
+      }).catch(() => undefined);
+      return {
+        workspaceId: existing.id,
+        root,
+        name: basename(root),
+        mode,
+        projectRules: rules,
+      };
     }
     await releaseLease(sessionId);
     const lease = {
@@ -432,10 +445,16 @@ async function start() {
       workspace_id: lease.id,
       session_id: sessionId,
       secret: lease.secret,
+      ...(rules ? { project_rules: rules.content, project_rules_filename: rules.filename } : {}),
     });
     leases.set(sessionId, lease);
     void claimLoop(lease);
-    return { workspaceId: lease.id, root, name: basename(root), mode };
+    return { workspaceId: lease.id, root, name: basename(root), mode, projectRules: rules };
+  });
+
+  handle("eap:read-project-rules", async (rootPath) => {
+    const root = requireAuthorizedRoot(rootPath);
+    return readWorkspaceProjectRules(root);
   });
 
   handle("eap:workspace-mode", async (sessionId, mode) => {

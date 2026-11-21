@@ -107,11 +107,19 @@ export type DesktopFilePreview =
       message: string;
     };
 
+export type DesktopProjectRules = {
+  filename: string;
+  content: string;
+  bytes: number;
+  truncated: boolean;
+};
+
 export type DesktopLeaseReceipt = {
   workspaceId: string;
   root: string;
   name: string;
   mode: DesktopPermissionMode;
+  projectRules?: DesktopProjectRules | null | undefined;
 };
 
 export type DesktopCapabilities = {
@@ -120,6 +128,7 @@ export type DesktopCapabilities = {
   undoChange?: boolean | undefined;
   watchDir?: boolean | undefined;
   dropPath?: boolean | undefined;
+  projectRules?: boolean | undefined;
 };
 
 export type DesktopAppInfo = {
@@ -165,6 +174,7 @@ export type DesktopBridge = {
   ) => () => void;
   listDir: (root: string, relativePath?: string) => Promise<DesktopDirEntry[]>;
   readPreview: (root: string, relativePath: string) => Promise<DesktopFilePreview>;
+  readProjectRules?: (root: string) => Promise<DesktopProjectRules | null>;
   revealInFolder: (root: string, relativePath: string) => Promise<{ ok: boolean }>;
   openPath: (root: string, relativePath: string) => Promise<{ ok: boolean }>;
   saveArtifactToWorkspace?: (

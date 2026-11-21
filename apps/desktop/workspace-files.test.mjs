@@ -8,6 +8,7 @@ import {
   listDirectory,
   performFileTask,
   readLocalPreview,
+  readWorkspaceProjectRules,
   safeSegments,
   sanitizeArtifactFilename,
   saveBinaryToWorkspace,
@@ -400,6 +401,33 @@ describe("桌面本地工作区文件执行器与本地解析", () => {
       );
       await undoWorkspaceChange(dir, deleted.undoSnapshot);
       assert.equal(await readFile(join(dir, "plan.md"), "utf8"), "旧计划\n");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("只读加载工作区根目录 AGENTS.md 并安全截断超长规范", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "eap-rules-"));
+    try {
+      assert.equal(await readWorkspaceProjectRules(dir), null);
+
+      await writeFile(
+        join(dir, "AGENTS.md"),
+        "# 项目规范\n- 所有接口返回统一使用中文提示。\n",
+        "utf8",
+      );
+      const loaded = await readWorkspaceProjectRules(dir);
+      assert.ok(loaded);
+      assert.equal(loaded.filename, "AGENTS.md");
+      assert.equal(loaded.truncated, false);
+      assert.match(loaded.content, /统一使用中文提示/);
+
+      // 超长文件自动按字符上限安全截断
+      await writeFile(join(dir, "AGENTS.md"), "规范条文".repeat(3000), "utf8");
+      const trimmed = await readWorkspaceProjectRules(dir);
+      assert.ok(trimmed);
+      assert.equal(trimmed.truncated, true);
+      assert.ok(trimmed.content.length <= 8000);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

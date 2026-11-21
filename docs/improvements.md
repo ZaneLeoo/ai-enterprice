@@ -1059,4 +1059,17 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 - **Chat 前端官方原语集成（`context-summary-divider.tsx` / `thread.aui.tsx` / `useConversation.ts` / `App.tsx`）**：
   - 使用官方 `CollapsibleRoot` / `CollapsibleTrigger` / `CollapsibleContent` 与 `GenerativeMarkdown` 实现可展开摘要分隔线，通过 `ThreadComponents` 的 `MessageAfter` / `ThreadTop` 槽位精准渲染于已压缩边界轮次正下方（展示压缩轮次、原文字数、模型、更新时间及原文保留说明）；
   - 顶栏右侧新增克制「压缩上下文」按钮（≥3 轮可见，剩余未压缩 ≤2 轮自动禁用）；单轮运行结束后轻量延迟拉取一次 `context_summary` 以即时呈现后台自动压缩结果。
-- **验证**：全量 `pnpm check` 通过（前端 Vitest 115 项、桌面 5 项、API pytest 466 项、RAG 11 项及契约/ESLint/Prettier/TypeScript/Ruff/Pyright 全绿）；Playwright 桌面 7 项回归（含新增 `tests/e2e/compaction.spec.ts`）通过；重建 `api` / `worker` / `chat` 并通过 `scripts/verify-compose.ps1` 与 `0039_context_compaction` 校验；真实浏览器与真实 DeepSeek 端到端实测验证 4 轮对话手动压缩、分隔线落位与展开详情、10 条原始消息零丢失、第 5 轮精准依据摘要复述前 2 轮四项核心事实及刷新持久化，零控制台和 HTTP 异常。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/compaction_service.py` 查询。
+- **验证**：全量 `pnpm check` 通过（前端 Vitest 115 项、桌面 5 项、API pytest 466 项、RAG 11 项及契约/ESLint/Prettier/TypeScript/Ruff/Pyright 全绿）；Playwright 桌面 7 项回归（含新增 `tests/e2e/compaction.spec.ts`）通过；重建 `api` / `worker` / `chat` 并通过 `scripts/verify-compose.ps1` 与 `0039_context_compaction` 校验；真实浏览器与真实 DeepSeek 端到端实测验证 4 轮对话手动压缩、分隔线落位与展开详情、10 条原始消息零丢失、第 5 轮精准依据摘要复述前 2 轮四项核心事实及刷新持久化，零控制台和 HTTP 异常。提交为 `9542348`。
+
+## IMP-110 V2-06 跨会话个人记忆、统一设置弹窗与桌面 AGENTS.md 只读加载
+
+2026-11-21，按已定稿 V2 路线（[v2-roadmap.md](v2-roadmap.md)）完成第 4 项 `V2-06`：
+
+- **跨会话个人记忆与静默提炼去重（`0040_user_memories` + `memory_service.py` / `memory_routes.py` / `run_manager.py`）**：
+  - 新增 `user_memories`（支持 `preference/role/project/fact/general` 分类、`manual/explicit/auto` 来源、唯一规范键与 100 条个人上限）与 `user_memory_settings`（总开关 `enabled`、静默提炼开关 `auto_extract`）；暴露 `/api/v1/memories` 全量接口并加挂 `Cache-Control: no-store`；
+  - 每轮 `succeeded` 后异步以当前会话模型（`thinking=False`、低温、`tracing_context(enabled=False)`）识别显式记住/遗忘及对话中自然透露的稳定偏好与背景，结合规范键与近重复检测原地更新去重并拦截密码/密钥/Token 凭据；开启总开关时自动向系统提示词注入长期记忆与能力声明。
+- **左下角账户菜单与左右分栏「设置」弹窗（`threadlist-sidebar.aui.tsx` / `settings-dialog.tsx` / `ui/switch.tsx` / `memory-labels.ts`）**：
+  - 复用官方 shadcn `Popover`、`Dialog`、`Switch` 原语升级左下角账户入口为弹出菜单（设置 / 个人记忆 / 退出登录），弹出左右分栏「设置」弹窗（仅放真实功能：「通用」含账号信息与深色主题预留位、「个人记忆」含双开关及增删改清全流程、桌面模式下显示「项目规范」只读预览）；同步更新 `@eap/contracts`。
+- **桌面本地工作区只读加载 `AGENTS.md`（`workspace-files.mjs` / `main.mjs` / `preload.cjs` / `workspace.py` / `workspace_routes.py` / `desktop-workspace-controls.tsx`）**：
+  - 新增 `readWorkspaceProjectRules` 安全只读加载工作区根目录 `AGENTS.md`（拒绝符号链接/硬链接/二进制，按 32 KiB / 8,000 字符截断），随租约注册及 `POST /api/v1/desktop-workspaces/{workspace_id}/rules` 存入 Redis 临时键并在 `RunManager.execute` 注入上下文（不入库、释放即清）；桌面底栏与设置弹窗实时呈现加载态。
+- **验证**：全量 `pnpm check` 通过（前端 Vitest 116 项、桌面 6 项、API pytest 472 项、RAG 11 项及全部静态检查）；Playwright 桌面 17 项回归（含新增 `tests/e2e/memories-settings.spec.ts` 及 `web-sources` / `artifact-preview` / `desktop-workspace` / `compaction` / `foundation`）全部通过；重建 `api` / `worker` / `chat` 容器并通过 `scripts/verify-compose.ps1` 与 `0040_user_memories` 校验；真实浏览器与真实 DeepSeek 端到端实测验证手动添加 + 会话 A 自动提炼去重 + 新会话 B 跨会话精准复述并按偏好输出表格 + 内联编辑与清空持久化，零控制台与 HTTP 报错。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/memory_service.py` 查询。

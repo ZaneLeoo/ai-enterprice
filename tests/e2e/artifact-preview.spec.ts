@@ -329,6 +329,7 @@ test("慢请求切换、撤权和失效登录可重试，关闭和退出销毁�
   state.malformed = false;
   await preview(page).getByRole("button", { name: "重新加载" }).click();
   await expectReader(page);
+  await page.getByRole("button", { name: "账户菜单" }).click();
   await page.getByRole("button", { name: "退出登录", exact: true }).click();
   await expect(page.getByRole("button", { name: "登录", exact: true })).toBeVisible();
   await expect(preview(page)).toBeHidden();
