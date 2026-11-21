@@ -14,8 +14,6 @@ import pytest
 from langchain_core.messages import ToolMessage
 from langgraph.prebuilt.tool_node import ToolCallRequest
 from pydantic import ValidationError
-from pypdf import PdfWriter
-from pypdf.generic import DictionaryObject, NameObject, TextStringObject
 
 from eap_api.agent_runtime import AllowedToolsMiddleware
 from eap_api.config import Settings
@@ -29,10 +27,12 @@ from eap_api.sandbox_contract import (
     SandboxOutputFile,
     sandbox_result_slot,
     sandbox_tools,
+    tool_routing_guidance,
 )
 from eap_api.sandbox_service import (
     SandboxFileStorage,
     SandboxService,
+    build_skipped_output_notice,
     sanitize_output_filename,
     validate_sandbox_output,
 )
@@ -47,21 +47,6 @@ def _xlsx_bytes(extra: dict[str, str] | None = None) -> bytes:
             **(extra or {}),
         }.items():
             archive.writestr(name, value)
-    return stream.getvalue()
-
-
-def _pdf_bytes(*, active_js: bool = False) -> bytes:
-    writer = PdfWriter()
-    writer.add_blank_page(width=200, height=200)
-    if active_js:
-        writer.root_object[NameObject("/OpenAction")] = DictionaryObject(
-            {
-                NameObject("/S"): NameObject("/JavaScript"),
-                NameObject("/JS"): TextStringObject("app.alert(1)"),
-            }
-        )
-    stream = io.BytesIO()
-    writer.write(stream)
     return stream.getvalue()
 
 
@@ -122,22 +107,18 @@ def test_validate_sandbox_output_accepts_safe_types() -> None:
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "data",
     )
-    assert validate_sandbox_output("report.pdf", _pdf_bytes())[1:] == (
-        "pdf",
-        "application/pdf",
-        "document",
-    )
 
 
-def test_validate_sandbox_output_rejects_dangerous_outputs() -> None:
+def test_validate_sandbox_output_rejects_dangerous_and_formal_doc_outputs() -> None:
     with pytest.raises(ValueError, match="Unsupported output extension"):
         validate_sandbox_output("chart.svg", b"<svg onload=alert(1)/>")
 
+    for doc_name in ("report.docx", "slides.pptx", "summary.pdf"):
+        with pytest.raises(ValueError, match="Unsupported output extension"):
+            validate_sandbox_output(doc_name, b"placeholder")
+
     with pytest.raises(ValueError, match="Invalid PNG"):
         validate_sandbox_output("fake.png", b"not-a-png")
-
-    with pytest.raises(ValueError, match="Active PDF"):
-        validate_sandbox_output("evil.pdf", _pdf_bytes(active_js=True))
 
     with pytest.raises(ValueError, match="Unsafe Office package"):
         validate_sandbox_output("macro.xlsx", _xlsx_bytes({"xl/vbaProject.bin": "macro"}))
@@ -280,6 +261,51 @@ def test_runner_safe_filename_rules() -> None:
         runner.safe_filename("销售数据_2026.xlsx", runner.INPUT_EXTENSIONS) == "销售数据_2026.xlsx"
     )
     assert runner.safe_filename("trend.png", runner.PYTHON_OUTPUT_EXTENSIONS) == "trend.png"
+    assert runner.safe_filename("brief.docx", runner.INPUT_EXTENSIONS) == "brief.docx"
+    assert runner.safe_filename("deck.pptx", runner.INPUT_EXTENSIONS) == "deck.pptx"
+    assert runner.safe_filename("spec.pdf", runner.INPUT_EXTENSIONS) == "spec.pdf"
+    for blocked_out in ("report.docx", "slides.pptx", "report.pdf", "plot.svg"):
+        with pytest.raises(ValueError):
+            runner.safe_filename(blocked_out, runner.PYTHON_OUTPUT_EXTENSIONS)
     for bad in ("../a.csv", "sub/a.csv", ".env", "run.exe", "plot.svg", "a\\b.csv", "noext"):
         with pytest.raises(ValueError):
             runner.safe_filename(bad, runner.INPUT_EXTENSIONS)
+
+
+def test_skipped_output_notice_guides_office_tools() -> None:
+    pptx_hint = build_skipped_output_notice(["q3_deck.pptx"], [])
+    assert "create_presentation" in pptx_hint
+    assert "create_document" not in pptx_hint
+    assert "q3_deck.pptx" in pptx_hint
+
+    mixed_hint = build_skipped_output_notice(["report.docx", "bad.svg"], ["report.docx"])
+    assert "create_document" in mixed_hint
+    assert "bad.svg" in mixed_hint
+    assert mixed_hint.count("report.docx") == 1
+
+    assert build_skipped_output_notice([], []) == ""
+
+
+def test_tool_routing_guidance_adapts_to_bound_tools() -> None:
+    full = tool_routing_guidance(
+        {
+            "run_python",
+            "present",
+            "create_document",
+            "create_presentation",
+            "create_spreadsheet",
+        }
+    )
+    assert "present" in full
+    assert "不要重复用 Matplotlib" in full
+    assert "create_document / create_presentation" in full
+    assert "create_spreadsheet" in full
+
+    python_only = tool_routing_guidance({"run_python"})
+    assert "未绑定交互看板工具 present" in python_only
+    assert "create_document" not in python_only
+
+    present_and_office = tool_routing_guidance({"present", "create_document"})
+    assert "界面展示与文件导出分工" in present_and_office
+
+    assert tool_routing_guidance({"get_current_time"}) == ""

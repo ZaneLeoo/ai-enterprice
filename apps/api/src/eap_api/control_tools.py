@@ -235,7 +235,7 @@ async def list_tools(
             FROM control_tools t
             LEFT JOIN control_tool_versions v
               ON v.tool_id = t.id AND v.version = COALESCE(t.current_version, t.observed_version)
-            WHERE (%s::text IS NULL OR concat_ws(' ',t.display_name,t.name,t.notes,t.id) ILIKE '%%'||%s::text||'%%')
+            WHERE (%s::text IS NULL OR concat_ws(' ',t.display_name,t.name,t.notes,t.id,COALESCE(v.spec->>'description','')) ILIKE '%%'||%s::text||'%%')
             AND (%s::boolean IS NULL OR t.enabled=%s::boolean)
             AND (%s::text IS NULL OR t.source=%s::text)"""),
             params=(query.keyword, query.keyword, query.enabled, query.enabled, source, source),

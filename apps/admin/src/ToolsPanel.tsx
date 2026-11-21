@@ -4,16 +4,20 @@ import {
   Button,
   Card,
   Col,
+  Collapse,
+  Descriptions,
+  Divider,
   Drawer,
   Empty,
   Flex,
   Form,
   Input,
   Row,
-  Spin,
   Segmented,
   Space,
+  Spin,
   Table,
+  Tag,
   Tooltip,
   Typography,
 } from "antd";
@@ -23,8 +27,113 @@ import { McpLogo } from "./ProviderLogos";
 import type { PanelProps, Tool, ToolVersion } from "./catalog";
 import { useAdminPage, useResourceQuery } from "./pagination";
 import { ResourcePager, ResourceStatus } from "./ResourceListParts";
+import { parseToolParams, type ToolParamRow } from "./toolSchema";
+
+function toolVersionMeta(tool: Tool): {
+  pending: boolean;
+  shortLabel: string;
+  fullLabel: string;
+  tagColor: string;
+} {
+  const pending = tool.current_version !== tool.observed_version || tool.current_version === null;
+  if (pending) {
+    if (tool.observed_version === null) {
+      return {
+        pending: true,
+        shortLabel: "远端已移除",
+        fullLabel: "远端已移除",
+        tagColor: "error",
+      };
+    }
+    return {
+      pending: true,
+      shortLabel: `v${tool.observed_version} 待确认`,
+      fullLabel: `已发现 v${tool.observed_version}（当前 ${tool.current_version ? `v${tool.current_version}` : "未确认"}，待确认）`,
+      tagColor: "warning",
+    };
+  }
+  const current = tool.current_version!;
+  return {
+    pending: false,
+    shortLabel: current > 1 ? `v${current}` : "",
+    fullLabel: `v${current}`,
+    tagColor: "blue",
+  };
+}
+
+function toolSourceLabel(tool: Tool): string {
+  if (tool.source === "builtin") return "内置工具";
+  if (tool.source === "mcp") {
+    return `MCP 工具${tool.server_id ? ` · ${tool.server_id}` : ""}`;
+  }
+  return tool.source;
+}
+
+function ToolParamsTable({ schema }: { schema: Record<string, unknown> | undefined }) {
+  const rows = parseToolParams(schema);
+  if (!rows.length) {
+    return (
+      <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+        该工具无需传入参数。
+      </Typography.Text>
+    );
+  }
+  return (
+    <Table<ToolParamRow>
+      size="small"
+      bordered
+      rowKey="name"
+      pagination={false}
+      dataSource={rows}
+      {...(rows.length > 8 ? { scroll: { y: 300 } } : {})}
+      columns={[
+        {
+          title: "参数名",
+          dataIndex: "name",
+          width: 170,
+          render: (name: string, row) => (
+            <Space size={6} wrap>
+              <Typography.Text code>{name}</Typography.Text>
+              {row.required && <Tag color="red">必填</Tag>}
+            </Space>
+          ),
+        },
+        {
+          title: "类型",
+          dataIndex: "typeLabel",
+          width: 150,
+          render: (typeLabel: string, row) => (
+            <Flex vertical gap={2}>
+              <Typography.Text code style={{ fontSize: 12 }}>
+                {typeLabel}
+              </Typography.Text>
+              {row.defaultText && (
+                <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
+                  默认：{row.defaultText}
+                </Typography.Text>
+              )}
+            </Flex>
+          ),
+        },
+        {
+          title: "参数说明",
+          dataIndex: "description",
+          render: (description: string) =>
+            description ? (
+              <Typography.Text style={{ fontSize: 12.5 }}>{description}</Typography.Text>
+            ) : (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                —
+              </Typography.Text>
+            ),
+        },
+      ]}
+    />
+  );
+}
 
 export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
+  const [viewingState, setViewingState] = useState<{ id: string; fallback: Tool } | null>(null);
   const [editing, setEditing] = useState<Tool | null>(null);
   const query = useResourceQuery("tools");
   const sourceFilter = ["builtin", "mcp"].includes(query.read("source"))
@@ -46,6 +155,13 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
   );
   const [history, setHistory] = useState<{ tool: Tool; versions: ToolVersion[] } | null>(null);
   const [form] = Form.useForm<{ display_name: string; notes: string }>();
+
+  const viewing = viewingState
+    ? (data.tools.find((item) => item.id === viewingState.id) ??
+      result.items.find((item) => item.id === viewingState.id) ??
+      viewingState.fallback)
+    : null;
+
   async function update(
     row: Tool,
     values: { display_name?: string; notes?: string; enabled?: boolean },
@@ -65,6 +181,20 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
       "工具配置已保存",
     );
   }
+
+  function openVersions(tool: Tool) {
+    void read(`tool-versions-${tool.id}`, async () => {
+      const versions = await adminApi<ToolVersion[]>(
+        `/tools/${encodeURIComponent(tool.id)}/versions`,
+      );
+      setHistory({ tool, versions });
+    });
+  }
+
+  const viewingVersion = viewing ? toolVersionMeta(viewing) : null;
+  const viewingParams = viewing ? parseToolParams(viewing.input_schema) : [];
+  const editingVersion = editing ? toolVersionMeta(editing) : null;
+  const editingParams = editing ? parseToolParams(editing.input_schema) : [];
 
   return (
     <>
@@ -93,12 +223,12 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
             maxLength={200}
             allowClear
             aria-label="搜索工具"
-            placeholder="搜索工具名称或调用名..."
+            placeholder="搜索工具名称、调用名或说明..."
             onSearch={(value) => query.update({ q: value.trim() }, true)}
           />
           <Typography.Text type="secondary" className="eap-resource-hint">
             工具说明来源{" "}
-            <Tooltip title="工具说明由代码或 MCP 发现维护，后台可编辑显示名称与管理备注。">
+            <Tooltip title="工具说明与参数由代码或 MCP 协议维护，点击卡片可查看完整定义；后台可编辑显示名称与管理备注。">
               <HelpCircle size={14} />
             </Tooltip>
           </Typography.Text>
@@ -108,15 +238,8 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
           {result.items.length ? (
             <Row gutter={[16, 16]}>
               {result.items.map((tool) => {
-                const pending =
-                  tool.current_version !== tool.observed_version || tool.current_version === null;
-                const version = pending
-                  ? tool.observed_version === null
-                    ? "远端已移除"
-                    : `v${tool.observed_version} 待确认`
-                  : tool.current_version! > 1
-                    ? `v${tool.current_version}`
-                    : "";
+                const version = toolVersionMeta(tool);
+                const summary = tool.description?.trim() || tool.notes.trim() || "暂无工具说明";
                 return (
                   <Col key={tool.id} xs={24} lg={12} xl={8} xxl={6}>
                     <Card
@@ -124,6 +247,13 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
                       aria-label={tool.display_name}
                       className="eap-resource-card eap-compact-card"
                     >
+                      <button
+                        type="button"
+                        className="eap-resource-card-open"
+                        aria-label={`查看 ${tool.display_name} 详情`}
+                        title={`查看 ${tool.display_name} 详情`}
+                        onClick={() => setViewingState({ id: tool.id, fallback: tool })}
+                      />
                       <div className="eap-resource-card-head">
                         <span
                           className={`eap-resource-icon ${tool.source === "mcp" ? "is-purple" : "is-blue"}`}
@@ -134,7 +264,7 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
                           <Typography.Text strong ellipsis={{ tooltip: tool.display_name }}>
                             {tool.display_name}
                           </Typography.Text>
-                          {(tool.name !== tool.display_name || version) && (
+                          {(tool.name !== tool.display_name || version.shortLabel) && (
                             <div className="eap-tool-sub">
                               {tool.name !== tool.display_name && (
                                 <Typography.Text
@@ -144,12 +274,16 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
                                   {tool.name}
                                 </Typography.Text>
                               )}
-                              {version && (
+                              {version.shortLabel && (
                                 <span
-                                  className={`eap-tool-version ${pending ? "is-pending" : ""}`}
-                                  title={pending ? "远端版本与当前版本不一致，待确认" : "当前版本"}
+                                  className={`eap-tool-version ${version.pending ? "is-pending" : ""}`}
+                                  title={
+                                    version.pending
+                                      ? "远端版本与当前版本不一致，待确认"
+                                      : "当前版本"
+                                  }
                                 >
-                                  {version}
+                                  {version.shortLabel}
                                 </span>
                               )}
                             </div>
@@ -163,34 +297,30 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
                           onChange={(enabled) => void update(tool, { enabled })}
                         />
                       </div>
+                      <Typography.Paragraph
+                        type="secondary"
+                        className="eap-card-desc eap-tool-desc"
+                        ellipsis={{ rows: 2 }}
+                      >
+                        {summary}
+                      </Typography.Paragraph>
                       <div className="eap-resource-card-foot">
                         <Typography.Text
                           className="eap-resource-source"
                           ellipsis={{ tooltip: tool.id }}
                         >
-                          {tool.source === "builtin"
-                            ? "内置工具"
-                            : tool.source === "mcp"
-                              ? `MCP 工具${tool.server_id ? ` · ${tool.server_id}` : ""}`
-                              : tool.source}
+                          {toolSourceLabel(tool)}
                         </Typography.Text>
-                        <Space size={4}>
+                        <Space size={4} className="eap-card-actions">
                           <Button size="small" type="text" onClick={() => setEditing(tool)}>
                             编辑
                           </Button>
                           <Button
                             size="small"
                             type="text"
-                            loading={busy === "tool-versions"}
+                            loading={busy === `tool-versions-${tool.id}`}
                             disabled={!!busy}
-                            onClick={() =>
-                              void read("tool-versions", async () => {
-                                const versions = await adminApi<ToolVersion[]>(
-                                  `/tools/${encodeURIComponent(tool.id)}/versions`,
-                                );
-                                setHistory({ tool, versions });
-                              })
-                            }
+                            onClick={() => openVersions(tool)}
                           >
                             版本历史
                           </Button>
@@ -214,14 +344,164 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
           }
         />
       </div>
+
+      <Drawer
+        title={
+          viewing ? (
+            <Space size={8} wrap>
+              <span
+                className="eap-agent-avatar"
+                style={{
+                  width: 28,
+                  height: 28,
+                  background: viewing.source === "mcp" ? "#f6efff" : "#eff4ff",
+                  color: viewing.source === "mcp" ? "#7c4dff" : "#155eef",
+                }}
+              >
+                {viewing.source === "builtin" ? <Wrench size={15} /> : <McpLogo size={15} />}
+              </span>
+              <span>{viewing.display_name}</span>
+              <Tag color={viewing.enabled ? "success" : "default"}>
+                {viewing.enabled ? "已启用" : "已停用"}
+              </Tag>
+              {viewingVersion && (
+                <Tag color={viewingVersion.tagColor}>{viewingVersion.fullLabel}</Tag>
+              )}
+            </Space>
+          ) : (
+            "工具详情"
+          )
+        }
+        open={!!viewing}
+        onClose={() => setViewingState(null)}
+        size="large"
+        destroyOnHidden
+        footer={
+          viewing && (
+            <Flex justify="space-between" align="center" gap={8}>
+              <Button
+                loading={busy === `tool-versions-${viewing.id}`}
+                disabled={!!busy}
+                onClick={() => openVersions(viewing)}
+              >
+                版本历史
+              </Button>
+              <Space size={8}>
+                <Button onClick={() => setViewingState(null)}>关闭</Button>
+                <Button type="primary" onClick={() => setEditing(viewing)}>
+                  编辑配置
+                </Button>
+              </Space>
+            </Flex>
+          )
+        }
+      >
+        {viewing && viewingVersion && (
+          <Flex vertical gap={18}>
+            <Descriptions bordered size="small" column={2}>
+              <Descriptions.Item label="工具 ID">
+                <Typography.Text code copyable>
+                  {viewing.id}
+                </Typography.Text>
+              </Descriptions.Item>
+              <Descriptions.Item label="模型调用名">
+                <Typography.Text code copyable>
+                  {viewing.name}
+                </Typography.Text>
+              </Descriptions.Item>
+              <Descriptions.Item label="工具来源">{toolSourceLabel(viewing)}</Descriptions.Item>
+              <Descriptions.Item label="版本状态">{viewingVersion.fullLabel}</Descriptions.Item>
+            </Descriptions>
+
+            <div>
+              <Flex justify="space-between" align="center" style={{ marginBottom: 8 }}>
+                <Space size={6}>
+                  <Typography.Text strong>模型可见说明</Typography.Text>
+                  <Tag>{viewing.source === "builtin" ? "代码维护" : "MCP 协议同步"}</Tag>
+                </Space>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  大模型依据此说明决定何时调用该工具
+                </Typography.Text>
+              </Flex>
+              <div className="eap-tool-detail-box">
+                <Typography.Paragraph
+                  style={{ marginBottom: 0, whiteSpace: "pre-wrap" }}
+                  copyable={Boolean(viewing.description?.trim())}
+                >
+                  {viewing.description?.trim() || "暂无模型说明"}
+                </Typography.Paragraph>
+              </div>
+            </div>
+
+            <div>
+              <Flex justify="space-between" align="center" style={{ marginBottom: 8 }}>
+                <Typography.Text strong>管理备注</Typography.Text>
+                <Button size="small" type="link" onClick={() => setEditing(viewing)}>
+                  {viewing.notes.trim() ? "编辑备注" : "添加备注"}
+                </Button>
+              </Flex>
+              <div className="eap-tool-detail-box">
+                {viewing.notes.trim() ? (
+                  <Typography.Paragraph style={{ marginBottom: 0, whiteSpace: "pre-wrap" }}>
+                    {viewing.notes}
+                  </Typography.Paragraph>
+                ) : (
+                  <Typography.Text type="secondary">
+                    暂无管理备注（仅管理后台可见，可用于记录适用场景与内部约定）。
+                  </Typography.Text>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <Flex justify="space-between" align="center" style={{ marginBottom: 8 }}>
+                <Typography.Text strong>输入参数（{viewingParams.length}）</Typography.Text>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  只读 · 由工具 Schema 声明
+                </Typography.Text>
+              </Flex>
+              <Flex vertical gap={10}>
+                <ToolParamsTable schema={viewing.input_schema} />
+                <Collapse
+                  size="small"
+                  items={[
+                    {
+                      key: "raw-schema",
+                      label: "查看完整 JSON Schema",
+                      children: (
+                        <Input.TextArea
+                          readOnly
+                          aria-label={`${viewing.display_name} JSON Schema`}
+                          autoSize={{ minRows: 6, maxRows: 20 }}
+                          style={{
+                            fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+                            fontSize: 12,
+                          }}
+                          value={JSON.stringify(viewing.input_schema ?? {}, null, 2)}
+                        />
+                      ),
+                    },
+                  ]}
+                />
+              </Flex>
+            </div>
+          </Flex>
+        )}
+      </Drawer>
+
       <Drawer
         title={
           <Space size={8}>
             <span
               className="eap-agent-avatar"
-              style={{ width: 28, height: 28, background: "#eff4ff", color: "#155eef" }}
+              style={{
+                width: 28,
+                height: 28,
+                background: editing?.source === "mcp" ? "#f6efff" : "#eff4ff",
+                color: editing?.source === "mcp" ? "#7c4dff" : "#155eef",
+              }}
             >
-              <Wrench size={15} />
+              {editing?.source === "mcp" ? <McpLogo size={15} /> : <Wrench size={15} />}
             </span>
             <span>{`编辑工具 · ${editing?.display_name ?? ""}`}</span>
           </Space>
@@ -267,12 +547,64 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
             >
               <Input maxLength={100} />
             </Form.Item>
-            <Form.Item name="notes" label="管理备注">
-              <Input.TextArea rows={3} maxLength={500} />
+            <Form.Item name="notes" label="管理备注" style={{ marginBottom: 0 }}>
+              <Input.TextArea
+                rows={3}
+                maxLength={500}
+                placeholder="可选：补充业务使用说明或运维注意事项（仅后台可见，不影响大模型调用契约）"
+              />
             </Form.Item>
           </div>
         </Form>
+
+        {editing && editingVersion && (
+          <>
+            <Divider style={{ margin: "16px 0" }} />
+            <Flex vertical gap={12}>
+              <Flex justify="space-between" align="center">
+                <Typography.Text strong>工具定义参考（只读）</Typography.Text>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  由代码或 MCP 协议版本化维护
+                </Typography.Text>
+              </Flex>
+              <Descriptions bordered size="small" column={2}>
+                <Descriptions.Item label="工具 ID">
+                  <Typography.Text code>{editing.id}</Typography.Text>
+                </Descriptions.Item>
+                <Descriptions.Item label="模型调用名">
+                  <Typography.Text code>{editing.name}</Typography.Text>
+                </Descriptions.Item>
+                <Descriptions.Item label="工具来源">{toolSourceLabel(editing)}</Descriptions.Item>
+                <Descriptions.Item label="当前版本">{editingVersion.fullLabel}</Descriptions.Item>
+              </Descriptions>
+              <div>
+                <Typography.Text
+                  type="secondary"
+                  style={{ display: "block", fontSize: 12, marginBottom: 6 }}
+                >
+                  模型可见说明
+                </Typography.Text>
+                <div className="eap-tool-detail-box">
+                  <Typography.Paragraph style={{ marginBottom: 0, whiteSpace: "pre-wrap" }}>
+                    {editing.description?.trim() || "暂无模型说明"}
+                  </Typography.Paragraph>
+                </div>
+              </div>
+              <Collapse
+                size="small"
+                items={[
+                  {
+                    key: "edit-params",
+                    label: `查看输入参数定义（${editingParams.length} 项）`,
+                    children: <ToolParamsTable schema={editing.input_schema} />,
+                  },
+                ]}
+              />
+            </Flex>
+          </>
+        )}
       </Drawer>
+
       <Drawer
         title={`${history?.tool.display_name ?? ""} · 版本历史`}
         open={!!history}
@@ -284,7 +616,7 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
           dataSource={history?.versions}
           pagination={false}
           columns={[
-            { title: "版本", dataIndex: "version" },
+            { title: "版本", dataIndex: "version", width: 80, render: (v: number) => `v${v}` },
             { title: "说明", render: (_, row) => row.spec.description },
           ]}
           expandable={{

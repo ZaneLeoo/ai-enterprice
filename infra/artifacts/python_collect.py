@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 ALLOWED_EXTENSIONS = frozenset(
-    {"png", "jpg", "jpeg", "webp", "csv", "xlsx", "json", "txt", "md", "pdf", "docx", "pptx"}
+    {"png", "jpg", "jpeg", "webp", "csv", "xlsx", "json", "txt", "md"}
 )
 MAX_FILES = 8
 MAX_FILE_BYTES = 10_000_000

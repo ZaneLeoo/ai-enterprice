@@ -61,6 +61,7 @@ from eap_api.sandbox_contract import (
     SANDBOX_TOOL_NAME,
     sandbox_receipt,
     sandbox_result_slot,
+    tool_routing_guidance,
 )
 from eap_api.web_contract import WEB_GUIDANCE, WEB_TOOL_NAMES, web_previews, web_sources
 from eap_api.workspace import (
@@ -462,6 +463,9 @@ class AgentRuntime:
             and SANDBOX_GUIDANCE not in system_prompt_text
         ):
             system_prompt_text = f"{system_prompt_text}\n{SANDBOX_GUIDANCE}"
+        routing_guidance = tool_routing_guidance({tool.name for tool in tools})
+        if routing_guidance and routing_guidance not in system_prompt_text:
+            system_prompt_text = f"{system_prompt_text}\n{routing_guidance}"
         if any(tool.name == "ask_user_question" for tool in tools):
             system_prompt_text = f"{system_prompt_text}\n{QUESTION_GUIDANCE}"
         if (

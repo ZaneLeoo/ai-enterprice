@@ -19,8 +19,6 @@ from typing import Any, cast
 from uuid import UUID, uuid4
 from xml.etree import ElementTree
 
-from pypdf import PdfReader
-
 from eap_api.agent_catalog import authorize_snapshot_resource
 from eap_api.artifact_provider import DockerProvider, PythonExecutionProvider
 from eap_api.artifact_storage import MAX_STORAGE_BYTES
@@ -65,65 +63,12 @@ def sanitize_output_filename(raw_name: str) -> tuple[str, str]:
     return f"{clean_stem}.{extension}", extension
 
 
-def _validate_pdf_safe(data: bytes) -> None:
-    if not data.startswith(b"%PDF-"):
-        raise ValueError("Invalid PDF header")
-    reader = PdfReader(io.BytesIO(data))
-    if reader.is_encrypted or not 1 <= len(reader.pages) <= 200:
-        raise ValueError("PDF must be unencrypted and contain 1 to 200 pages")
-    root = cast(Any, reader.trailer["/Root"])
-    names = root.get("/Names", {})
-    if hasattr(names, "get_object"):
-        names = names.get_object()
-    opening = root.get("/OpenAction")
-    if hasattr(opening, "get_object"):
-        opening = opening.get_object()
-    if (
-        opening is not None
-        and not isinstance(opening, list)
-        and (
-            not isinstance(opening, dict)
-            or cast(dict[str, Any], opening).get("/S") != "/GoTo"
-            or "/Next" in opening
-        )
-    ):
-        raise ValueError("Active PDF open action is not allowed")
-    if any(key in root for key in ("/AA", "/AcroForm")) or any(
-        key in names for key in ("/JavaScript", "/EmbeddedFiles")
-    ):
-        raise ValueError("Active PDF content is not allowed")
-    for page in reader.pages:
-        if "/AA" in page:
-            raise ValueError("Active PDF page action is not allowed")
-        for ref in page.get("/Annots", []):
-            annot = ref.get_object()
-            action = annot.get("/A")
-            if action:
-                action = action.get_object()
-                if (
-                    action.get("/S") not in {"/GoTo", "/URI"}
-                    or "/Next" in action
-                    or (
-                        action.get("/S") == "/URI"
-                        and not str(action.get("/URI", "")).startswith(("https://", "http://"))
-                    )
-                ):
-                    raise ValueError("Unsafe PDF annotation action")
-            if "/AA" in annot or annot.get("/Subtype") in {
-                "/FileAttachment",
-                "/RichMedia",
-                "/Screen",
-                "/Widget",
-            }:
-                raise ValueError("Unsafe PDF annotation subtype")
-
-
 def _validate_ooxml_safe(data: bytes, extension: str) -> None:
     expected = {
-        "docx": "word/document.xml",
         "xlsx": "xl/workbook.xml",
-        "pptx": "ppt/presentation.xml",
     }
+    if extension not in expected:
+        raise ValueError("Unsupported Office output extension")
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         entries = archive.infolist()
         names = [item.filename for item in entries]
@@ -191,15 +136,52 @@ def validate_sandbox_output(raw_name: str, data: bytes) -> tuple[str, str, str, 
         raise ValueError("Invalid JPEG image output")
     if extension == "webp" and (len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WEBP"):
         raise ValueError("Invalid WebP image output")
-    if extension == "pdf":
-        _validate_pdf_safe(data)
-    if extension in {"xlsx", "docx", "pptx"}:
+    if extension == "xlsx":
         _validate_ooxml_safe(data, extension)
     if extension in {"csv", "json", "txt", "md"}:
         if b"\x00" in data:
             raise ValueError("Text output contains binary null bytes")
         data.decode("utf-8")
     return filename, extension, mime_type, kind
+
+
+def build_skipped_output_notice(skipped: list[str], rejected: list[str]) -> str:
+    """Build actionable stderr hints, especially guiding models to Office tools for docx/pptx/pdf."""
+    seen: list[str] = []
+    for raw in [*skipped, *rejected]:
+        clean = PurePosixPath(str(raw).replace("\\", "/")).name.strip()
+        if clean and clean not in seen:
+            seen.append(clean)
+    if not seen:
+        return ""
+
+    doc_files: list[str] = []
+    other_files: list[str] = []
+    doc_exts: set[str] = set()
+    for name in seen:
+        ext = name.rsplit(".", 1)[1].lower() if "." in name else ""
+        if ext in {"docx", "pptx", "pdf"}:
+            doc_files.append(name)
+            doc_exts.add(ext)
+        else:
+            other_files.append(name)
+
+    notes: list[str] = []
+    if doc_files:
+        tools: list[str] = []
+        if "docx" in doc_exts or "pdf" in doc_exts:
+            tools.append("create_document")
+        if "pptx" in doc_exts or "pdf" in doc_exts:
+            tools.append("create_presentation")
+        tool_hint = " / ".join(dict.fromkeys(tools))
+        notes.append(
+            f"提示：run_python 仅支持输出图片与数据文件（png/jpg/webp/csv/xlsx/json/txt/md），"
+            f"已拦截文档输出（{', '.join(doc_files[:5])}）。"
+            f"请改用 {tool_hint} 工具交付正式文档与 PDF 预览（本轮沙箱已产出的数据与图表会自动挂载）。"
+        )
+    if other_files:
+        notes.append(f"已忽略不支持、超限或未通过安全校验的输出文件: {', '.join(other_files[:5])}")
+    return "\n".join(notes)
 
 
 def sandbox_file_view(row: dict[str, Any]) -> SandboxOutputFile:
@@ -447,9 +429,15 @@ class SandboxService:
             bool(outcome.get("stderr_truncated", False))
             or len(str(outcome.get("stderr", ""))) > MAX_STDERR_RETURN_CHARS
         )
-        if rejected_outputs:
-            note = f"已忽略未通过安全校验的输出文件: {', '.join(rejected_outputs[:5])}"
-            stderr = f"{stderr}\n{note}".strip() if stderr else note
+        raw_skipped_obj: Any = outcome.get("skipped") if outcome.get("ok") else []
+        skipped_names = (
+            [str(item) for item in cast(list[Any], raw_skipped_obj) if isinstance(item, str)]
+            if isinstance(raw_skipped_obj, list)
+            else []
+        )
+        notice = build_skipped_output_notice(skipped_names, rejected_outputs)
+        if notice:
+            stderr = f"{stderr}\n{notice}".strip() if stderr else notice
 
         receipt = SandboxExecutionReceipt(
             title=payload.title,

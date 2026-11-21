@@ -570,6 +570,25 @@
   -webkit-line-clamp: 2;
 }
 
+.eap-compact-card .eap-tool-desc.ant-typography {
+  margin: 0;
+  min-height: 36px;
+}
+
+.eap-card-actions {
+  position: relative;
+  z-index: 2;
+}
+
+.eap-tool-detail-box {
+  padding: 12px 14px;
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  background: #fafafa;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
 .eap-compact-sub {
   display: flex;
   flex: 1;

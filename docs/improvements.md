@@ -1017,4 +1017,17 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 
 ## IMP-106 默认部署栈移除 mcp-mock 模拟演示容器
 
-2026-11-21，按负责人要求下线默认常驻的早期模拟工单容器 `mcp-mock-1`，将其移入 `compose.yaml` 可选 `demo` profile，解除 `api` / `worker` 默认强依赖并将 `EAP_MCP_URL` 改为默认留空；保留承载 Chat 知识检索的 `mcp-knowledge`。同步更新 `scripts/verify-compose.ps1`，本地以 `--remove-orphans` 删除运行中的 `mcp-mock-1` 后 9 个常驻容器全部健康通过。提交可通过 `git log -1 --oneline -- scripts/verify-compose.ps1` 查询。
+2026-11-21，按负责人要求下线默认常驻的早期模拟工单容器 `mcp-mock-1`，将其移入 `compose.yaml` 可选 `demo` profile，解除 `api` / `worker` 默认强依赖并将 `EAP_MCP_URL` 改为默认留空；保留承载 Chat 知识检索的 `mcp-knowledge`。同步更新 `scripts/verify-compose.ps1`，本地以 `--remove-orphans` 删除运行中的 `mcp-mock-1` 后 9 个常驻容器全部健康通过。提交为 `688fe97`。
+
+## IMP-107 工具协作路由四层约束与管理后台 Tool Registry 详情抽屉
+
+2026-11-21，为消除 `run_python`（数据分析沙箱）、`present`（Generative UI 交互图表）与 `create_document` / `create_presentation` / `create_spreadsheet`（正式办公文档）的能力边界重叠，并响应负责人对管理后台 Tool Registry 卡片信息不全与编辑上下文缺失的反馈，完成两项配套优化：
+
+- **四层工具路由与产出护栏（`python_collect.py` / `runner.py` / `sandbox_contract.py` / `sandbox_service.py` / `agent_runtime.py`）**：
+  - 收紧 `run_python`（升级至 `v2`，既有 `present v3` 与办公工具 `v2` 契约零变更）工具描述，去除 `python-docx`/`python-pptx` 诱导并写明与 `present` 及办公工具的分工边界；
+  - 在 `agent_runtime.py` 接入 `tool_routing_guidance(bound_names)` 动态注入工具协作分工表（已绑定 `present` 时常规折线/柱状/KPI 看板在沙箱算完后交 `present` 交互渲染不重复画 PNG，未绑定 `present` 时自动回退；专业统计图与明确图片导出由 `run_python` 出 PNG；正式 Word/PPT 走 `create_document`/`create_presentation`，数据与图表自动挂载）；
+  - 在采集器、Runner、契约与服务四处同步将 `run_python` 输出白名单收紧至 `png/jpg/jpeg/webp/csv/xlsx/json/txt/md`（保留 `docx/pptx/pdf` 作为 `/work/inputs/` 只读输入），拦截文档输出时通过 `build_skipped_output_notice` 向 `stderr` 注入定向纠偏提示。
+- **管理后台 Tool Registry 增强（`ToolsPanel.tsx` / `toolSchema.ts` / `resourceLists.css` / `control_tools.py`）**：
+  - 卡片新增两行模型说明预览，复用 `.eap-resource-card-open` 支持整卡点击打开「工具详情 Drawer」（完整展示工具 ID、模型调用名、来源、版本状态、可复制的完整模型可见说明、管理备注、从 `input_schema` 解析的参数表及折叠完整 JSON Schema）；
+  - 「编辑工具」抽屉下方新增只读「工具定义参考」区，方便管理员在修改显示名称与备注时直接查看模型说明与参数定义；`GET /api/v1/admin/tools` 关键字搜索同步覆盖工具说明字段。
+- **验证**：全量 `pnpm check` 通过（前端 110 项、桌面 5 项、API 455 项、RAG 11 项、零 lint/type/format 警告）；重建 `sandbox` / `sandbox-runner` / `api` / `worker` / `admin` 并通过 `scripts/verify-compose.ps1`；真实 Docker 沙箱实测确认拦截 `.docx`/`.pptx` 并输出纠偏提示且零残留容器；Playwright `sandbox.spec.ts` 通过；真实浏览器端到端实测验证 Admin 卡片/详情/编辑抽屉、升级发布 `通用Agent` v7，以及 Chat 端真实 DeepSeek 3 个核心场景全部命中预期路由（柱状+KPI 仅用 `present`、相关性热力图用 `run_python` 出无乱码中文 PNG、季度营收计算+3 页 PPT 协作调用 `run_python` 导 CSV + `create_presentation` 提交后台任务）。提交可通过 `git log -1 --oneline -- apps/admin/src/ToolsPanel.tsx` 查询。

@@ -48,7 +48,7 @@ INPUT_EXTENSIONS = frozenset(
     {"docx", "xlsx", "pptx", "csv", "json", "txt", "md", "pdf", "png", "jpg", "jpeg", "webp"}
 )
 PYTHON_OUTPUT_EXTENSIONS = frozenset(
-    {"png", "jpg", "jpeg", "webp", "csv", "xlsx", "json", "txt", "md", "pdf", "docx", "pptx"}
+    {"png", "jpg", "jpeg", "webp", "csv", "xlsx", "json", "txt", "md"}
 )
 CANCELLED: dict[str, float] = {}
 STATE_LOCK = threading.Lock()

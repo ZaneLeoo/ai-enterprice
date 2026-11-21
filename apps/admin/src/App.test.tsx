@@ -5,6 +5,7 @@ import { App } from "./App";
 import type { Model } from "./catalog";
 import { filterModelsByPurpose } from "./knowledgeConfig";
 import { resolveModelSpecs } from "./providerCatalog";
+import { parseToolParams } from "./toolSchema";
 
 const makeModel = (id: string, modelName: string, displayName: string): Model => ({
   id,
@@ -97,5 +98,66 @@ describe("管理后台基础布局", () => {
       purpose: "embedding",
       maxEmbeddingDimension: 1536,
     });
+  });
+
+  it("解析工具 JSON Schema 参数列表，保留必填、复合类型、默认值与说明", () => {
+    const rows = parseToolParams({
+      type: "object",
+      required: ["code"],
+      properties: {
+        title: {
+          type: "string",
+          default: "数据分析",
+          maxLength: 100,
+          description: "简短标题",
+        },
+        code: {
+          type: "string",
+          description: "执行代码",
+        },
+        input_file_ids: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 8,
+          default: [],
+          description: "挂载文件 ID",
+        },
+        source_artifact_id: {
+          anyOf: [{ type: "string" }, { type: "null" }],
+          default: null,
+        },
+      },
+    });
+    expect(rows).toEqual([
+      {
+        name: "title",
+        required: false,
+        typeLabel: "string",
+        defaultText: "数据分析",
+        description: "简短标题（≤ 100 字符）",
+      },
+      {
+        name: "code",
+        required: true,
+        typeLabel: "string",
+        defaultText: "",
+        description: "执行代码",
+      },
+      {
+        name: "input_file_ids",
+        required: false,
+        typeLabel: "string[]",
+        defaultText: "[]",
+        description: "挂载文件 ID（最多 8 项）",
+      },
+      {
+        name: "source_artifact_id",
+        required: false,
+        typeLabel: "string | null",
+        defaultText: "null",
+        description: "",
+      },
+    ]);
+    expect(parseToolParams(undefined)).toEqual([]);
   });
 });
