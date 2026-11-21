@@ -24,9 +24,9 @@ class Settings(BaseSettings):
     knowledge_rag_token: SecretStr = SecretStr("")
     artifact_enabled: bool = False
     artifact_storage_dir: str = ".local/artifacts"
-    artifact_runner_url: str = "http://artifact-runner:8030"
+    artifact_runner_url: str = "http://sandbox-runner:8030"
     artifact_runner_token: SecretStr = SecretStr("")
-    artifact_sandbox_image: str = "eap/office-sandbox:dev"
+    artifact_sandbox_image: str = "eap/sandbox:dev"
     artifact_timeout_seconds: int = Field(default=600, ge=60, le=1200)
     artifact_retention_days: int = Field(default=7, ge=1, le=365)
     artifact_code_thinking: bool = False

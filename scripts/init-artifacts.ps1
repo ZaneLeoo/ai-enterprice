@@ -17,7 +17,7 @@ if ($artifactContent -match '(?m)^EAP_ARTIFACT_ENABLED=.*$') {
 [System.IO.File]::WriteAllText($artifactEnv, $artifactContent, [System.Text.UTF8Encoding]::new($false))
 Push-Location $artifactRepo
 try {
-    if (-not $SkipBuild) { docker compose --profile artifact-image --profile artifacts build office-sandbox artifact-runner api }
-    docker compose --profile artifacts up -d --force-recreate artifact-runner api
-    Write-Host 'Office task image and private Runner configured. No credentials were displayed.'
+    if (-not $SkipBuild) { docker compose --profile sandbox-image --profile sandbox build sandbox sandbox-runner api }
+    docker compose --profile sandbox up -d --force-recreate --remove-orphans sandbox-runner api worker
+    Write-Host 'Unified sandbox image and private sandbox-runner configured. No credentials were displayed.'
 } finally { Pop-Location }

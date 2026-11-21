@@ -274,6 +274,8 @@ def test_runner_safe_filename_rules() -> None:
     runner = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(runner)
 
+    assert runner.LABEL.startswith("eap.sandbox-runner=")
+    assert runner.container_name(str(uuid4())).startswith("eap-sandbox-")
     assert (
         runner.safe_filename("销售数据_2026.xlsx", runner.INPUT_EXTENSIONS) == "销售数据_2026.xlsx"
     )

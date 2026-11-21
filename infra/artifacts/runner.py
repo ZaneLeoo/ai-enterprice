@@ -18,12 +18,24 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import PurePosixPath
 from uuid import UUID
 
-TOKEN = os.environ.get("EAP_ARTIFACT_RUNNER_TOKEN", "")
-IMAGE = os.environ.get("EAP_ARTIFACT_SANDBOX_IMAGE", "eap/office-sandbox:dev")
+TOKEN = os.environ.get("EAP_SANDBOX_RUNNER_TOKEN") or os.environ.get(
+    "EAP_ARTIFACT_RUNNER_TOKEN", ""
+)
+IMAGE = os.environ.get("EAP_SANDBOX_IMAGE") or os.environ.get(
+    "EAP_ARTIFACT_SANDBOX_IMAGE", "eap/sandbox:dev"
+)
 IMAGE_ID = IMAGE
-NAMESPACE = os.environ.get("EAP_ARTIFACT_RUNNER_NAMESPACE", "eap-dev")
-LABEL = "eap.office-runner=" + NAMESPACE
-SLOTS_COUNT = max(1, min(8, int(os.environ.get("EAP_ARTIFACT_RUNNER_SLOTS", "3") or "3")))
+NAMESPACE = os.environ.get("EAP_SANDBOX_RUNNER_NAMESPACE") or os.environ.get(
+    "EAP_ARTIFACT_RUNNER_NAMESPACE", "eap-dev"
+)
+LABEL = "eap.sandbox-runner=" + NAMESPACE
+LEGACY_LABEL = "eap.office-runner=" + NAMESPACE
+_raw_slots = (
+    os.environ.get("EAP_SANDBOX_RUNNER_SLOTS")
+    or os.environ.get("EAP_ARTIFACT_RUNNER_SLOTS")
+    or "3"
+)
+SLOTS_COUNT = max(1, min(8, int(_raw_slots)))
 SLOTS = threading.BoundedSemaphore(SLOTS_COUNT)
 MAX_TRANSFER = 40_000_000
 MAX_INPUT_FILES = 8
@@ -112,13 +124,13 @@ def docker(
 
 
 def container_name(job_id: str) -> str:
-    return "eap-office-" + str(UUID(job_id))
+    return "eap-sandbox-" + str(UUID(job_id))
 
 
 def remove(job_id: str) -> None:
     name = container_name(job_id)
     inspected = subprocess.run(
-        ["docker", "inspect", "--format", '{{index .Config.Labels "eap.office-runner"}}', name],
+        ["docker", "inspect", "--format", '{{index .Config.Labels "eap.sandbox-runner"}}', name],
         capture_output=True,
         timeout=10,
         check=False,
@@ -418,9 +430,10 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     if len(TOKEN) < 32:
-        raise SystemExit("Configure a dedicated EAP_ARTIFACT_RUNNER_TOKEN of at least 32 characters")
+        raise SystemExit("Configure a dedicated EAP_SANDBOX_RUNNER_TOKEN of at least 32 characters")
     IMAGE_ID = docker(["image", "inspect", "--format", "{{.Id}}", IMAGE]).decode().strip()
     # Remove only this Runner's abandoned containers after a restart; never unrelated workloads.
-    for abandoned in docker(["ps", "-aq", "--filter", "label=" + LABEL]).decode().split():
-        docker(["rm", "--force", abandoned])
+    for label in (LABEL, LEGACY_LABEL):
+        for abandoned in docker(["ps", "-aq", "--filter", "label=" + label]).decode().split():
+            docker(["rm", "--force", abandoned])
     ThreadingHTTPServer(("0.0.0.0", 8030), Handler).serve_forever()

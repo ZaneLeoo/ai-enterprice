@@ -31,7 +31,7 @@ try {
     if ($config.services.postgres.ports -or $config.services.redis.ports) {
         throw 'Database ports must not be published.'
     }
-    $containers = @(docker compose --profile artifacts ps --format json | ForEach-Object { $_ | ConvertFrom-Json })
+    $containers = @(docker compose --profile sandbox ps --format json | ForEach-Object { $_ | ConvertFrom-Json })
     $expectedCount = if ($config.services.api.environment.EAP_ARTIFACT_ENABLED -eq 'true') { 10 } else { 9 }
     if ($containers.Count -ne $expectedCount) { throw "Expected $expectedCount running containers." }
     foreach ($container in $containers) {

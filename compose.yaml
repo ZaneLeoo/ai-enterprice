@@ -53,7 +53,7 @@ services:
     volumes:
       - knowledge-data:/var/lib/eap/knowledge
       - artifact-data:/var/lib/eap/artifacts
-    networks: [default, artifact-control]
+    networks: [default, sandbox-control]
     tmpfs:
       - /tmp:size=32m,mode=1777
     ports:
@@ -74,8 +74,9 @@ services:
       EAP_KNOWLEDGE_RAG_TOKEN: ${EAP_KNOWLEDGE_RAG_TOKEN:-}
       EAP_ARTIFACT_ENABLED: ${EAP_ARTIFACT_ENABLED:-false}
       EAP_ARTIFACT_STORAGE_DIR: /var/lib/eap/artifacts
-      EAP_ARTIFACT_RUNNER_URL: http://artifact-runner:8030
+      EAP_ARTIFACT_RUNNER_URL: http://sandbox-runner:8030
       EAP_ARTIFACT_RUNNER_TOKEN: ${EAP_ARTIFACT_RUNNER_TOKEN:-}
+      EAP_ARTIFACT_SANDBOX_IMAGE: eap/sandbox:${EAP_IMAGE_TAG:-dev}
       EAP_ARTIFACT_TIMEOUT_SECONDS: ${EAP_ARTIFACT_TIMEOUT_SECONDS:-600}
       EAP_ARTIFACT_RETENTION_DAYS: ${EAP_ARTIFACT_RETENTION_DAYS:-7}
       EAP_ARTIFACT_CODE_THINKING: ${EAP_ARTIFACT_CODE_THINKING:-false}
@@ -134,7 +135,7 @@ services:
     volumes:
       - knowledge-data:/var/lib/eap/knowledge
       - artifact-data:/var/lib/eap/artifacts
-    networks: [default, artifact-control]
+    networks: [default, sandbox-control]
     tmpfs:
       - /tmp:size=32m,mode=1777
     environment: *api-environment
@@ -156,25 +157,25 @@ services:
       retries: 5
       start_period: 10s
 
-  artifact-runner:
+  sandbox-runner:
     <<: *service
-    profiles: [artifacts]
-    image: eap/artifact-runner:${EAP_IMAGE_TAG:-dev}
+    profiles: [sandbox, artifacts]
+    image: eap/sandbox-runner:${EAP_IMAGE_TAG:-dev}
     build:
       context: .
       dockerfile: infra/artifacts/runner.Dockerfile
     read_only: true
     cap_drop: [ALL]
-    networks: [artifact-control]
+    networks: [sandbox-control]
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     tmpfs:
       - /tmp:size=64m,mode=1777
     environment:
-      EAP_ARTIFACT_RUNNER_TOKEN: ${EAP_ARTIFACT_RUNNER_TOKEN:-}
-      EAP_ARTIFACT_RUNNER_NAMESPACE: ${COMPOSE_PROJECT_NAME:-eap-dev}
-      EAP_ARTIFACT_SANDBOX_IMAGE: eap/office-sandbox:dev
-      EAP_ARTIFACT_RUNNER_SLOTS: ${EAP_ARTIFACT_RUNNER_SLOTS:-3}
+      EAP_SANDBOX_RUNNER_TOKEN: ${EAP_ARTIFACT_RUNNER_TOKEN:-}
+      EAP_SANDBOX_RUNNER_NAMESPACE: ${COMPOSE_PROJECT_NAME:-eap-dev}
+      EAP_SANDBOX_IMAGE: eap/sandbox:${EAP_IMAGE_TAG:-dev}
+      EAP_SANDBOX_RUNNER_SLOTS: ${EAP_SANDBOX_RUNNER_SLOTS:-3}
     healthcheck:
       test:
         [
@@ -221,13 +222,13 @@ services:
       retries: 5
       start_period: 30s
 
-  office-sandbox:
-    profiles: [artifact-image]
-    image: eap/office-sandbox:dev
+  sandbox:
+    profiles: [sandbox-image, artifact-image]
+    image: eap/sandbox:${EAP_IMAGE_TAG:-dev}
     build:
       context: .
       dockerfile: infra/artifacts/sandbox.Dockerfile
-    # Build target only. The Runner supplies all isolation flags for each task.
+    # Build target only. sandbox-runner supplies all isolation flags for each task.
     entrypoint: [/bin/false]
     network_mode: none
     read_only: true
@@ -340,5 +341,5 @@ volumes:
   redis-data:
 
 networks:
-  artifact-control:
+  sandbox-control:
     internal: true
