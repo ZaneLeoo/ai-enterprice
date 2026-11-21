@@ -75,8 +75,7 @@ async def chat_provider(
         raise ControlError(409, "knowledge_model_unavailable", "知识处理模型不存在或已停用。")
     config = ModelConfig.model_validate(row["config"])
     config.require_purpose("inference")
-    # Older bindings may predate explicit capability selection in the model editor.
-    if require_vision and config.purpose is not None and config.vision is not True:
+    if require_vision and config.vision is not True:
         raise ControlError(422, "model_vision_required", "请选择支持图片输入的模型。")
     model = config.runtime_settings(unseal(settings, row["encrypted_key"]), settings)
     return {

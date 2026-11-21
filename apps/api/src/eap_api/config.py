@@ -43,6 +43,8 @@ class Settings(BaseSettings):
         "api.moonshot.cn,api.siliconflow.cn,open.bigmodel.cn,"
         "ark.cn-beijing.volces.com,generativelanguage.googleapis.com,api.anthropic.com"
     )
+    model_catalog_url: str = "https://models.dev/api.json"
+    model_catalog_timeout_seconds: float = Field(default=20.0, ge=2.0, le=60.0)
     database_url: SecretStr = SecretStr("postgresql+psycopg://eap@127.0.0.1:5432/eap")
     redis_url: SecretStr = SecretStr("redis://redis:6379/0")
     run_worker_concurrency: int = Field(default=1, ge=1, le=8)

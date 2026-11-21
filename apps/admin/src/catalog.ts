@@ -4,6 +4,11 @@ import type { VersionRef } from "@eap/contracts";
 // Forms materialize server defaults. View-only catalog aggregation stays local.
 type ModelConfigSchema = components["schemas"]["ModelConfig"];
 export type ModelPurpose = NonNullable<ModelConfigSchema["purpose"]>;
+export type ModelCapabilities = components["schemas"]["ModelCapabilities"];
+export type CatalogModelSpec = components["schemas"]["CatalogModelSpec"];
+export type ModelCatalogStatus = components["schemas"]["ModelCatalogStatus"];
+export type ModelCatalogSyncResult = components["schemas"]["ModelCatalogSyncResult"];
+export type SystemDefaultModels = components["schemas"]["SystemDefaultModels"];
 export type ModelConfig = Required<
   Omit<ModelConfigSchema, "credential_name" | "vision" | "context_window" | "purpose">
 > &
@@ -14,6 +19,7 @@ export type Model = Pick<
 > & {
   has_key: boolean;
   config: ModelConfig;
+  capabilities?: ModelCapabilities | undefined;
 };
 export type AgentDraft = Required<
   Omit<components["schemas"]["AgentDraft"], "limits" | "knowledge_tenant_id">

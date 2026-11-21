@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
+  Alert,
   Button,
   Flex,
   Input,
@@ -26,7 +27,8 @@ import {
   Wrench,
   XCircle,
 } from "lucide-react";
-import type { Model, ModelPurpose } from "./catalog";
+import { adminApi, describeError } from "./api";
+import type { Model, ModelPurpose, SystemDefaultModels } from "./catalog";
 import {
   filterModelsByPurpose,
   readStoredDefaultModels,
@@ -40,11 +42,11 @@ import {
   BUILTIN_PROVIDERS,
   MODEL_PURPOSE_LABELS,
   type VendorKey,
-  resolveModelSpecs,
+  projectModelSpecs,
   resolveProviderGroupKey,
 } from "./providerCatalog";
 
-function useSystemDefaultModels(models: Model[]) {
+function useSystemDefaultModels(models: Model[], syncFromServer = false) {
   const [stored, setStored] = useState<SystemDefaultModelsConfig>(() => readStoredDefaultModels());
 
   useEffect(() => {
@@ -57,21 +59,61 @@ function useSystemDefaultModels(models: Model[]) {
     };
   }, []);
 
+  useEffect(() => {
+    if (!syncFromServer) return;
+    let active = true;
+    void adminApi<SystemDefaultModels>("/models/defaults")
+      .then((remote) => {
+        if (!active) return;
+        const next: SystemDefaultModelsConfig = {
+          llm: remote.llm ?? null,
+          vision: remote.vision ?? null,
+          embedding: remote.embedding ?? null,
+          rerank: remote.rerank ?? null,
+        };
+        writeStoredDefaultModels(next);
+        setStored(next);
+      })
+      .catch(() => {
+        // Keep last cached defaults when offline or unauthenticated.
+      });
+    return () => {
+      active = false;
+    };
+  }, [syncFromServer]);
+
   const effective = useMemo(
     () => ({
-      llm: resolveDefaultModelId(models, "inference", stored),
-      embedding: resolveDefaultModelId(models, "embedding", stored),
-      rerank: resolveDefaultModelId(models, "rerank", stored),
+      llm: resolveDefaultModelId(models, "inference", stored, false),
+      vision: resolveDefaultModelId(models, "inference", stored, true),
+      embedding: resolveDefaultModelId(models, "embedding", stored, false),
+      rerank: resolveDefaultModelId(models, "rerank", stored, false),
     }),
     [models, stored],
   );
 
-  const updateDefaults = (next: SystemDefaultModelsConfig) => {
-    writeStoredDefaultModels(next);
-    setStored(next);
+  const saveDefaults = async (next: SystemDefaultModelsConfig) => {
+    const saved = await adminApi<SystemDefaultModels>("/models/defaults", {
+      method: "PUT",
+      body: JSON.stringify({
+        llm: next.llm ?? null,
+        vision: next.vision ?? null,
+        embedding: next.embedding ?? null,
+        rerank: next.rerank ?? null,
+      }),
+    });
+    const normalized: SystemDefaultModelsConfig = {
+      llm: saved.llm ?? null,
+      vision: saved.vision ?? null,
+      embedding: saved.embedding ?? null,
+      rerank: saved.rerank ?? null,
+    };
+    writeStoredDefaultModels(normalized);
+    setStored(normalized);
+    return normalized;
   };
 
-  return { stored, effective, updateDefaults };
+  return { stored, effective, saveDefaults };
 }
 
 function providerDisplayName(key: VendorKey): string {
@@ -140,12 +182,15 @@ export function DifyModelSelector(props: ModelSelectorProps) {
 
   const candidates = useMemo(() => {
     const available = filterModelsByPurpose(models, purpose, requireVision);
-    return multiple
-      ? available.filter((model) => model.id !== excludedId && model.config.purpose === purpose)
-      : available;
+    return multiple ? available.filter((model) => model.id !== excludedId) : available;
   }, [models, purpose, requireVision, multiple, excludedId]);
   const purposeLabel = MODEL_PURPOSE_LABELS[purpose];
-  const defaultIdForType = effective[purpose === "inference" ? "llm" : purpose];
+  const defaultIdForType =
+    purpose === "inference"
+      ? requireVision
+        ? effective.vision
+        : effective.llm
+      : effective[purpose];
 
   const resolvedValue = multiple
     ? null
@@ -202,11 +247,11 @@ export function DifyModelSelector(props: ModelSelectorProps) {
       : null;
 
   const selectedSpecs = selectedModel
-    ? resolveModelSpecs(selectedModel.config.model_name, selectedModel.config)
+    ? projectModelSpecs(selectedModel.config, selectedModel.capabilities)
     : null;
 
   const renderHoverPreviewCard = (m: Model, brand: VendorKey) => {
-    const specs = resolveModelSpecs(m.config.model_name, m.config);
+    const specs = projectModelSpecs(m.config, m.capabilities);
     const hasCapabilities = specs.vision || specs.toolCall || specs.reasoning;
     return (
       <div style={{ width: 210, padding: "2px 0" }}>
@@ -742,46 +787,92 @@ export function DifyModelSelector(props: ModelSelectorProps) {
   );
 }
 
-function SystemModelSettingsInner({ onClose, models }: { onClose: () => void; models: Model[] }) {
-  const { effective, updateDefaults } = useSystemDefaultModels(models);
-  const [draftLlm, setDraftLlm] = useState<string | null>(effective.llm);
-  const [draftEmbedding, setDraftEmbedding] = useState<string | null>(effective.embedding);
-  const [draftRerank, setDraftRerank] = useState<string | null>(effective.rerank);
+function SystemModelSettingsInner({
+  onClose,
+  models,
+  initial,
+}: {
+  onClose: () => void;
+  models: Model[];
+  initial: SystemDefaultModelsConfig;
+}) {
+  const { saveDefaults } = useSystemDefaultModels(models, false);
+  const [draftLlm, setDraftLlm] = useState<string | null>(initial.llm ?? null);
+  const [draftVision, setDraftVision] = useState<string | null>(initial.vision ?? null);
+  const [draftEmbedding, setDraftEmbedding] = useState<string | null>(initial.embedding ?? null);
+  const [draftRerank, setDraftRerank] = useState<string | null>(initial.rerank ?? null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
 
-  const handleSave = () => {
-    updateDefaults({
-      llm: draftLlm,
-      embedding: draftEmbedding,
-      rerank: draftRerank,
-    });
-    void message.success("默认模型设置已保存");
-    onClose();
+  const handleSave = async () => {
+    setSaving(true);
+    setSaveError("");
+    try {
+      await saveDefaults({
+        llm: draftLlm,
+        vision: draftVision,
+        embedding: draftEmbedding,
+        rerank: draftRerank,
+      });
+      void message.success("默认模型设置已保存到服务端");
+      onClose();
+    } catch (failure) {
+      setSaveError(describeError(failure));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
     <>
       <Flex vertical gap={16} style={{ paddingTop: 8 }}>
+        {saveError && <Alert type="error" showIcon message={saveError} />}
         <div>
           <Space size={4} align="center" style={{ marginBottom: 6 }}>
             <Typography.Text strong style={{ fontSize: 13, color: "#344054" }}>
-              系统推理模型
+              系统推理与辅助模型
             </Typography.Text>
-            <Tooltip title="设置新建 Agent、会话标题生成与系统推理默认使用的语言模型。">
+            <Tooltip title="用于新建 Agent 默认模型，并优先承担后台长对话摘要压缩与个人记忆静默提炼（留空时回退至当前会话模型）。">
               <span className="eap-help-icon">
                 <HelpCircle size={13} />
               </span>
             </Tooltip>
           </Space>
           <DifyModelSelector
-            ariaLabel="系统推理模型"
+            ariaLabel="系统推理与辅助模型"
             models={models}
             purpose="inference"
             value={draftLlm}
             onChange={setDraftLlm}
             allowClear
-            clearLabel="清空 系统推理模型"
+            clearLabel="清空 系统推理与辅助模型"
             showModelMeta={false}
-            placeholder="设置默认系统推理模型"
+            placeholder="留空则后台任务复用当前会话模型"
+          />
+        </div>
+
+        <div>
+          <Space size={4} align="center" style={{ marginBottom: 6 }}>
+            <Typography.Text strong style={{ fontSize: 13, color: "#344054" }}>
+              默认视觉解析模型
+            </Typography.Text>
+            <Tooltip title="严格仅筛选支持图片输入的视觉模型。用于知识库图片描述及聊天上传文档内嵌图片与扫描件的默认视觉解析（留空时回退检查当前对话模型）。">
+              <span className="eap-help-icon">
+                <HelpCircle size={13} />
+              </span>
+            </Tooltip>
+          </Space>
+          <DifyModelSelector
+            ariaLabel="默认视觉解析模型"
+            models={models}
+            purpose="inference"
+            requireVision
+            value={draftVision}
+            onChange={setDraftVision}
+            allowClear
+            clearLabel="清空 默认视觉解析模型"
+            showModelMeta={false}
+            placeholder="仅显示支持图片输入的视觉模型"
           />
         </div>
 
@@ -805,7 +896,7 @@ function SystemModelSettingsInner({ onClose, models }: { onClose: () => void; mo
             allowClear
             clearLabel="清空 Embedding 模型"
             showModelMeta={false}
-            placeholder="设置默认 Embedding 模型"
+            placeholder="仅显示用途为 Embedding 的模型"
           />
         </div>
 
@@ -829,13 +920,15 @@ function SystemModelSettingsInner({ onClose, models }: { onClose: () => void; mo
             allowClear
             clearLabel="清空 Rerank 模型"
             showModelMeta={false}
-            placeholder="设置默认 Rerank 模型"
+            placeholder="仅显示用途为 Rerank 的模型"
           />
         </div>
       </Flex>
       <Flex justify="flex-end" gap={8} style={{ marginTop: 22 }}>
-        <Button onClick={onClose}>取消</Button>
-        <Button type="primary" onClick={handleSave}>
+        <Button onClick={onClose} disabled={saving}>
+          取消
+        </Button>
+        <Button type="primary" loading={saving} onClick={() => void handleSave()}>
           保存
         </Button>
       </Flex>
@@ -852,13 +945,41 @@ export function SystemModelSettingsModal({
   onClose: () => void;
   models: Model[];
 }) {
+  const [loaded, setLoaded] = useState<{
+    revision: number;
+    values: SystemDefaultModelsConfig;
+  }>(() => ({ revision: 0, values: readStoredDefaultModels() }));
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void adminApi<SystemDefaultModels>("/models/defaults")
+      .then((remote) => {
+        if (!active) return;
+        const values: SystemDefaultModelsConfig = {
+          llm: remote.llm ?? null,
+          vision: remote.vision ?? null,
+          embedding: remote.embedding ?? null,
+          rerank: remote.rerank ?? null,
+        };
+        writeStoredDefaultModels(values);
+        setLoaded((prev) => ({ revision: prev.revision + 1, values }));
+      })
+      .catch(() => {
+        // Keep cached defaults if request fails.
+      });
+    return () => {
+      active = false;
+    };
+  }, [open]);
+
   return (
     <Modal
       title={
         <div>
           <div style={{ fontSize: 16, fontWeight: 600, color: "#101828" }}>默认模型设置</div>
           <div style={{ fontSize: 12.5, fontWeight: 400, color: "#667085", marginTop: 2 }}>
-            当未配置特定模型时，设置整个工作空间默认使用的模型。
+            设置整个工作空间默认使用的模型；后台压缩摘要、个人记忆提炼与默认视觉解析均从此持久化配置读取。
           </div>
         </div>
       }
@@ -868,7 +989,14 @@ export function SystemModelSettingsModal({
       footer={null}
       destroyOnHidden
     >
-      {open && <SystemModelSettingsInner onClose={onClose} models={models} />}
+      {open && (
+        <SystemModelSettingsInner
+          key={loaded.revision}
+          onClose={onClose}
+          models={models}
+          initial={loaded.values}
+        />
+      )}
     </Modal>
   );
 }

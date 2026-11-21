@@ -44,8 +44,10 @@ import { draftMarkdown, parseMarkdown } from "./knowledgeMarkdown";
 import {
   DEFAULT_CHUNKING_CONFIG,
   DEFAULT_RETRIEVAL_CONFIG,
+  filterModelsByPurpose,
   normalizeChunking,
   normalizeRetrieval,
+  readStoredDefaultModels,
   resolveDefaultModelId,
   SEARCH_METHOD_META,
 } from "./knowledgeConfig";
@@ -97,9 +99,17 @@ export function DifyKnowledgeWizard({
   const [analysisModelId, setAnalysisModelId] = useState<string | null>(
     () => targetBase?.analysis_model_id ?? resolveDefaultModelId(models, "inference"),
   );
-  const [visionModelId, setVisionModelId] = useState<string | null>(
-    () => targetBase?.vision_model_id ?? null,
-  );
+  const [visionModelId, setVisionModelId] = useState<string | null>(() => {
+    if (targetBase) return targetBase.vision_model_id ?? null;
+    const configured = readStoredDefaultModels().vision ?? null;
+    if (
+      configured &&
+      filterModelsByPurpose(models, "inference", true).some((m) => m.id === configured)
+    ) {
+      return configured;
+    }
+    return null;
+  });
   const [retrieval, setRetrieval] = useState<KnowledgeRetrievalConfig>(() =>
     targetBase
       ? normalizeRetrieval(targetBase.retrieval_config, targetBase.indexing_technique)

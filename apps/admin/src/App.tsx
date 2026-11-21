@@ -63,9 +63,11 @@ import type {
   PanelProps,
   ReadAction,
   Skill,
+  SystemDefaultModels,
   Tool,
   UiComponent,
 } from "./catalog";
+import { writeStoredDefaultModels } from "./knowledgeConfig";
 
 type AdminSession = { configured: boolean; username: string | null };
 type LoginFields = AdminLoginFields;
@@ -448,6 +450,7 @@ function Resources({
         organization,
         tenants,
         organizations,
+        defaultModels,
       ] = await Promise.all([
         adminApi<Model[]>("/models"),
         adminApi<Agent[]>("/agents"),
@@ -470,7 +473,16 @@ function Resources({
         adminApi<IdentityDirectory[]>(
           `/identity/organizations?tenant_id=${tenantOverride ?? selectedTenant ?? ""}`,
         ),
+        adminApi<SystemDefaultModels>("/models/defaults").catch(() => null),
       ]);
+      if (defaultModels) {
+        writeStoredDefaultModels({
+          llm: defaultModels.llm ?? null,
+          vision: defaultModels.vision ?? null,
+          embedding: defaultModels.embedding ?? null,
+          rerank: defaultModels.rerank ?? null,
+        });
+      }
       const nextCatalog = {
         models,
         agents,

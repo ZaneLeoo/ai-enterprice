@@ -32,6 +32,7 @@ import {
   HelpCircle,
   Lock,
   Plus,
+  RefreshCw,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -40,11 +41,21 @@ import {
 } from "lucide-react";
 import { adminApi } from "./api";
 import { PanelBoundary } from "./PanelBoundary";
-import type { Model, ModelConfig, ModelPurpose, PanelProps } from "./catalog";
+import type {
+  CatalogModelSpec,
+  Model,
+  ModelCatalogStatus,
+  ModelCatalogSyncResult,
+  ModelConfig,
+  ModelPurpose,
+  PanelProps,
+  SystemDefaultModels,
+} from "./catalog";
 import {
   readStoredDefaultModels,
   resolveDefaultModelId,
   SYSTEM_DEFAULT_MODELS_EVENT,
+  writeStoredDefaultModels,
 } from "./knowledgeConfig";
 import { SystemModelSettingsModal } from "./ModelSelector";
 import { VendorLogo } from "./ProviderLogos";
@@ -52,9 +63,10 @@ import {
   BUILTIN_PROVIDERS,
   MODEL_PURPOSE_LABELS,
   type BuiltinProviderMeta,
-  type ResolvedModelSpecs,
+  type DisplayModelSpecs,
   type VendorKey,
-  resolveModelSpecs,
+  formatContextSize,
+  projectModelSpecs,
   resolveProviderGroupKey,
 } from "./providerCatalog";
 
@@ -72,6 +84,10 @@ type DiscoveredModelItem = {
   context_length?: number | null;
   vision?: boolean | null;
   purpose?: ModelPurpose | null;
+  reasoning?: boolean | null;
+  tool_call?: boolean | null;
+  max_embedding_dimension?: number | null;
+  catalog_matched?: boolean;
 };
 
 type DiscoveryResponse = {
@@ -80,7 +96,21 @@ type DiscoveryResponse = {
   models: DiscoveredModelItem[];
 };
 
-function renderCapabilityBadges(specs: ResolvedModelSpecs, showVisionLabel = true) {
+function specsFromDiscovered(item: DiscoveredModelItem): DisplayModelSpecs {
+  const purpose = item.purpose ?? null;
+  const contextTokens = item.context_length ?? null;
+  return {
+    purpose,
+    contextTokens,
+    contextLabel: formatContextSize(contextTokens),
+    vision: purpose === "embedding" || purpose === "rerank" ? false : (item.vision ?? null),
+    maxEmbeddingDimension: purpose === "embedding" ? (item.max_embedding_dimension ?? null) : null,
+    reasoning: purpose === "inference" ? (item.reasoning ?? null) : null,
+    toolCall: purpose === "inference" && item.tool_call === true,
+  };
+}
+
+function renderCapabilityBadges(specs: DisplayModelSpecs, showVisionLabel = true) {
   const { purpose } = specs;
   return (
     <>
@@ -94,7 +124,7 @@ function renderCapabilityBadges(specs: ResolvedModelSpecs, showVisionLabel = tru
         </Tooltip>
       )}
       {specs.maxEmbeddingDimension !== null && (
-        <Tooltip title="model-bank 记录的最大向量维度，连接测试会校验知识库要求的 1024 维">
+        <Tooltip title="models.dev 记录的最大向量维度，连接测试会校验知识库要求的 1024 维">
           <span className="eap-dify-badge is-context">最大 {specs.maxEmbeddingDimension} 维</span>
         </Tooltip>
       )}
@@ -123,26 +153,82 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
   const [defaultModelModalOpen, setDefaultModelModalOpen] = useState(false);
   const [storedDefaults, setStoredDefaults] = useState(() => readStoredDefaultModels());
+  const [catalogStatus, setCatalogStatus] = useState<ModelCatalogStatus | null>(null);
   useEffect(() => {
     const handler = () => setStoredDefaults(readStoredDefaultModels());
     window.addEventListener(SYSTEM_DEFAULT_MODELS_EVENT, handler);
     return () => window.removeEventListener(SYSTEM_DEFAULT_MODELS_EVENT, handler);
   }, []);
+  useEffect(() => {
+    let active = true;
+    void adminApi<SystemDefaultModels>("/models/defaults")
+      .then((remote) => {
+        if (!active) return;
+        const next = {
+          llm: remote.llm ?? null,
+          vision: remote.vision ?? null,
+          embedding: remote.embedding ?? null,
+          rerank: remote.rerank ?? null,
+        };
+        writeStoredDefaultModels(next);
+        setStoredDefaults(next);
+      })
+      .catch(() => {
+        // Ignore when offline or unauthenticated.
+      });
+    void adminApi<ModelCatalogStatus>("/models/catalog/status")
+      .then((status) => {
+        if (active) setCatalogStatus(status);
+      })
+      .catch(() => {
+        // Ignore when offline or unauthenticated.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const defaultModels = useMemo(
     () => ({
-      llm: resolveDefaultModelId(data.models, "inference", storedDefaults),
-      embedding: resolveDefaultModelId(data.models, "embedding", storedDefaults),
-      rerank: resolveDefaultModelId(data.models, "rerank", storedDefaults),
+      llm: resolveDefaultModelId(data.models, "inference", storedDefaults, false),
+      vision: resolveDefaultModelId(data.models, "inference", storedDefaults, true),
+      embedding: resolveDefaultModelId(data.models, "embedding", storedDefaults, false),
+      rerank: resolveDefaultModelId(data.models, "rerank", storedDefaults, false),
     }),
     [data.models, storedDefaults],
   );
   const [form] = Form.useForm<ModelFields>();
   const formModelName = Form.useWatch(["config", "model_name"], form);
   const formBaseUrl = Form.useWatch(["config", "base_url"], form);
-  const automaticSpecs = formModelName
-    ? resolveModelSpecs(formModelName, { base_url: formBaseUrl })
-    : null;
-  const automaticPurpose = automaticSpecs?.purpose;
+  const [catalogLookup, setCatalogLookup] = useState<{
+    key: string;
+    spec: CatalogModelSpec;
+  } | null>(null);
+  const lookupKey =
+    editing && formModelName?.trim() ? `${formBaseUrl ?? ""}|${formModelName.trim()}` : "";
+  useEffect(() => {
+    if (!lookupKey || !formModelName?.trim()) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams({ model_name: formModelName.trim() });
+      if (formBaseUrl?.trim()) params.set("base_url", formBaseUrl.trim());
+      void adminApi<CatalogModelSpec>(`/models/catalog/lookup?${params.toString()}`)
+        .then((spec) => {
+          if (active) setCatalogLookup({ key: lookupKey, spec });
+        })
+        .catch(() => {
+          // Keep current lookup state if unavailable.
+        });
+    }, 220);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [lookupKey, formModelName, formBaseUrl]);
+  const automaticSpecs =
+    lookupKey && catalogLookup?.key === lookupKey && catalogLookup.spec.matched
+      ? catalogLookup.spec
+      : null;
+  const automaticPurpose = automaticSpecs?.purpose ?? null;
 
   // Model Discovery Drawer state
   const [discoveryOpen, setDiscoveryOpen] = useState(false);
@@ -261,7 +347,7 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
       setDiscoveryLatency(res.latency_ms);
       const existingNames = new Set(data.models.map((m) => m.config.model_name));
       const freshIds = res.models
-        .filter((item) => resolveModelSpecs(item.id, { base_url: baseUrl }, item).purpose)
+        .filter((item) => Boolean(item.purpose))
         .map((item) => item.id)
         .filter((id) => !existingNames.has(id))
         .slice(0, 3);
@@ -353,8 +439,7 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
           const shortName = modelId.includes("/") ? modelId.split("/").pop()! : modelId;
           const displayName = `${prefix} · ${shortName}`.slice(0, 100);
           const upstreamItem = discoveredById.get(modelId);
-          const specs = resolveModelSpecs(modelId, { base_url: discoveryBaseUrl }, upstreamItem);
-          const { purpose } = specs;
+          const purpose = upstreamItem?.purpose ?? null;
           if (!purpose) continue;
           await adminApi("/models", {
             method: "POST",
@@ -368,10 +453,10 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
                 provider: discoveryProtocol,
                 model_name: modelId,
                 purpose,
-                thinking: specs.reasoning === true,
+                thinking: upstreamItem?.reasoning === true,
                 credential_name: credLabel,
-                vision: specs.vision,
-                context_window: specs.contextTokens,
+                vision: upstreamItem?.vision ?? null,
+                context_window: upstreamItem?.context_length ?? null,
                 timeout_seconds: 30,
                 probe_max_tokens: 128,
                 temperature: null,
@@ -389,7 +474,6 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
 
   async function save(values: ModelFields) {
     const id = editing && editing !== "new" ? editing.id : null;
-    const specs = resolveModelSpecs(values.config.model_name, values.config);
     const saved = await action(
       "model-save",
       () =>
@@ -400,8 +484,13 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
             enabled: values.enabled,
             config: {
               ...values.config,
-              purpose: specs.purpose,
-              vision: specs.vision,
+              purpose: values.config.purpose ?? automaticSpecs?.purpose ?? null,
+              vision:
+                values.config.vision !== undefined
+                  ? values.config.vision
+                  : (automaticSpecs?.vision ?? null),
+              context_window:
+                values.config.context_window ?? automaticSpecs?.context_window ?? null,
             },
             api_key: values.api_key || undefined,
             source_model_id:
@@ -493,7 +582,7 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
       const existingNames = new Set(data.models.map((m) => m.config.model_name));
       setSelectedDiscoveredIds(
         res.models
-          .filter((item) => resolveModelSpecs(item.id, { base_url: trimmedUrl }, item).purpose)
+          .filter((item) => Boolean(item.purpose))
           .map((item) => item.id)
           .filter((id) => !existingNames.has(id))
           .slice(0, 3),
@@ -533,18 +622,18 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
     return discoveredList.filter((item) => {
       if (q && !item.id.toLowerCase().includes(q)) return false;
       if (discoveryTypeFilter !== "ALL") {
-        const specs = resolveModelSpecs(item.id, { base_url: discoveryBaseUrl }, item);
-        if (specs.purpose !== discoveryTypeFilter) return false;
+        if ((item.purpose ?? null) !== discoveryTypeFilter) return false;
       }
       return true;
     });
-  }, [discoveredList, discoveryBaseUrl, discoverySearch, discoveryTypeFilter]);
+  }, [discoveredList, discoverySearch, discoveryTypeFilter]);
 
   function renderModelRow(m: Model) {
     const brandKey = resolveProviderGroupKey(m.config.base_url);
-    const specs = resolveModelSpecs(m.config.model_name, m.config);
+    const specs = projectModelSpecs(m.config, m.capabilities);
     const isDefaultModel =
       defaultModels.llm === m.id ||
+      defaultModels.vision === m.id ||
       defaultModels.embedding === m.id ||
       defaultModels.rerank === m.id;
     return (
@@ -652,9 +741,39 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
             </Tooltip>
           </Space>
           <Space wrap>
+            <Tooltip
+              title={
+                catalogStatus?.synced_at
+                  ? `能力源：models.dev（${catalogStatus.provider_count} 供应商 / ${catalogStatus.model_count} 模型，上次同步 ${new Date(catalogStatus.synced_at).toLocaleString("zh-CN")}）`
+                  : "从后端实时拉取 models.dev 最新模型能力目录并补齐缺失字段"
+              }
+            >
+              <Button
+                icon={<RefreshCw size={14} />}
+                loading={busy === "model-catalog-sync"}
+                disabled={!!busy}
+                onClick={() =>
+                  void action(
+                    "model-catalog-sync",
+                    async () => {
+                      const res = await adminApi<ModelCatalogSyncResult>("/models/catalog/sync", {
+                        method: "POST",
+                      });
+                      setCatalogStatus(res.status);
+                    },
+                    "已同步最新 models.dev 模型能力库",
+                  )
+                }
+              >
+                同步能力库
+              </Button>
+            </Tooltip>
             <Button icon={<Brain size={14} />} onClick={() => setDefaultModelModalOpen(true)}>
               默认模型设置
-              {(!defaultModels.llm || !defaultModels.embedding || !defaultModels.rerank) && (
+              {(!defaultModels.llm ||
+                !defaultModels.vision ||
+                !defaultModels.embedding ||
+                !defaultModels.rerank) && (
                 <span
                   style={{
                     width: 6,
@@ -1098,7 +1217,7 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
               <Col span={12}>
                 <Form.Item
                   name={["config", "context_window"]}
-                  label="上下文长度 (Tokens，留空按 model-bank 自动识别)"
+                  label="上下文长度 (Tokens，留空按后端 models.dev 自动填充)"
                 >
                   <InputNumber
                     min={512}
@@ -1300,7 +1419,7 @@ export function ModelsPanel({ data, loading, busy, action }: PanelProps) {
               filteredDiscovered.map((item) => {
                 const alreadyAdded = existingModelNames.has(item.id);
                 const checked = selectedDiscoveredIds.includes(item.id);
-                const itemSpecs = resolveModelSpecs(item.id, { base_url: discoveryBaseUrl }, item);
+                const itemSpecs = specsFromDiscovered(item);
                 const canRegister = !alreadyAdded && itemSpecs.purpose !== null;
                 return (
                   <div

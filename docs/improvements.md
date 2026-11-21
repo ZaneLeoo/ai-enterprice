@@ -1098,4 +1098,17 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
   - 顶栏新增「导出」菜单，支持导出整段会话为 Markdown（`.md`）或通过隐藏 `<iframe>` 打印导出 PDF（含早期压缩摘要与 HTML 转义防护）。
 - **管理后台只读「回答反馈」台账（`FeedbackPanel.tsx` / `App.tsx`）**：
   - 在「组织与管理」下新增「回答反馈」标签页，直接组合 Ant Design 官方 `Table`、`Tag`、`Select`、`Input`、`Pagination`、`Drawer` 与 `Descriptions` 展示统计快筛与只读反馈详情抽屉。
-- **验证**：全量 `pnpm check` 通过（前端 Vitest 118 项、桌面 6 项、API pytest 476 项、RAG 11 项及全部静态检查）；Playwright 桌面 8 项回归（含新增 `tests/e2e/interactions-feedback.spec.ts`）通过；重建 `api` / `worker` / `chat` / `admin` 容器并通过 `scripts/verify-compose.ps1` 与 `0041_chat_interactions_feedback` 校验；真实浏览器与真实 DeepSeek 端到端实测验证 Chat（`8081`）紧凑操作栏、重新生成、点踩原因提交与刷新持久化、Markdown 导出，以及 Admin（`8080`）只读反馈表与详情抽屉展示，零控制台与 HTTP 报错。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/feedback_service.py` 查询。
+- **验证**：全量 `pnpm check` 通过（前端 Vitest 118 项、桌面 6 项、API pytest 476 项、RAG 11 项及全部静态检查）；Playwright 桌面 8 项回归（含新增 `tests/e2e/interactions-feedback.spec.ts`）通过；重建 `api` / `worker` / `chat` / `admin` 容器并通过 `scripts/verify-compose.ps1` 与 `0041_chat_interactions_feedback` 校验；真实浏览器与真实 DeepSeek 端到端实测验证 Chat（`8081`）紧凑操作栏、重新生成、点踩原因提交与刷新持久化、Markdown 导出，以及 Admin（`8080`）只读反馈表与详情抽屉展示，零控制台与 HTTP 报错。提交为 `3a0e121`。
+
+## IMP-113 V2-26 后端统一 `models.dev` 能力源、全端严格能力过滤与默认模型落库
+
+2026-11-21，按第二批定稿路线（[v2-roadmap.md](v2-roadmap.md)）完成第 1 项 `V2-26`：
+
+- **单一权威能力源与默认模型落库（`0042_model_catalog_and_defaults` + `model_catalog.py` / `control_models.py` / `model_probe.py` / `compaction_service.py` / `run_manager.py` / `knowledge_engine.py`）**：
+  - 新增 `control_system_default_models` 与 `control_model_catalog_cache` 表；后端对接 `https://models.dev/api.json` 规范化缓存快照，新增 `GET/PUT /api/v1/admin/models/defaults`、`GET /api/v1/admin/models/catalog/status`、`GET /api/v1/admin/models/catalog/lookup` 与 `POST /api/v1/admin/models/catalog/sync`（同步并回填现有模型中为 `NULL` 的能力字段，不覆盖管理员显式配置）；
+  - 模型新建/编辑保存时将 `models.dev` 识别出的 `purpose`/`vision`/`context_window` 真实落库（`embedding`/`rerank` 强制 `vision=False, thinking=False`），杜绝旧版 `vision: null` 引发的前后端能力不一致，且完全移除基于名称前缀的启发式猜测；
+  - 默认模型保存严格校验 4 个槽位能力匹配与启用状态，`knowledge_engine.chat_provider(..., require_vision=True)` 严格要求 `vision=True`；`CompactionService` 与 `RunManager` 辅助任务（摘要压缩与记忆提炼）优先采用系统默认 `llm` 并在未配置时回退会话模型；同步生成 `@eap/contracts`。
+- **管理后台卸载 `model-bank` 与严格能力筛选（`package.json` / `providerCatalog.ts` / `knowledgeConfig.ts` / `ModelSelector.tsx` / `ModelsPanel.tsx` / `KnowledgeWizard.tsx` / `App.tsx`）**：
+  - 卸载 `model-bank` 并清除前端全部模型名/前缀猜测逻辑，所有展示与筛选统一依据后端已落库能力；
+  - 「模型库」新增顶部「同步能力库」按钮及同步状态提示，「默认模型设置」升级为四槽位（系统推理与辅助模型 / 默认视觉解析模型 / Embedding / Rerank）并持久化至 PostgreSQL；模型选择器在模型库、Agent 编排、知识库向导全入口严格按能力过滤，视觉选择器严禁混入非视觉模型。
+- **验证**：全量 `pnpm check` 通过（前端 Vitest 117 项、桌面 6 项、API pytest 483 项含新增 `test_model_catalog_and_defaults.py` 7 项、RAG 11 项及全部静态检查）；重建 `api` / `worker` / `mcp-knowledge` / `admin` 并通过 `scripts/verify-compose.ps1` 与 `0042_model_catalog_and_defaults` 核验；真实浏览器端到端实测（`http://127.0.0.1:8080/?tab=models`）同步真实 `models.dev`（324 供应商 / 9662 模型）并自动回填 `deepseek-flash` 上下文窗口，验证四槽位严格过滤与刷新持久化，以及新增模型抽屉对 `gpt-4o` / `deepseek-chat` 的实时后端能力识别，全程零控制台与 HTTP 报错。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/model_catalog.py` 查询。

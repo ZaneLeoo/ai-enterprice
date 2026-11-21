@@ -26,7 +26,7 @@ from eap_api.compaction_service import (
 from eap_api.config import Settings
 from eap_api.control_db import fetch_one
 from eap_api.control_errors import ControlError
-from eap_api.control_models import ModelConfig
+from eap_api.control_models import ModelConfig, resolve_system_default_model_settings
 from eap_api.control_tools import VersionRef
 from eap_api.events import event_sink
 from eap_api.feedback_service import FeedbackService
@@ -438,10 +438,11 @@ class RunManager:
                     images=turn_images or None,
                 )
                 await self.runs.finish(run["id"], "succeeded", final_output=reply.reply)
-                self._schedule_compaction(run["session_id"], identity, model)
+                aux_model = await self._resolve_auxiliary_model(model)
+                self._schedule_compaction(run["session_id"], identity, aux_model)
                 if not self.stopping:
                     self.memories.schedule_turn(
-                        run["session_id"], identity, model, str(run["input"]), reply.reply
+                        run["session_id"], identity, aux_model, str(run["input"]), reply.reply
                     )
         except AgentPaused:
             pass
@@ -525,6 +526,18 @@ class RunManager:
             # the parent model streaming after the user has pressed Stop.
             await self.runs.finish(run_id, "cancelled")
         return await self.runs.get(run_id, identity)
+
+    async def _resolve_auxiliary_model(self, fallback: ModelSettings) -> ModelSettings:
+        try:
+            async with self.store.pool.connection() as conn:
+                default_llm = await resolve_system_default_model_settings(
+                    conn, self.settings, "llm"
+                )
+                if default_llm is not None:
+                    return default_llm
+        except Exception:  # noqa: BLE001 -- auxiliary lookup failure must fall back cleanly.
+            logging.getLogger("eap.api").warning('{"event":"auxiliary_model.lookup_failed"}')
+        return fallback
 
     def _schedule_compaction(
         self, session_id: str, identity: Identity, model: ModelSettings

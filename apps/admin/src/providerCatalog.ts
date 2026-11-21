@@ -1,13 +1,4 @@
-import anthropicModels from "model-bank/anthropic";
-import deepseekModels from "model-bank/deepseek";
-import googleModels from "model-bank/google";
-import moonshotModels from "model-bank/moonshot";
-import openaiModels from "model-bank/openai";
-import qwenModels from "model-bank/qwen";
-import siliconcloudModels from "model-bank/siliconcloud";
-import volcengineModels from "model-bank/volcengine";
-import zhipuModels from "model-bank/zhipu";
-import type { ModelConfig, ModelPurpose } from "./catalog";
+import type { ModelCapabilities, ModelConfig, ModelPurpose } from "./catalog";
 
 export type VendorKey =
   | "deepseek"
@@ -90,7 +81,7 @@ export const BUILTIN_PROVIDERS: BuiltinProviderMeta[] = [
     host: "api.openai.com",
     defaultBaseUrl: "https://api.openai.com/v1",
     defaultProviderProtocol: "openai-compatible",
-    keyHelpUrl: "https://platform.openai.com/api-keys",
+    keyHelpUrl: "https://platform.openai.com/api_keys",
     description: "OpenAI 官方模型服务接口",
     accentBg: "linear-gradient(135deg, #ecfdf3 0%, #f8fefb 100%)",
     accentBorder: "#abefc6",
@@ -144,61 +135,13 @@ export function resolveProviderGroupKey(baseUrl?: string): VendorKey {
   }
 }
 
-type RawBankModel = {
-  id: string;
-  type?: string;
-  contextWindowTokens?: number;
-  maxDimension?: number;
-  abilities?: {
-    vision?: boolean;
-    reasoning?: boolean;
-    functionCall?: boolean;
-  };
-};
-
-const BANK_CATALOGS: Partial<Record<VendorKey, RawBankModel[]>> = {
-  deepseek: deepseekModels,
-  qwen: qwenModels,
-  kimi: moonshotModels,
-  siliconflow: siliconcloudModels,
-  openai: openaiModels,
-  gemini: googleModels,
-  zhipu: zhipuModels,
-  anthropic: anthropicModels,
-  doubao: volcengineModels,
-};
-
-const BANK_MODELS_BY_ID = new Map<string, RawBankModel | null>();
-for (const catalog of Object.values(BANK_CATALOGS)) {
-  for (const model of catalog) {
-    const id = model.id.toLowerCase();
-    BANK_MODELS_BY_ID.set(id, BANK_MODELS_BY_ID.has(id) ? null : model);
-  }
-}
-
-function findBankModel(modelId: string, baseUrl?: string): RawBankModel | null | undefined {
-  const id = modelId
-    .trim()
-    .toLowerCase()
-    .replace(/^models\//, "");
-  const provider = resolveProviderGroupKey(baseUrl);
-  const providerMatch = BANK_CATALOGS[provider]?.find((model) => model.id.toLowerCase() === id);
-  return providerMatch ?? BANK_MODELS_BY_ID.get(id);
-}
-
 export const MODEL_PURPOSE_LABELS: Record<ModelPurpose, string> = {
   inference: "模型推理",
   embedding: "Embedding",
   rerank: "Rerank",
 };
 
-const BANK_PURPOSES: Readonly<Partial<Record<string, ModelPurpose>>> = {
-  chat: "inference",
-  embedding: "embedding",
-  rerank: "rerank",
-};
-
-export type ResolvedModelSpecs = {
+export type DisplayModelSpecs = {
   purpose: ModelPurpose | null;
   contextTokens: number | null;
   contextLabel: string | null;
@@ -218,33 +161,35 @@ export function formatContextSize(tokens?: number | null): string | null {
       tokens >= 1_000_000 && tokens <= 1_150_000 ? 1 : Math.round((tokens / 1_000_000) * 10) / 10;
     return `${millions}M`;
   }
-  // Binary K (e.g. 131072 -> 128K, 65536 -> 64K, 32768 -> 32K, 262144 -> 256K)
   if (tokens % 1024 === 0) {
     return `${Math.round(tokens / 1024)}K`;
   }
   return `${Math.round(tokens / 1000)}K`;
 }
 
-export function resolveModelSpecs(
-  modelId: string,
+/**
+ * Pure display projection from backend-authoritative model config & models.dev capabilities.
+ * Performs zero client-side model name guessing.
+ */
+export function projectModelSpecs(
   config?: Partial<ModelConfig>,
-  upstream?: {
-    purpose?: ModelPurpose | null;
-    context_length?: number | null;
-    vision?: boolean | null;
-  },
-): ResolvedModelSpecs {
-  const bank = findBankModel(modelId, config?.base_url);
-  const purpose = config?.purpose ?? upstream?.purpose ?? BANK_PURPOSES[bank?.type ?? ""] ?? null;
-  const contextTokens =
-    config?.context_window ?? upstream?.context_length ?? bank?.contextWindowTokens ?? null;
+  capabilities?: Partial<ModelCapabilities> | null,
+): DisplayModelSpecs {
+  const purpose = config?.purpose ?? capabilities?.purpose ?? null;
+  const contextTokens = config?.context_window ?? capabilities?.context_window ?? null;
+  const vision =
+    purpose === "embedding" || purpose === "rerank"
+      ? false
+      : (config?.vision ?? capabilities?.vision ?? null);
   return {
     purpose,
     contextTokens,
     contextLabel: formatContextSize(contextTokens),
-    vision: config?.vision ?? upstream?.vision ?? bank?.abilities?.vision ?? null,
-    maxEmbeddingDimension: purpose === "embedding" ? (bank?.maxDimension ?? null) : null,
-    reasoning: purpose === "inference" ? (bank?.abilities?.reasoning ?? null) : null,
-    toolCall: purpose === "inference" && bank?.abilities?.functionCall === true,
+    vision,
+    maxEmbeddingDimension:
+      purpose === "embedding" ? (capabilities?.max_embedding_dimension ?? null) : null,
+    reasoning:
+      purpose === "inference" ? (capabilities?.reasoning ?? config?.thinking ?? null) : null,
+    toolCall: purpose === "inference" && capabilities?.tool_call === true,
   };
 }

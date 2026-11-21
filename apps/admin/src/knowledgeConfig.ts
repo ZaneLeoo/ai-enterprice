@@ -6,7 +6,6 @@ import type {
   Model,
   ModelPurpose,
 } from "./catalog";
-import { resolveModelSpecs } from "./providerCatalog";
 
 export type ChildChunkItem = {
   ordinal: number;
@@ -218,15 +217,16 @@ export const FALLBACK_REASON_TEXT: Record<string, string> = {
   rerank_invalid_response: "远端 Rerank 返回结果校验未通过，本次检索已安全降级为基础排序。",
 };
 
-export type SystemModelSlot = "llm" | "embedding" | "rerank";
+export type SystemModelSlot = "llm" | "vision" | "embedding" | "rerank";
 
 export type SystemDefaultModelsConfig = {
   llm?: string | null;
+  vision?: string | null;
   embedding?: string | null;
   rerank?: string | null;
 };
 
-export const SYSTEM_DEFAULT_MODELS_STORAGE_KEY = "eap.system.default.models.v1";
+export const SYSTEM_DEFAULT_MODELS_STORAGE_KEY = "eap.system.default.models.v2";
 export const SYSTEM_DEFAULT_MODELS_EVENT = "eap:default-models-changed";
 
 export function readStoredDefaultModels(): SystemDefaultModelsConfig {
@@ -251,6 +251,10 @@ export function writeStoredDefaultModels(next: SystemDefaultModelsConfig): void 
   }
 }
 
+/**
+ * Strictly filter models using backend-persisted capability fields (`purpose` and `vision`).
+ * Performs zero client-side model-name heuristics.
+ */
 export function filterModelsByPurpose(
   models: Model[],
   purpose: ModelPurpose,
@@ -258,8 +262,9 @@ export function filterModelsByPurpose(
 ): Model[] {
   return models.filter((model) => {
     if (!model.enabled) return false;
-    const specs = resolveModelSpecs(model.config.model_name, model.config);
-    return specs.purpose === purpose && (!requireVision || specs.vision === true);
+    if (model.config.purpose !== purpose) return false;
+    if (requireVision && model.config.vision !== true) return false;
+    return true;
   });
 }
 
@@ -267,9 +272,11 @@ export function resolveDefaultModelId(
   models: Model[],
   purpose: ModelPurpose,
   stored: SystemDefaultModelsConfig = readStoredDefaultModels(),
+  requireVision = false,
 ): string | null {
-  const candidates = filterModelsByPurpose(models, purpose);
-  const slot: SystemModelSlot = purpose === "inference" ? "llm" : purpose;
+  const candidates = filterModelsByPurpose(models, purpose, requireVision);
+  const slot: SystemModelSlot =
+    purpose === "inference" ? (requireVision ? "vision" : "llm") : purpose;
   if (slot in stored) {
     const configuredId = stored[slot];
     if (configuredId === null) return null;

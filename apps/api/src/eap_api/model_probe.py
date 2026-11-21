@@ -52,6 +52,10 @@ class DiscoveredModel(BaseModel):
     context_length: int | None = None
     vision: bool | None = None
     purpose: ModelPurpose | None = None
+    reasoning: bool | None = None
+    tool_call: bool | None = None
+    max_embedding_dimension: int | None = None
+    catalog_matched: bool = False
 
 
 class DiscoveryResult(BaseModel):

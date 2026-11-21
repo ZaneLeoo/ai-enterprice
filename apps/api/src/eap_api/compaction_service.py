@@ -27,7 +27,7 @@ from eap_api.chat_contract import ContextSummaryView
 from eap_api.config import Settings
 from eap_api.control_db import fetch_all, fetch_one
 from eap_api.control_errors import ControlError
-from eap_api.control_models import ModelConfig
+from eap_api.control_models import ModelConfig, resolve_system_default_model_settings
 from eap_api.identity import Principal
 from eap_api.model_adapter import create_chat_model
 from eap_api.model_config import ModelSettings
@@ -261,10 +261,14 @@ class ContextCompactionService:
 
     async def _resolve_session_model(self, session_id: str, principal: Principal) -> ModelSettings:
         async with self.store.pool.connection() as conn:
+            system_default = await resolve_system_default_model_settings(conn, self.settings, "llm")
+            if system_default is not None:
+                return system_default
             latest_run = await fetch_one(
                 conn,
                 "SELECT snapshot FROM chat_runs "
-                "WHERE session_id=%s AND status='succeeded' ORDER BY created_at DESC LIMIT 1",
+                "WHERE session_id=%s AND status='succeeded' AND superseded_at IS NULL "
+                "ORDER BY created_at DESC LIMIT 1",
                 (session_id,),
             )
             if (
