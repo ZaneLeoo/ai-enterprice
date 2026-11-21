@@ -60,7 +60,7 @@ services:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     environment: &api-environment
       EAP_ENVIRONMENT: ${EAP_ENVIRONMENT:-dev}
-      EAP_MCP_URL: http://mcp-mock:8010/mcp
+      EAP_MCP_URL: ${EAP_MCP_URL:-}
       EAP_KNOWLEDGE_MCP_ENABLED: "true"
       EAP_MCP_ALLOWED_URLS: ${EAP_MCP_ALLOWED_URLS:-}
       EAP_CHAT_ENABLED: "true"
@@ -111,8 +111,6 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      mcp-mock:
-        condition: service_healthy
       mcp-knowledge:
         condition: service_healthy
     healthcheck:
@@ -145,8 +143,6 @@ services:
       postgres:
         condition: service_healthy
       redis:
-        condition: service_healthy
-      mcp-mock:
         condition: service_healthy
       mcp-knowledge:
         condition: service_healthy
@@ -237,6 +233,7 @@ services:
 
   mcp-mock:
     <<: *service
+    profiles: [demo]
     image: eap/api:${EAP_IMAGE_TAG:-dev}
     build:
       context: .

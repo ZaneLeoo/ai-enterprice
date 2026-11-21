@@ -1013,4 +1013,8 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 
 - **统一命名**：Compose 常驻调度服务 `artifact-runner` 更名为 **`sandbox-runner`**（镜像 `eap/sandbox-runner:dev`）、沙箱基础镜像目标 `office-sandbox` 更名为 **`sandbox`**（镜像 `eap/sandbox:dev`）、内部隔离网络 `artifact-control` 更名为 **`sandbox-control`**、动态创建的临时沙箱容器命名为 **`eap-sandbox-<UUID>`**（标签 `eap.sandbox-runner`）。
 - **向后兼容**：`sandbox-runner` 同时挂接 `[sandbox, artifacts]` profile（镜像挂 `[sandbox-image, artifact-image]`），环境变量优先读取 `EAP_SANDBOX_*` 并自动回退旧 `.env` 中的 `EAP_ARTIFACT_RUNNER_TOKEN`，启动时同时清扫旧标签残留容器；同步更新 `apps/api/src/eap_api/config.py`、`scripts/init-artifacts.ps1` 与 `scripts/verify-compose.ps1`。
-- **验证**：重建 `sandbox` / `sandbox-runner` / `api` 并以 `--remove-orphans` 移除旧 `artifact-runner-1` 容器，`scripts/verify-compose.ps1` 10 容器全健康通过，真实 Python 沙箱执行验证通过且零残留容器，全量 `pnpm check` 通过。提交可通过 `git log -1 --oneline -- compose.yaml` 查询。
+- **验证**：重建 `sandbox` / `sandbox-runner` / `api` 并以 `--remove-orphans` 移除旧 `artifact-runner-1` 容器，`scripts/verify-compose.ps1` 10 容器全健康通过，真实 Python 沙箱执行验证通过且零残留容器，全量 `pnpm check` 通过。提交为 `d1a6f03`。
+
+## IMP-106 默认部署栈移除 mcp-mock 模拟演示容器
+
+2026-11-21，按负责人要求下线默认常驻的早期模拟工单容器 `mcp-mock-1`，将其移入 `compose.yaml` 可选 `demo` profile，解除 `api` / `worker` 默认强依赖并将 `EAP_MCP_URL` 改为默认留空；保留承载 Chat 知识检索的 `mcp-knowledge`。同步更新 `scripts/verify-compose.ps1`，本地以 `--remove-orphans` 删除运行中的 `mcp-mock-1` 后 9 个常驻容器全部健康通过。提交可通过 `git log -1 --oneline -- scripts/verify-compose.ps1` 查询。

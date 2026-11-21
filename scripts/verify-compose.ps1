@@ -8,7 +8,7 @@ try {
     # Capture resolved configuration; never print it because it contains credentials.
     $config = docker compose config --format json | ConvertFrom-Json
     if ($config.name -ne "eap-$Environment") { throw 'Unexpected Compose project name.' }
-    $expected = @('admin', 'api', 'chat', 'mcp-knowledge', 'mcp-mock', 'postgres', 'rag', 'redis', 'worker')
+    $expected = @('admin', 'api', 'chat', 'mcp-knowledge', 'postgres', 'rag', 'redis', 'worker')
     $actual = @($config.services.PSObject.Properties.Name | Sort-Object)
     if (Compare-Object $expected $actual) { throw 'Unexpected Compose service set.' }
     if ($config.services.api.environment.EAP_MODEL_ALLOWED_HOSTS -ne
@@ -32,7 +32,7 @@ try {
         throw 'Database ports must not be published.'
     }
     $containers = @(docker compose --profile sandbox ps --format json | ForEach-Object { $_ | ConvertFrom-Json })
-    $expectedCount = if ($config.services.api.environment.EAP_ARTIFACT_ENABLED -eq 'true') { 10 } else { 9 }
+    $expectedCount = if ($config.services.api.environment.EAP_ARTIFACT_ENABLED -eq 'true') { 9 } else { 8 }
     if ($containers.Count -ne $expectedCount) { throw "Expected $expectedCount running containers." }
     foreach ($container in $containers) {
         if ($container.State -ne 'running' -or $container.Health -ne 'healthy') {
