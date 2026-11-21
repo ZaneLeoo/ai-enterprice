@@ -15,9 +15,10 @@ import {
   useExternalStoreRuntime,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
-import { GlobeIcon } from "lucide-react";
+import { GlobeIcon, Loader2Icon, SparklesIcon } from "lucide-react";
 import { AgentStatus } from "./components/assistant-ui/elements/agent-status";
 import { ConnectionState } from "./components/assistant-ui/elements/connection-state";
+import { ContextSummaryDivider } from "./components/assistant-ui/elements/context-summary-divider";
 import {
   DesktopWorkspaceControls,
   DesktopWorkspaceProvider,
@@ -53,6 +54,7 @@ import {
   isActive,
   type Agent,
   type ChatAttachment,
+  type ContextSummary,
   type Session,
   type UserSession,
 } from "./api";
@@ -88,6 +90,33 @@ const suggestions = [
  * the conversation flow above the composer, not in a separate bar below it. */
 const RunNoticeContext = createContext<ReactNode>(null);
 const ThreadNoticeSlot: FC = () => <>{useContext(RunNoticeContext)}</>;
+
+const ContextSummarySlotContext = createContext<{
+  summary: ContextSummary | null;
+  matchedInMessages: boolean;
+}>({ summary: null, matchedInMessages: false });
+
+const ContextSummaryAfterMessage: FC<{ messageId: string; role: string }> = ({
+  messageId,
+  role,
+}) => {
+  const { summary } = useContext(ContextSummarySlotContext);
+  if (
+    !summary ||
+    !summary.summarized_until_run_id ||
+    role !== "assistant" ||
+    messageId !== `run-${summary.summarized_until_run_id}`
+  ) {
+    return null;
+  }
+  return <ContextSummaryDivider summary={summary} />;
+};
+
+const ContextSummaryTopFallback: FC = () => {
+  const { summary, matchedInMessages } = useContext(ContextSummarySlotContext);
+  if (!summary || matchedInMessages) return null;
+  return <ContextSummaryDivider summary={summary} />;
+};
 
 const asThreadMessage = (message: ThreadMessageLike) => message;
 
@@ -520,10 +549,30 @@ function WorkspaceBody({
   });
   const hasRunNotice =
     Boolean(attachmentNotice) ||
+    Boolean(chat.compactionError) ||
     Boolean(chat.error) ||
     Boolean(desktopWorkspace?.notice) ||
     (!chat.connected && running) ||
     showRunOutcome;
+  const succeededRuns = useMemo(
+    () => chat.runs.filter((item) => item.status === "succeeded"),
+    [chat.runs],
+  );
+  const unsummarizedSucceededCount = useMemo(() => {
+    const cursorRunId = chat.contextSummary?.summarized_until_run_id;
+    if (!cursorRunId) return succeededRuns.length;
+    const idx = succeededRuns.findIndex((item) => item.id === cursorRunId);
+    return idx >= 0 ? succeededRuns.length - (idx + 1) : succeededRuns.length;
+  }, [succeededRuns, chat.contextSummary?.summarized_until_run_id]);
+  const summaryMatchedInMessages = useMemo(() => {
+    const cursorRunId = chat.contextSummary?.summarized_until_run_id;
+    if (!cursorRunId) return false;
+    const targetId = `run-${cursorRunId}`;
+    return messages.some((item) => item.role === "assistant" && item.id === targetId);
+  }, [messages, chat.contextSummary?.summarized_until_run_id]);
+  const showCompactButton = Boolean(sessionId && succeededRuns.length >= 3);
+  const compactButtonDisabled =
+    running || chat.loading || chat.sending || chat.compacting || unsummarizedSucceededCount <= 2;
   const runNotice = hasRunNotice ? (
     <div
       data-slot="run-notice"
@@ -536,6 +585,14 @@ function WorkspaceBody({
           detail={attachmentNotice}
           retryLabel="知道了"
           onRetry={() => setAttachmentNotice("")}
+        />
+      )}
+      {chat.compactionError && (
+        <ErrorState
+          title="上下文压缩提示"
+          detail={chat.compactionError}
+          retryLabel="知道了"
+          onRetry={() => chat.clearCompactionError()}
         />
       )}
       {desktopWorkspace?.notice && (
@@ -631,6 +688,27 @@ function WorkspaceBody({
                         }
                       />
                     )}
+                    {showCompactButton && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={compactButtonDisabled}
+                        aria-label="压缩上下文"
+                        title={
+                          unsummarizedSucceededCount <= 2
+                            ? "当前已是最新压缩状态，再进行几轮对话后可继续压缩"
+                            : "将较早对话压缩为滚动摘要以节省上下文（原始记录完整保留）"
+                        }
+                        onClick={() => void chat.compact()}
+                      >
+                        {chat.compacting ? (
+                          <Loader2Icon className="animate-spin" />
+                        ) : (
+                          <SparklesIcon />
+                        )}
+                        <span>{chat.compacting ? "压缩中…" : "压缩上下文"}</span>
+                      </Button>
+                    )}
                     <ReferenceSidebarHeaderToggle />
                   </div>
                 </header>
@@ -674,16 +752,25 @@ function WorkspaceBody({
                       >
                         <RunStopContext.Provider value={() => void chat.cancel()}>
                           <RunNoticeContext.Provider value={runNotice}>
-                            <Thread
-                              autoFocus={false}
-                              components={{
-                                ComposerExtra: ComposerOptions,
-                                ComposerEnd: ComposerModelSelector,
-                                ComposerBelow: DesktopWorkspaceControls,
-                                ComposerPanel: ComposerDockPanel,
-                                ThreadNotice: ThreadNoticeSlot,
+                            <ContextSummarySlotContext.Provider
+                              value={{
+                                summary: chat.contextSummary,
+                                matchedInMessages: summaryMatchedInMessages,
                               }}
-                            />
+                            >
+                              <Thread
+                                autoFocus={false}
+                                components={{
+                                  ComposerExtra: ComposerOptions,
+                                  ComposerEnd: ComposerModelSelector,
+                                  ComposerBelow: DesktopWorkspaceControls,
+                                  ComposerPanel: ComposerDockPanel,
+                                  ThreadNotice: ThreadNoticeSlot,
+                                  MessageAfter: ContextSummaryAfterMessage,
+                                  ThreadTop: ContextSummaryTopFallback,
+                                }}
+                              />
+                            </ContextSummarySlotContext.Provider>
                           </RunNoticeContext.Provider>
                         </RunStopContext.Provider>
                       </ComposerModel.Provider>

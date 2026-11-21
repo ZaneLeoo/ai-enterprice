@@ -1046,4 +1046,17 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 - **Chat 前端官方原语集成（`attachmentAdapter.ts` / `attachment.aui.tsx` / `artifact-preview.tsx` / `workspace-context.tsx` / `workspace-panel.tsx`）**：
   - 接入 assistant-ui 官方 `AttachmentAdapter`、`<ComposerAddAttachment />`、`<ComposerPrimitive.AttachmentDropzone />`、输入框 `Ctrl+V` 截图粘贴与 `<UserMessageAttachments />` 历史回显，并以捕获阶段保护桌面本地工作区拖拽 `@path` 零冲突；
   - 非图片附件展示紧凑文件卡（图标/名称/体积），点击直接在右侧「文件与资料」侧栏预览或下载；模型选择器同步标明「支持图片与文档 / 纯文本推理」。
-- **验证**：全量 `pnpm check` 通过（前端 113 项、桌面 5 项、API 461 项、RAG 11 项及全部静态检查）；Playwright 桌面 12 项回归（含新增 `tests/e2e/attachments.spec.ts` 及 `desktop-workspace` / `composer-layout` / `sandbox` / `foundation`）一次全过；重建 `sandbox-runner` / `api` / `worker` / `chat` 容器并验证 `0038_chat_attachments` 迁移与 `scripts/verify-compose.ps1`；真实浏览器端到端实测在 `http://127.0.0.1:8081` 验证纯扫描件 PDF 422 提示、真实 DeepSeek Vision 精准识图（`WO-9527` / `98.6%`）与刷新持久化、上传 `q4_sales.csv` 直通 `run_python` 精确汇总并由 `present` 展示对比看板及右侧栏原文预览，零残留容器。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/attachment_service.py` 查询。
+- **验证**：全量 `pnpm check` 通过（前端 113 项、桌面 5 项、API 461 项、RAG 11 项及全部静态检查）；Playwright 桌面 12 项回归（含新增 `tests/e2e/attachments.spec.ts` 及 `desktop-workspace` / `composer-layout` / `sandbox` / `foundation`）一次全过；重建 `sandbox-runner` / `api` / `worker` / `chat` 容器并验证 `0038_chat_attachments` 迁移与 `scripts/verify-compose.ps1`；真实浏览器端到端实测在 `http://127.0.0.1:8081` 验证纯扫描件 PDF 422 提示、真实 DeepSeek Vision 精准识图（`WO-9527` / `98.6%`）与刷新持久化、上传 `q4_sales.csv` 直通 `run_python` 精确汇总并由 `present` 展示对比看板及右侧栏原文预览，零残留容器。后续完善备忘：纯扫描件 PDF OCR 与 Word/PDF 内嵌图片提取并交视觉模型分析记作后续专项。提交为 `4671169`。
+
+## IMP-109 V2-05 长对话滚动上下文压缩（Context Compaction）
+
+2026-11-21，按已定稿 V2 路线（[v2-roadmap.md](v2-roadmap.md)）完成第 3 项 `V2-05`：
+
+- **数据库迁移与增量滚动摘要服务（`0039_context_compaction` + `compaction_service.py` / `run_store.py` / `run_manager.py` / `session_routes.py`）**：
+  - 新增 `session_context_summaries` 独立表（`session_id` 主键级联删除、`summarized_until_run_id` 外键 `ON DELETE SET NULL`、`summarized_until_created_at` 复合游标），完整保留 PostgreSQL 中全部原始 `chat_messages` 与 `chat_runs`；
+  - `ContextCompactionService` 实现每会话异步锁、事务内游标校验与会话存在性校验、单批上限裁剪（`cap_compaction_batch`，避免超长轮次跳步），自动模式下在未摘要轮次 ≥8 轮或累计 ≥16,000 字时后台异步触发，手动模式（`POST /api/v1/sessions/{session_id}/compact`）保留最近 2 轮原文；摘要生成默认复用会话当前模型并强制关闭深度思考（`thinking=False`、低温、`tracing_context(enabled=False)`）；
+  - `RunStore.history` 新增 `(created_at, id) > (after_created_at, after_run_id)` 增量过滤，`RunManager.execute` 将滚动摘要注入系统提示词并在 Run 成功后异步调度后台压缩；同时预留 `invalidate(conn, session_id, from_created_at=...)` 钩子服务后续 `V2-07` 编辑/重生成；重新生成共享契约 `@eap/contracts`。
+- **Chat 前端官方原语集成（`context-summary-divider.tsx` / `thread.aui.tsx` / `useConversation.ts` / `App.tsx`）**：
+  - 使用官方 `CollapsibleRoot` / `CollapsibleTrigger` / `CollapsibleContent` 与 `GenerativeMarkdown` 实现可展开摘要分隔线，通过 `ThreadComponents` 的 `MessageAfter` / `ThreadTop` 槽位精准渲染于已压缩边界轮次正下方（展示压缩轮次、原文字数、模型、更新时间及原文保留说明）；
+  - 顶栏右侧新增克制「压缩上下文」按钮（≥3 轮可见，剩余未压缩 ≤2 轮自动禁用）；单轮运行结束后轻量延迟拉取一次 `context_summary` 以即时呈现后台自动压缩结果。
+- **验证**：全量 `pnpm check` 通过（前端 Vitest 115 项、桌面 5 项、API pytest 466 项、RAG 11 项及契约/ESLint/Prettier/TypeScript/Ruff/Pyright 全绿）；Playwright 桌面 7 项回归（含新增 `tests/e2e/compaction.spec.ts`）通过；重建 `api` / `worker` / `chat` 并通过 `scripts/verify-compose.ps1` 与 `0039_context_compaction` 校验；真实浏览器与真实 DeepSeek 端到端实测验证 4 轮对话手动压缩、分隔线落位与展开详情、10 条原始消息零丢失、第 5 轮精准依据摘要复述前 2 轮四项核心事实及刷新持久化，零控制台和 HTTP 异常。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/compaction_service.py` 查询。

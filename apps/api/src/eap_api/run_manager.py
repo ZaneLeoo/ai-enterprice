@@ -19,6 +19,10 @@ from eap_api.agent_runtime import AgentPaused, AgentRunError, AgentRuntime, Agen
 from eap_api.artifact_contract import FORMATS
 from eap_api.artifact_service import ArtifactService
 from eap_api.attachment_service import AttachmentService
+from eap_api.compaction_service import (
+    ContextCompactionService,
+    format_summary_for_system_prompt,
+)
 from eap_api.config import Settings
 from eap_api.control_db import fetch_one
 from eap_api.control_errors import ControlError
@@ -55,9 +59,11 @@ class RunManager:
         self.settings = settings
         self.process_role = process_role
         self.tasks: dict[str, asyncio.Task[None]] = {}
+        self.compaction_tasks: set[asyncio.Task[None]] = set()
         self.owner: AsyncConnection[dict[str, Any]] | None = None
         self.stopping = False
         self.expiry_task: asyncio.Task[None] | None = None
+        self.compaction = ContextCompactionService(store, settings)
         self.attachments = AttachmentService(store, settings)
         self.sandbox = SandboxService(
             store, settings, extra_input_resolver=self.attachments.resolve_for_sandbox
@@ -350,6 +356,10 @@ class RunManager:
                 )
                 if attachment_context:
                     extra_context_parts.append(attachment_context)
+                summary_row = await self.compaction.get(run["session_id"], identity)
+                summary_context = format_summary_for_system_prompt(summary_row)
+                if summary_context:
+                    extra_context_parts.insert(0, summary_context)
                 if extra_context_parts:
                     prompt = (prompt or "你是企业工作助手，准确、简洁地用中文回答。") + "".join(
                         extra_context_parts
@@ -376,7 +386,15 @@ class RunManager:
                     else None,
                     pending_images=pending_images,
                 )
-                history = await self.runs.history(run["session_id"])
+                history = await self.runs.history(
+                    run["session_id"],
+                    after_created_at=summary_row["summarized_until_created_at"]
+                    if summary_row
+                    else None,
+                    after_run_id=str(summary_row["summarized_until_run_id"])
+                    if summary_row and summary_row.get("summarized_until_run_id")
+                    else None,
+                )
                 turn_input = str(run["input"])
                 turn_images: list[tuple[str, str]] = []
                 if turn_attachment_ids and not resume:
@@ -397,6 +415,7 @@ class RunManager:
                     images=turn_images or None,
                 )
                 await self.runs.finish(run["id"], "succeeded", final_output=reply.reply)
+                self._schedule_compaction(run["session_id"], identity, model)
         except AgentPaused:
             pass
         except asyncio.CancelledError:
@@ -480,11 +499,34 @@ class RunManager:
             await self.runs.finish(run_id, "cancelled")
         return await self.runs.get(run_id, identity)
 
+    def _schedule_compaction(
+        self, session_id: str, identity: Identity, model: ModelSettings
+    ) -> None:
+        if self.stopping:
+            return
+
+        async def run_compaction() -> None:
+            try:
+                await self.compaction.compact_session(session_id, identity, model, force=False)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 -- background summary must never break or log secrets.
+                logging.getLogger("eap.api").warning('{"event":"compaction.background_failed"}')
+
+        task = asyncio.create_task(run_compaction(), name=f"eap-compact-{session_id[:8]}")
+        self.compaction_tasks.add(task)
+        task.add_done_callback(self.compaction_tasks.discard)
+
     async def close(self) -> None:
         self.stopping = True
         if self.expiry_task:
             self.expiry_task.cancel()
             await asyncio.gather(self.expiry_task, return_exceptions=True)
+        if self.compaction_tasks:
+            pending_compactions = list(self.compaction_tasks)
+            for task in pending_compactions:
+                task.cancel()
+            await asyncio.gather(*pending_compactions, return_exceptions=True)
         if self.process_role == "worker":
             run_ids = list(self.tasks)
             tasks = list(self.tasks.values())

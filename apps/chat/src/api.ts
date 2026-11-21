@@ -16,6 +16,7 @@ export type {
 
 // UI projections also represent optimistic records before the server assigns metadata.
 export type ChatAttachment = components["schemas"]["ChatAttachmentView"];
+export type ContextSummary = components["schemas"]["ContextSummaryView"];
 export type Session = Pick<SessionView, "id" | "title" | "updated_at" | "agent_id" | "status">;
 export type ChatMessage = Pick<ChatMessageView, "id" | "role" | "content" | "status" | "run_id"> &
   Partial<Pick<ChatMessageView, "created_at" | "attachments">>;
@@ -149,6 +150,12 @@ export async function deleteDraftAttachment(attachmentId: string): Promise<void>
   await api<void>(`/attachments/${encodeURIComponent(attachmentId)}`, { method: "DELETE" });
 }
 
+export async function compactSession(sessionId: string): Promise<ContextSummary> {
+  return api<ContextSummary>(`/sessions/${encodeURIComponent(sessionId)}/compact`, {
+    method: "POST",
+  });
+}
+
 export const controlErrors: Record<string, string> = {
   agent_required: "请先选择一个可用的 Agent 并新建对话。",
   tool_gate_removed: "此次运行已因工具配置更新而中断，请重新发送消息。",
@@ -195,6 +202,9 @@ export const controlErrors: Record<string, string> = {
   attachment_limit_exceeded: "单条消息附件数量超出限制（最多 6 个文件，其中图片最多 4 张）。",
   attachment_storage_quota: "个人会话附件存储已达上限，请删除旧会话后重试。",
   attachments_unavailable: "会话附件服务尚未就绪。",
+  compaction_not_needed: "当前对话轮次较少或已是最新压缩状态，暂无需压缩。",
+  compaction_failed: "上下文摘要生成失败，请稍后重试。",
+  compaction_unavailable: "上下文压缩服务尚未就绪。",
 };
 
 export function errorText(error: unknown): string {

@@ -184,6 +184,10 @@ export type ThreadComponents = {
   ComposerPanel?: ComponentType<PropsWithChildren> | undefined;
   /** Run-level notice rendered inside the viewport footer, above the composer. */
   ThreadNotice?: ComponentType | undefined;
+  /** Optional content rendered inline after a specific assistant message (e.g. context compaction boundary). */
+  MessageAfter?: ComponentType<{ messageId: string; role: string }> | undefined;
+  /** Optional content rendered at the top of the message group (e.g. fallback context summary banner). */
+  ThreadTop?: ComponentType | undefined;
 };
 
 const messageGroupBy = groupPartByType({
@@ -266,6 +270,7 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
     Welcome = ThreadWelcome,
     ComposerPanel = DefaultComposerPanel,
     ThreadNotice,
+    ThreadTop,
   } = useContext(ThreadComponentsContext);
 
   return (
@@ -299,6 +304,7 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
           <ThreadLoadEarlier />
 
           <div data-slot="aui_message-group" className="mb-14 flex flex-col gap-y-6 empty:hidden">
+            {ThreadTop && <ThreadTop />}
             <ThreadPrimitive.Messages>{() => <ThreadMessage />}</ThreadPrimitive.Messages>
           </div>
 
@@ -327,8 +333,9 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
 const DefaultComposerPanel: FC<PropsWithChildren> = ({ children }) => <>{children}</>;
 
 const ThreadMessage: FC = () => {
-  const { AssistantMessage: AssistantMessageComponent = AssistantMessage } =
+  const { AssistantMessage: AssistantMessageComponent = AssistantMessage, MessageAfter } =
     useContext(ThreadComponentsContext);
+  const messageId = useAuiState((s) => s.message.id);
   const role = useAuiState((s) => s.message.role);
   const isEditing = useAuiState((s) => s.message.composer.isEditing);
   const isSpoken = useAuiState((s) => s.message.metadata.modality === "voice");
@@ -336,7 +343,13 @@ const ThreadMessage: FC = () => {
   if (isEditing) return <EditComposer />;
   if (isSpoken) return <SpokenMessage />;
   if (role === "user") return <UserMessage />;
-  return <AssistantMessageComponent />;
+  if (!MessageAfter) return <AssistantMessageComponent />;
+  return (
+    <>
+      <AssistantMessageComponent />
+      <MessageAfter messageId={messageId} role={role} />
+    </>
+  );
 };
 
 type VoiceRunPosition = "single" | "start" | "middle" | "end";

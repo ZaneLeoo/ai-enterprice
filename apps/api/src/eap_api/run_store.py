@@ -549,12 +549,36 @@ class RunStore:
                 return [Todo(content=item.content, status=item.status) for item in payload.todos]
         return []
 
-    async def history(self, session_id: str) -> list[dict[str, str]]:
+    async def history(
+        self,
+        session_id: str,
+        *,
+        after_created_at: datetime | None = None,
+        after_run_id: str | None = None,
+    ) -> list[dict[str, str]]:
         async with self.store.pool.connection() as conn:
-            cur = await conn.execute(
-                "SELECT input,output FROM chat_runs WHERE session_id=%s AND status='succeeded' ORDER BY created_at DESC LIMIT 12",
-                (session_id,),
-            )
+            if after_created_at is not None and after_run_id is not None:
+                cur = await conn.execute(
+                    "SELECT input,output FROM chat_runs "
+                    "WHERE session_id=%s AND status='succeeded' "
+                    "AND (created_at, id)>(%s, %s) "
+                    "ORDER BY created_at DESC, id DESC LIMIT 12",
+                    (session_id, after_created_at, after_run_id),
+                )
+            elif after_created_at is not None:
+                cur = await conn.execute(
+                    "SELECT input,output FROM chat_runs "
+                    "WHERE session_id=%s AND status='succeeded' AND created_at>%s "
+                    "ORDER BY created_at DESC, id DESC LIMIT 12",
+                    (session_id, after_created_at),
+                )
+            else:
+                cur = await conn.execute(
+                    "SELECT input,output FROM chat_runs "
+                    "WHERE session_id=%s AND status='succeeded' "
+                    "ORDER BY created_at DESC, id DESC LIMIT 12",
+                    (session_id,),
+                )
             rows = await cur.fetchall()
         messages: list[dict[str, str]] = []
         budget = 24000

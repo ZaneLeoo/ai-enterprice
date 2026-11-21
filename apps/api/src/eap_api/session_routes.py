@@ -6,7 +6,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from eap_api.agent_catalog import resolve_agent_for_principal, select_agent_model
-from eap_api.chat_contract import SessionDetail, SessionView
+from eap_api.chat_contract import ContextSummaryView, SessionDetail, SessionView
 from eap_api.control_errors import ControlError
 from eap_api.identity import Principal
 from eap_api.identity_auth import PrincipalDep
@@ -80,7 +80,28 @@ async def session_detail(
     if attachments_service is not None and messages:
         by_message = await attachments_service.for_session_messages(session_id, principal.identity)
         messages = [{**msg, "attachments": by_message.get(str(msg["id"]), [])} for msg in messages]
-    return {**session, "messages": messages}
+    compaction_service = getattr(request.app.state, "compaction", None)
+    context_summary = (
+        await compaction_service.get_view(session_id, principal.identity)
+        if compaction_service is not None
+        else None
+    )
+    return {
+        **session,
+        "messages": messages,
+        "context_summary": context_summary.model_dump() if context_summary is not None else None,
+    }
+
+
+@router.post("/{session_id}/compact", response_model=ContextSummaryView)
+async def compact_session(
+    session_id: str, request: Request, store: StoreDep, principal: PrincipalDep
+) -> ContextSummaryView:
+    await ensure_session_access(store, principal, session_id)
+    compaction_service = getattr(request.app.state, "compaction", None)
+    if compaction_service is None:
+        raise ControlError(503, "compaction_unavailable", "上下文压缩服务暂不可用。")
+    return await compaction_service.compact_for_principal(session_id, principal)
 
 
 @router.patch("/{session_id}", response_model=SessionView)

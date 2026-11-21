@@ -10,11 +10,13 @@ import {
 } from "@eap/contracts";
 import {
   api,
+  compactSession,
   errorText,
   ApiError,
   isActive,
   type ChatAttachment,
   type ChatMessage,
+  type ContextSummary,
   type QuestionAnswerResponse,
   type Run,
   type RunEvent,
@@ -42,6 +44,10 @@ export function useConversation(
   const [sending, setSending] = useState(false);
   const [connected, setConnected] = useState(true);
   const [sessionAgent, setSessionAgent] = useState<string | null | undefined>(undefined);
+  const [contextSummary, setContextSummary] = useState<ContextSummary | null>(null);
+  const [compacting, setCompacting] = useState(false);
+  const [compactionError, setCompactionError] = useState("");
+  const compactRefreshTimer = useRef<number | null>(null);
   const pending = useRef<{
     message: string;
     key: string;
@@ -67,6 +73,10 @@ export function useConversation(
     mounted.current = true;
     return () => {
       mounted.current = false;
+      if (compactRefreshTimer.current !== null) {
+        window.clearTimeout(compactRefreshTimer.current);
+        compactRefreshTimer.current = null;
+      }
     };
   }, []);
   const load = useCallback(
@@ -89,6 +99,7 @@ export function useConversation(
         if (!mounted.current) return;
         setMessages(session.messages);
         setSessionAgent(session.agent_id);
+        setContextSummary(session.context_summary ?? null);
         setRuns(list);
         if (history.length) setEvents((old) => mergeEvents(old, history));
         setRun((previous) =>
@@ -156,6 +167,22 @@ export function useConversation(
         source.close();
         setConnected(true);
         void load();
+        if (sessionId) {
+          if (compactRefreshTimer.current !== null) {
+            window.clearTimeout(compactRefreshTimer.current);
+          }
+          const targetSessionId = sessionId;
+          compactRefreshTimer.current = window.setTimeout(() => {
+            compactRefreshTimer.current = null;
+            void api<SessionDetail>(`/sessions/${targetSessionId}`)
+              .then((detail) => {
+                if (mounted.current && detail.context_summary) {
+                  setContextSummary(detail.context_summary);
+                }
+              })
+              .catch(() => undefined);
+          }, 4500);
+        }
         onChangedRef.current();
       }
     });
@@ -164,7 +191,7 @@ export function useConversation(
       document.removeEventListener("visibilitychange", onVisibilityChange);
       buffer.dispose();
     };
-  }, [authBlocked, runId, runActive, load]);
+  }, [authBlocked, runId, runActive, sessionId, load]);
   async function send(
     message: string,
     retryOf?: string,
@@ -407,6 +434,31 @@ export function useConversation(
       questionSubmissions.current.delete(questionId);
     }
   }
+  async function compact() {
+    if (!sessionId || authBlocked || compacting || isActive(run)) return;
+    if (compactRefreshTimer.current !== null) {
+      window.clearTimeout(compactRefreshTimer.current);
+      compactRefreshTimer.current = null;
+    }
+    setCompacting(true);
+    setCompactionError("");
+    try {
+      const updated = await compactSession(sessionId);
+      if (mounted.current) {
+        setContextSummary(updated);
+      }
+    } catch (failure) {
+      if (mounted.current) {
+        if (failure instanceof ApiError && failure.code === "user_auth_required") {
+          onAuthRequiredRef.current?.();
+          return;
+        }
+        setCompactionError(errorText(failure));
+      }
+    } finally {
+      if (mounted.current) setCompacting(false);
+    }
+  }
   return {
     messages,
     runs,
@@ -418,8 +470,13 @@ export function useConversation(
     sending,
     connected,
     sessionAgent,
+    contextSummary,
+    compacting,
+    compactionError,
+    clearCompactionError: () => setCompactionError(""),
     send,
     cancel,
+    compact,
     respondToQuestion,
     reload: load,
     resend: () =>

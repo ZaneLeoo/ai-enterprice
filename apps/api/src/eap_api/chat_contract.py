@@ -68,8 +68,18 @@ class ChatMessageView(BaseModel):
     attachments: list[ChatAttachmentView] = Field(default_factory=list[ChatAttachmentView])
 
 
+class ContextSummaryView(BaseModel):
+    summary: str
+    summarized_until_run_id: str | None = None
+    summarized_turns: int = Field(ge=0)
+    source_chars: int = Field(ge=0)
+    model_name: str = ""
+    updated_at: datetime
+
+
 class SessionDetail(SessionView):
     messages: list[ChatMessageView]
+    context_summary: ContextSummaryView | None = None
 
 
 class RunSnapshot(BaseModel):

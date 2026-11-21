@@ -99,6 +99,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await manager.artifacts.open()
                 app.state.artifacts = manager.artifacts
                 app.state.attachments = manager.attachments
+                app.state.compaction = manager.compaction
                 app.state.sandbox = manager.sandbox
                 app.state.run_manager = manager
             yield
