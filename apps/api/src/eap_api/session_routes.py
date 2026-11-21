@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from eap_api.agent_catalog import resolve_agent_for_principal, select_agent_model
@@ -72,10 +72,15 @@ async def ensure_session_access(
 
 @router.get("/{session_id}", response_model=SessionDetail)
 async def session_detail(
-    session_id: str, store: StoreDep, principal: PrincipalDep
+    session_id: str, request: Request, store: StoreDep, principal: PrincipalDep
 ) -> dict[str, Any]:
     session = await ensure_session_access(store, principal, session_id)
-    return {**session, "messages": await store.messages(session_id, principal.identity)}
+    messages = await store.messages(session_id, principal.identity)
+    attachments_service = getattr(request.app.state, "attachments", None)
+    if attachments_service is not None and messages:
+        by_message = await attachments_service.for_session_messages(session_id, principal.identity)
+        messages = [{**msg, "attachments": by_message.get(str(msg["id"]), [])} for msg in messages]
+    return {**session, "messages": messages}
 
 
 @router.patch("/{session_id}", response_model=SessionView)

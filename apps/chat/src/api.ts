@@ -15,9 +15,10 @@ export type {
 } from "@eap/contracts";
 
 // UI projections also represent optimistic records before the server assigns metadata.
+export type ChatAttachment = components["schemas"]["ChatAttachmentView"];
 export type Session = Pick<SessionView, "id" | "title" | "updated_at" | "agent_id" | "status">;
 export type ChatMessage = Pick<ChatMessageView, "id" | "role" | "content" | "status" | "run_id"> &
-  Partial<Pick<ChatMessageView, "created_at">>;
+  Partial<Pick<ChatMessageView, "created_at" | "attachments">>;
 export type Run = Pick<
   RunView,
   | "id"
@@ -30,7 +31,9 @@ export type Run = Pick<
   | "created_at"
   | "finished_at"
 > &
-  Partial<Pick<RunView, "user_message_id" | "execution_ms" | "snapshot">>;
+  Partial<Pick<RunView, "user_message_id" | "execution_ms" | "snapshot">> & {
+    optimistic_attachments?: ChatAttachment[] | undefined;
+  };
 
 export type KnowledgeSourceDetail = components["schemas"]["KnowledgeSourceDetail"];
 export type WorkspaceFileChange = components["schemas"]["WorkspaceFileChange"];
@@ -53,7 +56,7 @@ export type GeneratedArtifact = {
   download_url: string;
   preview_url: string;
   thumbnail_url: string;
-  source?: "artifact" | "sandbox";
+  source?: "artifact" | "sandbox" | "attachment";
   content_url?: string | null;
 };
 export type ArtifactJob = {
@@ -117,6 +120,35 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+export async function uploadAttachment(
+  file: File,
+  sessionId?: string | null,
+  signal?: AbortSignal,
+): Promise<ChatAttachment> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  if (sessionId) form.append("session_id", sessionId);
+  const response = await fetch("/api/v1/attachments", {
+    method: "POST",
+    body: form,
+    ...(signal ? { signal } : {}),
+  });
+  if (!response.ok) {
+    const raw: unknown = await response.json().catch(() => null);
+    const body = isErrorResponse(raw) ? raw : null;
+    throw new ApiError(
+      body?.error?.code ?? (response.status === 413 ? "attachment_too_large" : "request_failed"),
+      body?.error?.request_id ?? response.headers.get("X-Request-ID"),
+      { message: body?.error?.message },
+    );
+  }
+  return response.json() as Promise<ChatAttachment>;
+}
+
+export async function deleteDraftAttachment(attachmentId: string): Promise<void> {
+  await api<void>(`/attachments/${encodeURIComponent(attachmentId)}`, { method: "DELETE" });
+}
+
 export const controlErrors: Record<string, string> = {
   agent_required: "请先选择一个可用的 Agent 并新建对话。",
   tool_gate_removed: "此次运行已因工具配置更新而中断，请重新发送消息。",
@@ -147,7 +179,22 @@ export const controlErrors: Record<string, string> = {
   workspace_not_bound: "当前 Agent 未在后台绑定「本地工作区」工具，请切回云端模式或更换 Agent。",
   workspace_timeout: "本地文件操作等待超时，请核对文件后重试。",
   workspace_operation_rejected: "本地文件操作未获允许或执行失败。",
-  model_vision_required: "当前推理模型未启用图片输入能力，请切换至视觉模型或在后台开启。",
+  model_vision_required:
+    "当前推理模型不支持图片输入，请在输入框右下角切换支持视觉的模型后再上传图片。",
+  attachment_unsupported_type:
+    "暂不支持该文件格式，请上传图片（PNG/JPG/WebP/GIF）或文档表格（PDF/DOCX/XLSX/PPTX/CSV/JSON/TXT/MD）。",
+  attachment_too_large: "上传文件超出单文件大小上限（图片最大 10 MB，文档表格最大 20 MB）。",
+  attachment_empty: "不能上传空文件。",
+  attachment_invalid_file: "文件格式异常或已损坏，无法读取。",
+  attachment_scanned_pdf:
+    "该 PDF 为纯扫描件（未检测到可提取文字），当前版本暂不支持 OCR 识别，请上传文字版 PDF 或截图后切换视觉模型提问。",
+  attachment_encrypted_pdf: "暂不支持加密或受密码保护的 PDF，请解除密码后重新上传。",
+  attachment_not_found: "部分附件不存在、已过期或无权访问，请重新上传。",
+  attachment_already_bound: "附件已绑定至其他消息，请重新上传。",
+  attachment_session_mismatch: "附件属于其他会话，请重新上传。",
+  attachment_limit_exceeded: "单条消息附件数量超出限制（最多 6 个文件，其中图片最多 4 张）。",
+  attachment_storage_quota: "个人会话附件存储已达上限，请删除旧会话后重试。",
+  attachments_unavailable: "会话附件服务尚未就绪。",
 };
 
 export function errorText(error: unknown): string {

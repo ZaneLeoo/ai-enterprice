@@ -20,6 +20,7 @@ from eap_api.agent_public_routes import router as public_agents_router
 from eap_api.agent_routes import router as agent_router
 from eap_api.agent_runtime import AgentRunError, AgentRuntime
 from eap_api.artifact_routes import router as artifact_router
+from eap_api.attachment_routes import router as attachment_router
 from eap_api.config import Settings, get_settings
 from eap_api.control_agents import router as agents_router
 from eap_api.control_errors import ControlError
@@ -97,6 +98,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await seed_knowledge_server(store, settings)
                 await manager.artifacts.open()
                 app.state.artifacts = manager.artifacts
+                app.state.attachments = manager.attachments
                 app.state.sandbox = manager.sandbox
                 app.state.run_manager = manager
             yield
@@ -148,7 +150,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = error_response(500, "internal_error", "服务暂时不可用")
         response.headers["X-Request-ID"] = request_id
         request_id_context.reset(context_token)
-        if request.url.path.startswith((ADMIN_PATH, "/api/v1/artifacts", "/api/v1/sandbox")):
+        if request.url.path.startswith(
+            (ADMIN_PATH, "/api/v1/artifacts", "/api/v1/sandbox", "/api/v1/attachments")
+        ):
             response.headers["Cache-Control"] = "no-store"
         logger.info(
             json.dumps(
@@ -227,6 +231,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(session_router)
         app.include_router(run_router)
         app.include_router(artifact_router)
+        app.include_router(attachment_router)
         app.include_router(sandbox_router)
         app.include_router(workspace_router)
     return app

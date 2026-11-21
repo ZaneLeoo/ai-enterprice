@@ -52,9 +52,11 @@ import {
   errorText,
   isActive,
   type Agent,
+  type ChatAttachment,
   type Session,
   type UserSession,
 } from "./api";
+import { createChatAttachmentAdapter } from "./attachmentAdapter";
 import { createThreadMessageConverter } from "./transcript";
 import { useConversation } from "./useConversation";
 import { MessageFallback, RunOutcome } from "./RunDetails";
@@ -117,8 +119,13 @@ const ComposerModel = createContext<{
 function ComposerModelSelector() {
   const { models, value, disabled, onChange } = useContext(ComposerModel);
   if (models.length < 2 || value === undefined) return null;
+  const options = models.map((model) => ({
+    id: model.id,
+    name: model.name,
+    description: model.vision ? "支持图片与文档" : "纯文本推理",
+  }));
   return (
-    <ModelSelectorRoot models={models} value={value} onValueChange={onChange}>
+    <ModelSelectorRoot models={options} value={value} onValueChange={onChange}>
       <ModelSelectorTrigger
         aria-label="选择推理模型"
         title={models.find((model) => model.id === value)?.name}
@@ -133,6 +140,20 @@ function ComposerModelSelector() {
 }
 
 const RunStopContext = createContext<() => void>(() => {});
+
+function AttachmentErrorListener({ onNotice }: { onNotice: (message: string) => void }) {
+  const aui = useAui();
+  useEffect(() => {
+    return aui.on("composer.attachmentAddError", (event) => {
+      if (event.reason === "not-accepted") {
+        onNotice(
+          "暂不支持该文件格式，请上传图片（PNG/JPG/WebP/GIF）或文档表格（PDF/DOCX/XLSX/PPTX/CSV/JSON/TXT/MD）。",
+        );
+      }
+    });
+  }, [aui, onNotice]);
+  return null;
+}
 
 function ComposerDockPanel({ children }: { children?: ReactNode }) {
   const ws = useDesktopWorkspace();
@@ -170,6 +191,7 @@ function ComposerDockPanel({ children }: { children?: ReactNode }) {
     const droppedFiles = Array.from(event.dataTransfer.files ?? []);
     if (!workspaceRel && droppedFiles.length === 0) return;
     event.preventDefault();
+    event.stopPropagation();
     setDragOver(false);
 
     if (workspaceRel) {
@@ -204,11 +226,12 @@ function ComposerDockPanel({ children }: { children?: ReactNode }) {
     <div
       data-slot="composer-drop-zone"
       data-drag-over={dragOver ? "true" : undefined}
-      onDragOver={(event) => {
+      onDragOverCapture={(event) => {
         if (!canDropLocal) return;
         const types = Array.from(event.dataTransfer.types ?? []);
         if (types.includes("application/x-eap-workspace-path") || types.includes("Files")) {
           event.preventDefault();
+          event.stopPropagation();
           event.dataTransfer.dropEffect = "copy";
           if (!dragOver) setDragOver(true);
         }
@@ -218,7 +241,7 @@ function ComposerDockPanel({ children }: { children?: ReactNode }) {
           setDragOver(false);
         }
       }}
-      onDrop={(event) => void handleDrop(event)}
+      onDropCapture={(event) => void handleDrop(event)}
       className={
         dragOver ? "ring-primary/40 rounded-2xl ring-2 ring-offset-2 transition-shadow" : ""
       }
@@ -357,6 +380,7 @@ function WorkspaceBody({
   const running = isActive(chat.run);
   const [webSearchAgent, setWebSearchAgent] = useState<string | null>(null);
   const [selectedModel, setSelectedModel] = useState<string>();
+  const [attachmentNotice, setAttachmentNotice] = useState("");
   const showRunOutcome = chat.run != null && !running && chat.run.status !== "succeeded";
   const waitingInput = chat.run?.status === "waiting_input";
   const convertMessages = useMemo(() => createThreadMessageConverter(), []);
@@ -367,7 +391,20 @@ function WorkspaceBody({
   const activeAgentName = activeAgent?.name ?? (activeAgentId ? "已绑定 Agent" : "选择 Agent");
   const models = activeAgent?.models ?? [];
   const preferredModel = selectedModel ?? chat.run?.snapshot?.model_id;
-  const modelId = models.find((model) => model.id === preferredModel)?.id ?? models[0]?.id;
+  const activeModel = models.find((model) => model.id === preferredModel) ?? models[0];
+  const modelId = activeModel?.id;
+  const [attachmentAdapter] = useState(() =>
+    createChatAttachmentAdapter({
+      onNotice: setAttachmentNotice,
+    }),
+  );
+  useEffect(() => {
+    attachmentAdapter.setContext({
+      sessionId,
+      modelName: activeModel?.name ?? "",
+      modelVision: Boolean(activeModel?.vision),
+    });
+  }, [attachmentAdapter, sessionId, activeModel?.name, activeModel?.vision]);
   const activeSessionTitle =
     (sessionId ? (sessions.find((s) => s.id === sessionId)?.title ?? "") : "").trim() || "新对话";
   const webSearchEnabled =
@@ -447,6 +484,7 @@ function WorkspaceBody({
     suggestions: messages.length === 0 ? suggestions : [],
     adapters: {
       threadList,
+      attachments: attachmentAdapter,
     },
     convertMessage: asThreadMessage,
     isRunning: running,
@@ -457,18 +495,31 @@ function WorkspaceBody({
         .filter((part) => part.type === "text")
         .map((part) => part.text)
         .join("\n");
-      if (text.trim())
-        await chat.send(
-          text,
-          undefined,
-          webSearchEnabled,
-          modelId,
-          desktopWorkspace?.prepareWorkspaceForRun,
-        );
+      const uploadedAttachments: ChatAttachment[] = [];
+      for (const att of message.attachments ?? []) {
+        const resolved = attachmentAdapter.resolveUploaded(att.id);
+        if (resolved) uploadedAttachments.push(resolved);
+      }
+      if (!text.trim() && uploadedAttachments.length === 0) return;
+      setAttachmentNotice("");
+      const effectiveText = text.trim()
+        ? text
+        : uploadedAttachments.every((item) => item.kind === "image")
+          ? "请查看图片并说明内容。"
+          : "请阅读并分析我上传的附件。";
+      await chat.send(
+        effectiveText,
+        undefined,
+        webSearchEnabled,
+        modelId,
+        desktopWorkspace?.prepareWorkspaceForRun,
+        uploadedAttachments.length ? uploadedAttachments : undefined,
+      );
     },
     onCancel: chat.cancel,
   });
   const hasRunNotice =
+    Boolean(attachmentNotice) ||
     Boolean(chat.error) ||
     Boolean(desktopWorkspace?.notice) ||
     (!chat.connected && running) ||
@@ -479,6 +530,14 @@ function WorkspaceBody({
       role="status"
       className="fade-in animate-in mx-auto flex max-h-[40dvh] w-full max-w-[48rem] flex-col gap-1.5 px-4 pb-1 text-sm duration-200 motion-reduce:animate-none"
     >
+      {attachmentNotice && (
+        <ErrorState
+          title="附件提示"
+          detail={attachmentNotice}
+          retryLabel="知道了"
+          onRetry={() => setAttachmentNotice("")}
+        />
+      )}
       {desktopWorkspace?.notice && (
         <ErrorState title="本地工作区提示" detail={desktopWorkspace.notice} />
       )}
@@ -536,6 +595,7 @@ function WorkspaceBody({
       }}
     >
       <AssistantRuntimeProvider runtime={runtime}>
+        <AttachmentErrorListener onNotice={setAttachmentNotice} />
         <ReferenceSidebarProvider key={`${user?.tenant_id ?? ""}:${user?.user_id ?? ""}`}>
           <WorkOrderCardToolUI />
           <PresentToolUI />
@@ -606,7 +666,10 @@ function WorkspaceBody({
                           models,
                           value: modelId,
                           disabled: chat.loading || chat.sending || running,
-                          onChange: setSelectedModel,
+                          onChange: (nextModel) => {
+                            setAttachmentNotice("");
+                            setSelectedModel(nextModel);
+                          },
                         }}
                       >
                         <RunStopContext.Provider value={() => void chat.cancel()}>

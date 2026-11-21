@@ -13,8 +13,16 @@ const PdfReader = lazy(() => import("./pdf-reader"));
 
 const MAX_PREVIEW_BYTES = 12 * 1024 * 1024;
 const MAX_TEXT_PREVIEW_BYTES = 512 * 1024;
-const TEXT_MIMES = new Set(["text/plain", "text/csv", "text/markdown", "application/json"]);
-const IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const TEXT_MIMES = new Set([
+  "text/plain",
+  "text/csv",
+  "text/tab-separated-values",
+  "text/markdown",
+  "text/yaml",
+  "application/json",
+  "application/xml",
+]);
+const IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
 class PreviewError extends Error {}
 
@@ -60,9 +68,13 @@ export function ArtifactPreview({
   onPosition: (value: PdfReadingPosition) => void;
 }) {
   const isSandbox = artifact.source === "sandbox";
-  const downloadPath = isSandbox
-    ? `/api/v1/sandbox/files/${encodeURIComponent(artifact.id)}/download`
-    : `/api/v1/artifacts/${encodeURIComponent(artifact.id)}/download`;
+  const isAttachment = artifact.source === "attachment";
+  const isDirectContent = isSandbox || isAttachment;
+  const downloadPath = isAttachment
+    ? `/api/v1/attachments/${encodeURIComponent(artifact.id)}/download`
+    : isSandbox
+      ? `/api/v1/sandbox/files/${encodeURIComponent(artifact.id)}/download`
+      : `/api/v1/artifacts/${encodeURIComponent(artifact.id)}/download`;
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<LoadedPreview | null>(null);
   const current = loaded?.attempt === attempt ? loaded : null;
@@ -73,7 +85,7 @@ export function ArtifactPreview({
     queueMicrotask(() => {
       if (controller.signal.aborted) return;
       if (
-        isSandbox &&
+        isDirectContent &&
         !IMAGE_MIMES.has(artifact.mime_type) &&
         !TEXT_MIMES.has(artifact.mime_type) &&
         artifact.mime_type !== "application/pdf"
@@ -84,9 +96,11 @@ export function ArtifactPreview({
       void (async () => {
         try {
           // Derive same-origin preview endpoint from server ID; never trust model URLs.
-          const previewPath = isSandbox
-            ? `/api/v1/sandbox/files/${encodeURIComponent(artifact.id)}/content`
-            : `/api/v1/artifacts/${encodeURIComponent(artifact.id)}/preview`;
+          const previewPath = isAttachment
+            ? `/api/v1/attachments/${encodeURIComponent(artifact.id)}/content`
+            : isSandbox
+              ? `/api/v1/sandbox/files/${encodeURIComponent(artifact.id)}/content`
+              : `/api/v1/artifacts/${encodeURIComponent(artifact.id)}/preview`;
           const response = await fetch(previewPath, {
             signal: controller.signal,
             credentials: "same-origin",
@@ -102,7 +116,7 @@ export function ArtifactPreview({
             throw new PreviewError(message);
           }
           const contentType = response.headers.get("Content-Type")?.split(";")[0]?.trim() ?? "";
-          if (!isSandbox || contentType === "application/pdf") {
+          if (!isDirectContent || contentType === "application/pdf") {
             if (contentType !== "application/pdf")
               throw new PreviewError("预览格式异常，请重试或下载原文件。");
             const blob = await response.blob();
@@ -151,20 +165,30 @@ export function ArtifactPreview({
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [artifact.id, artifact.mime_type, attempt, isSandbox]);
+  }, [artifact.id, artifact.mime_type, attempt, isAttachment, isDirectContent, isSandbox]);
 
-  const subtitle = isSandbox
-    ? `沙箱产出 · ${formatFileSize(artifact.bytes)}`
-    : `文档预览 · v${artifact.version} · ${formatFileSize(artifact.bytes)}`;
-  const barLabel = isSandbox
+  const subtitle = isAttachment
+    ? `上传附件 · ${formatFileSize(artifact.bytes)}`
+    : isSandbox
+      ? `沙箱产出 · ${formatFileSize(artifact.bytes)}`
+      : `文档预览 · v${artifact.version} · ${formatFileSize(artifact.bytes)}`;
+  const barLabel = isAttachment
     ? current?.kind === "image"
-      ? "沙箱图表预览 · 点击图片可放大"
+      ? "上传图片预览 · 点击图片可放大"
       : current?.kind === "text"
-        ? "沙箱数据/文本预览"
+        ? "上传数据/文本预览"
         : current?.kind === "pdf"
-          ? "PDF 预览"
-          : "沙箱产出文件 · 支持下载原文件"
-    : "PDF 预览 · 下载保留原文件格式";
+          ? "上传 PDF 预览"
+          : "会话上传附件 · 支持下载原文件"
+    : isSandbox
+      ? current?.kind === "image"
+        ? "沙箱图表预览 · 点击图片可放大"
+        : current?.kind === "text"
+          ? "沙箱数据/文本预览"
+          : current?.kind === "pdf"
+            ? "PDF 预览"
+            : "沙箱产出文件 · 支持下载原文件"
+      : "PDF 预览 · 下载保留原文件格式";
 
   return (
     <section data-slot="artifact-preview" className="flex min-h-0 flex-1 flex-col">

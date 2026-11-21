@@ -45,7 +45,26 @@ MAX_PYTHON_OUTPUT_FILES = 8
 MAX_PYTHON_OUTPUT_BYTES = 10_000_000
 MAX_PYTHON_TOTAL_BYTES = 25_000_000
 INPUT_EXTENSIONS = frozenset(
-    {"docx", "xlsx", "pptx", "csv", "json", "txt", "md", "pdf", "png", "jpg", "jpeg", "webp"}
+    {
+        "docx",
+        "xlsx",
+        "pptx",
+        "csv",
+        "tsv",
+        "json",
+        "txt",
+        "md",
+        "yaml",
+        "yml",
+        "xml",
+        "log",
+        "pdf",
+        "png",
+        "jpg",
+        "jpeg",
+        "webp",
+        "gif",
+    }
 )
 PYTHON_OUTPUT_EXTENSIONS = frozenset(
     {"png", "jpg", "jpeg", "webp", "csv", "xlsx", "json", "txt", "md"}

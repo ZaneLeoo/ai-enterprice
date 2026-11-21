@@ -17,6 +17,7 @@ import type {
   WorkspaceFileChange,
 } from "../../../api";
 import { knowledgeSourceOrdinal, knowledgeSourcePath } from "../../../knowledgeSources";
+import { getAttachmentMeta } from "../../../attachmentAdapter";
 import { webSourceFromPart } from "../../../webSources";
 import type { PdfReadingPosition } from "./pdf-reader";
 
@@ -161,10 +162,37 @@ export function ReferenceSidebarProvider({ children }: { children: ReactNode }) 
     return items;
   }, [messages]);
 
-  const artifacts = useMemo(
-    () => [...new Map(Object.values(registered).map((item) => [item.id, item])).values()],
-    [registered],
-  );
+  const artifacts = useMemo(() => {
+    const map = new Map<string, GeneratedArtifact>();
+    for (const message of messages) {
+      if (message.role !== "user" || !message.attachments?.length) continue;
+      for (const att of message.attachments) {
+        if (!att.id || map.has(att.id)) continue;
+        const meta = getAttachmentMeta(att.id);
+        const mime = meta?.mime_type || att.contentType || "application/octet-stream";
+        const downloadUrl =
+          meta?.download_url || `/api/v1/attachments/${encodeURIComponent(att.id)}/download`;
+        const contentUrl =
+          meta?.content_url ?? `/api/v1/attachments/${encodeURIComponent(att.id)}/content`;
+        map.set(att.id, {
+          id: att.id,
+          filename: meta?.filename || att.name,
+          mime_type: mime,
+          bytes: meta?.bytes ?? att.file?.size ?? 1,
+          version: 1,
+          download_url: downloadUrl,
+          preview_url: contentUrl,
+          thumbnail_url: "",
+          source: "attachment",
+          content_url: contentUrl,
+        });
+      }
+    }
+    for (const item of Object.values(registered)) {
+      map.set(item.id, item);
+    }
+    return [...map.values()];
+  }, [messages, registered]);
 
   const activeTabId = artifact
     ? `artifact:${artifact.id}`

@@ -11,6 +11,7 @@ import {
   type WorkspaceFileChange,
 } from "./api";
 import { knowledgeSources } from "./knowledgeSources";
+import { toCompleteAttachment } from "./attachmentAdapter";
 import { webPreviews, webSourcePart, webSources } from "./webSources";
 
 type Part = Exclude<ThreadMessageLike["content"], string>[number];
@@ -437,7 +438,15 @@ export function createThreadMessageConverter() {
       else {
         let plain = plainMessages.get(message);
         if (!plain) {
-          plain = { id: message.id, role: message.role, content: message.content };
+          const attachments = message.attachments?.length
+            ? message.attachments.map(toCompleteAttachment)
+            : undefined;
+          plain = {
+            id: message.id,
+            role: message.role,
+            content: message.content,
+            ...(attachments ? { attachments } : {}),
+          };
           plainMessages.set(message, plain);
         }
         items.push({
@@ -451,11 +460,20 @@ export function createThreadMessageConverter() {
         !emitted.has(run.id) &&
         run.user_message_id &&
         !messages.some((m) => m.id === run.user_message_id)
-      )
+      ) {
+        const attachments = run.optimistic_attachments?.length
+          ? run.optimistic_attachments.map(toCompleteAttachment)
+          : undefined;
         items.push({
           time: run.created_at,
-          message: { id: run.user_message_id, role: "user", content: run.input },
+          message: {
+            id: run.user_message_id,
+            role: "user",
+            content: run.input,
+            ...(attachments ? { attachments } : {}),
+          },
         });
+      }
       addRun(run);
     }
     // A cancelled turn can have only tool/reasoning events, without a canonical

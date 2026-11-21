@@ -18,6 +18,7 @@ from eap_api.agent_catalog import (
 from eap_api.agent_runtime import AgentPaused, AgentRunError, AgentRuntime, AgentSettings
 from eap_api.artifact_contract import FORMATS
 from eap_api.artifact_service import ArtifactService
+from eap_api.attachment_service import AttachmentService
 from eap_api.config import Settings
 from eap_api.control_db import fetch_one
 from eap_api.control_errors import ControlError
@@ -57,8 +58,13 @@ class RunManager:
         self.owner: AsyncConnection[dict[str, Any]] | None = None
         self.stopping = False
         self.expiry_task: asyncio.Task[None] | None = None
-        self.sandbox = SandboxService(store, settings)
-        self.artifacts = ArtifactService(store, settings, sandbox=self.sandbox)
+        self.attachments = AttachmentService(store, settings)
+        self.sandbox = SandboxService(
+            store, settings, extra_input_resolver=self.attachments.resolve_for_sandbox
+        )
+        self.artifacts = ArtifactService(
+            store, settings, sandbox=self.sandbox, attachments=self.attachments
+        )
         self.workspace = WorkspaceBroker(
             Redis.from_url(settings.redis_url.get_secret_value())  # pyright: ignore[reportUnknownMemberType]
         )
@@ -89,7 +95,10 @@ class RunManager:
         web_search_enabled: bool = False,
         model_id: str | None = None,
         workspace_id: str | None = None,
+        attachment_ids: list[str] | None = None,
     ) -> dict[str, Any]:
+        resolved_vision: list[bool] = [False]
+
         async def snapshot(
             conn: AsyncConnection[dict[str, Any]], session: dict[str, Any]
         ) -> dict[str, Any]:
@@ -98,6 +107,7 @@ class RunManager:
             model = ModelConfig.model_validate(model_row["config"]).runtime_settings(
                 unseal(self.settings, model_row["encrypted_key"]), self.settings
             )
+            resolved_vision[0] = bool(model.vision)
             limits = AgentSettings.model_validate(selected["config"].get("limits", {}))
             refs = selected["tool_refs"]
             ui_components = selected["config"].get("ui_components", [])
@@ -134,6 +144,29 @@ class RunManager:
                 },
             }
 
+        async def prepare_attachments(
+            conn: AsyncConnection[dict[str, Any]],
+            _resolved: dict[str, Any],
+            ids: list[str],
+            retry_user_message_id: str | None,
+        ) -> list[str]:
+            return await self.attachments.validate_for_run(
+                conn,
+                principal.identity,
+                session_id,
+                ids,
+                vision_enabled=resolved_vision[0],
+                retry_user_message_id=retry_user_message_id,
+            )
+
+        async def bind_attachments(
+            conn: AsyncConnection[dict[str, Any]],
+            user_message_id: str,
+            run_id: str,
+            ids: list[str],
+        ) -> None:
+            await self.attachments.bind_to_message(conn, session_id, user_message_id, run_id, ids)
+
         run, _created = await self.runs.create(
             session_id,
             principal.identity,
@@ -144,6 +177,9 @@ class RunManager:
             web_search_enabled=web_search_enabled,
             model_id=model_id,
             workspace_id=workspace_id,
+            attachment_ids=attachment_ids,
+            prepare_attachments=prepare_attachments,
+            bind_attachments=bind_attachments,
         )
         return await self.runs.get(run["id"], principal.identity)
 
@@ -291,17 +327,33 @@ class RunManager:
                     on_workspace_image=record_workspace_image if workspace_id else None,
                 )
                 prompt = snapshot.get("prompt")
-                uses_files = any(
-                    tool.name in FORMATS or tool.name == SANDBOX_TOOL_NAME for tool in tools
-                )
+                turn_attachment_ids = [
+                    str(item)
+                    for item in snapshot.get("attachment_ids", [])
+                    if isinstance(item, str) and item.strip()
+                ]
+                has_python_tool = any(tool.name == SANDBOX_TOOL_NAME for tool in tools)
+                uses_files = has_python_tool or any(tool.name in FORMATS for tool in tools)
+                extra_context_parts: list[str] = []
                 if uses_files:
                     file_context = await self.artifacts.context(run["session_id"], identity)
                     sandbox_context = await self.sandbox.context(run["session_id"], identity)
-                    combined_context = file_context + sandbox_context
-                    if combined_context:
-                        prompt = (
-                            prompt or "你是企业工作助手，准确、简洁地用中文回答。"
-                        ) + combined_context
+                    if file_context:
+                        extra_context_parts.append(file_context)
+                    if sandbox_context:
+                        extra_context_parts.append(sandbox_context)
+                attachment_context = await self.attachments.context(
+                    run["session_id"],
+                    identity,
+                    has_sandbox=has_python_tool,
+                    exclude_ids=set(turn_attachment_ids),
+                )
+                if attachment_context:
+                    extra_context_parts.append(attachment_context)
+                if extra_context_parts:
+                    prompt = (prompt or "你是企业工作助手，准确、简洁地用中文回答。") + "".join(
+                        extra_context_parts
+                    )
                 if any(ref.id == KNOWLEDGE_TOOL_ID for ref in refs):
                     prompt = (
                         (prompt or "你是企业工作助手，准确、简洁地用中文回答。")
@@ -325,12 +377,24 @@ class RunManager:
                     pending_images=pending_images,
                 )
                 history = await self.runs.history(run["session_id"])
+                turn_input = str(run["input"])
+                turn_images: list[tuple[str, str]] = []
+                if turn_attachment_ids and not resume:
+                    turn_input, turn_images = await self.attachments.build_turn_payload(
+                        run["session_id"],
+                        identity,
+                        turn_input,
+                        turn_attachment_ids,
+                        vision_enabled=bool(model.vision),
+                        has_sandbox=has_python_tool,
+                    )
                 reply = await runtime.invoke(
-                    run["input"],
+                    turn_input,
                     history=history,
                     thread_id=run["runtime_thread_id"],
                     stream=True,
                     resume=resume,
+                    images=turn_images or None,
                 )
                 await self.runs.finish(run["id"], "succeeded", final_output=reply.reply)
         except AgentPaused:

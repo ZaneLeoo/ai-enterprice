@@ -585,9 +585,13 @@ function WorkspaceContent() {
                       {displayFileName(item.filename)}
                     </File.Name>
                     <span className="text-muted-foreground mt-1 block text-xs">
-                      {item.source === "sandbox"
-                        ? `沙箱产出 · ${formatFileSize(item.bytes)}`
-                        : `已生成 · v${item.version} · ${formatFileSize(item.bytes)}`}
+                      {item.source === "attachment"
+                        ? item.bytes > 1
+                          ? `上传附件 · ${formatFileSize(item.bytes)}`
+                          : "上传附件"
+                        : item.source === "sandbox"
+                          ? `沙箱产出 · ${formatFileSize(item.bytes)}`
+                          : `已生成 · v${item.version} · ${formatFileSize(item.bytes)}`}
                     </span>
                   </span>
                   <ChevronRightIcon className="shrink-0" />

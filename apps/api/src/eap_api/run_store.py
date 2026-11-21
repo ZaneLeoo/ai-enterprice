@@ -157,10 +157,22 @@ class RunStore:
         web_search_enabled: bool = False,
         model_id: str | None = None,
         workspace_id: str | None = None,
+        attachment_ids: list[str] | None = None,
+        prepare_attachments: Callable[
+            [AsyncConnection[dict[str, Any]], dict[str, Any], list[str], str | None],
+            Awaitable[list[str]],
+        ]
+        | None = None,
+        bind_attachments: Callable[
+            [AsyncConnection[dict[str, Any]], str, str, list[str]], Awaitable[None]
+        ]
+        | None = None,
     ) -> tuple[dict[str, Any], bool]:
-        request = [message, retry_of]
+        request: list[Any] = [message, retry_of]
         if model_id is not None:
             request.append(model_id)
+        if attachment_ids:
+            request.append(list(attachment_ids))
         fingerprint = hashlib.sha256(json.dumps(request, ensure_ascii=False).encode()).hexdigest()
         async with self.store.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
@@ -190,6 +202,8 @@ class RunStore:
             if await cur.fetchone():
                 raise StoreError("session_busy")
             user_message_id = str(uuid4())
+            retry_user_message_id: str | None = None
+            effective_attachments = list(attachment_ids or [])
             if retry_of:
                 cur = await conn.execute(
                     "SELECT * FROM chat_runs WHERE id=%s AND session_id=%s", (retry_of, session_id)
@@ -202,12 +216,23 @@ class RunStore:
                 ):
                     raise StoreError("retry_not_allowed")
                 user_message_id = previous["user_message_id"]
+                retry_user_message_id = user_message_id
+                if not effective_attachments and previous["snapshot"].get("attachment_ids"):
+                    effective_attachments = [
+                        str(item) for item in previous["snapshot"]["attachment_ids"]
+                    ]
             # Resolve only a NEW Run, under the session lock. Replays must keep
             # working even after an administrator changes or disables resources.
             resolved = await snapshot(conn, session) if callable(snapshot) else snapshot
             resolved = {**resolved, "web_search_enabled": web_search_enabled}
             if workspace_id is not None:
                 resolved["workspace_id"] = workspace_id
+            if effective_attachments:
+                if prepare_attachments is not None:
+                    effective_attachments = await prepare_attachments(
+                        conn, resolved, effective_attachments, retry_user_message_id
+                    )
+                resolved["attachment_ids"] = effective_attachments
             run_id = str(uuid4())
             if not retry_of:
                 await conn.execute(
@@ -231,6 +256,8 @@ class RunStore:
             )
             run = await cur.fetchone()
             assert run is not None
+            if effective_attachments and bind_attachments is not None:
+                await bind_attachments(conn, user_message_id, run_id, effective_attachments)
             await record(conn, run_id, "run.queued", {"status": "queued"})
             await conn.execute(
                 "UPDATE chat_sessions SET updated_at=now(),title=CASE WHEN title='新对话' THEN %s ELSE title END WHERE id=%s",

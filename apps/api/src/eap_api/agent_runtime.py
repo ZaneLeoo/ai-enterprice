@@ -515,6 +515,7 @@ class AgentRuntime:
         thread_id: str | None = None,
         stream: bool = False,
         resume: bool = False,
+        images: Sequence[tuple[str, str]] | None = None,
     ) -> AgentReply:
         process = ProcessAdapter()
         state: Any = {}
@@ -541,9 +542,19 @@ class AgentRuntime:
                         "recursion_limit": self.settings.max_graph_steps,
                         "configurable": {"thread_id": thread_id or str(uuid4())},
                     }
-                    inputs: Any = {
-                        "messages": [*(history or []), {"role": "user", "content": message}]
-                    }
+                    user_turn: Any
+                    if images:
+                        blocks: list[str | dict[Any, Any]] = [
+                            {"type": "text", "text": message},
+                            *(
+                                {"type": "image_url", "image_url": {"url": data_url}}
+                                for _, data_url in images[:4]
+                            ),
+                        ]
+                        user_turn = HumanMessage(content=blocks)
+                    else:
+                        user_turn = {"role": "user", "content": message}
+                    inputs: Any = {"messages": [*(history or []), user_turn]}
                     if self.skill_documents:
                         inputs["files"] = {
                             path: create_file_data(content)

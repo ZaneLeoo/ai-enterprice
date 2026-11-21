@@ -1030,4 +1030,20 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 - **管理后台 Tool Registry 增强（`ToolsPanel.tsx` / `toolSchema.ts` / `resourceLists.css` / `control_tools.py`）**：
   - 卡片保持紧凑清爽，复用 `.eap-resource-card-open` 支持整卡点击打开「工具详情 Drawer」（完整展示工具 ID、模型调用名、来源、版本状态、可复制的完整模型可见说明、管理备注、从 `input_schema` 解析的参数表及折叠完整 JSON Schema）；
   - 「编辑工具」抽屉下方新增只读「工具定义参考」区，方便管理员在修改显示名称与备注时直接查看模型说明与参数定义；`GET /api/v1/admin/tools` 关键字搜索同步覆盖工具说明字段。
-- **验证**：全量 `pnpm check` 通过（前端 110 项、桌面 5 项、API 455 项、RAG 11 项、零 lint/type/format 警告）；重建 `sandbox` / `sandbox-runner` / `api` / `worker` / `admin` 并通过 `scripts/verify-compose.ps1`；真实 Docker 沙箱实测确认拦截 `.docx`/`.pptx` 并输出纠偏提示且零残留容器；Playwright `sandbox.spec.ts` 通过；真实浏览器端到端实测验证 Admin 卡片/详情/编辑抽屉、升级发布 `通用Agent` v7，以及 Chat 端真实 DeepSeek 3 个核心场景全部命中预期路由（柱状+KPI 仅用 `present`、相关性热力图用 `run_python` 出无乱码中文 PNG、季度营收计算+3 页 PPT 协作调用 `run_python` 导 CSV + `create_presentation` 提交后台任务）。提交可通过 `git log -1 --oneline -- apps/admin/src/ToolsPanel.tsx` 查询。
+- **验证**：全量 `pnpm check` 通过（前端 110 项、桌面 5 项、API 455 项、RAG 11 项、零 lint/type/format 警告）；重建 `sandbox` / `sandbox-runner` / `api` / `worker` / `admin` 并通过 `scripts/verify-compose.ps1`；真实 Docker 沙箱实测确认拦截 `.docx`/`.pptx` 并输出纠偏提示且零残留容器；Playwright `sandbox.spec.ts` 通过；真实浏览器端到端实测验证 Admin 卡片/详情/编辑抽屉、升级发布 `通用Agent` v7，以及 Chat 端真实 DeepSeek 3 个核心场景全部命中预期路由（柱状+KPI 仅用 `present`、相关性热力图用 `run_python` 出无乱码中文 PNG、季度营收计算+3 页 PPT 协作调用 `run_python` 导 CSV + `create_presentation` 提交后台任务）。提交为 `cc4bd38`、`28e2901`。
+
+## IMP-108 V2-01 Chat 临时附件上传、截图粘贴与视觉/沙箱联动
+
+2026-11-21，按已定稿 V2 路线（[v2-roadmap.md](v2-roadmap.md)）完成第 2 项 `V2-01`：
+
+- **后端轻量解析、存储与鉴权路由（`0038_chat_attachments` + `attachment_parser.py` / `attachment_service.py` / `attachment_routes.py`）**：
+  - 新增 `chat_attachments` 表与 `/api/v1/attachments`（上传/删除草稿/受鉴权预览与下载，`no-store`）并调整 `chat` Nginx `client_max_body_size 21m;`；
+  - 纯 `apps/api` 进程内解析（不走 Docling）：图片（PNG/JPG/WebP/GIF，≤10 MB，魔数校验与宽高头解析）、文字版 PDF（`pypdf`，≤20 MB，拒绝加密 PDF；无文字层纯扫描件即时返回 `422 attachment_scanned_pdf` 明确提示并记为后续 OCR 专项）、DOCX（段落与表格）、XLSX/PPTX（安全 ZIP/XML 防 XXE 校验与预览）、CSV/TSV/JSON/TXT/MD/YAML/XML/LOG；
+  - 随会话保留（删会话级联与定期清扫），未发送草稿 24h 自动过期回收，单条消息最多 6 个附件（图片最多 4 张）。
+- **视觉模型硬护栏与 `V2-10` 沙箱/办公流水线直通**：
+  - `PublicAgentModel` 暴露 `vision` 标识，纯文本模型遇图在前后端双层直接拦截提示切换视觉模型（不做自动切模）；多模态 `HumanMessage` 仅在当轮运行期注入，不污染历史事件与长历史文本；
+  - 通过 `SandboxService.extra_input_resolver` 与 `ArtifactService` 的 `recent_run_inputs` 将用户上传原件直通 `/work/inputs/`，并在 `runner.py` 放行全部上传扩展名，同步生成 `@eap/contracts`。
+- **Chat 前端官方原语集成（`attachmentAdapter.ts` / `attachment.aui.tsx` / `artifact-preview.tsx` / `workspace-context.tsx` / `workspace-panel.tsx`）**：
+  - 接入 assistant-ui 官方 `AttachmentAdapter`、`<ComposerAddAttachment />`、`<ComposerPrimitive.AttachmentDropzone />`、输入框 `Ctrl+V` 截图粘贴与 `<UserMessageAttachments />` 历史回显，并以捕获阶段保护桌面本地工作区拖拽 `@path` 零冲突；
+  - 非图片附件展示紧凑文件卡（图标/名称/体积），点击直接在右侧「文件与资料」侧栏预览或下载；模型选择器同步标明「支持图片与文档 / 纯文本推理」。
+- **验证**：全量 `pnpm check` 通过（前端 113 项、桌面 5 项、API 461 项、RAG 11 项及全部静态检查）；Playwright 桌面 12 项回归（含新增 `tests/e2e/attachments.spec.ts` 及 `desktop-workspace` / `composer-layout` / `sandbox` / `foundation`）一次全过；重建 `sandbox-runner` / `api` / `worker` / `chat` 容器并验证 `0038_chat_attachments` 迁移与 `scripts/verify-compose.ps1`；真实浏览器端到端实测在 `http://127.0.0.1:8081` 验证纯扫描件 PDF 422 提示、真实 DeepSeek Vision 精准识图（`WO-9527` / `98.6%`）与刷新持久化、上传 `q4_sales.csv` 直通 `run_python` 精确汇总并由 `present` 展示对比看板及右侧栏原文预览，零残留容器。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/attachment_service.py` 查询。

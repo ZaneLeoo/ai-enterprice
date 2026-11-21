@@ -43,6 +43,7 @@ class RunInput(BaseModel):
     web_search_enabled: bool = Field(default=False, strict=True)
     model_id: str | None = Field(default=None, min_length=1, max_length=80)
     workspace_id: UUID | None = None
+    attachment_ids: list[UUID] = Field(default_factory=list[UUID], max_length=6)
 
     @field_validator("message")
     @classmethod
@@ -99,6 +100,7 @@ async def create_run(
         web_search_enabled=payload.web_search_enabled,
         model_id=payload.model_id,
         workspace_id=str(payload.workspace_id) if payload.workspace_id is not None else None,
+        attachment_ids=[str(item) for item in payload.attachment_ids],
     )
 
 

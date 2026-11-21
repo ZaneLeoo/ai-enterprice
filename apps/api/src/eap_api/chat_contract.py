@@ -41,6 +41,22 @@ class SessionView(BaseModel):
         return self
 
 
+class ChatAttachmentView(BaseModel):
+    id: str
+    filename: str
+    extension: str
+    mime_type: str
+    bytes: int = Field(ge=1)
+    kind: Literal["image", "document", "data", "text"]
+    extracted_chars: int = Field(default=0, ge=0)
+    truncated: bool = False
+    page_count: int | None = None
+    width: int | None = None
+    height: int | None = None
+    download_url: str
+    content_url: str | None = None
+
+
 class ChatMessageView(BaseModel):
     id: str
     session_id: str
@@ -49,6 +65,7 @@ class ChatMessageView(BaseModel):
     content: str
     status: str
     created_at: datetime
+    attachments: list[ChatAttachmentView] = Field(default_factory=list[ChatAttachmentView])
 
 
 class SessionDetail(SessionView):
@@ -62,6 +79,7 @@ class RunSnapshot(BaseModel):
     web_search_enabled: bool = False
     model_id: str | None = None
     workspace_id: str | None = None
+    attachment_ids: list[str] = Field(default_factory=list[str])
 
 
 class RunView(BaseModel):
@@ -86,6 +104,7 @@ class RunView(BaseModel):
 class PublicAgentModel(BaseModel):
     id: str
     name: str
+    vision: bool = False
 
 
 class PublicAgentView(BaseModel):

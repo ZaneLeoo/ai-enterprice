@@ -124,7 +124,7 @@ async def public_agents(conn: Conn, principal: Principal) -> list[dict[str, Any]
         except ControlError:
             continue
         models = [
-            {"id": model["id"], "name": model["name"]}
+            {"id": model["id"], "name": model["name"], "vision": bool(model.get("vision"))}
             for model in await published_models(conn, selected)
             if model["enabled"]
         ]
@@ -149,13 +149,16 @@ async def public_agents(conn: Conn, principal: Principal) -> list[dict[str, Any]
 async def published_models(conn: Conn, agent: dict[str, Any]) -> list[dict[str, Any]]:
     return await fetch_all(
         conn,
-        """SELECT m.id,m.display_name AS name,m.enabled,refs.version
+        """SELECT m.id,m.display_name AS name,m.enabled,refs.version,
+        COALESCE((v.config->>'vision')::boolean, false) AS vision
         FROM (
             SELECT %s::text AS model_id,%s::integer AS version,0 AS priority
             UNION ALL
             SELECT model_id,model_version,1 FROM control_agent_additional_models
             WHERE agent_id=%s AND agent_version=%s
-        ) refs JOIN control_models m ON m.id=refs.model_id
+        ) refs
+        JOIN control_models m ON m.id=refs.model_id
+        JOIN control_model_versions v ON v.model_id=refs.model_id AND v.version=refs.version
         ORDER BY refs.priority,m.display_name,m.id""",
         (agent["model_id"], agent["model_version"], agent["id"], agent["version"]),
     )

@@ -13,6 +13,7 @@ import {
   errorText,
   ApiError,
   isActive,
+  type ChatAttachment,
   type ChatMessage,
   type QuestionAnswerResponse,
   type Run,
@@ -49,6 +50,7 @@ export function useConversation(
     webSearchEnabled: boolean;
     modelId: string | undefined;
     workspaceId?: string | undefined;
+    attachments?: ChatAttachment[] | undefined;
   } | null>(null);
   const questionKeys = useRef(new Map<string, string>());
   const questionSubmissions = useRef(new Set<string>());
@@ -169,6 +171,7 @@ export function useConversation(
     webSearchEnabled = false,
     modelId?: string,
     prepareWorkspace?: (targetSessionId: string) => Promise<string | undefined>,
+    attachments?: ChatAttachment[],
   ) {
     if (sendLock.current || isActive(run)) return;
     if ((!sessionId && !agentId) || (sessionId && sessionAgent === null)) {
@@ -180,6 +183,7 @@ export function useConversation(
     setSending(true);
     setError("");
     setRequestId(null);
+    const attachmentIds = attachments?.map((item) => item.id) ?? [];
     if (!retryOf && mounted.current) {
       const now = new Date().toISOString();
       setRun({
@@ -193,6 +197,7 @@ export function useConversation(
         seq: 0,
         created_at: now,
         finished_at: null,
+        ...(attachments?.length ? { optimistic_attachments: attachments } : {}),
       });
     }
     try {
@@ -208,12 +213,16 @@ export function useConversation(
       const workspaceId = prepareWorkspace
         ? await prepareWorkspace(id)
         : pending.current?.workspaceId;
+      const sameAttachments =
+        (pending.current?.attachments?.map((item) => item.id).join(",") ?? "") ===
+        attachmentIds.join(",");
       const key =
         pending.current?.message === message &&
         pending.current.retryOf === retryOf &&
         pending.current.webSearchEnabled === webSearchEnabled &&
         pending.current.modelId === modelId &&
-        pending.current.workspaceId === workspaceId
+        pending.current.workspaceId === workspaceId &&
+        sameAttachments
           ? pending.current.key
           : crypto.randomUUID();
       pending.current = {
@@ -224,6 +233,7 @@ export function useConversation(
         webSearchEnabled,
         modelId,
         workspaceId,
+        attachments,
       };
       const created = await api<RunView>(`/sessions/${id}/runs`, {
         method: "POST",
@@ -234,11 +244,12 @@ export function useConversation(
           web_search_enabled: webSearchEnabled,
           ...(modelId ? { model_id: modelId } : {}),
           ...(workspaceId ? { workspace_id: workspaceId } : {}),
+          ...(attachmentIds.length ? { attachment_ids: attachmentIds } : {}),
         } satisfies RunInput),
       });
       pending.current = null;
       if (mounted.current) {
-        setRun(created);
+        setRun(attachments?.length ? { ...created, optimistic_attachments: attachments } : created);
       }
       if (cancelRequested.current) {
         cancelRequested.current = false;
@@ -418,6 +429,8 @@ export function useConversation(
             pending.current.retryOf,
             pending.current.webSearchEnabled,
             pending.current.modelId,
+            undefined,
+            pending.current.attachments,
           )
         : load(),
   };

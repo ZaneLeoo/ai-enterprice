@@ -28,6 +28,7 @@ from eap_api.agent_catalog import authorize_snapshot_resource
 from eap_api.artifact_contract import FORMATS, MIME_TYPES, OfficeInput
 from eap_api.artifact_provider import DockerProvider, ExecutionProvider
 from eap_api.artifact_storage import MAX_STORAGE_BYTES, ArtifactStorage, validate_outputs
+from eap_api.attachment_service import AttachmentService
 from eap_api.config import Settings
 from eap_api.control_db import fetch_all, fetch_one
 from eap_api.control_errors import ControlError
@@ -89,11 +90,13 @@ class ArtifactService:
         settings: Settings,
         provider: ExecutionProvider | None = None,
         sandbox: SandboxService | None = None,
+        attachments: AttachmentService | None = None,
     ) -> None:
         self.store, self.settings = store, settings
         self.storage = ArtifactStorage(settings.artifact_storage_dir)
         self.provider = provider or DockerProvider(settings)
         self.sandbox = sandbox
+        self.attachments = attachments
         self.loop_task: asyncio.Task[None] | None = None
         self.current: tuple[str, asyncio.Task[None]] | None = None
         self.stopping = False
@@ -480,15 +483,31 @@ class ArtifactService:
                         }
                     )
                 extra_input_paths: list[str] = []
-                if self.sandbox is not None:
-                    extra_inputs = await self.sandbox.recent_run_inputs(
-                        str(job["session_id"]),
-                        str(job["run_id"]),
-                        Identity(str(job["tenant_id"]), str(job["user_id"])),
-                        used_names=used_input_names,
-                    )
-                    inputs.extend(extra_inputs)
-                    extra_input_paths = [f"/work/inputs/{item['name']}" for item in extra_inputs]
+                if self.sandbox is not None or self.attachments is not None:
+                    job_identity = Identity(str(job["tenant_id"]), str(job["user_id"]))
+                    if self.sandbox is not None:
+                        extra_inputs = await self.sandbox.recent_run_inputs(
+                            str(job["session_id"]),
+                            str(job["run_id"]),
+                            job_identity,
+                            used_names=used_input_names,
+                        )
+                        inputs.extend(extra_inputs)
+                        extra_input_paths.extend(
+                            f"/work/inputs/{item['name']}" for item in extra_inputs
+                        )
+                    if self.attachments is not None and len(inputs) < 8:
+                        attached_inputs = await self.attachments.recent_run_inputs(
+                            str(job["session_id"]),
+                            str(job["run_id"]),
+                            job_identity,
+                            used_names=used_input_names,
+                            max_files=max(0, 8 - len(inputs)),
+                        )
+                        inputs.extend(attached_inputs)
+                        extra_input_paths.extend(
+                            f"/work/inputs/{item['name']}" for item in attached_inputs
+                        )
                 for attempt in range(1, 4):
                     await self.state(job["id"], "generating", attempt=attempt)
                     await self.guard(job)
@@ -736,7 +755,7 @@ class ArtifactService:
                 if (
                     directory.is_dir()
                     and not directory.is_symlink()
-                    and directory.name != "sandbox_files"
+                    and directory.name not in {"sandbox_files", "chat_attachments"}
                     and directory.name not in alive
                     and time.time() - directory.stat().st_mtime > 60
                 ):
@@ -746,6 +765,8 @@ class ArtifactService:
                         continue
         if self.sandbox is not None:
             await self.sandbox.cleanup()
+        if self.attachments is not None:
+            await self.attachments.cleanup()
 
     async def close(self) -> None:
         self.stopping = True
