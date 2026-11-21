@@ -239,7 +239,6 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
             <Row gutter={[16, 16]}>
               {result.items.map((tool) => {
                 const version = toolVersionMeta(tool);
-                const summary = tool.description?.trim() || tool.notes.trim() || "暂无工具说明";
                 return (
                   <Col key={tool.id} xs={24} lg={12} xl={8} xxl={6}>
                     <Card
@@ -297,13 +296,6 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
                           onChange={(enabled) => void update(tool, { enabled })}
                         />
                       </div>
-                      <Typography.Paragraph
-                        type="secondary"
-                        className="eap-card-desc eap-tool-desc"
-                        ellipsis={{ rows: 2 }}
-                      >
-                        {summary}
-                      </Typography.Paragraph>
                       <div className="eap-resource-card-foot">
                         <Typography.Text
                           className="eap-resource-source"

@@ -1028,6 +1028,6 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
   - 在 `agent_runtime.py` 接入 `tool_routing_guidance(bound_names)` 动态注入工具协作分工表（已绑定 `present` 时常规折线/柱状/KPI 看板在沙箱算完后交 `present` 交互渲染不重复画 PNG，未绑定 `present` 时自动回退；专业统计图与明确图片导出由 `run_python` 出 PNG；正式 Word/PPT 走 `create_document`/`create_presentation`，数据与图表自动挂载）；
   - 在采集器、Runner、契约与服务四处同步将 `run_python` 输出白名单收紧至 `png/jpg/jpeg/webp/csv/xlsx/json/txt/md`（保留 `docx/pptx/pdf` 作为 `/work/inputs/` 只读输入），拦截文档输出时通过 `build_skipped_output_notice` 向 `stderr` 注入定向纠偏提示。
 - **管理后台 Tool Registry 增强（`ToolsPanel.tsx` / `toolSchema.ts` / `resourceLists.css` / `control_tools.py`）**：
-  - 卡片新增两行模型说明预览，复用 `.eap-resource-card-open` 支持整卡点击打开「工具详情 Drawer」（完整展示工具 ID、模型调用名、来源、版本状态、可复制的完整模型可见说明、管理备注、从 `input_schema` 解析的参数表及折叠完整 JSON Schema）；
+  - 卡片保持紧凑清爽，复用 `.eap-resource-card-open` 支持整卡点击打开「工具详情 Drawer」（完整展示工具 ID、模型调用名、来源、版本状态、可复制的完整模型可见说明、管理备注、从 `input_schema` 解析的参数表及折叠完整 JSON Schema）；
   - 「编辑工具」抽屉下方新增只读「工具定义参考」区，方便管理员在修改显示名称与备注时直接查看模型说明与参数定义；`GET /api/v1/admin/tools` 关键字搜索同步覆盖工具说明字段。
 - **验证**：全量 `pnpm check` 通过（前端 110 项、桌面 5 项、API 455 项、RAG 11 项、零 lint/type/format 警告）；重建 `sandbox` / `sandbox-runner` / `api` / `worker` / `admin` 并通过 `scripts/verify-compose.ps1`；真实 Docker 沙箱实测确认拦截 `.docx`/`.pptx` 并输出纠偏提示且零残留容器；Playwright `sandbox.spec.ts` 通过；真实浏览器端到端实测验证 Admin 卡片/详情/编辑抽屉、升级发布 `通用Agent` v7，以及 Chat 端真实 DeepSeek 3 个核心场景全部命中预期路由（柱状+KPI 仅用 `present`、相关性热力图用 `run_python` 出无乱码中文 PNG、季度营收计算+3 页 PPT 协作调用 `run_python` 导 CSV + `create_presentation` 提交后台任务）。提交可通过 `git log -1 --oneline -- apps/admin/src/ToolsPanel.tsx` 查询。
