@@ -2506,6 +2506,11 @@ export interface components {
       content_url?: string | null;
       /** Download Url */
       download_url: string;
+      /**
+       * Embedded Image Count
+       * @default 0
+       */
+      embedded_image_count?: number;
       /** Extension */
       extension: string;
       /**
@@ -2520,6 +2525,11 @@ export interface components {
       /** Id */
       id: string;
       /**
+       * Is Scanned Pdf
+       * @default false
+       */
+      is_scanned_pdf?: boolean;
+      /**
        * Kind
        * @enum {string}
        */
@@ -2529,10 +2539,21 @@ export interface components {
       /** Page Count */
       page_count?: number | null;
       /**
+       * Scanned Page Count
+       * @default 0
+       */
+      scanned_page_count?: number;
+      /**
        * Truncated
        * @default false
        */
       truncated?: boolean;
+      /**
+       * Vision Status
+       * @default none
+       * @enum {string}
+       */
+      vision_status?: "none" | "pending" | "completed" | "skipped" | "partial";
       /** Width */
       width?: number | null;
     };

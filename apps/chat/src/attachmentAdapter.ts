@@ -136,8 +136,11 @@ export function validateAttachmentClient(
 
 const attachmentMetaRegistry = new Map<string, ChatAttachment>();
 
-export function rememberAttachmentMeta(item: ChatAttachment): void {
+export function rememberAttachmentMeta(item: ChatAttachment, aliasId?: string): void {
   attachmentMetaRegistry.set(item.id, item);
+  if (aliasId) {
+    attachmentMetaRegistry.set(aliasId, item);
+  }
 }
 
 export function getAttachmentMeta(id: string): ChatAttachment | undefined {
@@ -253,6 +256,7 @@ export function createChatAttachmentAdapter(options: {
         const uploaded = await uploadAttachment(normalized, currentSessionId());
         byLocalId.set(localId, uploaded);
         byServerId.set(uploaded.id, uploaded);
+        rememberAttachmentMeta(uploaded, localId);
         yield {
           id: localId,
           type: uploaded.kind === "image" ? "image" : "document",

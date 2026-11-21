@@ -54,6 +54,10 @@ class ChatAttachmentView(BaseModel):
     page_count: int | None = None
     width: int | None = None
     height: int | None = None
+    embedded_image_count: int = Field(default=0, ge=0)
+    scanned_page_count: int = Field(default=0, ge=0)
+    is_scanned_pdf: bool = False
+    vision_status: Literal["none", "pending", "completed", "skipped", "partial"] = "none"
     download_url: str
     content_url: str | None = None
 

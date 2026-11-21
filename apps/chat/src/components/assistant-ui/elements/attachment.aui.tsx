@@ -99,6 +99,13 @@ const AttachmentUI: FC = () => {
   const sidebar = useReferenceSidebar();
   const meta = id ? getAttachmentMeta(id) : undefined;
   const resolvedBytes = fileSize ?? meta?.bytes;
+  const embeddedImageCount = meta?.embedded_image_count ?? 0;
+  const isScannedPdf = Boolean(meta?.is_scanned_pdf);
+  const visualBadge = isScannedPdf
+    ? `扫描件 ${meta?.scanned_page_count || meta?.page_count || embeddedImageCount} 页`
+    : embeddedImageCount > 0
+      ? `含 ${embeddedImageCount} 图`
+      : null;
 
   const canPreviewDocInSidebar = !isImage && !isComposer && Boolean(sidebar) && Boolean(id);
 
@@ -225,9 +232,13 @@ const AttachmentUI: FC = () => {
                       ? "上传并解析中…"
                       : isError
                         ? "上传失败"
-                        : resolvedBytes
-                          ? `${fileExtensionLabel(name)} · ${formatFileSize(resolvedBytes)}`
-                          : fileExtensionLabel(name)}
+                        : [
+                            fileExtensionLabel(name),
+                            resolvedBytes ? formatFileSize(resolvedBytes) : null,
+                            visualBadge,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
                   </p>
                 </div>
                 {isUploading && (
@@ -249,6 +260,13 @@ const AttachmentUI: FC = () => {
         </AttachmentPrimitive.Root>
         <TooltipContent side="top" className="max-w-xs">
           <AttachmentPrimitive.Name />
+          {visualBadge && !isError && (
+            <p className="text-muted-foreground mt-1 text-xs">
+              {isScannedPdf
+                ? `纯扫描件（${meta?.scanned_page_count || embeddedImageCount} 页），发送时自动由视觉模型逐页直读`
+                : `已提取 ${embeddedImageCount} 张文档内嵌图片，发送时自动由视觉模型解析回填`}
+            </p>
+          )}
           {errorMessage && <p className="aui-attachment-error-message mt-1">{errorMessage}</p>}
         </TooltipContent>
       </Tooltip>

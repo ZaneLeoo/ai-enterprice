@@ -244,9 +244,10 @@ class RunManager:
             )
             refs = [VersionRef.model_validate(ref) for ref in snapshot.get("tool_refs", [])]
             has_sandbox = any(ref.id == SANDBOX_TOOL_ID for ref in refs)
+            has_attachments = bool(snapshot.get("attachment_ids"))
             base_timeout = (
                 max(limits.timeout_seconds, 240.0)
-                if workspace_id
+                if workspace_id or has_attachments
                 else max(limits.timeout_seconds, 180.0)
                 if has_sandbox
                 else limits.timeout_seconds
@@ -421,6 +422,23 @@ class RunManager:
                 turn_input = str(run["input"])
                 turn_images: list[tuple[str, str]] = []
                 if turn_attachment_ids and not resume:
+                    progress_seq = 0
+
+                    async def emit_visual_progress(note: str) -> None:
+                        nonlocal progress_seq
+                        progress_seq += 1
+                        await self.runs.emit(
+                            run["id"],
+                            "message.segment.completed",
+                            {
+                                "text": note,
+                                "purpose": "commentary",
+                                "source": "model_commentary",
+                                "stage": "before_tool",
+                                "part_id": f"attachment-vision-{run['id']}-{progress_seq}",
+                            },
+                        )
+
                     turn_input, turn_images = await self.attachments.build_turn_payload(
                         run["session_id"],
                         identity,
@@ -428,6 +446,8 @@ class RunManager:
                         turn_attachment_ids,
                         vision_enabled=bool(model.vision),
                         has_sandbox=has_python_tool,
+                        current_model=model,
+                        on_progress=emit_visual_progress,
                     )
                 reply = await runtime.invoke(
                     turn_input,

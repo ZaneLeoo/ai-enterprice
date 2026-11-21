@@ -1,38 +1,43 @@
-"""Lightweight, in-process validation and text extraction for temporary chat attachments.
+"""Lightweight, in-process validation, text and visual extraction for temporary chat attachments.
 
-No external Docling/OCR dependency: fast local parsing for text-layer PDF, DOCX,
-XLSX, PPTX, CSV/TSV, JSON and plain text, plus strict magic-byte and image
-dimension checks for Vision models.
+Supports direct Vision images, text-layer PDFs with embedded images, pure/hybrid scanned PDFs
+rendered via PDFium, DOCX with in-place embedded image anchors, XLSX, PPTX, CSV/TSV, JSON and
+plain text. No external Docling dependency is required.
 """
 
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import re
 import stat
 import struct
 import zipfile
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, Literal
 from xml.etree import ElementTree
 
+import pypdfium2 as pdfium  # pyright: ignore[reportMissingTypeStubs]
 from docx import Document
 from docx.oxml.table import CT_Tbl
 from docx.oxml.text.paragraph import CT_P
 from docx.table import Table
 from docx.text.paragraph import Paragraph
+from PIL import Image, ImageOps
 from pypdf import PdfReader
 
 from eap_api.control_errors import ControlError
 
 AttachmentKind = Literal["image", "document", "data", "text"]
+VisualItemKind = Literal["embedded_image", "scanned_page"]
 
 MAX_IMAGE_BYTES = 10_000_000
 MAX_DOCUMENT_BYTES = 20_000_000
 MAX_TEXT_BYTES = 10_000_000
-MAX_EXTRACTED_CHARS = 32_000
+MAX_EXTRACTED_CHARS = 80_000
 MAX_ZIP_ENTRIES = 3_000
 MAX_ZIP_UNCOMPRESSED_BYTES = 80_000_000
 MAX_SHEETS_PREVIEW = 6
@@ -40,8 +45,18 @@ MAX_ROWS_PER_SHEET = 60
 MAX_COLS_PER_SHEET = 20
 MAX_CSV_ROWS_PREVIEW = 80
 SCANNED_PDF_MIN_CHARS = 10
+SCANNED_PAGE_MIN_CHARS = 20
+
+# Visual extraction thresholds (V2-23): no 4-image hard cap; filter tiny icons & watermarks.
+MIN_EMBEDDED_IMAGE_SIDE = 64
+MAX_VISUAL_RENDER_SIDE = 1600
+MAX_DOCUMENT_VISUAL_ITEMS = 50
+PDF_SCAN_RENDER_SCALE = 2.0
+MAX_DECOMPRESSED_IMAGE_PIXELS = 40_000_000
 
 _UNSAFE_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_REL_EMBED_ATTR = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed"
+_REL_ID_ATTR = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 
 # extension -> (canonical mime, kind, max_bytes)
 ATTACHMENT_SPECS: dict[str, tuple[str, AttachmentKind, int]] = {
@@ -96,6 +111,19 @@ INLINE_ATTACHMENT_MIMES = frozenset(
 
 
 @dataclass(frozen=True)
+class ExtractedVisualItem:
+    index: int
+    anchor: str
+    kind: VisualItemKind
+    mime_type: str
+    extension: str
+    data: bytes
+    width: int
+    height: int
+    page: int | None = None
+
+
+@dataclass(frozen=True)
 class ParsedAttachment:
     filename: str
     extension: str
@@ -107,6 +135,9 @@ class ParsedAttachment:
     page_count: int | None = None
     width: int | None = None
     height: int | None = None
+    embedded_images: tuple[ExtractedVisualItem, ...] = ()
+    scanned_page_count: int = 0
+    is_scanned_pdf: bool = False
 
 
 def sanitize_attachment_filename(raw_name: str) -> tuple[str, str]:
@@ -126,7 +157,7 @@ def sanitize_attachment_filename(raw_name: str) -> tuple[str, str]:
     return f"{clean_stem}.{extension}", extension
 
 
-def _clip_text(text: str, limit: int = MAX_EXTRACTED_CHARS) -> tuple[str, bool]:
+def clip_extracted_text(text: str, limit: int = MAX_EXTRACTED_CHARS) -> tuple[str, bool]:
     cleaned = text.strip()
     if len(cleaned) <= limit:
         return cleaned, False
@@ -221,6 +252,79 @@ def _parse_image_dimensions(extension: str, data: bytes) -> tuple[int | None, in
     return None, None
 
 
+def _is_blank_pil_image(img: Image.Image) -> bool:
+    """Detect solid white/uniform pages so blank PDF sheets do not trigger Vision calls."""
+    gray = img.convert("L")
+    extrema = gray.getextrema()
+    low, high = extrema[0], extrema[1]
+    if not isinstance(low, (int, float)) or not isinstance(high, (int, float)):
+        return False
+    return (float(high) - float(low)) < 8.0
+
+
+def _normalize_pil_image(
+    img: Image.Image,
+    *,
+    min_side: int = MIN_EMBEDDED_IMAGE_SIDE,
+    max_side: int = MAX_VISUAL_RENDER_SIDE,
+    reject_blank: bool = False,
+) -> tuple[bytes, str, str, int, int] | None:
+    try:
+        img = ImageOps.exif_transpose(img)
+    except Exception:  # noqa: BLE001, S110 -- tolerate malformed EXIF tags.
+        pass
+    width, height = img.size
+    if width < min_side or height < min_side:
+        return None
+    if width * height > MAX_DECOMPRESSED_IMAGE_PIXELS:
+        return None
+    if reject_blank and _is_blank_pil_image(img):
+        return None
+    if max(width, height) > max_side:
+        ratio = max_side / float(max(width, height))
+        new_size = (max(1, round(width * ratio)), max(1, round(height * ratio)))
+        img = img.resize(new_size, Image.Resampling.LANCZOS)  # pyright: ignore[reportUnknownMemberType]
+        width, height = img.size
+    if img.mode in {"RGBA", "LA"} or (img.mode == "P" and "transparency" in img.info):
+        rgba = img.convert("RGBA")
+        background = Image.new("RGB", rgba.size, (255, 255, 255))
+        background.paste(rgba, mask=rgba.getchannel("A"))
+        rgb = background
+    elif img.mode != "RGB":
+        rgb = img.convert("RGB")
+    else:
+        rgb = img
+    out = io.BytesIO()
+    rgb.save(out, format="JPEG", quality=86, optimize=True)
+    return out.getvalue(), "image/jpeg", "jpg", width, height
+
+
+def _normalize_visual_bytes(
+    raw: bytes,
+    *,
+    min_side: int = MIN_EMBEDDED_IMAGE_SIDE,
+    max_side: int = MAX_VISUAL_RENDER_SIDE,
+    reject_blank: bool = False,
+) -> tuple[bytes, str, str, int, int] | None:
+    if not raw or len(raw) > MAX_DOCUMENT_BYTES:
+        return None
+    prev_max = Image.MAX_IMAGE_PIXELS
+    Image.MAX_IMAGE_PIXELS = MAX_DECOMPRESSED_IMAGE_PIXELS
+    try:
+        with Image.open(io.BytesIO(raw)) as opened:
+            opened.load()
+            return _normalize_pil_image(
+                opened,
+                min_side=min_side,
+                max_side=max_side,
+                reject_blank=reject_blank,
+            )
+    except Exception:  # noqa: BLE001 -- skip unsupported vector/corrupt embedded objects.
+        return None
+    finally:
+        Image.MAX_IMAGE_PIXELS = prev_max
+
+
 def _open_safe_ooxml(data: bytes, expected_member: str) -> zipfile.ZipFile:
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
@@ -255,7 +359,54 @@ def _safe_xml_root(raw: bytes) -> ElementTree.Element:
     return ElementTree.fromstring(raw)
 
 
-def _extract_pdf(data: bytes) -> tuple[str, bool, int]:
+def _extract_pdf_page_images(page: Any) -> list[bytes]:
+    blobs: list[bytes] = []
+    try:
+        page_images = list(page.images)
+    except Exception:  # noqa: BLE001 -- some PDF XObjects fail to decode cleanly in pypdf.
+        return blobs
+    for img_file in page_images:
+        try:
+            raw = getattr(img_file, "data", None)
+            if isinstance(raw, (bytes, bytearray)) and raw:
+                blobs.append(bytes(raw))
+                continue
+            pil_obj = getattr(img_file, "image", None)
+            if isinstance(pil_obj, Image.Image):
+                buf = io.BytesIO()
+                pil_obj.save(buf, format="PNG")
+                blobs.append(buf.getvalue())
+        except Exception:  # noqa: BLE001, S112
+            continue
+    return blobs
+
+
+def _render_pdf_page_pil(pdf_doc: Any, page_index: int) -> Image.Image | None:
+    page = None
+    bitmap = None
+    try:
+        page = pdf_doc[page_index]
+        bitmap = page.render(scale=PDF_SCAN_RENDER_SCALE)
+        pil_img = bitmap.to_pil()
+        return pil_img.copy()
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        if bitmap is not None:
+            try:
+                bitmap.close()
+            except Exception:  # noqa: BLE001, S110
+                pass
+        if page is not None:
+            try:
+                page.close()
+            except Exception:  # noqa: BLE001, S110
+                pass
+
+
+def _extract_pdf(
+    data: bytes,
+) -> tuple[str, bool, int, tuple[ExtractedVisualItem, ...], int, bool]:
     if not data.startswith(b"%PDF-"):
         raise ControlError(422, "attachment_invalid_file", "PDF 文件头无效或已损坏。")
     try:
@@ -274,44 +425,211 @@ def _extract_pdf(data: bytes) -> tuple[str, bool, int]:
     if page_count == 0:
         raise ControlError(422, "attachment_invalid_file", "该 PDF 不包含任何页面。")
 
-    pages_text: list[str] = []
+    raw_texts: list[str] = []
+    raw_page_images: list[list[tuple[str, bytes]]] = []
+    hash_page_counts: Counter[str] = Counter()
     non_ws_total = 0
-    accumulated = 0
-    truncated = False
-    for index, page in enumerate(reader.pages, start=1):
+
+    for page in reader.pages:
         try:
             text = (page.extract_text() or "").strip()
         except Exception:  # noqa: BLE001 -- tolerate broken single page stream.
             text = ""
-        if text:
-            non_ws_total += len(re.sub(r"\s+", "", text))
-            if not truncated:
-                block = f"## 第 {index} 页\n{text}"
-                if accumulated + len(block) > MAX_EXTRACTED_CHARS:
-                    remaining = max(0, MAX_EXTRACTED_CHARS - accumulated)
-                    if remaining > 40:
-                        pages_text.append(block[:remaining].rstrip())
-                    truncated = True
-                else:
-                    pages_text.append(block)
-                    accumulated += len(block) + 2
+        raw_texts.append(text)
+        non_ws_total += len(re.sub(r"\s+", "", text))
 
-    if non_ws_total < SCANNED_PDF_MIN_CHARS:
+        page_blobs = _extract_pdf_page_images(page)
+        hashed_blobs: list[tuple[str, bytes]] = []
+        page_seen_hashes: set[str] = set()
+        for blob in page_blobs:
+            digest = hashlib.sha256(blob).hexdigest()
+            hashed_blobs.append((digest, blob))
+            if digest not in page_seen_hashes:
+                page_seen_hashes.add(digest)
+                hash_page_counts[digest] += 1
+        raw_page_images.append(hashed_blobs)
+
+    # Repeated image across >=3 pages (and at least half of a multi-page PDF) is a watermark/header/footer.
+    watermark_hashes: set[str] = set()
+    if page_count >= 3:
+        for digest, count in hash_page_counts.items():
+            if count >= 3 and count * 2 >= page_count:
+                watermark_hashes.add(digest)
+
+    need_render = any(len(re.sub(r"\s+", "", text)) < SCANNED_PAGE_MIN_CHARS for text in raw_texts)
+    pdf_doc: Any = None
+    if need_render:
+        try:
+            pdf_doc = pdfium.PdfDocument(data)
+        except Exception:  # noqa: BLE001
+            pdf_doc = None
+
+    visuals: list[ExtractedVisualItem] = []
+    seen_hashes: set[str] = set()
+    skipped_cap = 0
+    scanned_page_count = 0
+    pages_blocks: list[str] = []
+
+    try:
+        for page_idx, text in enumerate(raw_texts):
+            page_num = page_idx + 1
+            non_ws_page = len(re.sub(r"\s+", "", text))
+            is_page_scanned = non_ws_page < SCANNED_PAGE_MIN_CHARS
+
+            if is_page_scanned:
+                normalized: tuple[bytes, str, str, int, int] | None = None
+                if pdf_doc is not None:
+                    rendered = _render_pdf_page_pil(pdf_doc, page_idx)
+                    if rendered is not None:
+                        normalized = _normalize_pil_image(
+                            rendered,
+                            min_side=MIN_EMBEDDED_IMAGE_SIDE,
+                            max_side=MAX_VISUAL_RENDER_SIDE,
+                            reject_blank=True,
+                        )
+                if normalized is None:
+                    # Fallback: try extracting the largest embedded image on that page.
+                    for digest, blob in raw_page_images[page_idx]:
+                        if digest in watermark_hashes:
+                            continue
+                        candidate = _normalize_visual_bytes(
+                            blob,
+                            min_side=MIN_EMBEDDED_IMAGE_SIDE,
+                            max_side=MAX_VISUAL_RENDER_SIDE,
+                            reject_blank=True,
+                        )
+                        if candidate is not None:
+                            normalized = candidate
+                            break
+                if normalized is None:
+                    if text:
+                        pages_blocks.append(f"## 第 {page_num} 页\n{text}")
+                    continue
+
+                img_bytes, mime, ext, width, height = normalized
+                digest = hashlib.sha256(img_bytes).hexdigest()
+                if digest in seen_hashes:
+                    continue
+                seen_hashes.add(digest)
+                scanned_page_count += 1
+                if len(visuals) < MAX_DOCUMENT_VISUAL_ITEMS:
+                    idx = len(visuals) + 1
+                    anchor = f"[图片 #{idx}]"
+                    visuals.append(
+                        ExtractedVisualItem(
+                            index=idx,
+                            anchor=anchor,
+                            kind="scanned_page",
+                            mime_type=mime,
+                            extension=ext,
+                            data=img_bytes,
+                            width=width,
+                            height=height,
+                            page=page_num,
+                        )
+                    )
+                    block_parts = [f"## 第 {page_num} 页"]
+                    if text:
+                        block_parts.append(text)
+                    block_parts.append(anchor)
+                    pages_blocks.append("\n".join(block_parts))
+                else:
+                    skipped_cap += 1
+                    if text:
+                        pages_blocks.append(f"## 第 {page_num} 页\n{text}")
+                continue
+
+            # Text page: keep full text + extract all valid non-watermark embedded images.
+            anchors_for_page: list[str] = []
+            for digest, blob in raw_page_images[page_idx]:
+                if digest in watermark_hashes or digest in seen_hashes:
+                    continue
+                normalized = _normalize_visual_bytes(
+                    blob,
+                    min_side=MIN_EMBEDDED_IMAGE_SIDE,
+                    max_side=MAX_VISUAL_RENDER_SIDE,
+                    reject_blank=True,
+                )
+                if normalized is None:
+                    continue
+                seen_hashes.add(digest)
+                if len(visuals) < MAX_DOCUMENT_VISUAL_ITEMS:
+                    idx = len(visuals) + 1
+                    anchor = f"[图片 #{idx}]"
+                    img_bytes, mime, ext, width, height = normalized
+                    visuals.append(
+                        ExtractedVisualItem(
+                            index=idx,
+                            anchor=anchor,
+                            kind="embedded_image",
+                            mime_type=mime,
+                            extension=ext,
+                            data=img_bytes,
+                            width=width,
+                            height=height,
+                            page=page_num,
+                        )
+                    )
+                    anchors_for_page.append(anchor)
+                else:
+                    skipped_cap += 1
+
+            block = f"## 第 {page_num} 页\n{text}"
+            if anchors_for_page:
+                block += "\n\n" + "\n".join(anchors_for_page)
+            pages_blocks.append(block)
+    finally:
+        if pdf_doc is not None:
+            try:
+                pdf_doc.close()
+            except Exception:  # noqa: BLE001, S110
+                pass
+
+    if non_ws_total < SCANNED_PDF_MIN_CHARS and not visuals:
         raise ControlError(
             422,
-            "attachment_scanned_pdf",
-            "该 PDF 为纯扫描件（未检测到可提取文字），当前版本暂不支持 OCR 识别，请上传文字版 PDF 或截图后切换视觉模型提问。",
+            "attachment_empty_pdf",
+            "该 PDF 未检测到可识别的文字或图像内容（可能为空白页），请检查原文件后重试。",
         )
 
-    combined = "\n\n".join(pages_text)
-    if truncated:
+    is_scanned_pdf = non_ws_total < SCANNED_PDF_MIN_CHARS and scanned_page_count > 0
+    combined = "\n\n".join(pages_blocks)
+    if skipped_cap > 0:
         combined += (
-            f"\n\n…（共 {page_count} 页，文本预览已截断；如需精确处理全本请调用沙箱读取原文件）"
+            f"\n\n（注：该文档另含 {skipped_cap} 张图片/扫描页超出单次临时附件上限 "
+            f"{MAX_DOCUMENT_VISUAL_ITEMS} 张，未全部展开；超长图文资料建议导入企业知识库。）"
         )
-    return combined, truncated, page_count
+    if visuals:
+        # Defer hard text clipping until after Vision transcription replaces [图片 #N] anchors.
+        return (
+            combined.strip(),
+            False,
+            page_count,
+            tuple(visuals),
+            scanned_page_count,
+            is_scanned_pdf,
+        )
+
+    clipped, truncated = clip_extracted_text(combined)
+    return clipped, truncated, page_count, (), scanned_page_count, is_scanned_pdf
 
 
-def _extract_docx(data: bytes) -> tuple[str, bool]:
+def _extract_xml_image_rids(element: Any) -> list[str]:
+    rids: list[str] = []
+    for node in element.iter():
+        tag = str(getattr(node, "tag", ""))
+        if tag.endswith("}blip") or tag == "blip":
+            rid = node.get(_REL_EMBED_ATTR)
+            if isinstance(rid, str) and rid:
+                rids.append(rid)
+        elif tag.endswith("}imagedata") or tag == "imagedata":
+            rid = node.get(_REL_ID_ATTR)
+            if isinstance(rid, str) and rid:
+                rids.append(rid)
+    return rids
+
+
+def _extract_docx(data: bytes) -> tuple[str, bool, tuple[ExtractedVisualItem, ...]]:
     with _open_safe_ooxml(data, "word/document.xml"):
         pass
     try:
@@ -322,22 +640,93 @@ def _extract_docx(data: bytes) -> tuple[str, bool]:
         ) from None
 
     blocks: list[str] = []
+    visuals: list[ExtractedVisualItem] = []
+    seen_hashes: set[str] = set()
+    skipped_cap = 0
+    rels = doc.part.rels
+
+    def collect_anchors(xml_node: Any) -> list[str]:
+        nonlocal skipped_cap
+        anchors: list[str] = []
+        for rid in _extract_xml_image_rids(xml_node):
+            rel = rels.get(rid)
+            if rel is None or rel.is_external:
+                continue
+            try:
+                blob = rel.target_part.blob
+            except Exception:  # noqa: BLE001, S112
+                continue
+            raw_bytes = bytes(blob)
+            if not raw_bytes:
+                continue
+            digest = hashlib.sha256(raw_bytes).hexdigest()
+            if digest in seen_hashes:
+                continue
+            normalized = _normalize_visual_bytes(
+                raw_bytes,
+                min_side=MIN_EMBEDDED_IMAGE_SIDE,
+                max_side=MAX_VISUAL_RENDER_SIDE,
+                reject_blank=False,
+            )
+            if normalized is None:
+                continue
+            seen_hashes.add(digest)
+            if len(visuals) < MAX_DOCUMENT_VISUAL_ITEMS:
+                idx = len(visuals) + 1
+                anchor = f"[图片 #{idx}]"
+                img_bytes, mime, ext, width, height = normalized
+                visuals.append(
+                    ExtractedVisualItem(
+                        index=idx,
+                        anchor=anchor,
+                        kind="embedded_image",
+                        mime_type=mime,
+                        extension=ext,
+                        data=img_bytes,
+                        width=width,
+                        height=height,
+                    )
+                )
+                anchors.append(anchor)
+            else:
+                skipped_cap += 1
+        return anchors
+
     element: Any = doc.element
     for child in list(element.body.iterchildren()):
         if isinstance(child, CT_P):
             para = Paragraph(child, doc)
             text = para.text.strip()
+            anchors = collect_anchors(child)
+            parts: list[str] = []
             if text:
                 style_name = (para.style.name if para.style else "") or ""
                 if style_name.startswith("Heading"):
-                    blocks.append(f"## {text}")
+                    parts.append(f"## {text}")
                 else:
-                    blocks.append(text)
+                    parts.append(text)
+            if anchors:
+                parts.extend(anchors)
+            if parts:
+                blocks.append("\n".join(parts))
         elif isinstance(child, CT_Tbl):
             table = Table(child, doc)
             rows_md: list[str] = []
+            seen_tc_ids: set[int] = set()
+            table_anchors: list[str] = []
             for row_idx, row in enumerate(table.rows):
-                cells = [cell.text.replace("\n", " ").strip() for cell in row.cells]
+                cells: list[str] = []
+                for cell in row.cells:
+                    cell_text = cell.text.replace("\n", " ").strip()
+                    tc_id = id(cell._tc)  # pyright: ignore[reportPrivateUsage]
+                    if tc_id not in seen_tc_ids:
+                        seen_tc_ids.add(tc_id)
+                        cell_anchors = collect_anchors(cell._tc)  # pyright: ignore[reportPrivateUsage]
+                        if cell_anchors:
+                            table_anchors.extend(cell_anchors)
+                            joined = " ".join(cell_anchors)
+                            cell_text = f"{cell_text} {joined}".strip()
+                    cells.append(cell_text)
                 if not any(cells):
                     continue
                 rows_md.append("| " + " | ".join(cells) + " |")
@@ -345,8 +734,19 @@ def _extract_docx(data: bytes) -> tuple[str, bool]:
                     rows_md.append("| " + " | ".join("---" for _ in cells) + " |")
             if rows_md:
                 blocks.append("\n".join(rows_md))
+            elif table_anchors:
+                blocks.append("\n".join(table_anchors))
 
-    return _clip_text("\n\n".join(blocks))
+    combined = "\n\n".join(blocks)
+    if skipped_cap > 0:
+        combined += (
+            f"\n\n（注：该文档另含 {skipped_cap} 张内嵌图片超出单次临时附件上限 "
+            f"{MAX_DOCUMENT_VISUAL_ITEMS} 张，未全部展开；超长图文资料建议导入企业知识库。）"
+        )
+    if visuals:
+        return combined.strip(), False, tuple(visuals)
+    clipped, truncated = clip_extracted_text(combined)
+    return clipped, truncated, ()
 
 
 def _col_ref_to_index(cell_ref: str) -> int:
@@ -442,7 +842,7 @@ def _extract_xlsx(data: bytes) -> tuple[str, bool]:
                     table_lines.append("| " + " | ".join("---" for _ in range(max_cols)) + " |")
             sections.append(header + "\n" + "\n".join(table_lines))
 
-    clipped, was_clipped = _clip_text("\n\n".join(sections))
+    clipped, was_clipped = clip_extracted_text("\n\n".join(sections))
     return clipped, truncated or was_clipped
 
 
@@ -476,7 +876,7 @@ def _extract_pptx(data: bytes) -> tuple[str, bool, int]:
             if notes_text:
                 block += f"\n备注：{notes_text}"
             sections.append(block)
-    clipped, truncated = _clip_text("\n\n".join(sections))
+    clipped, truncated = clip_extracted_text("\n\n".join(sections))
     return clipped, truncated, page_count
 
 
@@ -503,7 +903,7 @@ def _extract_delimited(data: bytes, delimiter: str) -> tuple[str, bool]:
         lines.append("| " + " | ".join(padded) + " |")
         if idx == 0:
             lines.append("| " + " | ".join("---" for _ in range(max_cols)) + " |")
-    clipped, was_clipped = _clip_text("\n".join(lines))
+    clipped, was_clipped = clip_extracted_text("\n".join(lines))
     return clipped, truncated or was_clipped
 
 
@@ -535,7 +935,7 @@ def parse_attachment(raw_filename: str, data: bytes) -> ParsedAttachment:
         )
 
     if extension == "pdf":
-        text, truncated, page_count = _extract_pdf(data)
+        text, truncated, page_count, visuals, scanned_pages, is_scanned_pdf = _extract_pdf(data)
         return ParsedAttachment(
             filename=filename,
             extension=extension,
@@ -545,10 +945,13 @@ def parse_attachment(raw_filename: str, data: bytes) -> ParsedAttachment:
             extracted_chars=len(text),
             truncated=truncated,
             page_count=page_count,
+            embedded_images=visuals,
+            scanned_page_count=scanned_pages,
+            is_scanned_pdf=is_scanned_pdf,
         )
 
     if extension == "docx":
-        text, truncated = _extract_docx(data)
+        text, truncated, visuals = _extract_docx(data)
         return ParsedAttachment(
             filename=filename,
             extension=extension,
@@ -557,6 +960,7 @@ def parse_attachment(raw_filename: str, data: bytes) -> ParsedAttachment:
             extracted_text=text,
             extracted_chars=len(text),
             truncated=truncated,
+            embedded_images=visuals,
         )
 
     if extension == "pptx":
@@ -598,7 +1002,7 @@ def parse_attachment(raw_filename: str, data: bytes) -> ParsedAttachment:
 
     # json / txt / md / yaml / yml / xml / log
     raw_text = _decode_text_bytes(data)
-    text, truncated = _clip_text(raw_text)
+    text, truncated = clip_extracted_text(raw_text)
     return ParsedAttachment(
         filename=filename,
         extension=extension,

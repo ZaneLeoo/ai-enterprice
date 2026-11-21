@@ -1111,4 +1111,18 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 - **管理后台卸载 `model-bank` 与严格能力筛选（`package.json` / `providerCatalog.ts` / `knowledgeConfig.ts` / `ModelSelector.tsx` / `ModelsPanel.tsx` / `KnowledgeWizard.tsx` / `App.tsx`）**：
   - 卸载 `model-bank` 并清除前端全部模型名/前缀猜测逻辑，所有展示与筛选统一依据后端已落库能力；
   - 「模型库」新增顶部「同步能力库」按钮及同步状态提示，「默认模型设置」升级为四槽位（系统推理与辅助模型 / 默认视觉解析模型 / Embedding / Rerank）并持久化至 PostgreSQL；模型选择器在模型库、Agent 编排、知识库向导全入口严格按能力过滤，视觉选择器严禁混入非视觉模型。
-- **验证**：全量 `pnpm check` 通过（前端 Vitest 117 项、桌面 6 项、API pytest 483 项含新增 `test_model_catalog_and_defaults.py` 7 项、RAG 11 项及全部静态检查）；重建 `api` / `worker` / `mcp-knowledge` / `admin` 并通过 `scripts/verify-compose.ps1` 与 `0042_model_catalog_and_defaults` 核验；真实浏览器端到端实测（`http://127.0.0.1:8080/?tab=models`）同步真实 `models.dev`（324 供应商 / 9662 模型）并自动回填 `deepseek-flash` 上下文窗口，验证四槽位严格过滤与刷新持久化，以及新增模型抽屉对 `gpt-4o` / `deepseek-chat` 的实时后端能力识别，全程零控制台与 HTTP 报错。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/model_catalog.py` 查询。
+- **验证**：全量 `pnpm check` 通过（前端 Vitest 117 项、桌面 6 项、API pytest 483 项含新增 `test_model_catalog_and_defaults.py` 7 项、RAG 11 项及全部静态检查）；重建 `api` / `worker` / `mcp-knowledge` / `admin` 并通过 `scripts/verify-compose.ps1` 与 `0042_model_catalog_and_defaults` 核验；真实浏览器端到端实测（`http://127.0.0.1:8080/?tab=models`）同步真实 `models.dev`（324 供应商 / 9662 模型）并自动回填 `deepseek-flash` 上下文窗口，验证四槽位严格过滤与刷新持久化，以及新增模型抽屉对 `gpt-4o` / `deepseek-chat` 的实时后端能力识别，全程零控制台与 HTTP 报错。提交为 `a7358a1`。
+
+## IMP-114 V2-23 聊天临时附件全量内嵌图提取与扫描件 PDF 视觉直读
+
+2026-11-21，按第二批定稿路线（[v2-roadmap.md](v2-roadmap.md)）完成第 2 项 `V2-23`：
+
+- **全量内嵌图提取、扫描页渲染与视觉元数据落库（`0043_attachment_visual_parsing` + `attachment_parser.py` / `chat_contract.py`）**：
+  - 为 `chat_attachments` 新增 `embedded_image_count`、`scanned_page_count`、`is_scanned_pdf`、`vision_status`、`vision_model_name` 列；`apps/api` 引入 `Pillow` 与 `pypdfium2`；
+  - DOCX 遍历段落与表格单元格内所有 DrawingML/VML 内嵌图片，PDF 同时支持文字页内嵌图与低文字扫描页 PDFium 渲染（自动跳过空白页）；统一过滤 `<64px` 装饰小图标、SHA-256 去重重复图与跨页重复水印，**取消 4 张截断限制**（单附件安全上限 50 张），在原始段落/页码位置插入 `[图片 #N]` 锚点并将标准化 JPEG 落盘至 `visuals/` 目录随附件级联清理。
+- **严格 2 层视觉模型查找与并发转写回填（`attachment_service.py` / `run_manager.py`）**：
+  - 视觉模型查找严格限定 2 层：① 后台系统默认视觉解析模型（`V2-26` `vision` 槽位）→ ② 当前会话模型（仅 `vision=True`）；纯扫描件 PDF 在 2 层均无视觉模型时于发送前返回 422 中文引导，混合文字文档温和降级标注未解析图；
+  - 运行期使用 `asyncio.Semaphore(4)` 并发转写（`thinking=False`、单条多模态消息图片置前、针对 VLM 偶发“未检测到图像”假阴性拒答自动重试、单图容错）并原位替换 `[图片 #N]` 写回 `extracted_text` 缓存复用；同步在运行过程推送视觉解析进度提示并重新生成 `@eap/contracts`。
+- **Chat 前端角标展示（`attachmentAdapter.ts` / `attachment.aui.tsx`）**：
+  - 上传完成即建立 `localId` 元数据别名，在输入栏与消息文档卡紧凑展示 `含 N 图` 或 `扫描件 N 页` 角标及说明 Tooltip。
+- **验证**：全量 `pnpm check` 通过（前端 Vitest 117 项、桌面 6 项、API pytest 488 项含 `test_attachments.py` 11 项离线单测、RAG 11 项及全部静态检查）；重建 `api` / `worker` / `mcp-knowledge` / `chat` 并通过 `scripts/verify-compose.ps1` 与 `0043_attachment_visual_parsing` 校验；真实浏览器（`http://127.0.0.1:8081`）实测通过 5 图 + `32×32` 小图标 Word 文档（`含 5 图`，5/5 大区与总营收 `1400 万` 精准汇总）及 2 页纯扫描件 PDF（`扫描件 2 页`，13 秒完成 6/6 字段全提取），全程零控制台与 HTTP 5xx 报错。提交可通过 `git log -1 --oneline -- apps/api/migrations/versions/0043_attachment_visual_parsing.py` 查询。
