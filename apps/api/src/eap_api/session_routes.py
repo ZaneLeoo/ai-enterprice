@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from eap_api.agent_catalog import resolve_agent_for_principal, select_agent_model
 from eap_api.chat_contract import ContextSummaryView, SessionDetail, SessionView
 from eap_api.control_errors import ControlError
+from eap_api.feedback_service import MessageFeedbackView
 from eap_api.identity import Principal
 from eap_api.identity_auth import PrincipalDep
 from eap_api.store import ChatStore, StoreError
@@ -86,10 +87,17 @@ async def session_detail(
         if compaction_service is not None
         else None
     )
+    feedback_service = getattr(request.app.state, "feedback", None)
+    feedback_map: dict[str, MessageFeedbackView] = (
+        await feedback_service.for_session(session_id, principal.identity)
+        if feedback_service is not None
+        else {}
+    )
     return {
         **session,
         "messages": messages,
         "context_summary": context_summary.model_dump() if context_summary is not None else None,
+        "feedback_by_run": {rid: item.model_dump() for rid, item in feedback_map.items()},
     }
 
 

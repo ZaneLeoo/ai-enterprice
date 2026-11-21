@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from eap_api.control_tools import VersionRef
+from eap_api.feedback_service import MessageFeedbackView
 from eap_api.interaction_contract import Question
 from eap_api.sandbox_contract import SandboxExecutionReceipt
 from eap_api.workspace import WorkspaceFileChange
@@ -80,6 +81,9 @@ class ContextSummaryView(BaseModel):
 class SessionDetail(SessionView):
     messages: list[ChatMessageView]
     context_summary: ContextSummaryView | None = None
+    feedback_by_run: dict[str, MessageFeedbackView] = Field(
+        default_factory=dict[str, MessageFeedbackView]
+    )
 
 
 class RunSnapshot(BaseModel):

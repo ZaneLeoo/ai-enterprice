@@ -104,6 +104,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/admin/feedback": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Admin Feedback */
+    get: operations["list_admin_feedback_api_v1_admin_feedback_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/admin/identity/{resource}/batch-delete": {
     parameters: {
       query?: never;
@@ -1782,6 +1799,24 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/runs/{run_id}/feedback": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Submit Feedback */
+    put: operations["submit_feedback_api_v1_runs__run_id__feedback_put"];
+    post?: never;
+    /** Delete Feedback */
+    delete: operations["delete_feedback_api_v1_runs__run_id__feedback_delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/sandbox/files/{file_id}": {
     parameters: {
       query?: never;
@@ -1994,6 +2029,120 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** AdminFeedbackItem */
+    AdminFeedbackItem: {
+      /** Agent Id */
+      agent_id?: string | null;
+      /**
+       * Agent Name
+       * @default
+       */
+      agent_name?: string;
+      /**
+       * Comment
+       * @default
+       */
+      comment?: string;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Display Name
+       * @default
+       */
+      display_name?: string;
+      /** Id */
+      id: string;
+      /**
+       * Model Name
+       * @default
+       */
+      model_name?: string;
+      /**
+       * Prompt Preview
+       * @default
+       */
+      prompt_preview?: string;
+      /**
+       * Rating
+       * @enum {string}
+       */
+      rating: "positive" | "negative";
+      /**
+       * Reason
+       * @default
+       */
+      reason?: string;
+      /**
+       * Reply Preview
+       * @default
+       */
+      reply_preview?: string;
+      /** Run Id */
+      run_id: string;
+      /** Session Id */
+      session_id: string;
+      /** Tenant Id */
+      tenant_id: string;
+      /**
+       * Tenant Name
+       * @default
+       */
+      tenant_name?: string;
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+      /** User Id */
+      user_id: string;
+      /**
+       * Username
+       * @default
+       */
+      username?: string;
+    };
+    /** AdminFeedbackPage */
+    AdminFeedbackPage: {
+      /** Items */
+      items?: components["schemas"]["AdminFeedbackItem"][];
+      /**
+       * Page
+       * @default 1
+       */
+      page?: number;
+      /**
+       * Page Size
+       * @default 20
+       */
+      page_size?: number;
+      stats?: components["schemas"]["AdminFeedbackStats"];
+      /**
+       * Total
+       * @default 0
+       */
+      total?: number;
+    };
+    /** AdminFeedbackStats */
+    AdminFeedbackStats: {
+      /**
+       * Negative
+       * @default 0
+       */
+      negative?: number;
+      /**
+       * Positive
+       * @default 0
+       */
+      positive?: number;
+      /**
+       * Total
+       * @default 0
+       */
+      total?: number;
+    };
     /** AdminLogin */
     AdminLogin: {
       /**
@@ -3488,6 +3637,58 @@ export interface components {
     } & {
       [key: string]: unknown;
     };
+    /** MessageFeedbackInput */
+    MessageFeedbackInput: {
+      /**
+       * Comment
+       * @default
+       */
+      comment?: string;
+      /**
+       * Rating
+       * @enum {string}
+       */
+      rating: "positive" | "negative";
+      /**
+       * Reason
+       * @default
+       */
+      reason?: string;
+    };
+    /** MessageFeedbackView */
+    MessageFeedbackView: {
+      /**
+       * Comment
+       * @default
+       */
+      comment?: string;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Id */
+      id: string;
+      /**
+       * Rating
+       * @enum {string}
+       */
+      rating: "positive" | "negative";
+      /**
+       * Reason
+       * @default
+       */
+      reason?: string;
+      /** Run Id */
+      run_id: string;
+      /** Session Id */
+      session_id: string;
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+    };
     /** MessageSegmentData */
     MessageSegmentData: {
       /** Part Id */
@@ -4083,10 +4284,14 @@ export interface components {
     RunInput: {
       /** Attachment Ids */
       attachment_ids?: string[];
+      /** Edit Message Id */
+      edit_message_id?: string | null;
       /** Message */
       message: string;
       /** Model Id */
       model_id?: string | null;
+      /** Regenerate Run Id */
+      regenerate_run_id?: string | null;
       /** Retry Of */
       retry_of?: string | null;
       /**
@@ -4326,6 +4531,10 @@ export interface components {
        * Format: date-time
        */
       created_at: string;
+      /** Feedback By Run */
+      feedback_by_run?: {
+        [key: string]: components["schemas"]["MessageFeedbackView"];
+      };
       /** Id */
       id: string;
       /** Messages */
@@ -5908,6 +6117,113 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AgentVersion"][];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  list_admin_feedback_api_v1_admin_feedback_get: {
+    parameters: {
+      query?: {
+        page?: number;
+        page_size?: number;
+        q?: string | null;
+        rating?: ("positive" | "negative") | null;
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AdminFeedbackPage"];
         };
       };
       /** @description Bad Request */
@@ -19585,6 +19901,214 @@ export interface operations {
         content: {
           "text/event-stream": string;
         };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  submit_feedback_api_v1_runs__run_id__feedback_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MessageFeedbackInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MessageFeedbackView"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  delete_feedback_api_v1_runs__run_id__feedback_delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description Bad Request */
       400: {

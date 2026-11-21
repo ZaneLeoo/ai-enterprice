@@ -326,7 +326,7 @@ class ContextCompactionService:
                     unsummarized = await fetch_all(
                         conn,
                         "SELECT id, input, output, created_at FROM chat_runs "
-                        "WHERE session_id=%s AND status='succeeded' "
+                        "WHERE session_id=%s AND status='succeeded' AND superseded_at IS NULL "
                         "AND (created_at, id)>(%s, %s) "
                         "ORDER BY created_at ASC, id ASC",
                         (session_id, cursor_at, cursor_run_id),
@@ -335,7 +335,8 @@ class ContextCompactionService:
                     unsummarized = await fetch_all(
                         conn,
                         "SELECT id, input, output, created_at FROM chat_runs "
-                        "WHERE session_id=%s AND status='succeeded' AND created_at>%s "
+                        "WHERE session_id=%s AND status='succeeded' AND superseded_at IS NULL "
+                        "AND created_at>%s "
                         "ORDER BY created_at ASC, id ASC",
                         (session_id, cursor_at),
                     )
@@ -343,7 +344,7 @@ class ContextCompactionService:
                     unsummarized = await fetch_all(
                         conn,
                         "SELECT id, input, output, created_at FROM chat_runs "
-                        "WHERE session_id=%s AND status='succeeded' "
+                        "WHERE session_id=%s AND status='succeeded' AND superseded_at IS NULL "
                         "ORDER BY created_at ASC, id ASC",
                         (session_id,),
                     )

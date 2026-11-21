@@ -1082,4 +1082,20 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
   - 命中显式记忆/遗忘意图（「记住 / 以后都 / 忘掉」等）时立即异步触发落库；
   - 普通对话静默提炼改为按会话缓冲（短寒暄跳过），在**空闲防抖 60 秒**或**同会话累计满 5 轮**（先到先触发）时将多轮上下文打包为单次 `thinking=False` 模型调用，大幅减少冗余 Token 与 QPS，并使同段对话内的更正/覆盖在单次提炼中自然消解；
   - 强化提示词「完全重叠直接忽略」规则，与代码近重复检测及数据库唯一索引形成三层去重，同时在 `RunManager.close()` 中通过 `MemoryService.aclose()` 优雅取消未到期定时器。
-- **验证**：新增 `test_memory_schedule_explicit_immediate_batch_and_debounce` 覆盖短寒暄跳过、显式即时、满 5 轮单次打包、2 轮空闲防抖及完全重叠不重复计入；全量 `pnpm check` 通过，同步重建 `api` / `worker` / `chat` 容器并通过健康校验。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/memory_service.py` 查询。
+- **验证**：新增 `test_memory_schedule_explicit_immediate_batch_and_debounce` 覆盖短寒暄跳过、显式即时、满 5 轮单次打包、2 轮空闲防抖及完全重叠不重复计入；全量 `pnpm check` 通过，同步重建 `api` / `worker` / `chat` 容器并通过健康校验。提交为 `05a523a`。
+
+## IMP-112 V2-07 对话编辑重发、重新生成、赞踩反馈、会话导出与后台只读反馈表
+
+2026-11-21，按已定稿 V2 路线（[v2-roadmap.md](v2-roadmap.md)）完成第 5 项（收官项）`V2-07`，并按负责人反馈将回答底部操作栏精修为 Grok 风格轻量布局：
+
+- **线性回退覆盖、摘要联动失效与反馈 API（`0041_chat_interactions_feedback` + `feedback_service.py` / `feedback_routes.py` / `run_store.py` / `run_manager.py` / `run_routes.py` / `session_routes.py`）**：
+  - 为 `chat_runs` 与 `chat_messages` 新增 `superseded_at` 软覆盖列及活跃部分索引，新增 `message_feedback` 表（唯一约束 `(run_id, tenant_id, user_id)`）；
+  - `POST /api/v1/sessions/{session_id}/runs` 支持 `edit_message_id` 与 `regenerate_run_id`（互斥校验）：在单事务内将回退锚点起的旧消息与旧 Run 标记 `superseded_at`、自动继承原提问关联的已上传附件，并调用 `ContextCompactionService.invalidate(conn, session_id, from_created_at=pivot_at)` 自动清理已失效的滚动摘要；
+  - 新增用户端 `PUT/DELETE /api/v1/runs/{run_id}/feedback`（脱敏保存提问与回答摘要，点踩改点赞时自动清空旧原因）与管理端只读 `GET /api/v1/admin/feedback`（支持租户、评价、关键字过滤与统计计数，`no-store`）；`SessionDetail` 返回 `feedback_by_run`；重新生成 `@eap/contracts`。
+- **Chat 官方交互原语、Grok 风紧凑操作栏与全会话导出（`thread.aui.tsx` / `feedback-reason-bar.tsx` / `export-conversation.ts` / `transcript.ts` / `useConversation.ts` / `App.tsx`）**：
+  - 复用 assistant-ui 官方 `EditComposer`、`Reload`、`FeedbackPositive`、`FeedbackNegative` 及 `metadata.submittedFeedback`；点踩后展开可选原因标签条（`不准确 / 答非所问 / 遗漏重点 / 格式欠佳 / 引用有误 / 其他` + 补充说明），再次点击当前已选评价可一键取消；
+  - 对标 Grok 收敛回答底部操作栏：精简为 4 个 `14px`（`strokeWidth=1.65`）细线条低对比度图标（`复制 / 有帮助 / 需改进 / 重新生成`），通过 `ps-[22px] pt-2` 与正文首字严格左对齐；仅最新一条回答底部常驻，历史回答操作栏与用户气泡编辑铅笔图标均在悬停时才淡入，移除线性回退模式下多余的 `< 2 / 2 >`（`BranchPicker`）；
+  - 顶栏新增「导出」菜单，支持导出整段会话为 Markdown（`.md`）或通过隐藏 `<iframe>` 打印导出 PDF（含早期压缩摘要与 HTML 转义防护）。
+- **管理后台只读「回答反馈」台账（`FeedbackPanel.tsx` / `App.tsx`）**：
+  - 在「组织与管理」下新增「回答反馈」标签页，直接组合 Ant Design 官方 `Table`、`Tag`、`Select`、`Input`、`Pagination`、`Drawer` 与 `Descriptions` 展示统计快筛与只读反馈详情抽屉。
+- **验证**：全量 `pnpm check` 通过（前端 Vitest 118 项、桌面 6 项、API pytest 476 项、RAG 11 项及全部静态检查）；Playwright 桌面 8 项回归（含新增 `tests/e2e/interactions-feedback.spec.ts`）通过；重建 `api` / `worker` / `chat` / `admin` 容器并通过 `scripts/verify-compose.ps1` 与 `0041_chat_interactions_feedback` 校验；真实浏览器与真实 DeepSeek 端到端实测验证 Chat（`8081`）紧凑操作栏、重新生成、点踩原因提交与刷新持久化、Markdown 导出，以及 Admin（`8080`）只读反馈表与详情抽屉展示，零控制台与 HTTP 报错。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/feedback_service.py` 查询。

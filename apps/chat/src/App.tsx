@@ -15,10 +15,18 @@ import {
   useExternalStoreRuntime,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
-import { GlobeIcon, Loader2Icon, SparklesIcon } from "lucide-react";
+import {
+  DownloadIcon,
+  FileTextIcon,
+  GlobeIcon,
+  Loader2Icon,
+  PrinterIcon,
+  SparklesIcon,
+} from "lucide-react";
 import { AgentStatus } from "./components/assistant-ui/elements/agent-status";
 import { ConnectionState } from "./components/assistant-ui/elements/connection-state";
 import { ContextSummaryDivider } from "./components/assistant-ui/elements/context-summary-divider";
+import { FeedbackReasonBar } from "./components/assistant-ui/elements/feedback-reason-bar";
 import {
   DesktopWorkspaceControls,
   DesktopWorkspaceProvider,
@@ -46,7 +54,9 @@ import { ThreadListSidebar } from "./components/assistant-ui/elements/threadlist
 import { WorkOrderCardToolUI } from "./components/assistant-ui/elements/work-order-card.aui";
 import { WorkspaceApprovalCard } from "./components/assistant-ui/elements/workspace-approval-card";
 import { getDesktopBridge } from "./lib/desktop-bridge";
+import { downloadConversationMarkdown, exportConversationPdf } from "./lib/export-conversation";
 import { Button } from "./components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "./components/ui/sidebar";
 import {
   ApiError,
@@ -56,6 +66,7 @@ import {
   type Agent,
   type ChatAttachment,
   type ContextSummary,
+  type MessageFeedback,
   type Session,
   type UserSession,
 } from "./api";
@@ -95,22 +106,52 @@ const ThreadNoticeSlot: FC = () => <>{useContext(RunNoticeContext)}</>;
 const ContextSummarySlotContext = createContext<{
   summary: ContextSummary | null;
   matchedInMessages: boolean;
-}>({ summary: null, matchedInMessages: false });
+  pendingFeedbackRunId: string | null;
+  feedbackByRun: Record<string, MessageFeedback>;
+  onSubmitFeedbackDetail: (runId: string, reason: string, comment: string) => Promise<void>;
+  onCloseFeedbackDetail: () => void;
+}>({
+  summary: null,
+  matchedInMessages: false,
+  pendingFeedbackRunId: null,
+  feedbackByRun: {},
+  onSubmitFeedbackDetail: async () => {},
+  onCloseFeedbackDetail: () => {},
+});
 
 const ContextSummaryAfterMessage: FC<{ messageId: string; role: string }> = ({
   messageId,
   role,
 }) => {
-  const { summary } = useContext(ContextSummarySlotContext);
-  if (
-    !summary ||
-    !summary.summarized_until_run_id ||
-    role !== "assistant" ||
-    messageId !== `run-${summary.summarized_until_run_id}`
-  ) {
-    return null;
-  }
-  return <ContextSummaryDivider summary={summary} />;
+  const {
+    summary,
+    pendingFeedbackRunId,
+    feedbackByRun,
+    onSubmitFeedbackDetail,
+    onCloseFeedbackDetail,
+  } = useContext(ContextSummarySlotContext);
+  if (role !== "assistant" || !messageId.startsWith("run-")) return null;
+  const runId = messageId.slice(4);
+  const showFeedbackDetail = pendingFeedbackRunId === runId;
+  const showSummary = Boolean(
+    summary?.summarized_until_run_id && summary.summarized_until_run_id === runId,
+  );
+  if (!showFeedbackDetail && !showSummary) return null;
+  const existing = feedbackByRun[runId];
+  return (
+    <>
+      {showFeedbackDetail && (
+        <FeedbackReasonBar
+          key={runId}
+          initialReason={existing?.reason}
+          initialComment={existing?.comment}
+          onSubmit={(reason, comment) => onSubmitFeedbackDetail(runId, reason, comment)}
+          onClose={onCloseFeedbackDetail}
+        />
+      )}
+      {showSummary && summary && <ContextSummaryDivider summary={summary} />}
+    </>
+  );
 };
 
 const ContextSummaryTopFallback: FC = () => {
@@ -414,12 +455,14 @@ function WorkspaceBody({
   const [attachmentNotice, setAttachmentNotice] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
+  const [exportOpen, setExportOpen] = useState(false);
+  const [pendingFeedbackRunId, setPendingFeedbackRunId] = useState<string | null>(null);
   const showRunOutcome = chat.run != null && !running && chat.run.status !== "succeeded";
   const waitingInput = chat.run?.status === "waiting_input";
   const convertMessages = useMemo(() => createThreadMessageConverter(), []);
   const messages = useMemo(
-    () => convertMessages(chat.messages, chat.runs, chat.run, chat.events),
-    [convertMessages, chat.messages, chat.runs, chat.run, chat.events],
+    () => convertMessages(chat.messages, chat.runs, chat.run, chat.events, chat.feedbackByRun),
+    [convertMessages, chat.messages, chat.runs, chat.run, chat.events, chat.feedbackByRun],
   );
   const activeAgentName = activeAgent?.name ?? (activeAgentId ? "已绑定 Agent" : "选择 Agent");
   const models = activeAgent?.models ?? [];
@@ -518,6 +561,25 @@ function WorkspaceBody({
     adapters: {
       threadList,
       attachments: attachmentAdapter,
+      feedback: {
+        submit: ({ message, type }) => {
+          if (!message.id.startsWith("run-")) return;
+          const targetRunId = message.id.slice(4);
+          if (!targetRunId || targetRunId === "optimistic-run") return;
+          const existing = chat.feedbackByRun[targetRunId];
+          if (existing?.rating === type) {
+            if (pendingFeedbackRunId === targetRunId) setPendingFeedbackRunId(null);
+            void chat.clearFeedback(targetRunId);
+            return;
+          }
+          if (type === "negative") {
+            setPendingFeedbackRunId(targetRunId);
+          } else if (pendingFeedbackRunId === targetRunId) {
+            setPendingFeedbackRunId(null);
+          }
+          void chat.submitFeedback(targetRunId, { rating: type });
+        },
+      },
     },
     convertMessage: asThreadMessage,
     isRunning: running,
@@ -547,6 +609,42 @@ function WorkspaceBody({
         modelId,
         desktopWorkspace?.prepareWorkspaceForRun,
         uploadedAttachments.length ? uploadedAttachments : undefined,
+      );
+    },
+    onEdit: async (message) => {
+      if (running || chat.sending || !sessionId || !message.sourceId) return;
+      const text = message.content
+        .filter((part) => part.type === "text")
+        .map((part) => part.text)
+        .join("\n")
+        .trim();
+      if (!text) return;
+      setPendingFeedbackRunId(null);
+      setAttachmentNotice("");
+      await chat.send(
+        text,
+        undefined,
+        webSearchEnabled,
+        modelId,
+        desktopWorkspace?.prepareWorkspaceForRun,
+        undefined,
+        { editMessageId: message.sourceId },
+      );
+    },
+    onReload: async (parentId) => {
+      if (running || chat.sending || !sessionId || !parentId) return;
+      const targetRun = [...chat.runs].reverse().find((item) => item.user_message_id === parentId);
+      if (!targetRun) return;
+      setPendingFeedbackRunId(null);
+      setAttachmentNotice("");
+      await chat.send(
+        targetRun.input,
+        undefined,
+        webSearchEnabled,
+        modelId,
+        desktopWorkspace?.prepareWorkspaceForRun,
+        undefined,
+        { regenerateRunId: targetRun.id },
       );
     },
     onCancel: chat.cancel,
@@ -729,6 +827,66 @@ function WorkspaceBody({
                         <span>{chat.compacting ? "压缩中…" : "压缩上下文"}</span>
                       </Button>
                     )}
+                    {messages.length > 0 && (
+                      <Popover open={exportOpen} onOpenChange={setExportOpen}>
+                        <PopoverTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label="导出对话"
+                            title="导出当前整段对话为 Markdown 或 PDF"
+                          >
+                            <DownloadIcon />
+                            <span>导出</span>
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent
+                          align="end"
+                          sideOffset={6}
+                          data-slot="eap_export-menu"
+                          className="w-52 rounded-xl p-1.5"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setExportOpen(false);
+                              downloadConversationMarkdown({
+                                title: activeSessionTitle,
+                                messages: chat.messages,
+                                runs: chat.runs,
+                                contextSummary: chat.contextSummary,
+                              });
+                            }}
+                            className="hover:bg-accent flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors"
+                          >
+                            <FileTextIcon
+                              aria-hidden="true"
+                              className="text-muted-foreground size-3.5 shrink-0"
+                            />
+                            <span>导出为 Markdown (.md)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setExportOpen(false);
+                              exportConversationPdf({
+                                title: activeSessionTitle,
+                                messages: chat.messages,
+                                runs: chat.runs,
+                                contextSummary: chat.contextSummary,
+                              });
+                            }}
+                            className="hover:bg-accent flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors"
+                          >
+                            <PrinterIcon
+                              aria-hidden="true"
+                              className="text-muted-foreground size-3.5 shrink-0"
+                            />
+                            <span>导出为 PDF（打印保存）</span>
+                          </button>
+                        </PopoverContent>
+                      </Popover>
+                    )}
                     <ReferenceSidebarHeaderToggle />
                   </div>
                 </header>
@@ -776,6 +934,16 @@ function WorkspaceBody({
                               value={{
                                 summary: chat.contextSummary,
                                 matchedInMessages: summaryMatchedInMessages,
+                                pendingFeedbackRunId,
+                                feedbackByRun: chat.feedbackByRun,
+                                onSubmitFeedbackDetail: async (targetRunId, reason, comment) => {
+                                  await chat.submitFeedback(targetRunId, {
+                                    rating: "negative",
+                                    reason,
+                                    comment,
+                                  });
+                                },
+                                onCloseFeedbackDetail: () => setPendingFeedbackRunId(null),
                               }}
                             >
                               <Thread

@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.encoders import jsonable_encoder
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.responses import StreamingResponse
 
 from eap_api.admin_auth import check_origin
@@ -40,6 +40,8 @@ class RunInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message: str = Field(min_length=1, max_length=16000)
     retry_of: str | None = None
+    edit_message_id: str | None = Field(default=None, min_length=1, max_length=80)
+    regenerate_run_id: str | None = Field(default=None, min_length=1, max_length=80)
     web_search_enabled: bool = Field(default=False, strict=True)
     model_id: str | None = Field(default=None, min_length=1, max_length=80)
     workspace_id: UUID | None = None
@@ -51,6 +53,13 @@ class RunInput(BaseModel):
         if not value.strip():
             raise ValueError("消息不能为空")
         return value
+
+    @model_validator(mode="after")
+    def single_replay_mode(self) -> "RunInput":
+        modes = [bool(self.retry_of), bool(self.edit_message_id), bool(self.regenerate_run_id)]
+        if sum(modes) > 1:
+            raise ValueError("retry_of、edit_message_id 与 regenerate_run_id 不能同时指定")
+        return self
 
 
 @router.post("/questions/{question_id}/answer", response_model=QuestionAnswerResponse)
@@ -101,6 +110,8 @@ async def create_run(
         model_id=payload.model_id,
         workspace_id=str(payload.workspace_id) if payload.workspace_id is not None else None,
         attachment_ids=[str(item) for item in payload.attachment_ids],
+        edit_message_id=payload.edit_message_id,
+        regenerate_run_id=payload.regenerate_run_id,
     )
 
 

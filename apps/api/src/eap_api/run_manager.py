@@ -29,6 +29,7 @@ from eap_api.control_errors import ControlError
 from eap_api.control_models import ModelConfig
 from eap_api.control_tools import VersionRef
 from eap_api.events import event_sink
+from eap_api.feedback_service import FeedbackService
 from eap_api.identity import Principal, resolve_principal
 from eap_api.interaction_contract import QuestionAnswer
 from eap_api.knowledge_context import runtime_ticket
@@ -70,6 +71,7 @@ class RunManager:
         self.expiry_task: asyncio.Task[None] | None = None
         self.compaction = ContextCompactionService(store, settings)
         self.memories = MemoryService(store, settings)
+        self.feedback = FeedbackService(store)
         self.attachments = AttachmentService(store, settings)
         self.sandbox = SandboxService(
             store, settings, extra_input_resolver=self.attachments.resolve_for_sandbox
@@ -108,6 +110,8 @@ class RunManager:
         model_id: str | None = None,
         workspace_id: str | None = None,
         attachment_ids: list[str] | None = None,
+        edit_message_id: str | None = None,
+        regenerate_run_id: str | None = None,
     ) -> dict[str, Any]:
         resolved_vision: list[bool] = [False]
 
@@ -190,6 +194,11 @@ class RunManager:
             model_id=model_id,
             workspace_id=workspace_id,
             attachment_ids=attachment_ids,
+            edit_message_id=edit_message_id,
+            regenerate_run_id=regenerate_run_id,
+            invalidate_summary=lambda conn, sid, pivot_at: self.compaction.invalidate(
+                conn, sid, from_created_at=pivot_at
+            ),
             prepare_attachments=prepare_attachments,
             bind_attachments=bind_attachments,
         )

@@ -32,6 +32,8 @@ from eap_api.control_tools import router as tools_router
 from eap_api.control_tools import seed_builtin_tools
 from eap_api.control_ui_components import router as ui_components_router
 from eap_api.control_ui_components import seed_ui_components
+from eap_api.feedback_routes import admin_router as admin_feedback_router
+from eap_api.feedback_routes import router as feedback_router
 from eap_api.identity_admin import router as identity_admin_router
 from eap_api.identity_auth import router as user_auth_router
 from eap_api.knowledge_base import recover_document_uploads
@@ -102,6 +104,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 app.state.attachments = manager.attachments
                 app.state.compaction = manager.compaction
                 app.state.memories = manager.memories
+                app.state.feedback = manager.feedback
                 app.state.sandbox = manager.sandbox
                 app.state.run_manager = manager
             yield
@@ -242,6 +245,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(artifact_router)
         app.include_router(attachment_router)
         app.include_router(memory_router)
+        app.include_router(feedback_router)
+        app.include_router(admin_feedback_router)
         app.include_router(sandbox_router)
         app.include_router(workspace_router)
     return app

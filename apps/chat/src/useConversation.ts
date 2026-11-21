@@ -11,12 +11,16 @@ import {
 import {
   api,
   compactSession,
+  deleteRunFeedback,
   errorText,
   ApiError,
   isActive,
+  submitRunFeedback,
   type ChatAttachment,
   type ChatMessage,
   type ContextSummary,
+  type MessageFeedback,
+  type MessageFeedbackInput,
   type QuestionAnswerResponse,
   type Run,
   type RunEvent,
@@ -45,6 +49,7 @@ export function useConversation(
   const [connected, setConnected] = useState(true);
   const [sessionAgent, setSessionAgent] = useState<string | null | undefined>(undefined);
   const [contextSummary, setContextSummary] = useState<ContextSummary | null>(null);
+  const [feedbackByRun, setFeedbackByRun] = useState<Record<string, MessageFeedback>>({});
   const [compacting, setCompacting] = useState(false);
   const [compactionError, setCompactionError] = useState("");
   const compactRefreshTimer = useRef<number | null>(null);
@@ -53,6 +58,8 @@ export function useConversation(
     key: string;
     sessionId: string;
     retryOf?: string | undefined;
+    editMessageId?: string | undefined;
+    regenerateRunId?: string | undefined;
     webSearchEnabled: boolean;
     modelId: string | undefined;
     workspaceId?: string | undefined;
@@ -100,8 +107,13 @@ export function useConversation(
         setMessages(session.messages);
         setSessionAgent(session.agent_id);
         setContextSummary(session.context_summary ?? null);
+        setFeedbackByRun(session.feedback_by_run ?? {});
         setRuns(list);
-        if (history.length) setEvents((old) => mergeEvents(old, history));
+        const activeRunIds = new Set(list.map((item) => item.id));
+        setEvents((old) => {
+          const kept = old.filter((event) => activeRunIds.has(event.run_id));
+          return history.length ? mergeEvents(kept, history) : kept;
+        });
         setRun((previous) =>
           previous && latest?.id === previous.id && previous.seq > latest.seq
             ? previous
@@ -199,19 +211,22 @@ export function useConversation(
     modelId?: string,
     prepareWorkspace?: (targetSessionId: string) => Promise<string | undefined>,
     attachments?: ChatAttachment[],
+    replay?: { editMessageId?: string | undefined; regenerateRunId?: string | undefined },
   ) {
     if (sendLock.current || isActive(run)) return;
     if ((!sessionId && !agentId) || (sessionId && sessionAgent === null)) {
       setError("请先选择一个可用的 Agent 并新建对话。");
       return;
     }
+    const editMessageId = replay?.editMessageId;
+    const regenerateRunId = replay?.regenerateRunId;
     sendLock.current = true;
     cancelRequested.current = false;
     setSending(true);
     setError("");
     setRequestId(null);
     const attachmentIds = attachments?.map((item) => item.id) ?? [];
-    if (!retryOf && mounted.current) {
+    if (!retryOf && !editMessageId && !regenerateRunId && mounted.current) {
       const now = new Date().toISOString();
       setRun({
         id: "optimistic-run",
@@ -246,6 +261,8 @@ export function useConversation(
       const key =
         pending.current?.message === message &&
         pending.current.retryOf === retryOf &&
+        pending.current.editMessageId === editMessageId &&
+        pending.current.regenerateRunId === regenerateRunId &&
         pending.current.webSearchEnabled === webSearchEnabled &&
         pending.current.modelId === modelId &&
         pending.current.workspaceId === workspaceId &&
@@ -257,6 +274,8 @@ export function useConversation(
         message,
         key,
         retryOf,
+        editMessageId,
+        regenerateRunId,
         webSearchEnabled,
         modelId,
         workspaceId,
@@ -268,6 +287,8 @@ export function useConversation(
         body: JSON.stringify({
           message,
           retry_of: retryOf ?? null,
+          ...(editMessageId ? { edit_message_id: editMessageId } : {}),
+          ...(regenerateRunId ? { regenerate_run_id: regenerateRunId } : {}),
           web_search_enabled: webSearchEnabled,
           ...(modelId ? { model_id: modelId } : {}),
           ...(workspaceId ? { workspace_id: workspaceId } : {}),
@@ -459,6 +480,51 @@ export function useConversation(
       if (mounted.current) setCompacting(false);
     }
   }
+  async function submitFeedback(
+    targetRunId: string,
+    payload: MessageFeedbackInput,
+  ): Promise<MessageFeedback | null> {
+    if (authBlocked) return null;
+    try {
+      const saved = await submitRunFeedback(targetRunId, payload);
+      if (mounted.current) {
+        setFeedbackByRun((prev) => ({ ...prev, [targetRunId]: saved }));
+      }
+      return saved;
+    } catch (failure) {
+      if (mounted.current) {
+        if (failure instanceof ApiError && failure.code === "user_auth_required") {
+          onAuthRequiredRef.current?.();
+          return null;
+        }
+        setError(errorText(failure));
+        setRequestId(failure instanceof ApiError ? failure.requestId : null);
+      }
+      return null;
+    }
+  }
+  async function clearFeedback(targetRunId: string): Promise<void> {
+    if (authBlocked) return;
+    try {
+      await deleteRunFeedback(targetRunId);
+      if (mounted.current) {
+        setFeedbackByRun((prev) => {
+          const next = { ...prev };
+          delete next[targetRunId];
+          return next;
+        });
+      }
+    } catch (failure) {
+      if (mounted.current) {
+        if (failure instanceof ApiError && failure.code === "user_auth_required") {
+          onAuthRequiredRef.current?.();
+          return;
+        }
+        setError(errorText(failure));
+        setRequestId(failure instanceof ApiError ? failure.requestId : null);
+      }
+    }
+  }
   return {
     messages,
     runs,
@@ -471,12 +537,15 @@ export function useConversation(
     connected,
     sessionAgent,
     contextSummary,
+    feedbackByRun,
     compacting,
     compactionError,
     clearCompactionError: () => setCompactionError(""),
     send,
     cancel,
     compact,
+    submitFeedback,
+    clearFeedback,
     respondToQuestion,
     reload: load,
     resend: () =>
@@ -488,6 +557,10 @@ export function useConversation(
             pending.current.modelId,
             undefined,
             pending.current.attachments,
+            {
+              editMessageId: pending.current.editMessageId,
+              regenerateRunId: pending.current.regenerateRunId,
+            },
           )
         : load(),
   };

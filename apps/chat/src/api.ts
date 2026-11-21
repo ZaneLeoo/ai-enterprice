@@ -25,6 +25,9 @@ export type UserMemoryList = components["schemas"]["UserMemoryListView"];
 export type UserMemoryCreate = components["schemas"]["UserMemoryCreateInput"];
 export type UserMemoryUpdate = components["schemas"]["UserMemoryUpdateInput"];
 export type UserMemorySettingsUpdate = components["schemas"]["UserMemorySettingsUpdateInput"];
+export type MessageFeedback = components["schemas"]["MessageFeedbackView"];
+export type MessageFeedbackInput = components["schemas"]["MessageFeedbackInput"];
+export type FeedbackRating = MessageFeedback["rating"];
 export type Session = Pick<SessionView, "id" | "title" | "updated_at" | "agent_id" | "status">;
 export type ChatMessage = Pick<ChatMessageView, "id" | "role" | "content" | "status" | "run_id"> &
   Partial<Pick<ChatMessageView, "created_at" | "attachments">>;
@@ -199,6 +202,20 @@ export async function clearMemories(): Promise<void> {
   await api<void>("/memories", { method: "DELETE" });
 }
 
+export async function submitRunFeedback(
+  runId: string,
+  payload: MessageFeedbackInput,
+): Promise<MessageFeedback> {
+  return api<MessageFeedback>(`/runs/${encodeURIComponent(runId)}/feedback`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteRunFeedback(runId: string): Promise<void> {
+  await api<void>(`/runs/${encodeURIComponent(runId)}/feedback`, { method: "DELETE" });
+}
+
 export const controlErrors: Record<string, string> = {
   agent_required: "请先选择一个可用的 Agent 并新建对话。",
   tool_gate_removed: "此次运行已因工具配置更新而中断，请重新发送消息。",
@@ -253,6 +270,8 @@ export const controlErrors: Record<string, string> = {
   memory_limit_exceeded: "个人记忆数量已达上限（最多 100 条），请先清理旧条目。",
   memory_not_found: "该条个人记忆不存在或无权访问。",
   memories_unavailable: "个人记忆服务尚未就绪。",
+  message_not_found: "原消息不存在或已被替换，请刷新后重试。",
+  feedback_unavailable: "回答反馈服务尚未就绪。",
 };
 
 export function errorText(error: unknown): string {

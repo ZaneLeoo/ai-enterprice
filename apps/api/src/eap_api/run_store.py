@@ -158,6 +158,12 @@ class RunStore:
         model_id: str | None = None,
         workspace_id: str | None = None,
         attachment_ids: list[str] | None = None,
+        edit_message_id: str | None = None,
+        regenerate_run_id: str | None = None,
+        invalidate_summary: Callable[
+            [AsyncConnection[dict[str, Any]], str, datetime], Awaitable[None]
+        ]
+        | None = None,
         prepare_attachments: Callable[
             [AsyncConnection[dict[str, Any]], dict[str, Any], list[str], str | None],
             Awaitable[list[str]],
@@ -173,6 +179,10 @@ class RunStore:
             request.append(model_id)
         if attachment_ids:
             request.append(list(attachment_ids))
+        if edit_message_id is not None:
+            request.append({"edit": edit_message_id})
+        if regenerate_run_id is not None:
+            request.append({"regenerate": regenerate_run_id})
         fingerprint = hashlib.sha256(json.dumps(request, ensure_ascii=False).encode()).hexdigest()
         async with self.store.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
@@ -196,17 +206,21 @@ class RunStore:
                     raise StoreError("idempotency_conflict")
                 return existing, False
             cur = await conn.execute(
-                "SELECT id FROM chat_runs WHERE session_id=%s AND status IN ('queued','running','waiting_input','cancelling')",
+                "SELECT id FROM chat_runs WHERE session_id=%s AND superseded_at IS NULL "
+                "AND status IN ('queued','running','waiting_input','cancelling')",
                 (session_id,),
             )
             if await cur.fetchone():
                 raise StoreError("session_busy")
             user_message_id = str(uuid4())
             retry_user_message_id: str | None = None
+            effective_message = message
             effective_attachments = list(attachment_ids or [])
+            reuse_user_message = False
             if retry_of:
                 cur = await conn.execute(
-                    "SELECT * FROM chat_runs WHERE id=%s AND session_id=%s", (retry_of, session_id)
+                    "SELECT * FROM chat_runs WHERE id=%s AND session_id=%s AND superseded_at IS NULL",
+                    (retry_of, session_id),
                 )
                 previous = await cur.fetchone()
                 if (
@@ -217,10 +231,77 @@ class RunStore:
                     raise StoreError("retry_not_allowed")
                 user_message_id = previous["user_message_id"]
                 retry_user_message_id = user_message_id
+                reuse_user_message = True
                 if not effective_attachments and previous["snapshot"].get("attachment_ids"):
                     effective_attachments = [
                         str(item) for item in previous["snapshot"]["attachment_ids"]
                     ]
+            elif edit_message_id:
+                cur = await conn.execute(
+                    "SELECT id, run_id, created_at FROM chat_messages "
+                    "WHERE id=%s AND session_id=%s AND role='user' AND superseded_at IS NULL",
+                    (edit_message_id, session_id),
+                )
+                target_msg = await cur.fetchone()
+                if target_msg is None:
+                    raise StoreError("message_not_found", 404)
+                pivot_at: datetime = target_msg["created_at"]
+                if target_msg.get("run_id"):
+                    rcur = await conn.execute(
+                        "SELECT created_at FROM chat_runs WHERE id=%s AND session_id=%s",
+                        (target_msg["run_id"], session_id),
+                    )
+                    linked_run = await rcur.fetchone()
+                    if linked_run is not None and linked_run["created_at"] < pivot_at:
+                        pivot_at = linked_run["created_at"]
+                await conn.execute(
+                    "UPDATE chat_runs SET superseded_at=now() "
+                    "WHERE session_id=%s AND superseded_at IS NULL "
+                    "AND (user_message_id=%s OR created_at>=%s)",
+                    (session_id, edit_message_id, pivot_at),
+                )
+                await conn.execute(
+                    "UPDATE chat_messages SET superseded_at=now() "
+                    "WHERE session_id=%s AND superseded_at IS NULL "
+                    "AND (id=%s OR created_at>=%s OR run_id IN ("
+                    "SELECT id FROM chat_runs WHERE session_id=%s AND superseded_at IS NOT NULL))",
+                    (session_id, edit_message_id, pivot_at, session_id),
+                )
+                if invalidate_summary is not None:
+                    await invalidate_summary(conn, session_id, pivot_at)
+            elif regenerate_run_id:
+                cur = await conn.execute(
+                    "SELECT * FROM chat_runs "
+                    "WHERE id=%s AND session_id=%s AND superseded_at IS NULL",
+                    (regenerate_run_id, session_id),
+                )
+                target_run = await cur.fetchone()
+                if target_run is None:
+                    raise StoreError("run_not_found", 404)
+                user_message_id = str(target_run["user_message_id"])
+                retry_user_message_id = user_message_id
+                reuse_user_message = True
+                effective_message = str(target_run["input"])
+                if not effective_attachments and target_run["snapshot"].get("attachment_ids"):
+                    effective_attachments = [
+                        str(item) for item in target_run["snapshot"]["attachment_ids"]
+                    ]
+                pivot_at = target_run["created_at"]
+                await conn.execute(
+                    "UPDATE chat_runs SET superseded_at=now() "
+                    "WHERE session_id=%s AND superseded_at IS NULL "
+                    "AND (id=%s OR created_at>=%s)",
+                    (session_id, regenerate_run_id, pivot_at),
+                )
+                await conn.execute(
+                    "UPDATE chat_messages SET superseded_at=now() "
+                    "WHERE session_id=%s AND superseded_at IS NULL "
+                    "AND id<>%s AND (created_at>=%s OR run_id IN ("
+                    "SELECT id FROM chat_runs WHERE session_id=%s AND superseded_at IS NOT NULL))",
+                    (session_id, user_message_id, pivot_at, session_id),
+                )
+                if invalidate_summary is not None:
+                    await invalidate_summary(conn, session_id, pivot_at)
             # Resolve only a NEW Run, under the session lock. Replays must keep
             # working even after an administrator changes or disables resources.
             resolved = await snapshot(conn, session) if callable(snapshot) else snapshot
@@ -234,10 +315,10 @@ class RunStore:
                     )
                 resolved["attachment_ids"] = effective_attachments
             run_id = str(uuid4())
-            if not retry_of:
+            if not reuse_user_message:
                 await conn.execute(
                     "INSERT INTO chat_messages(id,session_id,run_id,role,content) VALUES(%s,%s,%s,'user',%s)",
-                    (user_message_id, session_id, run_id, message),
+                    (user_message_id, session_id, run_id, effective_message),
                 )
             cur = await conn.execute(
                 """INSERT INTO chat_runs(id,session_id,idempotency_key,fingerprint,input,user_message_id,retry_of,runtime_thread_id,status,snapshot)
@@ -247,7 +328,7 @@ class RunStore:
                     session_id,
                     key,
                     fingerprint,
-                    message,
+                    effective_message,
                     user_message_id,
                     retry_of,
                     f"{session['thread_id']}:{run_id}",
@@ -280,7 +361,8 @@ class RunStore:
         await self.store.session(session_id, identity)
         async with self.store.pool.connection() as conn:
             cur = await conn.execute(
-                "SELECT * FROM chat_runs WHERE session_id=%s ORDER BY created_at", (session_id,)
+                "SELECT * FROM chat_runs WHERE session_id=%s AND superseded_at IS NULL ORDER BY created_at",
+                (session_id,),
             )
             return [public_run(row) for row in await cur.fetchall()]
 
@@ -495,7 +577,7 @@ class RunStore:
         async with self.store.pool.connection() as conn:
             cur = await conn.execute(
                 """SELECT e.* FROM chat_run_events e JOIN chat_runs r ON r.id=e.run_id
-                WHERE r.session_id=%s AND (e.kind LIKE 'tool.%%'
+                WHERE r.session_id=%s AND r.superseded_at IS NULL AND (e.kind LIKE 'tool.%%'
                 OR e.kind LIKE 'question.%%'
                 OR e.kind IN ('message.delta','message.segment.completed','message.completed'))
                 ORDER BY r.created_at,e.seq""",
@@ -530,7 +612,7 @@ class RunStore:
         async with self.store.pool.connection() as conn:
             cursor = await conn.execute(
                 "SELECT runtime_thread_id FROM chat_runs WHERE session_id=%s "
-                "AND id<>%s ORDER BY created_at DESC",
+                "AND superseded_at IS NULL AND id<>%s ORDER BY created_at DESC",
                 (session_id, exclude_run_id or ""),
             )
             rows = await cursor.fetchall()
@@ -560,7 +642,7 @@ class RunStore:
             if after_created_at is not None and after_run_id is not None:
                 cur = await conn.execute(
                     "SELECT input,output FROM chat_runs "
-                    "WHERE session_id=%s AND status='succeeded' "
+                    "WHERE session_id=%s AND status='succeeded' AND superseded_at IS NULL "
                     "AND (created_at, id)>(%s, %s) "
                     "ORDER BY created_at DESC, id DESC LIMIT 12",
                     (session_id, after_created_at, after_run_id),
@@ -568,14 +650,15 @@ class RunStore:
             elif after_created_at is not None:
                 cur = await conn.execute(
                     "SELECT input,output FROM chat_runs "
-                    "WHERE session_id=%s AND status='succeeded' AND created_at>%s "
+                    "WHERE session_id=%s AND status='succeeded' AND superseded_at IS NULL "
+                    "AND created_at>%s "
                     "ORDER BY created_at DESC, id DESC LIMIT 12",
                     (session_id, after_created_at),
                 )
             else:
                 cur = await conn.execute(
                     "SELECT input,output FROM chat_runs "
-                    "WHERE session_id=%s AND status='succeeded' "
+                    "WHERE session_id=%s AND status='succeeded' AND superseded_at IS NULL "
                     "ORDER BY created_at DESC, id DESC LIMIT 12",
                     (session_id,),
                 )

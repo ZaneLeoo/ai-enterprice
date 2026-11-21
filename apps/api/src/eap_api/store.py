@@ -79,7 +79,9 @@ class ChatStore:
         await self.session(session_id, identity)
         async with self.pool.connection() as conn:
             cursor = await conn.execute(
-                "SELECT * FROM chat_messages WHERE session_id=%s ORDER BY created_at,id",
+                "SELECT * FROM chat_messages "
+                "WHERE session_id=%s AND superseded_at IS NULL "
+                "ORDER BY created_at,id",
                 (session_id,),
             )
             return await cursor.fetchall()

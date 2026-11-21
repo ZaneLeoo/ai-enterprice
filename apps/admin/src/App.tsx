@@ -23,6 +23,7 @@ import {
   HelpCircle,
   Home,
   LogOut,
+  MessageSquareText,
   Package,
   RefreshCw,
   ShieldCheck,
@@ -44,6 +45,7 @@ import { KnowledgePanel } from "./KnowledgePanel";
 import { UiComponentsPanel } from "./UiComponentsPanel";
 import { DepartmentsPanel } from "./DepartmentsPanel";
 import { DirectoryPanel } from "./DirectoryPanel";
+import { FeedbackPanel } from "./FeedbackPanel";
 import { RolesPanel } from "./RolesPanel";
 import { UsersPanel } from "./UsersPanel";
 import type {
@@ -80,10 +82,18 @@ type TabKey =
   | "organizations"
   | "departments"
   | "users"
-  | "roles";
+  | "roles"
+  | "feedback";
 
 const INTEGRATION_KEYS: TabKey[] = ["models", "tools", "mcp", "skills", "ui-components"];
-const GOVERNANCE_KEYS: TabKey[] = ["tenants", "organizations", "departments", "users", "roles"];
+const GOVERNANCE_KEYS: TabKey[] = [
+  "tenants",
+  "organizations",
+  "departments",
+  "users",
+  "roles",
+  "feedback",
+];
 
 const TAB_META: Record<TabKey, { title: string; tooltip: string }> = {
   home: { title: "工作台概览", tooltip: "查看平台核心资源状态、最近编排的 Agent 与快捷能力入口。" },
@@ -120,6 +130,11 @@ const TAB_META: Record<TabKey, { title: string; tooltip: string }> = {
   departments: { title: "部门管理", tooltip: "维护组织内多级部门、上级关系和人员归属。" },
   users: { title: "人员管理", tooltip: "管理人员账号、部门、角色、启停状态与密码。" },
   roles: { title: "角色管理", tooltip: "维护角色基础信息，用于组织分类和人员分组。" },
+  feedback: {
+    title: "回答反馈",
+    tooltip:
+      "只读查看用户在对话中对回答提交的点赞、点踩及问题说明，用于持续改进 Agent 与知识库质量。",
+  },
 };
 
 function NotFound() {
@@ -524,9 +539,14 @@ function Resources({
     onNavigate: (tab) => onTabChange(tab as TabKey),
   };
   const currentMeta = TAB_META[activeTab];
-  const isIdentityTable = ["tenants", "organizations", "departments", "users", "roles"].includes(
-    activeTab,
-  );
+  const isIdentityTable = [
+    "tenants",
+    "organizations",
+    "departments",
+    "users",
+    "roles",
+    "feedback",
+  ].includes(activeTab);
   const isResourceList = ["agents", "tools", "mcp", "skills", "knowledge"].includes(activeTab);
   const isFullKnowledge = activeTab === "knowledge" && Boolean(immersiveKnowledge);
 
@@ -603,6 +623,7 @@ function Resources({
         {activeTab === "departments" && <DepartmentsPanel key={selectedTenant} {...panelProps} />}
         {activeTab === "users" && <UsersPanel key={selectedTenant} {...panelProps} />}
         {activeTab === "roles" && <RolesPanel key={selectedTenant} {...panelProps} />}
+        {activeTab === "feedback" && <FeedbackPanel {...panelProps} />}
       </div>
     </>
   );
@@ -871,6 +892,7 @@ function Console() {
                       ["departments", "部门", Blocks],
                       ["users", "人员", UserRound],
                       ["roles", "角色", Users],
+                      ["feedback", "回答反馈", MessageSquareText],
                     ] as const
                   ).map(([key, label, Icon]) => (
                     <button

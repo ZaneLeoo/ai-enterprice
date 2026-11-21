@@ -3,6 +3,8 @@ import type { ToolEventData } from "@eap/contracts";
 import {
   isActive,
   type ChatMessage,
+  type FeedbackRating,
+  type MessageFeedback,
   type QuestionRequest,
   type Run,
   type RunEvent,
@@ -327,6 +329,7 @@ type CachedRunMessage = {
   events: RunEvent[];
   canonical: ChatMessage | undefined;
   current: boolean;
+  feedbackRating: FeedbackRating | undefined;
   message: ThreadMessageLike | null;
 };
 
@@ -339,6 +342,7 @@ export function createThreadMessageConverter() {
     runs: Run[],
     active: Run | null,
     events: RunEvent[],
+    feedbackByRun?: Record<string, MessageFeedback>,
   ): ThreadMessageLike[] {
     const byId = new Map(runs.map((run) => [run.id, run]));
     if (active) byId.set(active.id, active);
@@ -360,12 +364,14 @@ export function createThreadMessageConverter() {
       const runEvents = byRun.get(run.id) ?? [];
       const canonical = assistant.get(run.id);
       const current = run.id === (active?.id ?? runs.at(-1)?.id);
+      const feedbackRating = feedbackByRun?.[run.id]?.rating;
       const time = canonical?.created_at ?? run.finished_at ?? run.created_at;
       const previous = cache.get(run.id);
       if (
         previous?.run === run &&
         previous.canonical === canonical &&
         previous.current === current &&
+        previous.feedbackRating === feedbackRating &&
         previous.events.length === runEvents.length &&
         previous.events.every((event, index) => event === runEvents[index])
       ) {
@@ -378,7 +384,7 @@ export function createThreadMessageConverter() {
         canonical?.content,
         active?.id ?? runs.at(-1)?.id,
       );
-      const cached = { run, events: runEvents, canonical, current };
+      const cached = { run, events: runEvents, canonical, current, feedbackRating };
       if (!parts.length && !isActive(run)) {
         cache.set(run.id, { ...cached, message: null });
         return;
@@ -426,6 +432,7 @@ export function createThreadMessageConverter() {
               },
         metadata: {
           runId: run.id,
+          ...(feedbackRating ? { submittedFeedback: { type: feedbackRating } } : {}),
           custom: { activityPresentation: presentation },
         },
       };
