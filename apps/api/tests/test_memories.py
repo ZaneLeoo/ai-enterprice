@@ -117,8 +117,12 @@ def test_default_extract_memories_disables_thinking() -> None:
             actions = await default_extract_memories(
                 _model_settings(),
                 [],
-                "我是华东区供应链分析负责人，帮我看看 Q4 数据",
-                "好的，请问需要分析哪部分数据？",
+                [
+                    (
+                        "我是华东区供应链分析负责人，帮我看看 Q4 数据",
+                        "好的，请问需要分析哪部分数据？",
+                    )
+                ],
                 False,
             )
         assert len(actions) == 1
@@ -273,8 +277,7 @@ def test_memory_service_crud_dedup_and_silent_extraction() -> None:
     async def fake_extractor(
         _model: ModelSettings,
         _existing: list[dict[str, Any]],
-        _user_input: str,
-        _assistant_output: str,
+        _turns: list[tuple[str, str]],
         _explicit: bool,
     ) -> list[dict[str, Any]]:
         return queued_actions.pop(0) if queued_actions else []
@@ -507,5 +510,99 @@ def test_workspace_project_rules_lifecycle_and_prompt() -> None:
 
         await broker.release(identity, "ws-1", secret)
         assert await broker.project_rules(identity, "ws-1") is None
+
+    asyncio.run(check())
+
+
+def test_memory_schedule_explicit_immediate_batch_and_debounce() -> None:
+    db = _FakeMemoryDB()
+    calls: list[tuple[list[tuple[str, str]], bool]] = []
+
+    async def fake_extractor(
+        _model: ModelSettings,
+        _existing: list[dict[str, Any]],
+        turns: list[tuple[str, str]],
+        explicit: bool,
+    ) -> list[dict[str, Any]]:
+        calls.append((list(turns), explicit))
+        if explicit:
+            return [
+                {
+                    "op": "add",
+                    "content": "汇报偏好使用结论先行与 Markdown 表格",
+                    "category": "preference",
+                    "source": "explicit",
+                }
+            ]
+        # Return an overlapping memory on debounce to prove exact overlap is ignored.
+        return [
+            {
+                "op": "add",
+                "content": "汇报偏好使用结论先行与 Markdown 表格",
+                "category": "preference",
+                "source": "auto",
+            }
+        ]
+
+    service = MemoryService(
+        _FakeStore(db),  # type: ignore[arg-type]
+        Settings(),
+        extractor=fake_extractor,
+        debounce_seconds=0.06,
+        batch_turns=5,
+    )
+    identity = Identity()
+    model = _model_settings()
+
+    async def check() -> None:
+        async def wait_calls(expected: int) -> None:
+            for _ in range(100):
+                if len(calls) >= expected:
+                    return
+                await asyncio.sleep(0.01)
+            raise AssertionError(f"Expected {expected} extractor calls, got {len(calls)}")
+
+        try:
+            # 1. Trivial greeting is ignored (no timer, no call).
+            service.schedule_turn("sess-short", identity, model, "你好", "您好！")
+            await asyncio.sleep(0.1)
+            assert calls == []
+
+            # 2. Explicit intent flushes immediately without waiting for debounce.
+            service.schedule_turn("sess-exp", identity, model, "请记住汇报用表格", "好的，已记住。")
+            await wait_calls(1)
+            assert calls[0][1] is True
+            assert len(db.memories) == 1
+
+            # 3. 5 substantive turns bundle into a single call right on turn 5 (not turns 1..4).
+            for idx in range(1, 5):
+                service.schedule_turn(
+                    "sess-batch", identity, model, f"第 {idx} 轮正常业务讨论内容足够长", "明白"
+                )
+            await asyncio.sleep(0.01)
+            assert len(calls) == 1  # still waiting before debounce / turn 5
+            service.schedule_turn(
+                "sess-batch", identity, model, "第 5 轮正常业务讨论触发批量打包", "明白"
+            )
+            await wait_calls(2)
+            assert len(calls[1][0]) == 5
+            assert calls[1][1] is False
+            # Exact overlap did not add a duplicate memory!
+            assert len(db.memories) == 1
+
+            # 4. 2 turns followed by idle debounce window flush once together.
+            service.schedule_turn(
+                "sess-idle", identity, model, "我们正在整理华东区月度交付计划", "好的"
+            )
+            await asyncio.sleep(0.02)
+            service.schedule_turn(
+                "sess-idle", identity, model, "补充一句优先看产线良率趋势指标", "收到"
+            )
+            await wait_calls(3)
+            assert len(calls[2][0]) == 2
+            assert calls[2][1] is False
+            assert len(db.memories) == 1
+        finally:
+            await service.aclose()
 
     asyncio.run(check())

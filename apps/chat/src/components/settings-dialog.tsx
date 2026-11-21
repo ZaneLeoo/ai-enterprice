@@ -435,7 +435,8 @@ export function SettingsDialog({
                   <div className="min-w-0">
                     <p className="text-sm font-medium">对话后自动提炼</p>
                     <p className="text-muted-foreground text-xs">
-                      自动从对话中提炼稳定的偏好与背景并语义去重；关闭后仍支持显式说「请记住…」。
+                      对话静默 60 秒或同会话每满 5
+                      轮打包提炼并语义去重；关闭后仍支持显式说「请记住…」。
                     </p>
                   </div>
                   <Switch

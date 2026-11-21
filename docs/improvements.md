@@ -1072,4 +1072,14 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
   - 复用官方 shadcn `Popover`、`Dialog`、`Switch` 原语升级左下角账户入口为弹出菜单（设置 / 个人记忆 / 退出登录），弹出左右分栏「设置」弹窗（仅放真实功能：「通用」含账号信息与深色主题预留位、「个人记忆」含双开关及增删改清全流程、桌面模式下显示「项目规范」只读预览）；同步更新 `@eap/contracts`。
 - **桌面本地工作区只读加载 `AGENTS.md`（`workspace-files.mjs` / `main.mjs` / `preload.cjs` / `workspace.py` / `workspace_routes.py` / `desktop-workspace-controls.tsx`）**：
   - 新增 `readWorkspaceProjectRules` 安全只读加载工作区根目录 `AGENTS.md`（拒绝符号链接/硬链接/二进制，按 32 KiB / 8,000 字符截断），随租约注册及 `POST /api/v1/desktop-workspaces/{workspace_id}/rules` 存入 Redis 临时键并在 `RunManager.execute` 注入上下文（不入库、释放即清）；桌面底栏与设置弹窗实时呈现加载态。
-- **验证**：全量 `pnpm check` 通过（前端 Vitest 116 项、桌面 6 项、API pytest 472 项、RAG 11 项及全部静态检查）；Playwright 桌面 17 项回归（含新增 `tests/e2e/memories-settings.spec.ts` 及 `web-sources` / `artifact-preview` / `desktop-workspace` / `compaction` / `foundation`）全部通过；重建 `api` / `worker` / `chat` 容器并通过 `scripts/verify-compose.ps1` 与 `0040_user_memories` 校验；真实浏览器与真实 DeepSeek 端到端实测验证手动添加 + 会话 A 自动提炼去重 + 新会话 B 跨会话精准复述并按偏好输出表格 + 内联编辑与清空持久化，零控制台与 HTTP 报错。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/memory_service.py` 查询。
+- **验证**：全量 `pnpm check` 通过（前端 Vitest 116 项、桌面 6 项、API pytest 472 项、RAG 11 项及全部静态检查）；Playwright 桌面 17 项回归（含新增 `tests/e2e/memories-settings.spec.ts` 及 `web-sources` / `artifact-preview` / `desktop-workspace` / `compaction` / `foundation`）全部通过；重建 `api` / `worker` / `chat` 容器并通过 `scripts/verify-compose.ps1` 与 `0040_user_memories` 校验；真实浏览器与真实 DeepSeek 端到端实测验证手动添加 + 会话 A 自动提炼去重 + 新会话 B 跨会话精准复述并按偏好输出表格 + 内联编辑与清空持久化，零控制台与 HTTP 报错。提交为 `5ce0f4d`。
+
+## IMP-111 个人记忆静默提炼升级为「显式即时 + 60 秒防抖 / 满 5 轮批处理」
+
+2026-11-21，响应负责人关于逐轮调用提取模型频率偏高的反馈，参考 OpenAI/Anthropic/LangMem 公开实践，将 `MemoryService` 后台提炼升级为双通道批处理：
+
+- **显式即时 + 静默防抖批处理（`memory_service.py` / `run_manager.py` / `settings-dialog.tsx`）**：
+  - 命中显式记忆/遗忘意图（「记住 / 以后都 / 忘掉」等）时立即异步触发落库；
+  - 普通对话静默提炼改为按会话缓冲（短寒暄跳过），在**空闲防抖 60 秒**或**同会话累计满 5 轮**（先到先触发）时将多轮上下文打包为单次 `thinking=False` 模型调用，大幅减少冗余 Token 与 QPS，并使同段对话内的更正/覆盖在单次提炼中自然消解；
+  - 强化提示词「完全重叠直接忽略」规则，与代码近重复检测及数据库唯一索引形成三层去重，同时在 `RunManager.close()` 中通过 `MemoryService.aclose()` 优雅取消未到期定时器。
+- **验证**：新增 `test_memory_schedule_explicit_immediate_batch_and_debounce` 覆盖短寒暄跳过、显式即时、满 5 轮单次打包、2 轮空闲防抖及完全重叠不重复计入；全量 `pnpm check` 通过，同步重建 `api` / `worker` / `chat` 容器并通过健康校验。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/memory_service.py` 查询。

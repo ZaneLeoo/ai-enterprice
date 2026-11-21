@@ -65,7 +65,6 @@ class RunManager:
         self.process_role = process_role
         self.tasks: dict[str, asyncio.Task[None]] = {}
         self.compaction_tasks: set[asyncio.Task[None]] = set()
-        self.memory_tasks: set[asyncio.Task[None]] = set()
         self.owner: AsyncConnection[dict[str, Any]] | None = None
         self.stopping = False
         self.expiry_task: asyncio.Task[None] | None = None
@@ -431,9 +430,10 @@ class RunManager:
                 )
                 await self.runs.finish(run["id"], "succeeded", final_output=reply.reply)
                 self._schedule_compaction(run["session_id"], identity, model)
-                self._schedule_memory_extraction(
-                    run["session_id"], identity, model, str(run["input"]), reply.reply
-                )
+                if not self.stopping:
+                    self.memories.schedule_turn(
+                        run["session_id"], identity, model, str(run["input"]), reply.reply
+                    )
         except AgentPaused:
             pass
         except asyncio.CancelledError:
@@ -535,31 +535,6 @@ class RunManager:
         self.compaction_tasks.add(task)
         task.add_done_callback(self.compaction_tasks.discard)
 
-    def _schedule_memory_extraction(
-        self,
-        session_id: str,
-        identity: Identity,
-        model: ModelSettings,
-        user_input: str,
-        assistant_output: str,
-    ) -> None:
-        if self.stopping:
-            return
-
-        async def run_extraction() -> None:
-            try:
-                await self.memories.extract_from_turn(
-                    session_id, identity, model, user_input, assistant_output
-                )
-            except asyncio.CancelledError:
-                raise
-            except Exception:  # noqa: BLE001 -- background memory must never break or log secrets.
-                logging.getLogger("eap.api").warning('{"event":"memories.background_failed"}')
-
-        task = asyncio.create_task(run_extraction(), name=f"eap-memory-{session_id[:8]}")
-        self.memory_tasks.add(task)
-        task.add_done_callback(self.memory_tasks.discard)
-
     async def close(self) -> None:
         self.stopping = True
         if self.expiry_task:
@@ -570,11 +545,7 @@ class RunManager:
             for task in pending_compactions:
                 task.cancel()
             await asyncio.gather(*pending_compactions, return_exceptions=True)
-        if self.memory_tasks:
-            pending_memories = list(self.memory_tasks)
-            for task in pending_memories:
-                task.cancel()
-            await asyncio.gather(*pending_memories, return_exceptions=True)
+        await self.memories.aclose()
         if self.process_role == "worker":
             run_ids = list(self.tasks)
             tasks = list(self.tasks.values())
