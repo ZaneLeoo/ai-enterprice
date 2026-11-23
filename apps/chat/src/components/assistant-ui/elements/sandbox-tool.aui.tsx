@@ -165,7 +165,7 @@ function SandboxImageOutput({ file }: { file: SandboxOutputFile }) {
   return (
     <div
       data-slot="sandbox-image-card"
-      className="bg-card flex flex-col gap-2 overflow-hidden rounded-xl border p-3 shadow-xs"
+      className="border-border/85 bg-card dark:bg-card/90 flex flex-col gap-2.5 overflow-hidden rounded-[16px] border p-3.5 shadow-[0_1px_4px_rgba(15,23,42,0.03)] dark:shadow-none"
     >
       <ImageRoot className="max-w-none">
         <ImageZoom src={src} alt={file.filename}>

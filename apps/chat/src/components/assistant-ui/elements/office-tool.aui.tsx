@@ -134,6 +134,8 @@ function OfficeJobCard({
       <ArtifactCard
         title={artifact?.filename ?? job?.title ?? title}
         meta={meta}
+        thumbnailUrl={artifact && !error ? artifact.thumbnail_url : undefined}
+        onPreview={artifact && !error ? () => sidebar?.openArtifact(artifact) : undefined}
         icon={
           <File.Icon mimeType={artifact?.mime_type ?? officeMimeTypes[format]} label={extension} />
         }

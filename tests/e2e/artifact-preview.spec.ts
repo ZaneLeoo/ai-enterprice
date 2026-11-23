@@ -344,7 +344,7 @@ test("慢请求切换、撤权和失效登录可重试，关闭和退出销毁�
 
 test("较窄窗口复用Sheet，浏览器无内置PDF也能阅读，分类可用键盘切换", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "桌面业务范围");
-  await page.setViewportSize({ width: 1100, height: 900 });
+  await page.setViewportSize({ width: 900, height: 900 });
   await page.addInitScript(() => {
     Object.defineProperty(Navigator.prototype, "pdfViewerEnabled", {
       get: () => false,

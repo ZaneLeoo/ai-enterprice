@@ -192,21 +192,34 @@ export function ArtifactPreview({
 
   return (
     <section data-slot="artifact-preview" className="flex min-h-0 flex-1 flex-col">
-      <div className="flex min-h-14 shrink-0 items-center gap-3 border-b px-4 py-3">
-        <Button variant="ghost" size="icon" aria-label="返回文件列表" onClick={onClose}>
-          <ArrowLeftIcon />
-        </Button>
-        <File.Icon mimeType={artifact.mime_type} className="size-9 shrink-0 [&_svg]:size-5" />
-        <div className="min-w-0 flex-1">
-          <h2 className="truncate text-sm font-semibold" title={artifact.filename}>
-            {artifact.filename}
-          </h2>
-          <p className="text-muted-foreground text-xs">{subtitle}</p>
+      <div className="border-border/70 flex min-h-11.5 shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 shrink-0 rounded-lg"
+            aria-label="返回文件列表"
+            onClick={onClose}
+          >
+            <ArrowLeftIcon className="size-4" />
+          </Button>
+          <File.Icon mimeType={artifact.mime_type} className="size-6 shrink-0 [&_svg]:size-3.5" />
+          <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+            <h2 className="truncate text-[13px] font-medium" title={artifact.filename}>
+              {artifact.filename}
+            </h2>
+            <span className="text-muted-foreground hidden shrink-0 text-[11.5px] sm:inline">
+              · {subtitle}
+            </span>
+          </div>
         </div>
-      </div>
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
-        <p className="text-muted-foreground text-xs">{barLabel}</p>
-        <Button variant="outline" size="sm" asChild>
+        <span className="sr-only">{barLabel}</span>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 shrink-0 rounded-lg px-2.5 text-xs shadow-none"
+          asChild
+        >
           <File.Download
             data={new URL(downloadPath, window.location.origin).href}
             mimeType={artifact.mime_type}

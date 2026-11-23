@@ -236,7 +236,7 @@ test("Python 沙箱产出图表与数据文件可在正文展示并在右侧面�
   const { errors } = await setupSandboxSession(page);
 
   await page.goto("http://127.0.0.1:5174/");
-  await page.getByRole("button", { name: /各部门营收统计/ }).click();
+  await page.getByRole("button", { name: "各部门营收统计", exact: true }).click();
 
   await expect(page.locator('[data-slot="sandbox-image-card"]')).toBeVisible();
   await expect(page.locator('[data-slot="sandbox-file-card"]')).toBeVisible();

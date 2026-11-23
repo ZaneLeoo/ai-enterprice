@@ -1,9 +1,8 @@
 "use client";
 
-import { lazy, Suspense, useRef, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useRef, useSyncExternalStore } from "react";
 import { Dialog } from "radix-ui";
 import { LoaderCircleIcon, PanelRightCloseIcon, PanelRightOpenIcon } from "lucide-react";
-import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { Sheet, SheetContent, SheetTitle } from "../../ui/sheet";
 import { useSidebar } from "../../ui/sidebar";
@@ -24,11 +23,20 @@ export function ReferenceSidebarHeaderToggle() {
       size="sm"
       aria-label={sidebar.open ? "收起资料面板" : "打开资料面板"}
       aria-expanded={sidebar.open}
+      className="h-8 gap-1.5 rounded-lg px-2.5 text-[13px] font-normal"
       onClick={() => sidebar.togglePanel(hasLocal ? "local" : undefined)}
     >
-      {sidebar.open ? <PanelRightCloseIcon /> : <PanelRightOpenIcon />}
+      {sidebar.open ? (
+        <PanelRightCloseIcon className="size-4" />
+      ) : (
+        <PanelRightOpenIcon className="size-4" />
+      )}
       <span>文件与资料</span>
-      {count > 0 && <Badge variant="secondary">{count}</Badge>}
+      {count > 0 && (
+        <span className="bg-foreground/[0.07] text-foreground/80 rounded-full px-1.5 py-0.5 text-[11px] leading-none font-medium tabular-nums">
+          {count}
+        </span>
+      )}
     </Button>
   );
 }
@@ -55,6 +63,18 @@ export function ReferenceInspectorSidebar() {
   const sidebar = useReferenceSidebar();
   const leftSidebar = useSidebar();
   const screenWidth = useSyncExternalStore(subscribeToWidth, viewportWidth, () => 1440);
+  const prevOpenRef = useRef(false);
+
+  useEffect(() => {
+    const isOpen = Boolean(sidebar?.open);
+    if (isOpen && !prevOpenRef.current) {
+      if (!leftSidebar.isMobile && leftSidebar.open && window.innerWidth < 1280) {
+        leftSidebar.setOpen(false);
+      }
+    }
+    prevOpenRef.current = isOpen;
+  }, [sidebar?.open, leftSidebar]);
+
   const availableWidth = screenWidth - (leftSidebar.open && !leftSidebar.isMobile ? 256 : 0);
   const compact = availableWidth < 960;
   const maxWidth = Math.max(320, Math.min(1000, availableWidth - 480));
@@ -114,8 +134,8 @@ export function ReferenceInspectorSidebar() {
         style={{ width: sidebar.expanded ? availableWidth : width }}
         className={
           sidebar.expanded
-            ? "bg-background absolute inset-y-0 right-0 z-30 flex min-h-0 flex-col border-l outline-none"
-            : "bg-background relative flex h-full min-h-0 shrink-0 flex-col border-l outline-none"
+            ? "bg-background md:ring-border absolute inset-y-0 right-0 z-30 flex min-h-0 flex-col overflow-hidden border-l outline-none md:rounded-[14px] md:border-l-0 md:ring-1"
+            : "bg-background md:ring-border relative flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-l outline-none md:ms-1.5 md:rounded-[14px] md:border-l-0 md:shadow-[0_1px_3px_rgba(15,23,42,0.03)] md:ring-1 dark:md:shadow-none"
         }
       >
         <Dialog.Title className="sr-only">{title}</Dialog.Title>

@@ -136,107 +136,115 @@ export default function WorkspaceContent() {
 
   return (
     <CanvasSplitDocument data-slot="reference-sidebar" className="min-h-0">
-      <div className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b px-4 py-2">
-        <h2 className="text-sm font-medium">文件与资料</h2>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={sidebar.expanded ? "还原资料面板" : "展开资料面板"}
-            onClick={sidebar.toggleExpanded}
-          >
-            {sidebar.expanded ? <Minimize2Icon /> : <Maximize2Icon />}
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="关闭资料面板"
-            onClick={sidebar.closeReference}
-          >
-            <XIcon />
-          </Button>
-        </div>
-      </div>
-
-      {/* 轻量多页签条：打开 2 项及以上资料时方便快速对照切换 */}
-      {sidebar.openTabs.length >= 2 && (
-        <div
-          data-slot="workspace-open-tabs"
-          role="tablist"
-          aria-label="已打开资料页签"
-          className="aui-quiet-scroll border-border/70 bg-muted/20 flex shrink-0 items-center gap-1 overflow-x-auto border-b px-3 py-1.5"
-        >
-          {sidebar.openTabs.map((tab) => {
-            const active = sidebar.activeTabId === tab.id;
-            return (
-              <div
-                key={tab.id}
-                data-tab-title={tab.title}
-                className={cn(
-                  "flex max-w-44 shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-xs transition-colors",
-                  active
-                    ? "border-primary/30 bg-primary-soft/75 text-primary-soft-foreground font-medium"
-                    : "border-transparent bg-transparent text-muted-foreground hover:bg-accent/70 hover:text-foreground",
-                )}
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => sidebar.activateTab(tab)}
-                  className="min-w-0 flex-1 truncate text-left"
-                  title={tab.title}
-                >
-                  {tab.title}
-                </button>
-                <button
-                  type="button"
-                  aria-label="关闭页签"
-                  data-close-tab={tab.title}
-                  onClick={() => sidebar.closeTab(tab.id)}
-                  className="hover:bg-foreground/10 rounded p-0.5 opacity-70 hover:opacity-100"
-                >
-                  <XIcon className="size-3" />
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
       <Tabs
         value={activeTab}
         onValueChange={(value) => sidebar.showList(value as WorkspaceCategory)}
         className="min-h-0 flex-1 gap-0"
       >
-        <TabsList aria-label="资料类型" className="mx-4 my-3 w-auto shrink-0">
-          {hasLocal && (
-            <TabsTrigger value="local">
-              <FolderTreeIcon />
-              工作区
+        <div className="border-border/70 flex h-[52px] shrink-0 items-center justify-between gap-2 border-b px-3">
+          <h2 className="sr-only">文件与资料</h2>
+          <TabsList
+            aria-label="资料类型"
+            className="bg-foreground/[0.045] h-8 w-auto shrink-0 rounded-lg p-0.5"
+          >
+            {hasLocal && (
+              <TabsTrigger value="local" className="rounded-md px-2.5 py-1 text-xs">
+                <FolderTreeIcon className="size-3.5" />
+                工作区
+              </TabsTrigger>
+            )}
+            {hasChanges && (
+              <TabsTrigger value="changes" className="rounded-md px-2.5 py-1 text-xs">
+                <FileDiffIcon className="size-3.5" />
+                变更 {sidebar.workspaceChanges.length}
+              </TabsTrigger>
+            )}
+            <TabsTrigger value="files" className="rounded-md px-2.5 py-1 text-xs">
+              <FilesIcon className="size-3.5" />
+              文件 {sidebar.artifacts.length}
             </TabsTrigger>
-          )}
-          {hasChanges && (
-            <TabsTrigger value="changes">
-              <FileDiffIcon />
-              变更 {sidebar.workspaceChanges.length}
+            <TabsTrigger value="web" className="rounded-md px-2.5 py-1 text-xs">
+              <GlobeIcon className="size-3.5" />
+              网页 {web.length}
             </TabsTrigger>
-          )}
-          <TabsTrigger value="files">
-            <FilesIcon />
-            文件 {sidebar.artifacts.length}
-          </TabsTrigger>
-          <TabsTrigger value="web">
-            <GlobeIcon />
-            网页 {web.length}
-          </TabsTrigger>
-          {knowledge.length > 0 && (
-            <TabsTrigger value="knowledge">
-              <BookOpenTextIcon />
-              引用 {knowledge.length}
-            </TabsTrigger>
-          )}
-        </TabsList>
+            {knowledge.length > 0 && (
+              <TabsTrigger value="knowledge" className="rounded-md px-2.5 py-1 text-xs">
+                <BookOpenTextIcon className="size-3.5" />
+                引用 {knowledge.length}
+              </TabsTrigger>
+            )}
+          </TabsList>
+          <div className="flex shrink-0 items-center gap-0.5">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="text-muted-foreground hover:text-foreground size-7 rounded-lg"
+              aria-label={sidebar.expanded ? "还原资料面板" : "展开资料面板"}
+              onClick={sidebar.toggleExpanded}
+            >
+              {sidebar.expanded ? (
+                <Minimize2Icon className="size-3.5" />
+              ) : (
+                <Maximize2Icon className="size-3.5" />
+              )}
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="text-muted-foreground hover:text-foreground size-7 rounded-lg"
+              aria-label="关闭资料面板"
+              onClick={sidebar.closeReference}
+            >
+              <XIcon className="size-4" />
+            </Button>
+          </div>
+        </div>
+
+        {/* 轻量多页签条：打开 2 项及以上资料时方便快速对照切换 */}
+        {sidebar.openTabs.length >= 2 && (
+          <div
+            data-slot="workspace-open-tabs"
+            role="tablist"
+            aria-label="已打开资料页签"
+            className="aui-quiet-scroll border-border/60 bg-foreground/[0.02] flex shrink-0 items-center gap-1 overflow-x-auto border-b px-3 py-1"
+          >
+            {sidebar.openTabs.map((tab) => {
+              const active = sidebar.activeTabId === tab.id;
+              return (
+                <div
+                  key={tab.id}
+                  data-tab-title={tab.title}
+                  className={cn(
+                    "flex max-w-44 shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs transition-colors",
+                    active
+                      ? "bg-foreground/[0.08] text-foreground font-medium"
+                      : "text-muted-foreground hover:bg-foreground/[0.045] hover:text-foreground bg-transparent",
+                  )}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => sidebar.activateTab(tab)}
+                    className="min-w-0 flex-1 truncate text-left"
+                    title={tab.title}
+                  >
+                    {tab.title}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="关闭页签"
+                    data-close-tab={tab.title}
+                    onClick={() => sidebar.closeTab(tab.id)}
+                    className="hover:bg-foreground/10 rounded p-0.5 opacity-70 hover:opacity-100"
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {hasLocal && localFolder && (
           <TabsContent value="local" className="flex min-h-0 flex-col data-[state=inactive]:hidden">
@@ -357,15 +365,15 @@ export default function WorkspaceContent() {
             ) : (
               <div
                 data-slot="workspace-change-list"
-                className="aui-sidebar-scrollbar min-h-0 flex-1 space-y-2 overflow-y-auto p-4"
+                className="aui-sidebar-scrollbar min-h-0 flex-1 space-y-1 overflow-y-auto p-2.5"
               >
                 {sidebar.workspaceChanges.map((item) => {
                   const badge = CHANGE_LABELS[item.action];
                   return (
                     <Button
                       key={item.id}
-                      variant="outline"
-                      className="h-auto w-full justify-start gap-2.5 px-3 py-3 text-left whitespace-normal shadow-none"
+                      variant="ghost"
+                      className="hover:bg-foreground/[0.045] h-auto min-h-10 w-full justify-start gap-2.5 rounded-xl px-2.5 py-2 text-left font-normal whitespace-normal"
                       onClick={() => sidebar.openChange(item)}
                     >
                       <Badge
@@ -374,17 +382,15 @@ export default function WorkspaceContent() {
                       >
                         {badge.label}
                       </Badge>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate font-mono text-xs font-medium">
-                          {item.new_path ? `${item.path} → ${item.new_path}` : item.path}
-                        </span>
-                        {typeof item.bytes === "number" && (
-                          <span className="text-muted-foreground mt-0.5 block text-[11px]">
-                            {formatFileSize(item.bytes)}
-                          </span>
-                        )}
+                      <span className="min-w-0 flex-1 truncate font-mono text-xs font-medium">
+                        {item.new_path ? `${item.path} → ${item.new_path}` : item.path}
                       </span>
-                      <ChevronRightIcon className="shrink-0" />
+                      {typeof item.bytes === "number" && (
+                        <span className="text-muted-foreground shrink-0 text-[11px] tabular-nums">
+                          {formatFileSize(item.bytes)}
+                        </span>
+                      )}
+                      <ChevronRightIcon className="text-muted-foreground/50 size-3.5 shrink-0" />
                     </Button>
                   );
                 })}
@@ -405,7 +411,7 @@ export default function WorkspaceContent() {
           ) : (
             <div
               data-slot="workspace-file-list"
-              className="aui-sidebar-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto p-4"
+              className="aui-sidebar-scrollbar min-h-0 flex-1 space-y-1 overflow-y-auto p-2.5"
             >
               {!sidebar.artifacts.length && (
                 <EmptyResources>当前会话还没有生成的文件。</EmptyResources>
@@ -413,30 +419,30 @@ export default function WorkspaceContent() {
               {sidebar.artifacts.map((item) => (
                 <Button
                   key={item.id}
-                  variant="outline"
-                  className="h-auto w-full justify-start gap-3 px-3 py-4 text-left whitespace-normal"
+                  variant="ghost"
+                  className="hover:bg-foreground/[0.045] h-auto min-h-10.5 w-full justify-start gap-2.5 rounded-xl px-2.5 py-2 text-left font-normal whitespace-normal"
                   onClick={() => sidebar.openArtifact(item)}
                 >
                   <File.Icon
                     mimeType={item.mime_type}
                     label={item.filename.split(".").pop()?.toUpperCase() ?? "FILE"}
-                    className="size-10 [&_svg]:size-5"
+                    className="size-7 shrink-0 [&_svg]:size-4"
                   />
                   <span className="min-w-0 flex-1">
-                    <File.Name className="block whitespace-normal">
+                    <File.Name className="block truncate text-[13px] font-medium">
                       {displayFileName(item.filename)}
                     </File.Name>
-                    <span className="text-muted-foreground mt-1 block text-xs">
-                      {item.source === "attachment"
-                        ? item.bytes > 1
-                          ? `上传附件 · ${formatFileSize(item.bytes)}`
-                          : "上传附件"
-                        : item.source === "sandbox"
-                          ? `沙箱产出 · ${formatFileSize(item.bytes)}`
-                          : `已生成 · v${item.version} · ${formatFileSize(item.bytes)}`}
-                    </span>
                   </span>
-                  <ChevronRightIcon className="shrink-0" />
+                  <span className="text-muted-foreground shrink-0 text-[11.5px] tabular-nums">
+                    {item.source === "attachment"
+                      ? item.bytes > 1
+                        ? `上传附件 · ${formatFileSize(item.bytes)}`
+                        : "上传附件"
+                      : item.source === "sandbox"
+                        ? `沙箱产出 · ${formatFileSize(item.bytes)}`
+                        : `v${item.version} · ${formatFileSize(item.bytes)}`}
+                  </span>
+                  <ChevronRightIcon className="text-muted-foreground/50 size-3.5 shrink-0" />
                 </Button>
               ))}
             </div>
@@ -448,15 +454,20 @@ export default function WorkspaceContent() {
           className="aui-sidebar-scrollbar min-h-0 overflow-y-auto data-[state=inactive]:hidden"
         >
           {selectedSource?.web ? (
-            <div className="space-y-3 p-4">
-              <Button variant="ghost" size="sm" onClick={() => sidebar.showList("web")}>
-                <ArrowLeftIcon />
+            <div className="space-y-3 p-3.5">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 rounded-lg px-2 text-xs"
+                onClick={() => sidebar.showList("web")}
+              >
+                <ArrowLeftIcon className="size-3.5" />
                 返回网页列表
               </Button>
               <WebPreview
                 origin={selectedSource.href}
                 loading={false}
-                className="max-w-none rounded-lg"
+                className="max-w-none rounded-xl"
                 onOpenExternal={() =>
                   window.open(selectedSource.href, "_blank", "noopener,noreferrer")
                 }
@@ -481,23 +492,20 @@ export default function WorkspaceContent() {
               </WebPreview>
             </div>
           ) : (
-            <div className="space-y-3 p-4">
+            <div className="space-y-1 p-2.5">
               {!web.length && <EmptyResources>当前会话还没有网页来源。</EmptyResources>}
               {web.map((item) => (
                 <Button
                   key={item.href}
-                  variant="outline"
-                  className="h-auto w-full justify-start gap-3 py-3 text-left whitespace-normal"
+                  variant="ghost"
+                  className="hover:bg-foreground/[0.045] h-auto min-h-10 w-full justify-start gap-2.5 rounded-xl px-2.5 py-2 text-left font-normal whitespace-normal"
                   onClick={() => sidebar.openReference(item.href, item.title, sidebar.sources)}
                 >
                   <WebSourceIcon source={item.web!} />
-                  <span className="min-w-0 flex-1 break-words">
-                    {item.title}
-                    <span className="text-muted-foreground mt-1 block truncate text-xs">
-                      {item.web?.site_name || new URL(item.href).hostname}
-                    </span>
+                  <span className="min-w-0 flex-1 truncate text-[13px]">{item.title}</span>
+                  <span className="text-muted-foreground max-w-32 shrink-0 truncate text-[11.5px]">
+                    {item.web?.site_name || new URL(item.href).hostname}
                   </span>
-                  <ChevronRightIcon />
                 </Button>
               ))}
             </div>
@@ -513,10 +521,10 @@ export default function WorkspaceContent() {
               <Button
                 variant="ghost"
                 size="sm"
-                className="mt-3 ml-4"
+                className="mt-2.5 ml-3 h-7 rounded-lg px-2 text-xs"
                 onClick={() => sidebar.showList("knowledge")}
               >
-                <ArrowLeftIcon />
+                <ArrowLeftIcon className="size-3.5" />
                 返回引用列表
               </Button>
               <KnowledgeSourceContent
@@ -526,25 +534,22 @@ export default function WorkspaceContent() {
               />
             </>
           ) : (
-            <div className="space-y-3 p-4">
+            <div className="space-y-1 p-2.5">
               {!knowledge.length && <EmptyResources>当前会话还没有知识库引用。</EmptyResources>}
               {knowledge.map((item) => (
                 <Button
                   key={item.href}
-                  variant="outline"
-                  className="h-auto w-full justify-start gap-3 py-3 text-left whitespace-normal"
+                  variant="ghost"
+                  className="hover:bg-foreground/[0.045] h-auto min-h-10 w-full justify-start gap-2.5 rounded-xl px-2.5 py-2 text-left font-normal whitespace-normal"
                   onClick={() => sidebar.openReference(item.href, item.title, sidebar.sources)}
                 >
-                  <BookOpenTextIcon className="shrink-0" />
-                  <span className="min-w-0 flex-1 break-words">
-                    {item.title}
-                    {item.ordinal !== undefined && (
-                      <span className="text-muted-foreground mt-1 block text-xs">
-                        分段 #{item.ordinal + 1}
-                      </span>
-                    )}
-                  </span>
-                  <ChevronRightIcon />
+                  <BookOpenTextIcon className="text-muted-foreground size-4 shrink-0" />
+                  <span className="min-w-0 flex-1 truncate text-[13px]">{item.title}</span>
+                  {item.ordinal !== undefined && (
+                    <span className="text-muted-foreground shrink-0 text-[11.5px] tabular-nums">
+                      分段 #{item.ordinal + 1}
+                    </span>
+                  )}
                 </Button>
               ))}
             </div>
