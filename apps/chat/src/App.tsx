@@ -82,7 +82,7 @@ const ProjectOverviewSessions = lazy(() =>
   import("./components/project-overview").then((m) => ({ default: m.ProjectOverviewSessions })),
 );
 import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover";
-import { SidebarInset, SidebarProvider, SidebarTrigger } from "./components/ui/sidebar";
+import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "./components/ui/sidebar";
 import {
   ApiError,
   api,
@@ -296,6 +296,18 @@ function ComposerModelSelector() {
 }
 
 const RunStopContext = createContext<() => void>(() => {});
+
+function HeaderSidebarTrigger() {
+  const { open, isMobile } = useSidebar();
+  if (!isMobile && open) return null;
+  return (
+    <SidebarTrigger
+      aria-label="展开侧栏"
+      title="展开侧栏 (Ctrl+B)"
+      className="text-muted-foreground hover:bg-accent hover:text-foreground size-8 shrink-0 rounded-lg"
+    />
+  );
+}
 
 function AttachmentErrorListener({ onNotice }: { onNotice: (message: string) => void }) {
   const aui = useAui();
@@ -575,6 +587,22 @@ function WorkspaceBody({
     focusInstructions: boolean;
   }>({ open: false, mode: "create", project: null, focusInstructions: false });
   const [deletingProject, setDeletingProject] = useState<ChatProject | null>(null);
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "k"
+      ) {
+        if (settingsOpen || projectDialog.open || deletingProject || event.defaultPrevented) return;
+        event.preventDefault();
+        void create();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [create, deletingProject, projectDialog.open, settingsOpen]);
   const showRunOutcome = chat.run != null && !running && chat.run.status !== "succeeded";
   const waitingInput = chat.run?.status === "waiting_input";
   const convertMessages = useMemo(() => createThreadMessageConverter(), []);
@@ -940,6 +968,7 @@ function WorkspaceBody({
             <TodoToolUI />
             <SidebarProvider className="h-dvh min-h-0 overflow-hidden">
               <ThreadListSidebar
+                variant="inset"
                 user={user}
                 onLogout={onLogout}
                 onOpenSettings={(nextTab) => {
@@ -986,10 +1015,10 @@ function WorkspaceBody({
                 </Suspense>
               )}
               <SidebarInset className="min-h-0 min-w-0 flex-row overflow-hidden">
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                  <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b px-5">
+                <div className="bg-background md:ring-border flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:rounded-[14px] md:shadow-[0_1px_3px_rgba(15,23,42,0.03)] md:ring-1 dark:md:shadow-none">
+                  <header className="flex h-[52px] shrink-0 items-center justify-between gap-2 px-4">
                     <div className="flex min-w-0 items-center gap-2">
-                      <SidebarTrigger />
+                      <HeaderSidebarTrigger />
                       {viewingProject && headerProjectColor ? (
                         <div className="flex min-w-0 items-center gap-2">
                           <ProjectIconView
@@ -997,13 +1026,13 @@ function WorkspaceBody({
                             className={`size-4 shrink-0 ${headerProjectColor.iconClass}`}
                           />
                           <h1
-                            className="min-w-0 max-w-[42ch] truncate text-sm font-semibold"
+                            className="min-w-0 max-w-[42ch] truncate text-[13.5px] font-medium"
                             title={viewingProject.name}
                           >
                             {viewingProject.name}
                           </h1>
                         </div>
-                      ) : (
+                      ) : sessionId || messages.length > 0 ? (
                         <div className="flex min-w-0 items-center gap-1.5">
                           {activeSessionProject && headerProjectColor && (
                             <>
@@ -1011,7 +1040,7 @@ function WorkspaceBody({
                                 type="button"
                                 onClick={() => selectProject(activeSessionProject.id)}
                                 title={`返回项目「${activeSessionProject.name}」主页`}
-                                className="hover:bg-muted flex max-w-[14rem] shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium transition-colors"
+                                className="hover:bg-accent flex max-w-[14rem] shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium transition-colors"
                               >
                                 <ProjectIconView
                                   icon={activeSessionProject.icon}
@@ -1019,18 +1048,20 @@ function WorkspaceBody({
                                 />
                                 <span className="truncate">{activeSessionProject.name}</span>
                               </button>
-                              <span aria-hidden="true" className="text-muted-foreground/60 text-xs">
+                              <span aria-hidden="true" className="text-muted-foreground/50 text-xs">
                                 /
                               </span>
                             </>
                           )}
                           <h1
-                            className="min-w-0 max-w-[42ch] truncate text-sm font-semibold"
+                            className="text-foreground/90 min-w-0 max-w-[42ch] truncate text-[13.5px] font-medium"
                             title={activeSessionTitle}
                           >
                             {activeSessionTitle}
                           </h1>
                         </div>
+                      ) : (
+                        <h1 className="sr-only">{activeSessionTitle}</h1>
                       )}
                     </div>
                     <div className="flex shrink-0 items-center gap-2">

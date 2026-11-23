@@ -63,19 +63,19 @@ const CollapsibleSectionHeader: FC<{
   return (
     <div
       data-slot={dataSlot}
-      className="group/section flex items-center justify-between gap-1 px-2 pt-3 pb-1"
+      className="group/section flex items-center justify-between gap-1 px-2 pt-3.5 pb-1"
     >
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={open}
-        className="text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex items-center gap-1 rounded-md py-0.5 text-xs font-medium transition-colors outline-none focus-visible:ring-1"
+        className="text-muted-foreground/85 hover:text-foreground focus-visible:ring-ring inline-flex items-center gap-1 rounded-md py-0.5 text-[11.5px] font-medium transition-colors outline-none focus-visible:ring-1"
       >
         <span>{title}</span>
         <ChevronDownIcon
           aria-hidden="true"
           className={cn(
-            "size-3.5 shrink-0 transition-[transform,opacity] duration-150",
+            "size-3 shrink-0 transition-[transform,opacity] duration-150",
             open
               ? "rotate-0 opacity-0 group-hover/section:opacity-100 group-focus-within/section:opacity-100"
               : "-rotate-90 opacity-100",
@@ -218,7 +218,7 @@ const SidebarProjectsSection: FC<{ org: SessionOrganizationValue }> = ({ org }) 
               type="button"
               data-slot="eap_projects-empty-create"
               onClick={org.onOpenCreateProject}
-              className="text-muted-foreground hover:bg-muted hover:text-foreground flex h-8.5 items-center gap-2 rounded-lg px-2.5 text-left text-[13px] transition-colors"
+              className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground flex h-8.5 items-center gap-2 rounded-[10px] px-2.5 text-left text-[13px] transition-colors"
             >
               <FolderPlusIcon className="size-3.5 shrink-0" />
               <span>新建项目</span>
@@ -238,8 +238,9 @@ const SidebarProjectsSection: FC<{ org: SessionOrganizationValue }> = ({ org }) 
                 >
                   <div
                     className={cn(
-                      "group/proj hover:bg-muted relative flex h-9 items-center rounded-lg transition-colors",
-                      isOverviewActive && "bg-primary-soft text-primary-soft-foreground",
+                      "group/proj hover:bg-sidebar-accent relative flex h-8.5 items-center rounded-[10px] transition-colors",
+                      isOverviewActive &&
+                        "bg-sidebar-accent-active text-sidebar-accent-foreground font-medium",
                     )}
                   >
                     <button
@@ -404,8 +405,8 @@ const OrganizedSessionRow: FC<{
       data-slot="eap_organized-session-item"
       data-active={isActive ? "" : undefined}
       className={cn(
-        "group/item hover:bg-muted data-active:bg-primary-soft data-active:text-primary-soft-foreground relative flex items-center rounded-lg transition-colors",
-        compact ? "h-8.5" : "h-9",
+        "group/item hover:bg-sidebar-accent data-active:bg-sidebar-accent-active data-active:text-sidebar-accent-foreground data-active:font-medium relative flex items-center rounded-[10px] transition-colors",
+        compact ? "h-8" : "h-8.5",
       )}
     >
       {isRenaming ? (
@@ -432,9 +433,9 @@ const OrganizedSessionRow: FC<{
         <button
           type="button"
           onClick={() => org.onSelectSession(session.id)}
-          className="focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2.5 text-start text-[13.5px] outline-none group-hover/item:pe-14 group-focus-within/item:pe-14 group-data-active/item:pe-14 focus-visible:ring-1"
+          className="focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-[10px] px-2.5 text-start text-[13px] outline-none group-hover/item:pe-14 group-focus-within/item:pe-14 group-data-active/item:pe-14 focus-visible:ring-1"
         >
-          {showPinIcon && <PinIcon className="text-primary size-3 shrink-0" />}
+          {showPinIcon && <PinIcon className="text-muted-foreground/75 size-3 shrink-0" />}
           <span className="min-w-0 flex-1 truncate">{session.title || "新对话"}</span>
         </button>
       )}
@@ -627,10 +628,10 @@ export const ThreadListSearch = forwardRef<
   }
 >(({ className, value, onValueChange, ...props }, ref) => {
   return (
-    <div data-slot="aui_thread-list-search" className="relative px-0.5 pt-1.5">
+    <div data-slot="aui_thread-list-search" className="relative pt-1.5">
       <SearchIcon
         data-slot="aui_thread-list-search-icon"
-        className="text-muted-foreground pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2"
+        className="text-muted-foreground/80 pointer-events-none absolute start-2.5 top-[calc(50%+3px)] size-3.5 -translate-y-1/2"
       />
       <Input
         ref={ref}
@@ -640,7 +641,7 @@ export const ThreadListSearch = forwardRef<
         aria-label="搜索会话"
         placeholder="搜索会话"
         className={cn(
-          "hover:bg-muted focus-visible:bg-muted/70 h-8 rounded-lg border-0 ps-8 text-[13px] shadow-none",
+          "bg-foreground/[0.04] hover:bg-foreground/[0.06] focus-visible:bg-background focus-visible:ring-border dark:bg-foreground/[0.05] dark:hover:bg-foreground/[0.08] dark:focus-visible:bg-card h-8.5 rounded-[10px] border-0 ps-8 text-[13px] shadow-none transition-colors focus-visible:ring-1",
           className,
         )}
         {...props}
@@ -811,23 +812,31 @@ export const ThreadListNew = forwardRef<
         variant="ghost"
         data-slot="aui_thread-list-new"
         className={cn(
-          "border-border bg-card hover:bg-muted hover:text-foreground h-9 justify-start gap-2 rounded-lg border text-sm font-medium shadow-none",
+          "border-border bg-background text-foreground hover:bg-background/90 dark:bg-card dark:hover:bg-card/90 h-9.5 justify-between rounded-xl border px-3 text-[13.5px] font-medium shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-[background-color,box-shadow,transform] duration-150 active:scale-[0.985] motion-reduce:transition-none dark:shadow-none",
           className,
         )}
         {...props}
       >
         {children ?? (
           <>
-            <PlusIcon
-              data-slot="aui_thread-list-new-icon"
-              className="text-primary size-4 shrink-0"
-            />
-            <span
-              data-slot="aui_thread-list-new-label"
-              className={cn("whitespace-nowrap", labelClassName)}
-            >
-              新建对话
+            <span className="flex min-w-0 items-center gap-2">
+              <PlusIcon
+                data-slot="aui_thread-list-new-icon"
+                className="text-foreground/80 size-4 shrink-0"
+              />
+              <span
+                data-slot="aui_thread-list-new-label"
+                className={cn("whitespace-nowrap", labelClassName)}
+              >
+                新建对话
+              </span>
             </span>
+            <kbd
+              aria-hidden="true"
+              className="border-border/80 bg-sidebar/70 text-muted-foreground/75 hidden items-center rounded-md border px-1.5 py-0.5 font-sans text-[10.5px] leading-none font-normal tracking-tight sm:inline-flex"
+            >
+              Ctrl K
+            </kbd>
           </>
         )}
       </Button>
@@ -875,7 +884,7 @@ export const ThreadListItem: FC = () => {
   return (
     <ThreadListItemPrimitive.Root
       data-slot="aui_thread-list-item"
-      className="group/item hover:bg-muted data-active:bg-primary-soft data-active:text-primary-soft-foreground has-focus-visible:bg-muted has-data-[state=open]:bg-muted relative flex h-9 items-center rounded-lg transition-colors"
+      className="group/item hover:bg-sidebar-accent data-active:bg-sidebar-accent-active data-active:text-sidebar-accent-foreground data-active:font-medium has-focus-visible:bg-sidebar-accent has-data-[state=open]:bg-sidebar-accent relative flex h-8.5 items-center rounded-[10px] transition-colors"
     >
       {isRenaming ? (
         <ThreadListItemRename
@@ -889,7 +898,7 @@ export const ThreadListItem: FC = () => {
           ref={triggerRef}
           data-slot="aui_thread-list-item-trigger"
           className={cn(
-            "focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center rounded-lg px-2.5 text-start text-[13.5px] outline-none focus-visible:ring-1",
+            "focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center rounded-[10px] px-2.5 text-start text-[13px] outline-none focus-visible:ring-1",
             org && !isArchived
               ? "group-hover/item:pe-14 group-has-focus-visible/item:pe-14 group-has-data-[state=open]/item:pe-14 group-data-active/item:pe-14"
               : "group-hover/item:pe-9 group-has-focus-visible/item:pe-9 group-has-data-[state=open]/item:pe-9 group-data-active/item:pe-9",

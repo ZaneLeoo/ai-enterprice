@@ -31,26 +31,26 @@ export function ThreadListSidebar({
 
   return (
     <Sidebar {...props}>
-      <SidebarHeader className="aui-sidebar-header px-1 pt-3.5 pb-2">
+      <SidebarHeader className="aui-sidebar-header px-3 pt-3.5 pb-2">
         <div className="aui-sidebar-header-brand flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            <BrandMark className="aui-sidebar-header-mark size-8 shrink-0 object-contain" />
-            <span className="aui-sidebar-header-title min-w-0 truncate text-[17px] leading-none font-semibold tracking-tight">
+            <BrandMark className="aui-sidebar-header-mark size-7 shrink-0 object-contain" />
+            <span className="aui-sidebar-header-title min-w-0 truncate text-[15px] leading-none font-semibold tracking-tight">
               企好AI
             </span>
           </div>
           <SidebarTrigger
             aria-label="收起侧栏"
-            title="收起侧栏"
-            className="text-muted-foreground hover:text-foreground size-7 shrink-0"
+            title="收起侧栏 (Ctrl+B)"
+            className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground size-7 shrink-0 rounded-lg"
           />
         </div>
       </SidebarHeader>
-      <SidebarContent className="aui-sidebar-content aui-quiet-scroll px-2 pb-2">
+      <SidebarContent className="aui-sidebar-content aui-quiet-scroll px-2.5 pb-2">
         <ThreadList />
       </SidebarContent>
       {props.collapsible !== "none" && <SidebarRail />}
-      <SidebarFooter className="aui-sidebar-footer border-t px-2 py-2.5">
+      <SidebarFooter className="aui-sidebar-footer px-2.5 pt-1.5 pb-2.5">
         {user?.authenticated && (user.display_name || user.username) ? (
           <Popover open={accountOpen} onOpenChange={setAccountOpen}>
             <PopoverTrigger asChild>
@@ -58,16 +58,18 @@ export function ThreadListSidebar({
                 type="button"
                 aria-label="账户菜单"
                 data-slot="eap_account-menu-trigger"
-                className="hover:bg-sidebar-accent focus-visible:ring-ring flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors outline-none focus-visible:ring-2"
+                className="hover:bg-sidebar-accent focus-visible:ring-ring flex w-full items-center justify-between gap-2 rounded-xl px-2 py-2 text-left transition-colors outline-none focus-visible:ring-2"
               >
-                <span className="flex min-w-0 items-center gap-2">
-                  <span className="bg-primary-soft text-primary-soft-foreground flex size-7 shrink-0 items-center justify-center rounded-full text-[11px] font-medium">
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <span className="bg-foreground/[0.08] text-foreground dark:bg-foreground/[0.12] flex size-7 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold">
                     {userInitial}
                   </span>
                   <span className="flex min-w-0 flex-col">
-                    <span className="truncate text-xs font-medium">{displayName}</span>
+                    <span className="truncate text-[13px] leading-tight font-medium">
+                      {displayName}
+                    </span>
                     {user.username && (
-                      <span className="text-muted-foreground truncate font-mono text-[11px]">
+                      <span className="text-muted-foreground mt-0.5 truncate font-mono text-[11px] leading-tight">
                         @{user.username}
                       </span>
                     )}

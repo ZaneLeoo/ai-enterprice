@@ -4,33 +4,33 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Light theme: assistant-ui / shadcn registry defaults, with a single brand accent for actions. */
+/* Light theme: Kimi-inspired calm monochrome hierarchy + surgical brand blue accent. */
 @theme {
-  --color-background: oklch(1 0 0);
-  --color-foreground: oklch(0.145 0 0);
-  --color-primary: oklch(0.546 0.245 262.881);
-  --color-primary-foreground: oklch(0.985 0 0);
-  --color-primary-soft: oklch(0.932 0.032 255.585);
-  --color-primary-soft-hover: oklch(0.882 0.059 254.128);
-  --color-primary-soft-foreground: oklch(0.488 0.243 264.376);
-  --color-secondary: oklch(0.97 0 0);
-  --color-secondary-foreground: oklch(0.205 0 0);
-  --color-muted: oklch(0.97 0 0);
-  --color-muted-foreground: oklch(0.556 0 0);
-  --color-accent: oklch(0.97 0 0);
-  --color-accent-foreground: oklch(0.205 0 0);
-  --color-border: oklch(0.922 0 0);
-  --color-input: oklch(0.922 0 0);
-  --color-ring: oklch(0.707 0.165 254.624);
-  --color-destructive: oklch(0.577 0.245 27.325);
-  --color-popover: oklch(1 0 0);
-  --color-popover-foreground: oklch(0.145 0 0);
-  --color-card: oklch(1 0 0);
-  --color-card-foreground: oklch(0.145 0 0);
-  --color-sidebar: oklch(0.985 0 0);
-  --color-sidebar-foreground: oklch(0.145 0 0);
-  --animate-collapsible-down: disclosure 200ms ease-out;
-  --animate-collapsible-up: disclosure 200ms ease-in reverse;
+  --color-background: #ffffff;
+  --color-foreground: #111827;
+  --color-primary: #1952e6;
+  --color-primary-foreground: #ffffff;
+  --color-primary-soft: #eef4ff;
+  --color-primary-soft-hover: #e0ecff;
+  --color-primary-soft-foreground: #1749cc;
+  --color-secondary: #f2f3f5;
+  --color-secondary-foreground: #1f2937;
+  --color-muted: #f2f3f5;
+  --color-muted-foreground: #667085;
+  --color-accent: #eef0f4;
+  --color-accent-foreground: #111827;
+  --color-border: rgba(15, 23, 42, 0.08);
+  --color-input: rgba(15, 23, 42, 0.11);
+  --color-ring: rgba(25, 82, 230, 0.35);
+  --color-destructive: #dc2626;
+  --color-popover: #ffffff;
+  --color-popover-foreground: #111827;
+  --color-card: #ffffff;
+  --color-card-foreground: #111827;
+  --color-sidebar: #f5f6f8;
+  --color-sidebar-foreground: #374151;
+  --animate-collapsible-down: disclosure 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-collapsible-up: disclosure 200ms cubic-bezier(0.22, 1, 0.36, 1) reverse;
   @keyframes disclosure {
     from {
       height: 0;
@@ -46,7 +46,17 @@
     @apply border-border;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-sidebar text-foreground;
+    font-family:
+      -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+      "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+  ::selection {
+    background-color: color-mix(in oklab, var(--primary) 16%, transparent);
+    color: var(--foreground);
   }
 
   .aui-thread-viewport,
@@ -139,50 +149,58 @@
   --popover-foreground: var(--color-popover-foreground);
   --card: var(--color-card);
   --card-foreground: var(--color-card-foreground);
-  --radius: 0.75rem;
+  --action-ink: #18181b;
+  --action-ink-foreground: #ffffff;
+  --radius: 0.875rem;
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --duration-micro: 150ms;
+  --duration-popover: 180ms;
+  --duration-panel: 260ms;
   --aui-success: oklch(0.6 0.15 149);
   --aui-warning: oklch(0.68 0.16 70);
-  --aui-panel: color-mix(in oklab, var(--foreground) 4%, transparent);
+  --aui-panel: color-mix(in oklab, var(--foreground) 3.5%, transparent);
   --chart-1: oklch(0.55 0.18 252);
   --chart-2: oklch(0.62 0.16 162);
   --chart-3: oklch(0.68 0.16 70);
   --chart-4: oklch(0.58 0.2 305);
   --chart-5: oklch(0.62 0.2 25);
-  --sidebar: hsl(0 0% 98%);
-  --sidebar-foreground: hsl(240 5.3% 26.1%);
+  --sidebar: #f5f6f8;
+  --sidebar-foreground: #374151;
   --sidebar-primary: var(--color-primary);
   --sidebar-primary-foreground: var(--color-primary-foreground);
-  --sidebar-accent: hsl(240 4.8% 95.9%);
-  --sidebar-accent-foreground: hsl(240 5.9% 10%);
-  --sidebar-border: hsl(220 13% 91%);
+  --sidebar-accent: rgba(15, 23, 42, 0.055);
+  --sidebar-accent-active: rgba(15, 23, 42, 0.085);
+  --sidebar-accent-foreground: #111827;
+  --sidebar-border: rgba(15, 23, 42, 0.07);
   --sidebar-ring: var(--color-ring);
 }
 
 .dark {
   color-scheme: dark;
-  --color-background: oklch(0.185 0 0);
-  --color-foreground: oklch(0.96 0 0);
-  --color-primary: oklch(0.623 0.214 259.815);
-  --color-primary-foreground: oklch(0.985 0 0);
-  --color-primary-soft: oklch(0.282 0.091 267.935);
-  --color-primary-soft-hover: oklch(0.35 0.12 265.522);
-  --color-primary-soft-foreground: oklch(0.84 0.095 251.813);
-  --color-secondary: oklch(0.265 0 0);
-  --color-secondary-foreground: oklch(0.95 0 0);
-  --color-muted: oklch(0.265 0 0);
-  --color-muted-foreground: oklch(0.715 0 0);
-  --color-accent: oklch(0.285 0 0);
-  --color-accent-foreground: oklch(0.96 0 0);
-  --color-border: oklch(1 0 0 / 12%);
-  --color-input: oklch(1 0 0 / 16%);
-  --color-ring: oklch(0.623 0.214 259.815);
-  --color-destructive: oklch(0.67 0.21 25);
-  --color-popover: oklch(0.225 0 0);
-  --color-popover-foreground: oklch(0.96 0 0);
-  --color-card: oklch(0.215 0 0);
-  --color-card-foreground: oklch(0.96 0 0);
-  --color-sidebar: oklch(0.155 0 0);
-  --color-sidebar-foreground: oklch(0.945 0 0);
+  --color-background: #1a1a1d;
+  --color-foreground: #f3f4f6;
+  --color-primary: #4f80ff;
+  --color-primary-foreground: #ffffff;
+  --color-primary-soft: rgba(79, 128, 255, 0.16);
+  --color-primary-soft-hover: rgba(79, 128, 255, 0.24);
+  --color-primary-soft-foreground: #93b4ff;
+  --color-secondary: #26262b;
+  --color-secondary-foreground: #f3f4f6;
+  --color-muted: #26262b;
+  --color-muted-foreground: #9ca3af;
+  --color-accent: rgba(255, 255, 255, 0.08);
+  --color-accent-foreground: #f9fafb;
+  --color-border: rgba(255, 255, 255, 0.085);
+  --color-input: rgba(255, 255, 255, 0.13);
+  --color-ring: rgba(79, 128, 255, 0.45);
+  --color-destructive: #f87171;
+  --color-popover: #232327;
+  --color-popover-foreground: #f3f4f6;
+  --color-card: #212125;
+  --color-card-foreground: #f3f4f6;
+  --color-sidebar: #111113;
+  --color-sidebar-foreground: #d1d5db;
   --background: var(--color-background);
   --foreground: var(--color-foreground);
   --primary: var(--color-primary);
@@ -204,21 +222,24 @@
   --popover-foreground: var(--color-popover-foreground);
   --card: var(--color-card);
   --card-foreground: var(--color-card-foreground);
+  --action-ink: #f4f4f5;
+  --action-ink-foreground: #111113;
   --aui-success: oklch(0.72 0.17 149);
   --aui-warning: oklch(0.8 0.17 75);
-  --aui-panel: color-mix(in oklab, var(--foreground) 6%, transparent);
+  --aui-panel: color-mix(in oklab, var(--foreground) 5%, transparent);
   --chart-1: oklch(0.68 0.18 252);
   --chart-2: oklch(0.72 0.17 162);
   --chart-3: oklch(0.78 0.17 75);
   --chart-4: oklch(0.7 0.2 305);
   --chart-5: oklch(0.7 0.2 25);
-  --sidebar: oklch(0.155 0 0);
-  --sidebar-foreground: oklch(0.945 0 0);
+  --sidebar: #111113;
+  --sidebar-foreground: #d1d5db;
   --sidebar-primary: var(--color-primary);
   --sidebar-primary-foreground: var(--color-primary-foreground);
-  --sidebar-accent: oklch(0.25 0 0);
-  --sidebar-accent-foreground: oklch(0.97 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-accent: rgba(255, 255, 255, 0.06);
+  --sidebar-accent-active: rgba(255, 255, 255, 0.11);
+  --sidebar-accent-foreground: #f9fafb;
+  --sidebar-border: rgba(255, 255, 255, 0.08);
   --sidebar-ring: var(--color-ring);
 }
 
@@ -1042,11 +1063,14 @@
 }
 
 @theme inline {
+  --color-action-ink: var(--action-ink);
+  --color-action-ink-foreground: var(--action-ink-foreground);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
   --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
   --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-active: var(--sidebar-accent-active);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
