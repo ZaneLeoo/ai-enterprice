@@ -6,6 +6,7 @@ export type SessionOrganizationValue = {
   sessions: Session[];
   activeSessionId: string | null;
   viewingProjectId: string | null;
+  creatingProject?: boolean;
   hasMoreSessions: boolean;
   loadingMoreSessions: boolean;
   onLoadMoreSessions: () => Promise<void>;
@@ -14,6 +15,7 @@ export type SessionOrganizationValue = {
   onSelectSession: (sessionId: string) => void;
   onOpenCreateProject: () => void;
   onOpenEditProject: (project: ChatProject, focusInstructions?: boolean) => void;
+  onRenameProject?: (projectId: string, name: string) => Promise<void>;
   onRequestDeleteProject: (project: ChatProject) => void;
   onTogglePinSession: (sessionId: string, pinned: boolean) => Promise<void>;
   onMoveSessionToProject: (sessionId: string, projectId: string | null) => Promise<void>;

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   BrainIcon,
   CheckIcon,
+  CircleHelpIcon,
   DownloadIcon,
   FileTextIcon,
   Loader2Icon,
@@ -47,7 +48,9 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useThemePreference, type ThemePreference } from "@/lib/theme";
+import { useToolTechDetailsPreference } from "@/lib/tool-display";
 import { cn } from "@/lib/utils";
 
 export type SettingsTab = "general" | "memory" | "project-rules";
@@ -145,6 +148,27 @@ function ThemeMiniSkeleton({ mode }: { mode: ThemePreference }) {
   );
 }
 
+function HelpTip({ text, label = "查看说明" }: { text: string; label?: string }) {
+  return (
+    <TooltipProvider delayDuration={120}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            aria-label={label}
+            className="text-muted-foreground/70 hover:text-foreground focus-visible:ring-ring inline-flex size-4 shrink-0 items-center justify-center rounded-full transition-colors outline-none focus-visible:ring-1"
+          >
+            <CircleHelpIcon aria-hidden="true" className="size-3.5" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent side="top" className="max-w-64 text-xs leading-relaxed">
+          {text}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
+
 function formatMemoryDate(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
@@ -184,6 +208,7 @@ export function SettingsDialog({
     resolved: resolvedTheme,
     setPreference: setThemePreference,
   } = useThemePreference();
+  const { showTechDetails, setShowTechDetails } = useToolTechDetailsPreference();
 
   const [loading, setLoading] = useState(false);
   const [loadedOnce, setLoadedOnce] = useState(false);
@@ -521,6 +546,23 @@ export function SettingsDialog({
                 </p>
               </section>
 
+              <section className="border-border/80 rounded-2xl border px-4 py-3.5">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="text-sm font-medium">显示工具技术详情</h3>
+                    <HelpTip
+                      label="工具技术详情说明"
+                      text="开启后在对话思考链中展示工具调用的单步毫秒耗时、内联摘要码以及原始参数与返回值 JSON 技术详情；关闭时保持简洁步骤视图。"
+                    />
+                  </div>
+                  <Switch
+                    aria-label="显示工具技术详情"
+                    checked={showTechDetails}
+                    onCheckedChange={setShowTechDetails}
+                  />
+                </div>
+              </section>
+
               {isDesktop && desktop && (
                 <section data-slot="eap_desktop-version-section" className="rounded-xl border p-4">
                   <div className="flex items-center justify-between gap-2">
@@ -600,20 +642,22 @@ export function SettingsDialog({
 
           {effectiveTab === "memory" && (
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-6">
-              <div className="shrink-0">
-                <h2 className="text-base font-semibold">跨会话个人记忆</h2>
-                <p className="text-muted-foreground mt-1 text-xs">
-                  跨会话记住你的长期工作偏好、岗位背景与常用项目，所有记忆仅你本人可见并可随时编辑或删除。
-                </p>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <h2 className="text-base font-semibold">个人记忆</h2>
+                <HelpTip
+                  label="个人记忆说明"
+                  text="跨会话记住你的长期工作偏好、岗位背景与常用项目，所有记忆仅你本人可见并可随时编辑或删除。"
+                />
               </div>
 
-              <div className="mt-4 shrink-0 space-y-3 rounded-xl border p-3.5">
+              <div className="border-border/80 mt-4 shrink-0 space-y-2.5 rounded-2xl border px-4 py-3">
                 <div className="flex items-center justify-between gap-4">
-                  <div className="min-w-0">
+                  <div className="flex min-w-0 items-center gap-1.5">
                     <p className="text-sm font-medium">开启个人记忆</p>
-                    <p className="text-muted-foreground text-xs">
-                      关闭后新对话不再注入或写入任何个人记忆。
-                    </p>
+                    <HelpTip
+                      label="开启个人记忆说明"
+                      text="关闭后新对话不再注入或写入任何个人记忆。"
+                    />
                   </div>
                   <Switch
                     aria-label="开启个人记忆"
@@ -624,12 +668,12 @@ export function SettingsDialog({
                 </div>
                 <Separator />
                 <div className="flex items-center justify-between gap-4">
-                  <div className="min-w-0">
+                  <div className="flex min-w-0 items-center gap-1.5">
                     <p className="text-sm font-medium">对话后自动提炼</p>
-                    <p className="text-muted-foreground text-xs">
-                      对话静默 60 秒或同会话每满 5
-                      轮打包提炼并语义去重；关闭后仍支持显式说「请记住…」。
-                    </p>
+                    <HelpTip
+                      label="对话后自动提炼说明"
+                      text="对话静默 60 秒或同会话每满 5 轮自动提炼偏好并语义去重；关闭后仍支持在对话中显式说「请记住…」。"
+                    />
                   </div>
                   <Switch
                     aria-label="对话后自动提炼"
@@ -642,7 +686,7 @@ export function SettingsDialog({
 
               <form
                 onSubmit={(e) => void handleAdd(e)}
-                className="mt-3.5 flex shrink-0 items-center gap-2"
+                className="mt-4 flex shrink-0 items-center gap-2"
               >
                 <Input
                   value={draftContent}
@@ -650,15 +694,15 @@ export function SettingsDialog({
                   maxLength={500}
                   disabled={adding}
                   aria-label="新增个人记忆内容"
-                  placeholder="手动添加一条记忆，例如：汇报偏好结论先行并使用表格…"
-                  className="h-9 flex-1 text-sm"
+                  placeholder="添加一条记忆，如：汇报优先给结论并用表格…"
+                  className="h-9 flex-1 rounded-xl text-sm"
                 />
                 <select
                   aria-label="记忆分类"
                   value={draftCategory}
                   onChange={(e) => setDraftCategory(e.target.value as UserMemoryCategory)}
                   disabled={adding}
-                  className="border-input bg-background focus-visible:ring-ring h-9 shrink-0 rounded-md border px-2.5 py-1 text-sm outline-none focus-visible:ring-2"
+                  className="border-input bg-background focus-visible:ring-ring h-9 shrink-0 rounded-xl border px-2.5 py-1 text-xs outline-none focus-visible:ring-2"
                 >
                   {MEMORY_CATEGORY_OPTIONS.map((cat) => (
                     <option key={cat} value={cat}>
@@ -669,7 +713,7 @@ export function SettingsDialog({
                 <Button
                   type="submit"
                   size="sm"
-                  className="h-9 shrink-0"
+                  className="h-9 shrink-0 rounded-xl px-3.5"
                   disabled={adding || !draftContent.trim()}
                 >
                   {adding ? <Loader2Icon className="animate-spin" /> : <PlusIcon />}
@@ -686,21 +730,21 @@ export function SettingsDialog({
                 </p>
               )}
 
-              <div className="mt-3.5 min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+              <div className="mt-4 min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
                 {loading && !loadedOnce ? (
                   <div className="space-y-2">
-                    <Skeleton className="h-14 w-full rounded-lg" />
-                    <Skeleton className="h-14 w-full rounded-lg" />
+                    <Skeleton className="h-14 w-full rounded-xl" />
+                    <Skeleton className="h-14 w-full rounded-xl" />
                   </div>
                 ) : memories.length === 0 ? (
-                  <div className="border-border/70 bg-muted/20 flex flex-col items-center justify-center rounded-xl border border-dashed px-4 py-8 text-center">
+                  <div className="border-border/70 bg-muted/15 flex flex-col items-center justify-center rounded-2xl border border-dashed px-4 py-10 text-center">
                     <BrainIcon
                       aria-hidden="true"
-                      className="text-muted-foreground/60 mb-2 size-6"
+                      className="text-muted-foreground/50 mb-2 size-6"
                     />
-                    <p className="text-sm font-medium">还没有保存个人记忆</p>
-                    <p className="text-muted-foreground mt-1 max-w-sm text-xs">
-                      可以在上方手动添加，或在任意对话中直接说「请记住以后汇报优先给结论」。
+                    <p className="text-foreground/85 text-sm font-medium">还没有保存个人记忆</p>
+                    <p className="text-muted-foreground mt-1 text-xs">
+                      可在上方添加，或在对话中说「请记住…」
                     </p>
                   </div>
                 ) : (

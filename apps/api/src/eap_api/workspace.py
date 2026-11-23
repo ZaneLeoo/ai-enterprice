@@ -549,6 +549,7 @@ def workspace_runtime_tools(
     execute: ExecuteWorkspace,
     *,
     tool_version: int = 1,
+    tool_icon: str | None = None,
     allow_vision: bool = False,
     on_image: Callable[[str, str], None] | None = None,
 ) -> list[BaseTool]:
@@ -657,6 +658,7 @@ def workspace_runtime_tools(
             "eap_tool_version": tool_version,
             "eap_display_name": WORKSPACE_TOOL_LABELS[name],
             "eap_tool_timeout": WORKSPACE_TOOL_TIMEOUT_SECONDS,
+            "eap_icon": tool_icon,
         }
         built.append(item)
     return built

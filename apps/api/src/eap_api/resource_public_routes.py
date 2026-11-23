@@ -21,6 +21,7 @@ class PublicTool(BaseModel):
     name: str
     display_name: str
     source: str
+    icon: str | None = None
     current_version: int
     updated_at: datetime
 

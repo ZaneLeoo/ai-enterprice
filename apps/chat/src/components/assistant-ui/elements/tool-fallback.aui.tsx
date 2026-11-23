@@ -44,6 +44,7 @@ import { hostOf } from "../utils/href";
 import { Button } from "../../ui/button";
 import { Textarea } from "../../ui/textarea";
 import type { KnowledgeSource, WebSource } from "../../../api";
+import { ResolvedToolIcon, useToolTechDetailsPreference } from "../../../lib/tool-display";
 import { formatElapsedZh } from "../utils/task";
 
 const ANIMATION_DURATION = 200;
@@ -217,6 +218,7 @@ function ToolFallbackTrigger({
   toolName,
   category,
   displayName: providedDisplayName,
+  icon: configuredIcon,
   skillPath,
   args,
   result,
@@ -230,6 +232,7 @@ function ToolFallbackTrigger({
   toolName: string;
   category?: "tool" | "skill" | undefined;
   displayName?: string | undefined;
+  icon?: string | undefined;
   skillPath?: string | undefined;
   args?: ToolCallMessagePart["args"];
   result?: unknown;
@@ -260,10 +263,13 @@ function ToolFallbackTrigger({
   const displayName =
     isSkill && skillPath && skillPath !== "SKILL.md" ? `${baseName} / ${skillPath}` : baseName;
 
-  const Icon = statusIconMap[statusType];
+  const { showTechDetails } = useToolTechDetailsPreference();
+  const StatusIcon = statusIconMap[statusType];
   const inlineSummary = isSkill
     ? null
     : summarizeToolInline(toolName, args, result, isRunning, sourcesCount);
+  const isSourceCountSummary =
+    toolName === "web_search" || toolName === "web_fetch" || toolName === "knowledge_search";
   const label =
     responseDeliveryStatus === "queued"
       ? "待发送"
@@ -272,27 +278,46 @@ function ToolFallbackTrigger({
         : isSkill
           ? skillLabels[statusType]
           : toolStatusLabels[statusType];
+  const hideCompletedPrefixVisually =
+    statusType === "complete" && !isSkill && !isError && !isCancelled && !showTechDetails;
 
   return (
     <CollapsibleTrigger
       data-slot="tool-fallback-trigger"
       data-tool-status={statusType}
       className={cn(
-        "aui-tool-fallback-trigger group/trigger text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground flex min-h-8 w-full max-w-full origin-left items-center gap-2 rounded-lg px-1.5 py-1 text-[13px] transition-[background-color,color,scale] active:scale-[0.99]",
+        "aui-tool-fallback-trigger group/trigger text-muted-foreground hover:text-foreground flex min-h-7 w-full max-w-full origin-left items-center gap-2 rounded-lg py-1 ps-0 pe-2 text-[13px] transition-colors",
         isError && "text-destructive hover:text-destructive",
         className,
       )}
       {...props}
     >
-      <Icon
-        data-slot="tool-fallback-trigger-icon"
-        className={cn(
-          "aui-tool-fallback-trigger-icon size-3.5 shrink-0",
-          isError && "text-destructive",
-          isCancelled && "text-muted-foreground",
-          isRunning && "animate-spin [animation-duration:0.6s]",
+      <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center">
+        {isRunning || statusType !== "complete" ? (
+          <StatusIcon
+            data-slot="tool-fallback-trigger-icon"
+            strokeWidth={1.65}
+            className={cn(
+              "aui-tool-fallback-trigger-icon size-3.5 shrink-0",
+              isError && "text-destructive",
+              isCancelled && "text-muted-foreground",
+              isRunning && "animate-spin [animation-duration:0.6s]",
+            )}
+          />
+        ) : (
+          <ResolvedToolIcon
+            toolName={toolName}
+            category={category}
+            displayName={baseName}
+            configuredIcon={configuredIcon}
+            className={cn(
+              "aui-tool-fallback-trigger-icon size-3.5 shrink-0",
+              isError && "text-destructive",
+              isCancelled && "text-muted-foreground",
+            )}
+          />
         )}
-      />
+      </span>
       <span
         data-slot="tool-fallback-trigger-label"
         className={cn(
@@ -301,33 +326,57 @@ function ToolFallbackTrigger({
           isRunning && "shimmer motion-reduce:animate-none",
         )}
       >
-        {label}
-        {isSkill ? " · " : "："}
-        <span className="text-foreground/85 font-medium">{displayName}</span>
+        <span
+          className={
+            hideCompletedPrefixVisually
+              ? "text-[0px] leading-none opacity-0 select-none"
+              : undefined
+          }
+        >
+          {label}
+          {isSkill ? " · " : "："}
+        </span>
+        <span className="text-muted-foreground group-hover/trigger:text-foreground font-normal transition-colors">
+          {displayName}
+        </span>
+        {!showTechDetails && isSourceCountSummary && inlineSummary && (
+          <span className="text-muted-foreground/80 font-normal"> · {inlineSummary}</span>
+        )}
       </span>
       {inlineSummary && (
         <span
           aria-hidden="true"
           data-slot="tool-fallback-summary"
           className={cn(
-            field,
-            mono,
-            "text-muted-foreground max-w-60 shrink-0 truncate rounded-md px-1.5 py-0.5 text-[11.5px]",
-            isError && "border-destructive/20 bg-destructive/10 text-destructive",
+            showTechDetails || isError
+              ? cn(
+                  field,
+                  mono,
+                  "text-muted-foreground max-w-60 shrink-0 truncate rounded-md px-1.5 py-0.5 text-[11.5px]",
+                  isError && "border-destructive/20 bg-destructive/10 text-destructive",
+                )
+              : "sr-only",
           )}
         >
           {inlineSummary}
         </span>
       )}
-      <ToolFallbackDuration durationMs={durationMs} />
+      <ToolFallbackDuration
+        durationMs={durationMs}
+        className={showTechDetails ? undefined : "sr-only"}
+      />
       <ChevronDownIcon
         data-slot="tool-fallback-trigger-chevron"
         className={cn(
-          "aui-tool-fallback-trigger-chevron size-3.5 shrink-0 opacity-65",
+          "aui-tool-fallback-trigger-chevron size-3.5 shrink-0 opacity-60",
           "transition-transform duration-(--animation-duration) ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
           "-rotate-90",
           "group-data-open/trigger:rotate-0",
           "group-data-panel-open/trigger:rotate-0",
+          !showTechDetails &&
+            !isError &&
+            !isSourceCountSummary &&
+            "opacity-0 group-hover/trigger:opacity-45",
         )}
       />
     </CollapsibleTrigger>
@@ -473,10 +522,23 @@ function ToolFallbackDetails({
   argsText?: string | undefined;
   result?: unknown;
 }) {
+  const { showTechDetails } = useToolTechDetailsPreference();
+  const [detailsOpen, setDetailsOpen] = useState(false);
   if (!argsText && result === undefined) return null;
+  const hideDetailsVisually = !showTechDetails && !detailsOpen;
   return (
-    <Collapsible data-slot="tool-technical-details" className="space-y-2">
-      <CollapsibleTrigger className="group/technical text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 inline-flex items-center gap-1.5 rounded py-1 text-xs outline-none focus-visible:ring-2">
+    <Collapsible
+      data-slot="tool-technical-details"
+      open={detailsOpen}
+      onOpenChange={setDetailsOpen}
+      className={cn("space-y-2", hideDetailsVisually && "h-px overflow-hidden opacity-0")}
+    >
+      <CollapsibleTrigger
+        className={cn(
+          "group/technical text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 inline-flex items-center gap-1.5 rounded py-1 text-xs outline-none focus-visible:ring-2",
+          hideDetailsVisually && "h-px w-full overflow-hidden py-0",
+        )}
+      >
         <CodeIcon aria-hidden="true" className="size-3" />
         技术详情
         <ChevronDownIcon
@@ -1264,6 +1326,7 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
         durationMs?: number;
         category?: "tool" | "skill";
         displayName?: string;
+        icon?: string;
         skillPath?: string;
         sources?: KnowledgeSource[];
         webSources?: WebSource[];
@@ -1319,6 +1382,7 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
         toolName={toolName}
         category={toolEvent?.category}
         displayName={toolEvent?.displayName}
+        icon={toolEvent?.icon}
         skillPath={toolEvent?.skillPath}
         args={args}
         result={visibleResult}

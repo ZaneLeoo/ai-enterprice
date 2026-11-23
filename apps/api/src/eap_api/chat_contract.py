@@ -222,6 +222,7 @@ class ToolData(EventData):
     name: str
     category: Literal["tool", "skill"] | None = None
     display_name: str | None = None
+    icon: str | None = None
     skill_path: str | None = None
     meta: dict[str, Any] | None = None
     args: dict[str, Any] = Field(default_factory=dict)

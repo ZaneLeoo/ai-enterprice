@@ -458,6 +458,11 @@
           "default": null,
           "title": "Error Code"
         },
+        "icon": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Icon"
+        },
         "meta": {
           "anyOf": [{ "additionalProperties": true, "type": "object" }, { "type": "null" }],
           "default": null,
@@ -545,6 +550,11 @@
           "anyOf": [{ "type": "string" }, { "type": "null" }],
           "default": null,
           "title": "Error Code"
+        },
+        "icon": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Icon"
         },
         "meta": {
           "anyOf": [{ "additionalProperties": true, "type": "object" }, { "type": "null" }],

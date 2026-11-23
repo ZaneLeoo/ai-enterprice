@@ -5,6 +5,7 @@ import {
   ArrowLeftIcon,
   BookOpenTextIcon,
   ChevronRightIcon,
+  ExternalLinkIcon,
   FileDiffIcon,
   FilesIcon,
   FolderTreeIcon,
@@ -27,7 +28,6 @@ import { File, formatFileSize } from "./file";
 import { KnowledgeSourceContent } from "./knowledge-sources";
 import { LocalFileExplorer } from "./local-file-explorer";
 import { LocalFilePreview } from "./local-file-preview";
-import { WebPreview } from "./web-preview";
 import { WebSourceIcon } from "./web-search";
 import { DiffViewer } from "./workspace-approval-card";
 import {
@@ -453,63 +453,29 @@ export default function WorkspaceContent() {
           value="web"
           className="aui-sidebar-scrollbar min-h-0 overflow-y-auto data-[state=inactive]:hidden"
         >
-          {selectedSource?.web ? (
-            <div className="space-y-3 p-3.5">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 rounded-lg px-2 text-xs"
-                onClick={() => sidebar.showList("web")}
+          <div data-slot="workspace-web-list" className="space-y-1 p-2.5">
+            {!web.length && <EmptyResources>当前会话还没有网页来源。</EmptyResources>}
+            {web.map((item) => (
+              <a
+                key={item.href}
+                href={item.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`在新标签页打开网页：${item.title}`}
+                className="hover:bg-foreground/[0.045] text-foreground flex min-h-10 w-full items-center justify-start gap-2.5 rounded-xl px-2.5 py-2 text-left font-normal no-underline transition-colors"
               >
-                <ArrowLeftIcon className="size-3.5" />
-                返回网页列表
-              </Button>
-              <WebPreview
-                origin={selectedSource.href}
-                loading={false}
-                className="max-w-none rounded-xl"
-                onOpenExternal={() =>
-                  window.open(selectedSource.href, "_blank", "noopener,noreferrer")
-                }
-              >
-                <article className="space-y-3 p-4" aria-label="网页资料内容">
-                  <h3 className="text-sm font-medium break-words">{selectedSource.title}</h3>
-                  <p className="text-muted-foreground text-xs">
-                    {sidebar.webPreviews.get(selectedSource.href)?.kind === "content"
-                      ? "工具已读取的正文"
-                      : "搜索返回的摘要"}
-                  </p>
-                  <pre className="font-sans text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
-                    {sidebar.webPreviews.get(selectedSource.href)?.content ||
-                      "此来源只返回了链接信息，可打开原网页查看。"}
-                  </pre>
-                  {sidebar.webPreviews.get(selectedSource.href)?.truncated && (
-                    <p role="status" className="text-muted-foreground text-xs">
-                      内容已截取，完整资料请查看原网页。
-                    </p>
-                  )}
-                </article>
-              </WebPreview>
-            </div>
-          ) : (
-            <div className="space-y-1 p-2.5">
-              {!web.length && <EmptyResources>当前会话还没有网页来源。</EmptyResources>}
-              {web.map((item) => (
-                <Button
-                  key={item.href}
-                  variant="ghost"
-                  className="hover:bg-foreground/[0.045] h-auto min-h-10 w-full justify-start gap-2.5 rounded-xl px-2.5 py-2 text-left font-normal whitespace-normal"
-                  onClick={() => sidebar.openReference(item.href, item.title, sidebar.sources)}
-                >
-                  <WebSourceIcon source={item.web!} />
-                  <span className="min-w-0 flex-1 truncate text-[13px]">{item.title}</span>
-                  <span className="text-muted-foreground max-w-32 shrink-0 truncate text-[11.5px]">
-                    {item.web?.site_name || new URL(item.href).hostname}
-                  </span>
-                </Button>
-              ))}
-            </div>
-          )}
+                <WebSourceIcon source={item.web!} />
+                <span className="min-w-0 flex-1 truncate text-[13px]">{item.title}</span>
+                <span className="text-muted-foreground max-w-32 shrink-0 truncate text-[11.5px]">
+                  {item.web?.site_name || new URL(item.href).hostname}
+                </span>
+                <ExternalLinkIcon
+                  className="text-muted-foreground/50 size-3.5 shrink-0"
+                  aria-hidden="true"
+                />
+              </a>
+            ))}
+          </div>
         </TabsContent>
 
         <TabsContent

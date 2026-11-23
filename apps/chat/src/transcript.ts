@@ -154,6 +154,7 @@ function assistantParts(
           uiComponents?: UiComponentRef[];
           category?: "tool" | "skill";
           displayName?: string;
+          icon?: string;
           skillPath?: string;
           sources?: ReturnType<typeof knowledgeSources>;
           webSources?: ReturnType<typeof webSources>;
@@ -165,6 +166,10 @@ function assistantParts(
         };
         const category = data.category ?? priorArtifact.category;
         const displayName = data.display_name ?? priorArtifact.displayName;
+        const icon =
+          (typeof (data as { icon?: unknown }).icon === "string"
+            ? (data as { icon?: string }).icon
+            : undefined) ?? priorArtifact.icon;
         const skillPath = data.skill_path ?? priorArtifact.skillPath;
         const matchedSources =
           kind === "tool.completed" && data.name === "knowledge_search"
@@ -190,6 +195,7 @@ function assistantParts(
             ...(data.meta ? { meta: { ...priorArtifact.meta, ...data.meta } } : {}),
             ...(category ? { category } : {}),
             ...(displayName ? { displayName } : {}),
+            ...(icon ? { icon } : {}),
             ...(skillPath ? { skillPath } : {}),
             ...(data.artifact_job ? { artifactJob: data.artifact_job } : {}),
             ...(matchedWebSources.length ? { webSources: matchedWebSources } : {}),

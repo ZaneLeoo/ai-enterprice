@@ -52,6 +52,7 @@ class ToolUpdate(BaseModel):
     display_name: Label
     notes: str = Field(default="", max_length=500)
     enabled: bool
+    icon: str | None = Field(default=None, max_length=80)
 
 
 class ToolView(ToolUpdate):
@@ -152,6 +153,25 @@ BUILTIN_LABELS = {
     "write_todos": "更新任务清单",
     **WORKSPACE_TOOL_LABELS,
 }
+BUILTIN_ICONS: dict[str, str] = {
+    "calculator": "Calculator",
+    "get_current_time": "Clock",
+    "present": "ChartColumn",
+    "web_search": "Search",
+    "web_fetch": "Globe",
+    "create_document": "FileText",
+    "create_spreadsheet": "FileSpreadsheet",
+    "create_presentation": "Presentation",
+    "run_python": "CodeXml",
+    "ask_user_question": "MessageCircleQuestion",
+    "write_todos": "ListTodo",
+    "local_workspace": "FolderOpen",
+    "workspace_list": "FolderOpen",
+    "workspace_search": "FileSearch",
+    "workspace_read": "FileCode",
+    "workspace_edit": "FileCode",
+    "workspace_write": "FileCode",
+}
 # Bump the corresponding contract when changing a tool's implementation.
 BUILTIN_CONTRACTS = {
     "calculator": "code:1",
@@ -197,10 +217,11 @@ async def seed_builtin_tools(store: ChatStore) -> None:
         for tool in builtin_tools():
             tool_id = f"builtin:{tool.name}"
             spec = builtin_spec(tool)
+            default_icon = BUILTIN_ICONS.get(tool.name)
             await conn.execute(
-                "INSERT INTO control_tools(id,source,name,display_name,enabled) VALUES(%s,'builtin',%s,%s,true) "
-                "ON CONFLICT(id) DO NOTHING",
-                (tool_id, tool.name, BUILTIN_LABELS[tool.name]),
+                "INSERT INTO control_tools(id,source,name,display_name,icon,enabled) VALUES(%s,'builtin',%s,%s,%s,true) "
+                "ON CONFLICT(id) DO UPDATE SET icon = COALESCE(control_tools.icon, EXCLUDED.icon)",
+                (tool_id, tool.name, BUILTIN_LABELS[tool.name], default_icon),
             )
             row = await fetch_one(
                 conn, "SELECT revision_seq FROM control_tools WHERE id=%s FOR UPDATE", (tool_id,)
@@ -258,9 +279,14 @@ async def update_tool(tool_id: str, payload: ToolUpdate, db: ControlDB) -> ToolV
             tool.current_version is None or tool.current_version != tool.observed_version
         ):
             raise ControlError(409, "tool_pending_confirmation", "请先确认当前发现的工具版本。")
+        next_icon = (
+            ((payload.icon or "").strip() or None)
+            if "icon" in payload.model_fields_set
+            else tool.icon
+        )
         await conn.execute(
-            "UPDATE control_tools SET display_name=%s,notes=%s,enabled=%s,updated_at=now() WHERE id=%s",
-            (payload.display_name, payload.notes, payload.enabled, tool_id),
+            "UPDATE control_tools SET display_name=%s,notes=%s,enabled=%s,icon=%s,updated_at=now() WHERE id=%s",
+            (payload.display_name, payload.notes, payload.enabled, next_icon, tool_id),
         )
         return await tool_row(conn, tool_id)
 

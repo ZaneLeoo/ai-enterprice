@@ -18,6 +18,7 @@ test("Skill 读取中、成功、参考资料与历史恢复", async ({ page }, 
     run_id: run.id,
     seq: 1,
     kind: "tool.started",
+    created_at: run.created_at,
     data: {
       tool_call_id: "skill-read",
       category: "skill",
@@ -33,6 +34,7 @@ test("Skill 读取中、成功、参考资料与历史恢复", async ({ page }, 
       run_id: run.id,
       seq: 2,
       kind: "tool.completed",
+      created_at: run.created_at,
       data: {
         tool_call_id: "skill-read",
         category: "skill",
@@ -46,6 +48,7 @@ test("Skill 读取中、成功、参考资料与历史恢复", async ({ page }, 
       run_id: run.id,
       seq: 3,
       kind: "tool.started",
+      created_at: run.created_at,
       data: {
         tool_call_id: "reference-read",
         category: "skill",
@@ -59,6 +62,7 @@ test("Skill 读取中、成功、参考资料与历史恢复", async ({ page }, 
       run_id: run.id,
       seq: 4,
       kind: "tool.completed",
+      created_at: run.created_at,
       data: {
         tool_call_id: "reference-read",
         category: "skill",
@@ -72,7 +76,9 @@ test("Skill 读取中、成功、参考资料与历史恢复", async ({ page }, 
   await page.route("**/api/v1/**", async (route) => {
     const url = new URL(route.request().url());
     const events = completed ? finishedEvents : [started];
-    if (url.pathname.endsWith("/events"))
+    if (url.pathname.endsWith("/auth/session"))
+      await route.fulfill({ json: { authenticated: true, display_name: "操作员" } });
+    else if (url.pathname.endsWith("/events"))
       await route.fulfill({ contentType: "text/event-stream", body: ": keepalive\n\n" });
     else if (url.pathname.endsWith("/transcript-events")) await route.fulfill({ json: events });
     else if (url.pathname.endsWith("/runs"))
@@ -208,10 +214,12 @@ test("Skill 读取失败、停止和普通文件调用分别显示", async ({ pa
         summary: "Other document",
       },
     },
-  ].map((event) => ({ ...event, run_id: run.id }));
+  ].map((event) => ({ ...event, run_id: run.id, created_at: run.created_at }));
   await page.route("**/api/v1/**", async (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname.endsWith("/events"))
+    if (url.pathname.endsWith("/auth/session"))
+      await route.fulfill({ json: { authenticated: true, display_name: "操作员" } });
+    else if (url.pathname.endsWith("/events"))
       await route.fulfill({ contentType: "text/event-stream", body: ": keepalive\n\n" });
     else if (url.pathname.endsWith("/transcript-events")) await route.fulfill({ json: events });
     else if (url.pathname.endsWith("/runs")) await route.fulfill({ json: [run] });

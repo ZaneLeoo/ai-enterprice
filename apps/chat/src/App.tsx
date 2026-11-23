@@ -75,6 +75,9 @@ const ProjectDialog = lazy(() =>
 const DeleteProjectDialog = lazy(() =>
   import("./components/project-dialog").then((m) => ({ default: m.DeleteProjectDialog })),
 );
+const ProjectCreateView = lazy(() =>
+  import("./components/project-overview").then((m) => ({ default: m.ProjectCreateView })),
+);
 const ProjectOverviewWelcome = lazy(() =>
   import("./components/project-overview").then((m) => ({ default: m.ProjectOverviewWelcome })),
 );
@@ -198,7 +201,7 @@ const ProjectOverviewSlotContext = createContext<{
   project: ChatProject | null;
   sessions: Session[];
   onSelectSession: (id: string) => void;
-  onEditProject: (project: ChatProject, focusInstructions?: boolean) => void;
+  onUpdateProject: (projectId: string, payload: ChatProjectUpdate) => Promise<void>;
   onDeleteProject: (project: ChatProject) => void;
   onTogglePin: (sessionId: string, pinned: boolean) => Promise<void>;
   onRemoveFromProject: (sessionId: string) => Promise<void>;
@@ -206,21 +209,20 @@ const ProjectOverviewSlotContext = createContext<{
   project: null,
   sessions: [],
   onSelectSession: () => {},
-  onEditProject: () => {},
+  onUpdateProject: async () => {},
   onDeleteProject: () => {},
   onTogglePin: async () => {},
   onRemoveFromProject: async () => {},
 });
 
 const ProjectOverviewWelcomeSlot: FC = () => {
-  const { project, onEditProject, onDeleteProject } = useContext(ProjectOverviewSlotContext);
+  const { project, onUpdateProject, onDeleteProject } = useContext(ProjectOverviewSlotContext);
   if (!project) return null;
   return (
     <Suspense fallback={null}>
       <ProjectOverviewWelcome
         project={project}
-        onEditProject={() => onEditProject(project, false)}
-        onEditInstructions={() => onEditProject(project, true)}
+        onUpdateProject={(payload) => onUpdateProject(project.id, payload)}
         onDeleteProject={() => onDeleteProject(project)}
       />
     </Suspense>
@@ -485,9 +487,11 @@ function AgentSelector() {
 type WorkspaceProps = {
   sessionId: string | null;
   viewingProjectId: string | null;
+  creatingProject: boolean;
   select: (id: string) => void;
   switchSession: (id: string) => void;
   selectProject: (id: string) => void;
+  openCreateProject: () => void;
   refresh: () => void;
   sessions: Session[];
   projects: ChatProject[];
@@ -548,8 +552,10 @@ function Workspace(props: WorkspaceProps) {
 function WorkspaceBody({
   sessionId,
   viewingProjectId,
+  creatingProject,
   switchSession,
   selectProject,
+  openCreateProject,
   refresh,
   sessions,
   projects,
@@ -906,6 +912,7 @@ function WorkspaceBody({
       sessions,
       activeSessionId: sessionId,
       viewingProjectId: viewingProject?.id ?? null,
+      creatingProject,
       hasMoreSessions,
       loadingMoreSessions,
       onLoadMoreSessions,
@@ -914,10 +921,12 @@ function WorkspaceBody({
       onSelectSession: (id) => {
         void threadList.onSwitchToThread?.(id);
       },
-      onOpenCreateProject: () =>
-        setProjectDialog({ open: true, mode: "create", project: null, focusInstructions: false }),
+      onOpenCreateProject: openCreateProject,
       onOpenEditProject: (project, focusInstructions = false) =>
         setProjectDialog({ open: true, mode: "edit", project, focusInstructions }),
+      onRenameProject: async (projectId, name) => {
+        await onSaveProject("edit", projectId, { name });
+      },
       onRequestDeleteProject: (project) => setDeletingProject(project),
       onTogglePinSession,
       onMoveSessionToProject,
@@ -937,11 +946,13 @@ function WorkspaceBody({
       sessions,
       sessionId,
       viewingProject?.id,
+      creatingProject,
       hasMoreSessions,
       loadingMoreSessions,
       onLoadMoreSessions,
       onSearchSessions,
       selectProject,
+      openCreateProject,
       onTogglePinSession,
       onMoveSessionToProject,
     ],
@@ -1245,39 +1256,46 @@ function WorkspaceBody({
                                     onSelectSession: (id) => {
                                       void threadList.onSwitchToThread?.(id);
                                     },
-                                    onEditProject: (project, focusInstructions = false) =>
-                                      setProjectDialog({
-                                        open: true,
-                                        mode: "edit",
-                                        project,
-                                        focusInstructions,
-                                      }),
+                                    onUpdateProject: async (projectId, payload) => {
+                                      await onSaveProject("edit", projectId, payload);
+                                    },
                                     onDeleteProject: (project) => setDeletingProject(project),
                                     onTogglePin: onTogglePinSession,
                                     onRemoveFromProject: (id) => onMoveSessionToProject(id, null),
                                   }}
                                 >
-                                  <Thread
-                                    autoFocus={false}
-                                    components={{
-                                      Welcome: viewingProject
-                                        ? ProjectOverviewWelcomeSlot
-                                        : undefined,
-                                      EmptyBelow: viewingProject
-                                        ? ProjectOverviewSessionsSlot
-                                        : undefined,
-                                      composerPlaceholder: viewingProject
-                                        ? `在“${viewingProject.name}”中新建对话…`
-                                        : undefined,
-                                      ComposerExtra: ComposerOptions,
-                                      ComposerEnd: ComposerModelSelector,
-                                      ComposerBelow: DesktopWorkspaceControls,
-                                      ComposerPanel: ComposerDockPanel,
-                                      ThreadNotice: ThreadNoticeSlot,
-                                      MessageAfter: ContextSummaryAfterMessage,
-                                      ThreadTop: ContextSummaryTopFallback,
-                                    }}
-                                  />
+                                  {creatingProject ? (
+                                    <Suspense fallback={null}>
+                                      <ProjectCreateView
+                                        onCreate={(payload) =>
+                                          onSaveProject("create", null, payload)
+                                        }
+                                        onCancel={() => void create()}
+                                      />
+                                    </Suspense>
+                                  ) : (
+                                    <Thread
+                                      autoFocus={false}
+                                      components={{
+                                        Welcome: viewingProject
+                                          ? ProjectOverviewWelcomeSlot
+                                          : undefined,
+                                        EmptyBelow: viewingProject
+                                          ? ProjectOverviewSessionsSlot
+                                          : undefined,
+                                        composerPlaceholder: viewingProject
+                                          ? `在“${viewingProject.name}”中新建对话…`
+                                          : undefined,
+                                        ComposerExtra: ComposerOptions,
+                                        ComposerEnd: ComposerModelSelector,
+                                        ComposerBelow: DesktopWorkspaceControls,
+                                        ComposerPanel: ComposerDockPanel,
+                                        ThreadNotice: ThreadNoticeSlot,
+                                        MessageAfter: ContextSummaryAfterMessage,
+                                        ThreadTop: ContextSummaryTopFallback,
+                                      }}
+                                    />
+                                  )}
                                 </ProjectOverviewSlotContext.Provider>
                               </ContextSummarySlotContext.Provider>
                             </RunNoticeContext.Provider>
@@ -1333,6 +1351,7 @@ export function App() {
         ? null
         : new URLSearchParams(window.location.search).get("project"),
   );
+  const [creatingProject, setCreatingProject] = useState(false);
   const [error, setError] = useState("");
   const [workspaceKey, setWorkspaceKey] = useState<string>(() =>
     typeof window === "undefined"
@@ -1451,21 +1470,30 @@ export function App() {
       });
   }, [handleAuthFailure, loadCatalogAndSessions]);
   const select = useCallback((id: string) => {
+    setCreatingProject(false);
     setViewingProjectId(null);
     setSelected(id);
     setWorkspaceKey(id);
     window.history.replaceState(null, "", `?session=${encodeURIComponent(id)}`);
   }, []);
   const promoteSession = useCallback((id: string) => {
+    setCreatingProject(false);
     setViewingProjectId(null);
     setSelected(id);
     window.history.replaceState(null, "", `?session=${encodeURIComponent(id)}`);
   }, []);
   const selectProject = useCallback((projectId: string) => {
+    setCreatingProject(false);
     setSelected(null);
     setViewingProjectId(projectId);
     setWorkspaceKey(`project-${projectId}-${Date.now()}`);
     window.history.replaceState(null, "", `?project=${encodeURIComponent(projectId)}`);
+  }, []);
+  const openCreateProject = useCallback(() => {
+    setSelected(null);
+    setViewingProjectId(null);
+    setCreatingProject(true);
+    setWorkspaceKey(`project-create-${Date.now()}`);
   }, []);
   const reportError = useCallback(
     (failure: unknown) => {
@@ -1578,6 +1606,7 @@ export function App() {
     refresh();
   }, [refresh]);
   async function create() {
+    setCreatingProject(false);
     setViewingProjectId(null);
     setSelected(null);
     setWorkspaceKey(`new-${Date.now()}`);
@@ -1610,9 +1639,11 @@ export function App() {
       key={workspaceKey}
       sessionId={selected}
       viewingProjectId={viewingProjectId}
+      creatingProject={creatingProject}
       select={promoteSession}
       switchSession={select}
       selectProject={selectProject}
+      openCreateProject={openCreateProject}
       refresh={refresh}
       sessions={sessions}
       projects={projects}

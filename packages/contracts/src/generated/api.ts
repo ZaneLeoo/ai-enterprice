@@ -4497,6 +4497,8 @@ export interface components {
       current_version: number;
       /** Display Name */
       display_name: string;
+      /** Icon */
+      icon?: string | null;
       /** Id */
       id: string;
       /** Name */
@@ -5243,6 +5245,8 @@ export interface components {
       duration_ms?: number | null;
       /** Error Code */
       error_code?: string | null;
+      /** Icon */
+      icon?: string | null;
       /** Meta */
       meta?: {
         [key: string]: unknown;
@@ -5299,6 +5303,8 @@ export interface components {
       duration_ms?: number | null;
       /** Error Code */
       error_code?: string | null;
+      /** Icon */
+      icon?: string | null;
       /** Meta */
       meta?: {
         [key: string]: unknown;
@@ -5331,6 +5337,8 @@ export interface components {
       display_name: string;
       /** Enabled */
       enabled: boolean;
+      /** Icon */
+      icon?: string | null;
       /**
        * Notes
        * @default
@@ -5365,6 +5373,8 @@ export interface components {
       display_name: string;
       /** Enabled */
       enabled: boolean;
+      /** Icon */
+      icon?: string | null;
       /** Id */
       id: string;
       /** Input Schema */

@@ -35,7 +35,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from eap_api.artifact_contract import ARTIFACT_GUIDANCE, FORMATS, artifact_call_id, job_receipt
 from eap_api.control_errors import ControlError
-from eap_api.control_tools import BUILTIN_LABELS
+from eap_api.control_tools import BUILTIN_ICONS, BUILTIN_LABELS
 from eap_api.events import emit_event
 from eap_api.generative_ui import COMPONENT_ID as GENERATIVE_UI_ID
 from eap_api.generative_ui import PRESENT_GUIDANCE, has_component, presentation_result
@@ -127,6 +127,13 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         self.tool_timeout = tool_timeout
         self.pending_images = pending_images if pending_images is not None else []
         self.tool_metadata = {tool.name: tool.metadata or {} for tool in tools}
+        self.tool_icons = {
+            tool.name: (
+                str((tool.metadata or {}).get("eap_icon") or "").strip()
+                or BUILTIN_ICONS.get(tool.name)
+            )
+            for tool in tools
+        }
         self.display_names = {
             tool.name: str(
                 (tool.metadata or {}).get(
@@ -154,11 +161,16 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
                     "category": "skill",
                     "display_name": skill_name,
                     "skill_path": skill_path,
+                    "icon": "Sparkles",
                 }
-        return {
+        icon = self.tool_icons.get(name) or BUILTIN_ICONS.get(name)
+        info: dict[str, Any] = {
             "category": "tool",
             "display_name": self.display_names.get(name, BUILTIN_LABELS.get(name, name)),
         }
+        if icon:
+            info["icon"] = icon
+        return info
 
     async def awrap_model_call(
         self,

@@ -276,12 +276,10 @@ test("网页搜索实时状态、图标、混合来源侧栏和历史回放一�
       "data-state",
       "active",
     );
-    await expect(dialog.getByRole("article", { name: "网页资料内容" })).toContainText(
-      "已读取的网页正文：先检查电源连接。",
-    );
-    await expect(dialog).toContainText("工具已读取的正文");
-    await expect(dialog).toContainText("内容已截取");
-    await expect(dialog.getByRole("button", { name: "在新标签页打开网页" })).toBeVisible();
+    const webSourceLink = dialog.getByRole("link", { name: /在新标签页打开网页：官方使用指南/ });
+    await expect(webSourceLink).toBeVisible();
+    await expect(webSourceLink).toHaveAttribute("target", "_blank");
+    await expect(webSourceLink).toHaveAttribute("href", web.url);
     expect(detailReads).toBe(0);
     await dialog.getByRole("tab", { name: "引用 2" }).click();
     await dialog.getByRole("button", { name: /维修手册/ }).click();
@@ -309,7 +307,7 @@ test("网页搜索实时状态、图标、混合来源侧栏和历史回放一�
     dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await expect(page.getByRole("separator", { name: "调整资料面板宽度" })).toHaveCount(0);
-    await expect(dialog.getByRole("button", { name: /官方使用指南/ })).toBeVisible();
+    await expect(dialog.getByRole("link", { name: /官方使用指南/ })).toBeVisible();
     await page.screenshot({ path: ".local/web-ui/narrow-sources.png", animations: "disabled" });
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
@@ -319,12 +317,11 @@ test("网页搜索实时状态、图标、混合来源侧栏和历史回放一�
     await expect(webBadge).toContainText("2");
     await expect(page.locator('[data-slot="run-activity-sources"]')).toContainText("2 个网页来源");
     await expect(page.locator('[data-slot="tool-fallback-args"]')).toHaveCount(0);
-    await page.locator(".aui-md").getByRole("link", { name: "查看网页来源：官方使用指南" }).click();
-    await expect(page.getByRole("dialog").getByRole("tab", { name: "网页 2" })).toHaveAttribute(
-      "data-state",
-      "active",
-    );
-    await page.keyboard.press("Escape");
+    const inlineWebLink = page
+      .locator(".aui-md")
+      .getByRole("link", { name: "查看网页来源：官方使用指南" });
+    await expect(inlineWebLink).toHaveAttribute("target", "_blank");
+    await expect(inlineWebLink).toHaveAttribute("href", web.url);
     await page.getByRole("button", { name: "无来源会话", exact: true }).click();
     await expect(page).toHaveURL(/session=empty/);
     await expect(page.getByRole("button", { name: "打开资料面板" })).toBeVisible();

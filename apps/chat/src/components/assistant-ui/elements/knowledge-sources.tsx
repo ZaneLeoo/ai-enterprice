@@ -269,27 +269,21 @@ function KnowledgeSourceLink({ href, children, ...props }: ComponentProps<"a"> &
 
 function WebReferenceLink({
   source,
-  peers,
   children,
 }: {
   source: WebSource;
-  peers: readonly PeerSourceItem[];
+  peers?: readonly PeerSourceItem[];
   children?: ReactNode;
 }) {
-  const sidebar = useReferenceSidebar();
   return (
     <Sources.Root
       variant="muted"
       size="sm"
       className="mx-0.5 align-baseline no-underline"
       href={source.url}
+      target="_blank"
+      rel="noopener noreferrer"
       aria-label={`查看网页来源：${source.title}`}
-      onClick={(event) => {
-        if (sidebar && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
-          event.preventDefault();
-          sidebar.openReference(source.url, source.title, peers);
-        }
-      }}
     >
       <WebSourceIcon source={source} />
       <Sources.Title>{children ?? source.title}</Sources.Title>
@@ -416,20 +410,10 @@ export function MessageSources() {
               variant="outline"
               size="default"
               href={first.web.url}
+              target="_blank"
+              rel="noopener noreferrer"
               aria-label={`查看网页来源：${first.web.title}`}
               className="gap-1.5 text-[12px]"
-              onClick={(event) => {
-                if (
-                  sidebar &&
-                  !event.ctrlKey &&
-                  !event.metaKey &&
-                  !event.shiftKey &&
-                  !event.altKey
-                ) {
-                  event.preventDefault();
-                  sidebar.openReference(first.web!.url, first.web!.title, peers);
-                }
-              }}
             >
               <WebSourceIcon source={first.web} />
               <Sources.Title>{first.web.title}</Sources.Title>

@@ -58,6 +58,7 @@ export type Tool = {
   name: string;
   display_name: string;
   notes: string;
+  icon?: string | null;
   source: "builtin" | "mcp";
   server_id?: string | null;
   enabled: boolean;

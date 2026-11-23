@@ -226,19 +226,23 @@ export function ReferenceSidebarProvider({ children }: { children: ReactNode }) 
         ...new Map([...old, ...(peers ?? []), target].map((item) => [item.href, item])).values(),
       ]);
       const nextKind = target.web ? "web" : "knowledge";
-      setActiveHref(target.href);
       setArtifact(null);
       setActiveLocalPath(null);
       setActiveChangeId(null);
       setCategory(nextKind);
-      setOpenTabs((tabs) =>
-        upsertTab(tabs, {
-          id: `source:${target.href}`,
-          kind: nextKind,
-          title: target.title,
-          target: target.href,
-        }),
-      );
+      if (target.web) {
+        setActiveHref(null);
+      } else {
+        setActiveHref(target.href);
+        setOpenTabs((tabs) =>
+          upsertTab(tabs, {
+            id: `source:${target.href}`,
+            kind: nextKind,
+            title: target.title,
+            target: target.href,
+          }),
+        );
+      }
       setRevision((value) => value + 1);
       setOpen(true);
     },

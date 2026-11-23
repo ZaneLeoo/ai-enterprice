@@ -274,7 +274,7 @@ async def store_discovery(
                 == {"work_order_id", "tenant_id", "user_id"}
             ):
                 await conn.execute(
-                    "UPDATE control_tools SET current_version=%s,enabled=true,display_name='查询模拟工单' WHERE id=%s",
+                    "UPDATE control_tools SET current_version=%s,enabled=true,display_name='查询模拟工单',icon=COALESCE(icon,'ClipboardList') WHERE id=%s",
                     (version, tool_id),
                 )
             if (
@@ -285,7 +285,7 @@ async def store_discovery(
                 and set(spec.input_schema.get("required", [])) == {"query", "context_token"}
             ):
                 await conn.execute(
-                    "UPDATE control_tools SET current_version=%s,enabled=true,display_name='知识检索' WHERE id=%s",
+                    "UPDATE control_tools SET current_version=%s,enabled=true,display_name='知识检索',icon=COALESCE(icon,'BookOpenText') WHERE id=%s",
                     (version, tool_id),
                 )
         for tool in prior:

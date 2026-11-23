@@ -155,38 +155,27 @@ export const ThreadList: FC = () => {
 
 const SidebarProjectsSection: FC<{ org: SessionOrganizationValue }> = ({ org }) => {
   const [sectionOpen, setSectionOpen] = useState(true);
-  const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
   const [openMenuProjectId, setOpenMenuProjectId] = useState<string | null>(null);
+  const [renamingProjectId, setRenamingProjectId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const renameInputRef = useRef<HTMLInputElement>(null);
 
-  const sessionsByProject = useMemo(() => {
-    const map = new Map<string, Session[]>();
-    for (const session of org.sessions) {
-      if (session.status === "archived" || !session.project_id) continue;
-      const list = map.get(session.project_id) ?? [];
-      list.push(session);
-      map.set(session.project_id, list);
+  useEffect(() => {
+    if (renamingProjectId) {
+      renameInputRef.current?.select();
     }
-    for (const list of map.values()) {
-      list.sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
-    }
-    return map;
-  }, [org.sessions]);
+  }, [renamingProjectId]);
 
   const activeSessionProjectId = useMemo(() => {
     if (!org.activeSessionId) return null;
     return org.sessions.find((s) => s.id === org.activeSessionId)?.project_id ?? null;
   }, [org.activeSessionId, org.sessions]);
 
-  function isProjectExpanded(projectId: string): boolean {
-    if (projectId in expandedProjects) return Boolean(expandedProjects[projectId]);
-    return projectId === org.viewingProjectId || projectId === activeSessionProjectId;
-  }
-
-  function toggleProjectExpanded(projectId: string) {
-    setExpandedProjects((prev) => ({
-      ...prev,
-      [projectId]: !isProjectExpanded(projectId),
-    }));
+  async function commitProjectRename(project: ChatProject) {
+    const clean = renameValue.trim();
+    setRenamingProjectId(null);
+    if (!clean || clean === project.name) return;
+    await org.onRenameProject?.(project.id, clean);
   }
 
   return (
@@ -196,147 +185,131 @@ const SidebarProjectsSection: FC<{ org: SessionOrganizationValue }> = ({ org }) 
         title="项目"
         open={sectionOpen}
         onToggle={() => setSectionOpen((prev) => !prev)}
-        actions={
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label="新建项目"
-            title="新建项目"
-            className="text-muted-foreground hover:text-foreground size-6"
-            onClick={org.onOpenCreateProject}
-          >
-            <PlusIcon className="size-3.5" />
-          </Button>
-        }
       />
 
       {sectionOpen && (
         <div className="flex flex-col gap-0.5">
-          {org.projects.length === 0 ? (
-            <button
-              type="button"
-              data-slot="eap_projects-empty-create"
-              onClick={org.onOpenCreateProject}
-              className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground flex h-8.5 items-center gap-2 rounded-[10px] px-2.5 text-left text-[13px] transition-colors"
-            >
-              <FolderPlusIcon className="size-3.5 shrink-0" />
-              <span>新建项目</span>
-            </button>
-          ) : (
-            org.projects.map((project) => {
-              const colorStyle = getProjectColorStyle(project.color);
-              const projectSessions = sessionsByProject.get(project.id) ?? [];
-              const expanded = isProjectExpanded(project.id);
-              const isOverviewActive = org.viewingProjectId === project.id && !org.activeSessionId;
+          <button
+            type="button"
+            data-slot="eap_projects-empty-create"
+            onClick={org.onOpenCreateProject}
+            className={cn(
+              "hover:bg-sidebar-accent flex h-8.5 items-center gap-2.5 rounded-[10px] px-2.5 text-left text-[13.5px] transition-colors",
+              org.creatingProject
+                ? "bg-sidebar-accent-active text-sidebar-accent-foreground font-medium"
+                : "text-foreground/85 hover:text-foreground",
+            )}
+          >
+            <FolderPlusIcon className="text-muted-foreground size-4 shrink-0" />
+            <span>新建项目</span>
+          </button>
 
-              return (
+          {org.projects.map((project) => {
+            const colorStyle = getProjectColorStyle(project.color);
+            const isOverviewActive =
+              !org.creatingProject &&
+              (org.viewingProjectId === project.id || activeSessionProjectId === project.id);
+            const isRenaming = renamingProjectId === project.id;
+
+            return (
+              <div
+                key={project.id}
+                data-slot="eap_project-folder"
+                className="flex flex-col gap-0.5"
+              >
                 <div
-                  key={project.id}
-                  data-slot="eap_project-folder"
-                  className="flex flex-col gap-0.5"
+                  className={cn(
+                    "group/proj hover:bg-sidebar-accent relative flex h-8.5 items-center rounded-[10px] transition-colors",
+                    isOverviewActive &&
+                      "bg-sidebar-accent-active text-sidebar-accent-foreground font-medium",
+                  )}
                 >
-                  <div
-                    className={cn(
-                      "group/proj hover:bg-sidebar-accent relative flex h-8.5 items-center rounded-[10px] transition-colors",
-                      isOverviewActive &&
-                        "bg-sidebar-accent-active text-sidebar-accent-foreground font-medium",
-                    )}
-                  >
-                    <button
-                      type="button"
-                      aria-label={
-                        expanded ? `收起项目 ${project.name}` : `展开项目 ${project.name}`
-                      }
-                      aria-expanded={expanded}
-                      onClick={() => toggleProjectExpanded(project.id)}
-                      className="text-muted-foreground hover:text-foreground flex size-6 shrink-0 items-center justify-center rounded-md ps-1"
-                    >
-                      {expanded ? (
-                        <ChevronDownIcon className="size-3" />
-                      ) : (
-                        <ChevronRightIcon className="size-3" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      data-slot="eap_project-trigger"
-                      onClick={() => {
-                        setExpandedProjects((prev) => ({ ...prev, [project.id]: true }));
-                        org.onSelectProject(project.id);
+                  {isRenaming ? (
+                    <Input
+                      ref={renameInputRef}
+                      autoFocus
+                      aria-label="重命名项目"
+                      value={renameValue}
+                      onChange={(e) => setRenameValue(e.target.value)}
+                      onBlur={() => void commitProjectRename(project)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void commitProjectRename(project);
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          setRenamingProjectId(null);
+                        }
                       }}
-                      className="flex h-full min-w-0 flex-1 items-center gap-2 pe-7 text-left text-[13.5px] outline-none"
-                    >
-                      <ProjectIconView
-                        icon={project.icon}
-                        className={cn("size-4 shrink-0", colorStyle.iconClass)}
-                      />
-                      <span className="min-w-0 flex-1 truncate font-medium">{project.name}</span>
-                      {projectSessions.length > 0 && (
-                        <span className="text-muted-foreground/80 shrink-0 text-[11px] tabular-nums group-hover/proj:hidden">
-                          {projectSessions.length}
-                        </span>
-                      )}
-                    </button>
-
-                    <Popover
-                      open={openMenuProjectId === project.id}
-                      onOpenChange={(open) => setOpenMenuProjectId(open ? project.id : null)}
-                    >
-                      <PopoverTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`项目 ${project.name} 更多操作`}
-                          className="data-[state=open]:bg-accent absolute end-1 top-1/2 size-6 -translate-y-1/2 p-0 opacity-0 group-hover/proj:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
-                        >
-                          <MoreHorizontalIcon className="size-3.5" />
-                        </Button>
-                      </PopoverTrigger>
-                      <PopoverContent
-                        side="right"
-                        align="start"
-                        sideOffset={6}
-                        className="w-44 rounded-xl p-1.5"
+                      className="mx-1 h-7 text-xs"
+                    />
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        data-slot="eap_project-trigger"
+                        onClick={() => org.onSelectProject(project.id)}
+                        className="flex h-full min-w-0 flex-1 items-center gap-2.5 ps-2.5 pe-7 text-left text-[13.5px] outline-none"
                       >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenMenuProjectId(null);
-                            org.onOpenEditProject(project, false);
-                          }}
-                          className="hover:bg-accent flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors"
-                        >
-                          <PencilIcon className="size-3.5 shrink-0" />
-                          <span>编辑项目与指令</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenMenuProjectId(null);
-                            org.onRequestDeleteProject(project);
-                          }}
-                          className="text-destructive hover:bg-destructive/10 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors"
-                        >
-                          <TrashIcon className="size-3.5 shrink-0" />
-                          <span>删除项目</span>
-                        </button>
-                      </PopoverContent>
-                    </Popover>
-                  </div>
+                        <ProjectIconView
+                          icon={project.icon}
+                          className={cn("size-4 shrink-0", colorStyle.iconClass)}
+                        />
+                        <span className="min-w-0 flex-1 truncate">{project.name}</span>
+                      </button>
 
-                  {expanded && projectSessions.length > 0 && (
-                    <div className="border-border/60 ms-3.5 flex flex-col gap-0.5 border-s ps-2">
-                      {projectSessions.map((session) => (
-                        <OrganizedSessionRow key={session.id} session={session} org={org} compact />
-                      ))}
-                    </div>
+                      <Popover
+                        open={openMenuProjectId === project.id}
+                        onOpenChange={(open) => setOpenMenuProjectId(open ? project.id : null)}
+                      >
+                        <PopoverTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`项目 ${project.name} 更多操作`}
+                            className="data-[state=open]:bg-accent absolute end-1 top-1/2 size-6 -translate-y-1/2 p-0 opacity-0 group-hover/proj:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+                          >
+                            <MoreHorizontalIcon className="size-3.5" />
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent
+                          side="right"
+                          align="start"
+                          sideOffset={6}
+                          className="w-36 rounded-xl p-1.5"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuProjectId(null);
+                              setRenameValue(project.name);
+                              setRenamingProjectId(project.id);
+                            }}
+                            className="hover:bg-accent flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors"
+                          >
+                            <PencilIcon className="size-3.5 shrink-0" />
+                            <span>重命名</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuProjectId(null);
+                              org.onRequestDeleteProject(project);
+                            }}
+                            className="text-destructive hover:bg-destructive/10 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors"
+                          >
+                            <TrashIcon className="size-3.5 shrink-0" />
+                            <span>删除项目</span>
+                          </button>
+                        </PopoverContent>
+                      </Popover>
+                    </>
                   )}
                 </div>
-              );
-            })
-          )}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

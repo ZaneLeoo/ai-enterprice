@@ -723,3 +723,74 @@
   color: var(--dify-text-primary);
   background: #f5f6f8;
 }
+
+.eap-tool-icon-trigger {
+  position: relative;
+  z-index: 2;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition:
+    transform 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.eap-tool-icon-trigger.is-blue:hover:not(:disabled) {
+  border-color: #91caff;
+  box-shadow: 0 2px 8px rgb(22 119 255 / 16%);
+  transform: translateY(-1px);
+}
+
+.eap-tool-icon-trigger.is-purple:hover:not(:disabled) {
+  border-color: #d3adf7;
+  box-shadow: 0 2px 8px rgb(124 77 255 / 18%);
+  transform: translateY(-1px);
+}
+
+.eap-tool-icon-trigger:focus-visible {
+  outline: 2px solid #1677ff;
+  outline-offset: 2px;
+}
+
+.eap-tool-icon-grid-scroll {
+  max-height: 248px;
+  padding: 2px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.eap-tool-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.eap-tool-icon-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid #eaecf0;
+  border-radius: 8px;
+  color: #344054;
+  background: #fff;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.eap-tool-icon-option:hover {
+  border-color: #91caff;
+  color: #1677ff;
+  background: #f0f7ff;
+}
+
+.eap-tool-icon-option.is-selected {
+  border-color: #1677ff;
+  color: #1677ff;
+  background: #e6f4ff;
+}

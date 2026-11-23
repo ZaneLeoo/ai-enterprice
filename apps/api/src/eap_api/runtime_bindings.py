@@ -88,6 +88,7 @@ async def bound_tools(
                         workspace_runtime_tools(
                             workspace_execute,
                             tool_version=ref.version,
+                            tool_icon=tool.icon,
                             allow_vision=bool(model_settings and model_settings.vision is True),
                             on_image=on_workspace_image,
                         )
@@ -100,6 +101,7 @@ async def bound_tools(
                             "eap_display_name": tool.display_name,
                             "eap_tool_id": ref.id,
                             "eap_tool_version": ref.version,
+                            "eap_icon": tool.icon,
                         }
                     }
                 )
@@ -125,6 +127,7 @@ async def bound_tools(
                 "eap_display_name": tool.display_name,
                 "eap_tool_id": ref.id,
                 "eap_tool_version": ref.version,
+                "eap_icon": tool.icon,
             }
             tools.append(implementation)
     return tools

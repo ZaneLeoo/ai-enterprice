@@ -21,9 +21,9 @@ import {
   Tooltip,
   Typography,
 } from "antd";
-import { HelpCircle, Wrench } from "lucide-react";
+import { HelpCircle } from "lucide-react";
 import { adminApi } from "./api";
-import { McpLogo } from "./ProviderLogos";
+import { ToolIconTrigger, ToolIconView } from "./ToolIconPicker";
 import type { PanelProps, Tool, ToolVersion } from "./catalog";
 import { useAdminPage, useResourceQuery } from "./pagination";
 import { ResourcePager, ResourceStatus } from "./ResourceListParts";
@@ -164,7 +164,7 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
 
   async function update(
     row: Tool,
-    values: { display_name?: string; notes?: string; enabled?: boolean },
+    values: { display_name?: string; notes?: string; enabled?: boolean; icon?: string | null },
   ) {
     return action(
       `tool-${row.id}`,
@@ -175,6 +175,7 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
             display_name: row.display_name,
             notes: row.notes,
             enabled: row.enabled,
+            icon: row.icon ?? null,
             ...values,
           }),
         }),
@@ -254,11 +255,11 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
                         onClick={() => setViewingState({ id: tool.id, fallback: tool })}
                       />
                       <div className="eap-resource-card-head">
-                        <span
-                          className={`eap-resource-icon ${tool.source === "mcp" ? "is-purple" : "is-blue"}`}
-                        >
-                          {tool.source === "builtin" ? <Wrench size={18} /> : <McpLogo size={18} />}
-                        </span>
+                        <ToolIconTrigger
+                          tool={tool}
+                          disabled={!!busy}
+                          onSelectIcon={(icon) => void update(tool, { icon })}
+                        />
                         <div className="eap-resource-title">
                           <Typography.Text strong ellipsis={{ tooltip: tool.display_name }}>
                             {tool.display_name}
@@ -350,7 +351,7 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
                   color: viewing.source === "mcp" ? "#7c4dff" : "#155eef",
                 }}
               >
-                {viewing.source === "builtin" ? <Wrench size={15} /> : <McpLogo size={15} />}
+                <ToolIconView tool={viewing} size={15} />
               </span>
               <span>{viewing.display_name}</span>
               <Tag color={viewing.enabled ? "success" : "default"}>
@@ -493,7 +494,7 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
                 color: editing?.source === "mcp" ? "#7c4dff" : "#155eef",
               }}
             >
-              {editing?.source === "mcp" ? <McpLogo size={15} /> : <Wrench size={15} />}
+              {editing ? <ToolIconView tool={editing} size={15} /> : null}
             </span>
             <span>{`编辑工具 · ${editing?.display_name ?? ""}`}</span>
           </Space>

@@ -3,9 +3,8 @@
 import type { ReactNode } from "react";
 import {
   AlertCircleIcon,
-  BrainIcon,
-  CheckCircle2Icon,
   ChevronRightIcon,
+  CircleIcon,
   Loader2Icon,
   XCircleIcon,
 } from "lucide-react";
@@ -62,7 +61,7 @@ export function RunActivity({
 }: RunActivityProps) {
   const liveElapsedMs = useTaskElapsed(timing, status === "running");
   const renderTimelineEntries = (prefix: string) => (
-    <ol className="border-border/50 mt-1.5 mb-1 flex min-w-0 flex-col gap-1 border-b pb-2.5 text-[13px] wrap-anywhere">
+    <ol className="border-border/50 mt-1 mb-1 flex min-w-0 flex-col gap-0.5 border-b pb-2 text-[13px] wrap-anywhere">
       {entries.map((entry) => (
         <li
           key={`${prefix}:${entry.id}`}
@@ -71,14 +70,14 @@ export function RunActivity({
           className="min-w-0"
         >
           {entry.kind === "commentary" ? (
-            <div className="text-muted-foreground flex items-start gap-2 py-1 pe-2 text-[13px] leading-[1.65]">
-              {entry.subkind === "reasoning" && (
-                <BrainIcon
-                  aria-hidden="true"
-                  className="text-muted-foreground/80 mt-1 size-3.5 shrink-0"
-                />
-              )}
-              <div className="min-w-0 [&_.aui-md-p]:my-0 [&_.aui-md-p]:text-[13px] [&_.aui-md-p]:leading-[1.65]">
+            <div className="text-muted-foreground flex min-h-7 items-start gap-2 py-1 pe-2 ps-0 text-[13px] leading-[1.65]">
+              <span
+                aria-hidden="true"
+                className="mt-[3px] flex size-4 shrink-0 items-center justify-center"
+              >
+                <CircleIcon className="text-muted-foreground/55 size-1.5 fill-current" />
+              </span>
+              <div className="min-w-0 flex-1 [&_.aui-md-p]:my-0 [&_.aui-md-p]:text-[13px] [&_.aui-md-p]:leading-[1.65]">
                 {entry.content}
               </div>
             </div>
@@ -103,19 +102,22 @@ export function RunActivity({
     </ShimmerLabel>
   );
 
-  const statusIcon =
+  const leadingIcon =
     status === "running" ? (
       <Loader2Icon
         aria-hidden="true"
         className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none"
       />
-    ) : status === "complete" ? (
-      <CheckCircle2Icon aria-hidden="true" className="size-3.5 shrink-0" />
     ) : status === "error" ? (
       <XCircleIcon aria-hidden="true" className="text-destructive size-3.5 shrink-0" />
     ) : status === "requires-action" ? (
       <AlertCircleIcon aria-hidden="true" className="size-3.5 shrink-0 text-amber-500" />
-    ) : null;
+    ) : (
+      <ChevronRightIcon
+        aria-hidden="true"
+        className="size-3.5 shrink-0 opacity-75 transition-transform duration-200 group-data-[state=open]/trigger:rotate-90 motion-reduce:transition-none"
+      />
+    );
 
   return (
     <div
@@ -128,16 +130,20 @@ export function RunActivity({
           <CollapsibleTrigger
             aria-busy={status === "running"}
             className={cn(
-              "group/trigger text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg py-1 text-[13px] transition-colors outline-none focus-visible:ring-2",
+              "group/trigger text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg py-1 ps-0 pe-2 text-[13px] transition-colors outline-none focus-visible:ring-2",
             )}
           >
-            {statusIcon}
+            <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center">
+              {leadingIcon}
+            </span>
             {summary}
             {summaryDetail}
-            <ChevronRightIcon
-              aria-hidden="true"
-              className="size-3.5 shrink-0 opacity-70 transition-transform duration-200 group-data-[state=open]/trigger:rotate-90 motion-reduce:transition-none"
-            />
+            {(status === "running" || status === "error" || status === "requires-action") && (
+              <ChevronRightIcon
+                aria-hidden="true"
+                className="size-3.5 shrink-0 opacity-70 transition-transform duration-200 group-data-[state=open]/trigger:rotate-90 motion-reduce:transition-none"
+              />
+            )}
           </CollapsibleTrigger>
           <CollapsibleContent className="peer overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down motion-reduce:animate-none">
             {renderTimelineEntries("expanded")}
@@ -147,7 +153,7 @@ export function RunActivity({
               aria-live="polite"
               aria-atomic="true"
               data-slot="run-activity-live-preview"
-              className="text-muted-foreground/85 max-w-full truncate py-0.5 text-[13px] peer-[:not([hidden])]:hidden [&_.aui-md-p]:my-0 [&_.aui-md-p]:text-[13px]"
+              className="text-muted-foreground/85 max-w-full truncate py-0.5 ps-6 text-[13px] peer-[:not([hidden])]:hidden [&_.aui-md-p]:my-0 [&_.aui-md-p]:text-[13px]"
             >
               {livePreview}
             </div>
@@ -156,10 +162,12 @@ export function RunActivity({
       ) : (
         <div
           className={cn(
-            "text-muted-foreground inline-flex max-w-full items-center gap-1.5 self-start py-1 text-[13px]",
+            "text-muted-foreground inline-flex max-w-full items-center gap-2 self-start py-1 ps-0 text-[13px]",
           )}
         >
-          {statusIcon}
+          <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center">
+            {leadingIcon}
+          </span>
           {summary}
         </div>
       )}

@@ -158,6 +158,26 @@ test.describe("V2-24 项目文件夹与会话置顶", () => {
         return;
       }
       const projectMatch = path.match(/\/projects\/([^/]+)$/);
+      if (projectMatch && method === "PATCH") {
+        const projectId = projectMatch[1]!;
+        const body = request.postDataJSON() as {
+          name?: string;
+          icon?: string;
+          color?: string;
+        };
+        projects = projects.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                ...(body.name !== undefined ? { name: body.name } : {}),
+                ...(body.icon !== undefined ? { icon: body.icon } : {}),
+                ...(body.color !== undefined ? { color: body.color } : {}),
+              }
+            : p,
+        );
+        await route.fulfill({ json: projects.find((p) => p.id === projectId) });
+        return;
+      }
       if (projectMatch && method === "DELETE") {
         const projectId = projectMatch[1]!;
         projects = projects.filter((p) => p.id !== projectId);
@@ -340,34 +360,30 @@ test.describe("V2-24 项目文件夹与会话置顶", () => {
 
     await page.goto(chatUrl);
 
-    // 1. 左侧栏点击「新建项目」创建带专属指令的项目
+    // 1. 左侧栏点击「新建项目」进入 Kimi 风格新建项目视图（5 文件夹轮播 + 单行圆角输入框）
     await page.locator('[data-slot="eap_projects-empty-create"]').click();
-    const dialog = page.locator('[data-slot="eap_project-dialog"]');
-    await expect(dialog).toBeVisible();
+    const createView = page.locator('[data-slot="eap_project-create-view"]');
+    await expect(createView).toBeVisible();
+    await expect(createView).toContainText("新建项目");
+    await expect(createView).toContainText("同一件事，都在这里聊");
 
-    await dialog.getByLabel("项目名称").fill("华东供应链专项");
-    await dialog.getByRole("radio", { name: "研发技术" }).click();
-    await dialog.getByRole("radio", { name: "翠绿" }).click();
-    await dialog.getByLabel("简介（可选）").fill("Q4 区域渠道复盘");
-    await dialog
-      .getByLabel("项目专属指令（可选）")
-      .fill("结论先行，所有金额统一以万元保留两位小数。");
-    await dialog.getByRole("button", { name: "创建项目" }).click();
-    await expect(dialog).toBeHidden();
+    await createView.getByRole("radio", { name: "研发技术" }).click();
+    await createView.getByLabel("项目名称").fill("华东供应链专项");
+    await createView.getByRole("button", { name: "创建项目" }).click();
+    await expect(createView).toBeHidden();
 
-    // 2. 右侧打开「项目主页」展示项目标题/专属指令栏与 `在“...”中新建对话…` 输入框
+    // 2. 右侧打开极简「项目主页」展示可点击切换的文件夹图标、可内联修改的项目标题与 `在“...”中新建对话…` 输入框
     const overviewHeader = page.locator('[data-slot="eap_project-overview-header"]');
     await expect(overviewHeader).toContainText("华东供应链专项");
-    await expect(overviewHeader).toContainText("Q4 区域渠道复盘");
-
-    const instructionsBar = page.locator('[data-slot="eap_project-instructions-bar"]');
-    await expect(instructionsBar).toContainText("项目专属指令");
-    await expect(instructionsBar).toContainText("结论先行，所有金额统一以万元保留两位小数。");
+    await expect(page.locator('[data-slot="eap_project-instructions-bar"]')).toHaveCount(0);
 
     const composer = page.getByRole("textbox", { name: "发送给工作助手" });
     await expect(composer).toHaveAttribute("placeholder", "在“华东供应链专项”中新建对话…");
     await expect(page.locator('[data-slot="eap_project-overview-sessions"]')).toContainText(
       "项目内对话（0）",
+    );
+    await expect(page.locator('[data-slot="eap_project-overview-sessions"]')).toContainText(
+      "同一件事，都在这里聊",
     );
 
     // 3. 直接在项目主页发送消息创建项目内对话，顶栏出现项目面包屑
@@ -386,36 +402,28 @@ test.describe("V2-24 项目文件夹与会话置顶", () => {
     await expect(page.locator('[data-slot="eap_project-overview-header"]')).toContainText(
       "华东供应链专项",
     );
-    await expect(page.locator('[data-slot="eap_project-overview-sessions"]')).toContainText(
-      "项目内对话（1）",
-    );
-    await expect(page.locator('[data-slot="eap_project-overview-sessions"]')).toContainText(
-      "华东渠道毛利复盘",
-    );
-    // 再从项目主页对话列表点回该会话，确认无缝切换
-    await page
-      .locator('[data-slot="eap_project-overview-sessions"]')
-      .getByRole("button", { name: "华东渠道毛利复盘", exact: true })
-      .click();
-    await expect(header.getByRole("button", { name: "华东供应链专项" })).toBeVisible();
+    const overviewSessions = page.locator('[data-slot="eap_project-overview-sessions"]');
+    await expect(overviewSessions).toContainText("项目内对话（1）");
+    await expect(overviewSessions).toContainText("华东渠道毛利复盘");
 
-    const projectFolder = page
-      .locator('[data-slot="eap_project-folder"]')
-      .filter({ hasText: "华东供应链专项" });
-    await expect(projectFolder).toContainText("华东渠道毛利复盘");
-
-    // 4. 左侧栏会话 `...` 菜单执行「置顶」，出现「已置顶」分组
-    const folderSessionRow = projectFolder
-      .locator('[data-slot="eap_organized-session-item"]')
-      .filter({ hasText: "华东渠道毛利复盘" });
-    await folderSessionRow.hover();
-    await folderSessionRow.getByRole("button", { name: "更多操作" }).click({ force: true });
-    await page.getByRole("button", { name: "置顶", exact: true }).click();
+    // 4. 在项目主页对话列表悬停执行「置顶」，左侧栏出现「已置顶」分组
+    await overviewSessions.getByRole("button", { name: "置顶 华东渠道毛利复盘" }).click({
+      force: true,
+    });
 
     const pinnedSection = page.locator('[data-slot="eap_pinned-section"]');
     await expect(pinnedSection).toBeVisible();
     await expect(pinnedSection).toContainText("已置顶");
     await expect(pinnedSection).toContainText("华东渠道毛利复盘");
+
+    // 再从项目主页对话列表点回该会话，确认无缝切换
+    await overviewSessions.getByRole("button", { name: "华东渠道毛利复盘", exact: true }).click();
+    await expect(header.getByRole("button", { name: "华东供应链专项" })).toBeVisible();
+
+    const projectFolder = page
+      .locator('[data-slot="eap_project-folder"]')
+      .filter({ hasText: "华东供应链专项" });
+    await expect(projectFolder).toBeVisible();
 
     // 5. 在「已置顶」会话 `...` 菜单执行「移出项目」，验证面包屑与项目归属清除
     const pinnedRow = pinnedSection
@@ -425,7 +433,6 @@ test.describe("V2-24 项目文件夹与会话置顶", () => {
     await pinnedRow.getByRole("button", { name: "更多操作" }).click({ force: true });
     await page.getByRole("button", { name: "移出项目" }).click();
 
-    await expect(projectFolder).not.toContainText("华东渠道毛利复盘");
     await expect(header.getByRole("button", { name: "华东供应链专项" })).toHaveCount(0);
 
     // 将会话重新移回项目并取消置顶，再测试删除项目时保留历史对话
@@ -433,7 +440,6 @@ test.describe("V2-24 项目文件夹与会话置顶", () => {
     await pinnedRow.getByRole("button", { name: "更多操作" }).click({ force: true });
     await page.getByRole("button", { name: "移至项目" }).click();
     await page.getByRole("button", { name: "华东供应链专项" }).last().click();
-    await expect(projectFolder).toContainText("华东渠道毛利复盘");
 
     await pinnedRow.hover();
     await pinnedRow.getByRole("button", { name: "更多操作" }).click({ force: true });
