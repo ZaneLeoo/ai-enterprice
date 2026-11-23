@@ -278,7 +278,7 @@ function ToolFallbackTrigger({
       data-slot="tool-fallback-trigger"
       data-tool-status={statusType}
       className={cn(
-        "aui-tool-fallback-trigger group/trigger text-muted-foreground hover:text-foreground flex min-h-10 w-full max-w-full origin-left items-center gap-2 rounded-md px-2 py-2 text-sm transition-[background-color,color,scale] active:scale-[0.98] hover:bg-muted/50",
+        "aui-tool-fallback-trigger group/trigger text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground flex min-h-8 w-full max-w-full origin-left items-center gap-2 rounded-lg px-1.5 py-1 text-[13px] transition-[background-color,color,scale] active:scale-[0.99]",
         isError && "text-destructive hover:text-destructive",
         className,
       )}
@@ -287,7 +287,7 @@ function ToolFallbackTrigger({
       <Icon
         data-slot="tool-fallback-trigger-icon"
         className={cn(
-          "aui-tool-fallback-trigger-icon size-4 shrink-0",
+          "aui-tool-fallback-trigger-icon size-3.5 shrink-0",
           isError && "text-destructive",
           isCancelled && "text-muted-foreground",
           isRunning && "animate-spin [animation-duration:0.6s]",
@@ -303,7 +303,7 @@ function ToolFallbackTrigger({
       >
         {label}
         {isSkill ? " · " : "："}
-        <b>{displayName}</b>
+        <span className="text-foreground/85 font-medium">{displayName}</span>
       </span>
       {inlineSummary && (
         <span
@@ -312,7 +312,7 @@ function ToolFallbackTrigger({
           className={cn(
             field,
             mono,
-            "text-foreground/75 max-w-60 shrink-0 truncate rounded-md px-1.5 py-0.5",
+            "text-muted-foreground max-w-60 shrink-0 truncate rounded-md px-1.5 py-0.5 text-[11.5px]",
             isError && "border-destructive/20 bg-destructive/10 text-destructive",
           )}
         >
@@ -323,7 +323,7 @@ function ToolFallbackTrigger({
       <ChevronDownIcon
         data-slot="tool-fallback-trigger-chevron"
         className={cn(
-          "aui-tool-fallback-trigger-chevron size-4 shrink-0",
+          "aui-tool-fallback-trigger-chevron size-3.5 shrink-0 opacity-65",
           "transition-transform duration-(--animation-duration) ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
           "-rotate-90",
           "group-data-open/trigger:rotate-0",

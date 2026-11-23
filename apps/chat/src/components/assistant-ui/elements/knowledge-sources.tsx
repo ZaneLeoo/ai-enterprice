@@ -245,6 +245,9 @@ function KnowledgeSourceLink({ href, children, ...props }: ComponentProps<"a"> &
   return (
     <Sources.Root
       {...props}
+      variant="muted"
+      size="sm"
+      className="mx-0.5 align-baseline no-underline"
       href={href}
       target="_self"
       aria-label={`查看引用：${label}`}
@@ -258,7 +261,7 @@ function KnowledgeSourceLink({ href, children, ...props }: ComponentProps<"a"> &
       <FileTextIcon aria-hidden="true" />
       <Sources.Title>{children}</Sources.Title>
       {ordinal !== undefined && (
-        <span className="text-muted-foreground text-[10px]">#{ordinal + 1}</span>
+        <span className="text-muted-foreground/80 text-[10px]">#{ordinal + 1}</span>
       )}
     </Sources.Root>
   );
@@ -276,6 +279,9 @@ function WebReferenceLink({
   const sidebar = useReferenceSidebar();
   return (
     <Sources.Root
+      variant="muted"
+      size="sm"
+      className="mx-0.5 align-baseline no-underline"
       href={source.url}
       aria-label={`查看网页来源：${source.title}`}
       onClick={(event) => {
@@ -324,7 +330,7 @@ function KnowledgeImageLink({
   );
 }
 
-export function KnowledgeCitationLink({ href, ...props }: ComponentProps<"a">) {
+export function KnowledgeCitationLink({ href, className, ...props }: ComponentProps<"a">) {
   const peers = useMessagePeerSources();
   const origin = typeof location === "undefined" ? undefined : location.origin;
   // Recover links that the model prefixed with a hostname, using this message's citations.
@@ -336,7 +342,7 @@ export function KnowledgeCitationLink({ href, ...props }: ComponentProps<"a">) {
   return path ? (
     <KnowledgeSourceLink {...props} href={path} />
   ) : asset ? (
-    <KnowledgeImageLink href={asset} className={props.className} title={props.title}>
+    <KnowledgeImageLink href={asset} className={className} title={props.title}>
       {props.children}
     </KnowledgeImageLink>
   ) : web ? (
@@ -344,7 +350,7 @@ export function KnowledgeCitationLink({ href, ...props }: ComponentProps<"a">) {
       {props.children}
     </WebReferenceLink>
   ) : (
-    <a {...props} href={href} />
+    <a {...props} className={className} href={href} />
   );
 }
 
@@ -391,23 +397,69 @@ export function MessageSources() {
   const group = (items: readonly PeerSourceItem[], kind: "knowledge" | "web") => {
     const first = items[0];
     if (!first) return null;
+    const stackedWeb =
+      kind === "web"
+        ? items
+            .map((item) => item.web)
+            .filter((item): item is WebSource => Boolean(item))
+            .slice(0, 3)
+        : [];
     return (
       <div
         data-slot={kind === "knowledge" ? "knowledge-sources" : "web-sources"}
         aria-label={kind === "knowledge" ? "知识库来源" : "网页来源"}
+        className="inline-flex items-center"
       >
         {items.length === 1 ? (
           first.web ? (
-            <WebReferenceLink source={first.web} peers={peers} />
+            <Sources.Root
+              variant="outline"
+              size="default"
+              href={first.web.url}
+              aria-label={`查看网页来源：${first.web.title}`}
+              className="gap-1.5 text-[12px]"
+              onClick={(event) => {
+                if (
+                  sidebar &&
+                  !event.ctrlKey &&
+                  !event.metaKey &&
+                  !event.shiftKey &&
+                  !event.altKey
+                ) {
+                  event.preventDefault();
+                  sidebar.openReference(first.web!.url, first.web!.title, peers);
+                }
+              }}
+            >
+              <WebSourceIcon source={first.web} />
+              <Sources.Title>{first.web.title}</Sources.Title>
+            </Sources.Root>
           ) : (
-            <KnowledgeSourceLink href={first.href} title={first.title}>
-              {first.title}
-            </KnowledgeSourceLink>
+            <Sources.Root
+              variant="outline"
+              size="default"
+              href={first.href}
+              target="_self"
+              aria-label={`查看引用：${first.title}`}
+              className="gap-1.5 text-[12px]"
+              onClick={(event) => {
+                if (sidebar) {
+                  event.preventDefault();
+                  sidebar.openReference(first.href, first.title, peers);
+                }
+              }}
+            >
+              <FileTextIcon aria-hidden="true" />
+              <Sources.Title>{first.title}</Sources.Title>
+            </Sources.Root>
           )
         ) : (
           <Sources.Root
+            variant="outline"
+            size="default"
             href={first.href}
             target="_self"
+            className="gap-1.5 text-[12px]"
             aria-label={`查看${kind === "knowledge" ? "知识库引用" : "网页来源"}：${items.length} 个${kind === "knowledge" ? "片段" : "网页"}`}
             onClick={(event) => {
               if (sidebar) {
@@ -416,16 +468,31 @@ export function MessageSources() {
               }
             }}
           >
-            {first.web ? <WebSourceIcon source={first.web} /> : <FileTextIcon aria-hidden="true" />}
+            {stackedWeb.length > 0 ? (
+              <span aria-hidden="true" className="inline-flex items-center -space-x-1">
+                {stackedWeb.map((webItem) => (
+                  <span
+                    key={webItem.url}
+                    className="ring-background inline-flex rounded-full ring-1"
+                  >
+                    <WebSourceIcon source={webItem} />
+                  </span>
+                ))}
+              </span>
+            ) : (
+              <FileTextIcon aria-hidden="true" />
+            )}
             <Sources.Title>{kind === "knowledge" ? "知识库引用" : "网页来源"}</Sources.Title>
-            <Badge variant="secondary">{items.length}</Badge>
+            <span className="text-foreground/75 text-[11px] font-medium tabular-nums">
+              {items.length}
+            </span>
           </Sources.Root>
         )}
       </div>
     );
   };
   return (
-    <div className="my-3 flex flex-wrap gap-2">
+    <div className="inline-flex flex-wrap items-center gap-1.5">
       {group(knowledge, "knowledge")}
       {group(web, "web")}
     </div>

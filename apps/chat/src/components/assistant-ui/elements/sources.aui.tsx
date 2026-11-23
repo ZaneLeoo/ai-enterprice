@@ -9,14 +9,15 @@ import { Badge } from "@/components/ui/badge";
 import { hostOf, safeHref } from "../utils/href";
 
 const sourceVariants = cva(
-  "inline-flex items-center justify-center gap-1 rounded-md text-xs font-medium transition-colors motion-reduce:transition-none [&_svg]:size-3 [&_svg]:shrink-0",
+  "inline-flex items-center justify-center gap-1 rounded-full text-[11.5px] leading-tight font-normal no-underline transition-colors motion-reduce:transition-none [&_svg]:size-3 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
         outline:
-          "border-input text-muted-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground border bg-transparent",
+          "border-border/80 bg-foreground/[0.03] text-muted-foreground [a&]:hover:bg-foreground/[0.075] [a&]:hover:text-foreground border",
         secondary: "bg-secondary text-secondary-foreground [a&]:hover:bg-secondary/80",
-        muted: "bg-muted text-muted-foreground [a&]:hover:bg-muted/80 [a&]:hover:text-foreground",
+        muted:
+          "bg-foreground/[0.055] text-muted-foreground [a&]:hover:bg-foreground/[0.11] [a&]:hover:text-foreground dark:bg-white/[0.08] dark:[a&]:hover:bg-white/[0.14]",
         ghost:
           "text-muted-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground bg-transparent",
         info: "bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300 [a&]:hover:bg-blue-100/80",
@@ -28,14 +29,14 @@ const sourceVariants = cva(
           "bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300 [a&]:hover:bg-red-100/80",
       },
       size: {
-        sm: "px-1.5 py-0.5",
-        default: "px-2 py-1",
-        lg: "px-2.5 py-1.5 text-sm",
+        sm: "px-2 py-0.5",
+        default: "px-2.5 py-1",
+        lg: "px-3 py-1.5 text-xs",
       },
     },
     defaultVariants: {
-      variant: "outline",
-      size: "default",
+      variant: "muted",
+      size: "sm",
     },
   },
 );

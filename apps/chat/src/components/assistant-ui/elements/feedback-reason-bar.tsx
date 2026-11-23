@@ -49,7 +49,7 @@ export function FeedbackReasonBar({
     <form
       data-slot="eap_feedback-reason-bar"
       onSubmit={(e) => void handleSave(e)}
-      className="bg-muted/35 border-border/80 mt-2 ms-[22px] flex max-w-xl flex-col gap-2 rounded-xl border px-3.5 py-2.5 text-xs"
+      className="bg-muted/40 border-border/80 mt-2 flex max-w-xl flex-col gap-2 rounded-2xl border px-3.5 py-2.5 text-xs"
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-foreground/85 font-medium">

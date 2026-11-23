@@ -32,13 +32,15 @@ test("流式说明、工具、继续分析和答案按顺序展示并恢复", as
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
   function emit(kind: string, data: object) {
-    const event = { run_id: run.id, seq: ++run.seq, kind, data };
+    const event = { run_id: run.id, seq: ++run.seq, kind, data, created_at: run.created_at };
     events.push(event);
     client!.write(`id: ${event.seq}\nevent: run_event\ndata: ${JSON.stringify(event)}\n\n`);
   }
   await page.route("**/api/v1/**", async (route) => {
     const url = route.request().url();
-    if (url.endsWith("/events"))
+    if (url.endsWith("/auth/session"))
+      await route.fulfill({ json: { authenticated: true, display_name: "操作员" } });
+    else if (url.endsWith("/events"))
       await route.fulfill({
         status: 307,
         headers: { Location: `http://127.0.0.1:${port}/events` },
@@ -88,6 +90,7 @@ test("流式说明、工具、继续分析和答案按顺序展示并恢复", as
       category: "tool",
       name: "calculator",
       display_name: "计算器",
+      args: { expression: "500 - 320" },
     });
     emit("tool.completed", {
       tool_call_id: "calc-1",
@@ -222,10 +225,12 @@ test("一次运行合并工具前后的连续过程", async ({ page }, testInfo)
       kind: "message.completed",
       data: { part_id: "answer", text: "库存为 320 件。" },
     },
-  ];
+  ].map((event) => ({ ...event, created_at: run.created_at }));
   await page.route("**/api/v1/**", async (route) => {
     const url = route.request().url();
-    if (url.endsWith("/transcript-events")) await route.fulfill({ json: events });
+    if (url.endsWith("/auth/session"))
+      await route.fulfill({ json: { authenticated: true, display_name: "操作员" } });
+    else if (url.endsWith("/transcript-events")) await route.fulfill({ json: events });
     else if (url.endsWith("/runs")) await route.fulfill({ json: [run] });
     else if (url.endsWith("/activity-session"))
       await route.fulfill({
@@ -314,6 +319,7 @@ test("推理、工具失败和重复事件安全恢复", async ({ page }, testIn
         category: "tool",
         name: "calculator",
         display_name: "计算器",
+        args: { expression: "1 / 0" },
       },
     },
     {
@@ -350,11 +356,13 @@ test("推理、工具失败和重复事件安全恢复", async ({ page }, testIn
       },
     },
     { seq: 5, kind: "run.finished", data: { status: "failed", error_code: "runtime_error" } },
-  ].map((event) => ({ ...event, run_id: run.id }));
+  ].map((event) => ({ ...event, run_id: run.id, created_at: run.created_at }));
   let done = false;
   await page.route("**/api/v1/**", async (route) => {
     const url = route.request().url();
-    if (url.endsWith("/events")) {
+    if (url.endsWith("/auth/session")) {
+      await route.fulfill({ json: { authenticated: true, display_name: "操作员" } });
+    } else if (url.endsWith("/events")) {
       done = true;
       await route.fulfill({
         contentType: "text/event-stream",
@@ -421,7 +429,9 @@ test("模型失败显示原因并显式创建新运行重试", async ({ page }, 
   };
   await page.route("**/api/v1/**", async (route) => {
     const url = new URL(route.request().url());
-    if (route.request().method() === "POST") {
+    if (url.pathname.endsWith("/auth/session")) {
+      await route.fulfill({ json: { authenticated: true, display_name: "操作员" } });
+    } else if (route.request().method() === "POST") {
       const payload = route.request().postDataJSON() as { retry_of: string };
       expect(payload.retry_of).toBe("failed-run");
       created++;
@@ -430,7 +440,7 @@ test("模型失败显示原因并显式创建新运行重试", async ({ page }, 
       const id = created ? "retry-run" : "failed-run";
       await route.fulfill({
         contentType: "text/event-stream",
-        body: `id: 1\nevent: run_event\ndata: ${JSON.stringify({ run_id: id, seq: 1, kind: "run.finished", data: { status: created ? "cancelled" : "failed" } })}\n\n`,
+        body: `id: 1\nevent: run_event\ndata: ${JSON.stringify({ run_id: id, seq: 1, kind: "run.finished", data: { status: created ? "cancelled" : "failed" }, created_at: run.created_at })}\n\n`,
       });
     } else if (url.pathname.endsWith("/runs")) {
       await route.fulfill({
@@ -465,7 +475,9 @@ test("模型失败显示原因并显式创建新运行重试", async ({ page }, 
 test("代码块和不受信任 HTML 安全展示", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "桌面业务范围");
   await page.route("**/api/v1/**", async (route) => {
-    if (route.request().url().endsWith("/render-session"))
+    if (route.request().url().endsWith("/auth/session"))
+      await route.fulfill({ json: { authenticated: true, display_name: "操作员" } });
+    else if (route.request().url().endsWith("/render-session"))
       await route.fulfill({
         json: {
           id: "render-session",
@@ -528,7 +540,7 @@ test("工具结果与积分展示支持刷新恢复", async ({ page }, testInfo)
       kind: "message.completed",
       data: { part_id: "answer", text: run.output },
     },
-  ];
+  ].map((event) => ({ ...event, created_at: run.created_at }));
   await page.route("**/api/v1/**", async (route) => {
     const url = route.request().url();
     let json: unknown = [];
@@ -634,10 +646,12 @@ test("present 工具展示官方 Generative UI 图表并在 RunActivity 保留�
       kind: "message.completed",
       data: { part_id: "answer", text: "以上是模拟折线图示例。" },
     },
-  ];
+  ].map((event) => ({ ...event, created_at: run.created_at }));
   await page.route("**/api/v1/**", async (route) => {
     const url = route.request().url();
-    if (url.endsWith("/transcript-events")) await route.fulfill({ json: events });
+    if (url.endsWith("/auth/session"))
+      await route.fulfill({ json: { authenticated: true, display_name: "操作员" } });
+    else if (url.endsWith("/transcript-events")) await route.fulfill({ json: events });
     else if (url.endsWith("/runs")) await route.fulfill({ json: [run] });
     else if (url.endsWith(`/${run.session_id}`))
       await route.fulfill({

@@ -285,7 +285,7 @@ function ComposerModelSelector() {
       <ModelSelectorTrigger
         aria-label="选择推理模型"
         title={models.find((model) => model.id === value)?.name}
-        className="max-w-[min(36vw,11rem)]"
+        className="text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground h-8 max-w-[min(36vw,11rem)] rounded-full px-2.5 text-[12.5px]"
         size="sm"
         variant="ghost"
         disabled={disabled}
@@ -431,14 +431,14 @@ function ComposerOptions() {
           type="button"
           variant="outline"
           size="sm"
-          className="text-muted-foreground aria-pressed:border-primary/40 aria-pressed:bg-primary-soft aria-pressed:text-primary-soft-foreground aria-pressed:hover:bg-primary-soft-hover rounded-full bg-transparent shadow-none"
+          className="text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground aria-pressed:border-primary/25 aria-pressed:bg-primary-soft aria-pressed:text-primary-soft-foreground aria-pressed:hover:bg-primary-soft-hover h-8 rounded-full border-transparent bg-transparent px-2.5 text-[12.5px] font-normal shadow-none"
           aria-label="联网搜索"
           aria-pressed={webSearchEnabled}
           title={webSearchEnabled ? "联网搜索已开启，点击关闭" : "联网搜索已关闭，点击开启"}
           disabled={webSearchDisabled}
           onClick={() => onWebSearchChange(!webSearchEnabled)}
         >
-          <GlobeIcon aria-hidden="true" className="size-4" />
+          <GlobeIcon aria-hidden="true" className="size-3.5" />
           联网搜索
         </Button>
       )}
@@ -470,7 +470,13 @@ function AgentSelector() {
       value={value ?? "select-agent"}
       onValueChange={(value) => onChange(value === "select-agent" ? null : value)}
     >
-      <ModelSelectorTrigger aria-label="选择 Agent" size="sm" variant="ghost" disabled={disabled} />
+      <ModelSelectorTrigger
+        aria-label="选择 Agent"
+        className="text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground h-8 rounded-full px-2.5 text-[12.5px]"
+        size="sm"
+        variant="ghost"
+        disabled={disabled}
+      />
       <ModelSelectorContent searchable />
     </ModelSelectorRoot>
   );

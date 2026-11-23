@@ -80,7 +80,7 @@ export function ProjectOverviewWelcome({
         type="button"
         data-slot="eap_project-instructions-bar"
         onClick={onEditInstructions}
-        className="border-border/80 bg-muted/35 hover:bg-muted/60 focus-visible:ring-ring flex w-full items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-left transition-colors outline-none focus-visible:ring-2"
+        className="border-border/80 bg-foreground/[0.025] hover:bg-foreground/[0.045] focus-visible:ring-ring flex w-full items-start gap-2.5 rounded-2xl border px-4 py-3 text-left transition-colors outline-none focus-visible:ring-2"
       >
         <SlidersHorizontalIcon className="text-muted-foreground mt-0.5 size-4 shrink-0" />
         <div className="min-w-0 flex-1">

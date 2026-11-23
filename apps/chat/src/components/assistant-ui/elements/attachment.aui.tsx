@@ -312,7 +312,7 @@ export const ComposerAddAttachment: FC = () => {
         side="bottom"
         variant="ghost"
         size="icon"
-        className="aui-composer-add-attachment text-muted-foreground hover:text-foreground hover:bg-muted-foreground/15 dark:border-muted-foreground/15 dark:hover:bg-muted-foreground/30 size-7 rounded-full active:scale-[0.96] motion-reduce:transition-none"
+        className="aui-composer-add-attachment text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground size-8 rounded-full transition-[background-color,color,transform] duration-150 active:scale-[0.95] motion-reduce:transition-none"
         aria-label="添加附件"
       >
         <PlusIcon className="aui-attachment-add-icon size-4" />
