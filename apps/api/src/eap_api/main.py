@@ -45,6 +45,7 @@ from eap_api.knowledge_retrieval import router as knowledge_retrieval_router
 from eap_api.knowledge_workflow import router as knowledge_workflow_router
 from eap_api.memory_routes import router as memory_router
 from eap_api.model_config import ModelConfigurationError
+from eap_api.office_templates import admin_router as admin_office_templates_router
 from eap_api.project_routes import router as project_router
 from eap_api.request_context import request_id_context
 from eap_api.resource_public_routes import skill_router, tool_router
@@ -251,6 +252,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(project_router)
         app.include_router(feedback_router)
         app.include_router(admin_feedback_router)
+        app.include_router(admin_office_templates_router)
         app.include_router(sandbox_router)
         app.include_router(workspace_router)
     return app

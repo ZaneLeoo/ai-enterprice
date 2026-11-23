@@ -37,6 +37,12 @@ from eap_api.control_tools import VersionRef, active_tool
 from eap_api.identity import Principal, resolve_principal
 from eap_api.model_adapter import create_chat_model
 from eap_api.model_config import ModelSettings, load_model_settings
+from eap_api.office_templates import (
+    DEFAULT_OFFICE_STYLE,
+    OfficeTemplateFormat,
+    build_office_template_prompt_guidance,
+    get_default_office_style,
+)
 from eap_api.sandbox_service import SandboxService
 from eap_api.secret_vault import unseal
 from eap_api.session_routes import ensure_session_access
@@ -59,7 +65,7 @@ LIVE_JOBS = ("queued", "generating", "executing", "validating", "cancelling")
 CODE_GUIDANCE = """你是办公文件生成器。仅输出一份可直接运行的完整代码，用 python 或 javascript 代码围栏包裹。
 根据用户完整要求和已给数据生成真正可编辑的 Office 文件；不可用整页图片冒充幻灯片/表格。
 EAP 执行环境规定优先于附带格式参考：无网络、不可安装依赖、不可访问宿主或任何凭据。
-预装 Python3.12、python-docx1.2、openpyxl3.1.5、python-pptx1.0.2、Pillow、pypdf、pandas、numpy、matplotlib、seaborn、scipy；
+预装 Python3.12、python-docx1.2、openpyxl3.1.5、python-pptx1.0.2、Pillow、pypdf、pandas、numpy、matplotlib、seaborn、scipy 与内置版式助手 eap_office_kit；
 Node24、docx9.15.3、pptxgenjs4.0.1。仅这些库可用，不存在上游 scripts、markitdown、react-icons、sharp。
 只写 /work/output/result.{format}；临时文件放 /work。输入文件清单见用户消息（包含修改源文件及本轮沙箱数据文件），均在 /work/inputs。
 平台随后自动使用 LibreOffice 重算 Excel 公式、转换 PDF 并生成缩略图，无需你调用这些命令或上游脚本。
@@ -397,10 +403,20 @@ class ArtifactService:
         extra_input_paths: list[str] | None = None,
     ) -> tuple[str, str]:
         skill = (RESOURCE_ROOT / job["format"] / "SKILL.md").read_text(encoding="utf-8")
-        guidance = CODE_GUIDANCE.replace("{format}", job["format"])
-        if job["format"] == "pptx":
+        default_style = DEFAULT_OFFICE_STYLE
+        try:
+            async with self.store.pool.connection() as conn:
+                default_style, _ = await get_default_office_style(conn)
+        except Exception:  # noqa: BLE001 -- fallback cleanly if optional settings query fails.
+            default_style = DEFAULT_OFFICE_STYLE
+        fmt: OfficeTemplateFormat = job["format"]
+        guidance = CODE_GUIDANCE.replace("{format}", fmt)
+        if fmt == "pptx":
             guidance += PRESENTATION_GUIDANCE
-        system = SystemMessage(content=guidance + "\n格式参考：\n" + skill)
+        template_guidance = build_office_template_prompt_guidance(default_style, fmt)
+        system = SystemMessage(
+            content=guidance + "\n" + template_guidance + "\n格式参考：\n" + skill
+        )
         source = (
             f"/work/inputs/{job['source_artifact_id']}.{job['format']}"
             if job.get("source_artifact_id")

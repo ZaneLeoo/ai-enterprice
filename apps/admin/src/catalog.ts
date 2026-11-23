@@ -9,6 +9,11 @@ export type CatalogModelSpec = components["schemas"]["CatalogModelSpec"];
 export type ModelCatalogStatus = components["schemas"]["ModelCatalogStatus"];
 export type ModelCatalogSyncResult = components["schemas"]["ModelCatalogSyncResult"];
 export type SystemDefaultModels = components["schemas"]["SystemDefaultModels"];
+export type OfficeTemplateStyleId = "business_blue" | "minimal_mono" | "executive_report";
+export type OfficeTemplateFormat = "pptx" | "docx" | "xlsx";
+export type OfficeTemplateFormatSpec = components["schemas"]["OfficeTemplateFormatSpec"];
+export type OfficeTemplateStyleView = components["schemas"]["OfficeTemplateStyleView"];
+export type OfficeTemplateCatalogResponse = components["schemas"]["OfficeTemplateCatalogResponse"];
 export type ModelConfig = Required<
   Omit<ModelConfigSchema, "credential_name" | "vision" | "context_window" | "purpose">
 > &

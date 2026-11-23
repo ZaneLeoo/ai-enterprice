@@ -1036,6 +1036,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/admin/office-templates": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Admin Office Templates */
+    get: operations["get_admin_office_templates_api_v1_admin_office_templates_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/admin/office-templates/default": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Update Admin Office Template Default */
+    put: operations["update_admin_office_template_default_api_v1_admin_office_templates_default_put"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/admin/overview": {
     parameters: {
       query?: never;
@@ -4113,6 +4147,110 @@ export interface components {
       enabled?: boolean;
       /** Source Model Id */
       source_model_id?: string | null;
+    };
+    /** OfficeTemplateCatalogResponse */
+    OfficeTemplateCatalogResponse: {
+      /**
+       * Custom Upload Supported
+       * @default false
+       */
+      custom_upload_supported?: boolean;
+      /**
+       * Default Style
+       * @enum {string}
+       */
+      default_style: "business_blue" | "minimal_mono" | "executive_report";
+      /** Styles */
+      styles: components["schemas"]["OfficeTemplateStyleView"][];
+      /** Updated At */
+      updated_at?: string | null;
+    };
+    /** OfficeTemplateDefaultUpdate */
+    OfficeTemplateDefaultUpdate: {
+      /**
+       * Default Style
+       * @enum {string}
+       */
+      default_style: "business_blue" | "minimal_mono" | "executive_report";
+    };
+    /** OfficeTemplateFormatSpec */
+    OfficeTemplateFormatSpec: {
+      /**
+       * Format
+       * @enum {string}
+       */
+      format: "pptx" | "docx" | "xlsx";
+      /** Format Label */
+      format_label: string;
+      /** Helper Functions */
+      helper_functions: string[];
+      /** Layout Components */
+      layout_components: string[];
+      /** Page Spec */
+      page_spec: string;
+      /** Preview Sections */
+      preview_sections: string[];
+      /** Summary */
+      summary: string;
+    };
+    /** OfficeTemplatePalette */
+    OfficeTemplatePalette: {
+      /** Accent */
+      accent: string;
+      /** Border */
+      border: string;
+      /** Chart Colors */
+      chart_colors: string[];
+      /** Ink */
+      ink: string;
+      /** Muted */
+      muted: string;
+      /** Primary */
+      primary: string;
+      /** Primary Dark */
+      primary_dark: string;
+      /** Surface */
+      surface: string;
+    };
+    /** OfficeTemplateStyleView */
+    OfficeTemplateStyleView: {
+      /** Description */
+      description: string;
+      /** Formats */
+      formats: components["schemas"]["OfficeTemplateFormatSpec"][];
+      /**
+       * Id
+       * @enum {string}
+       */
+      id: "business_blue" | "minimal_mono" | "executive_report";
+      /**
+       * Is Default
+       * @default false
+       */
+      is_default?: boolean;
+      /** Name */
+      name: string;
+      palette: components["schemas"]["OfficeTemplatePalette"];
+      /** Suitable For */
+      suitable_for: string[];
+      /** Tagline */
+      tagline: string;
+      typography: components["schemas"]["OfficeTemplateTypography"];
+    };
+    /** OfficeTemplateTypography */
+    OfficeTemplateTypography: {
+      /** Body Pt */
+      body_pt: number;
+      /** Caption Pt */
+      caption_pt: number;
+      /** Cover Title Pt */
+      cover_title_pt: number;
+      /** Font Family */
+      font_family: string;
+      /** Heading Pt */
+      heading_pt: number;
+      /** Line Spacing */
+      line_spacing: string;
     };
     /** OrganizationInput */
     OrganizationInput: {
@@ -14995,6 +15133,212 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ModelView"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  get_admin_office_templates_api_v1_admin_office_templates_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OfficeTemplateCatalogResponse"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  update_admin_office_template_default_api_v1_admin_office_templates_default_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["OfficeTemplateDefaultUpdate"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OfficeTemplateCatalogResponse"];
         };
       };
       /** @description Bad Request */

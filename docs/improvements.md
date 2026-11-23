@@ -1150,4 +1150,18 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 - **Admin/Chat `React.lazy` 按需懒加载与 Rolldown 拆包（`apps/admin/src/App.tsx` / `apps/admin/vite.config.ts` / `apps/chat/src/App.tsx` / `workspace-panel.tsx` / `workspace-panel-content.tsx` / `present-tool.aui.tsx` / `present-renderer.tsx` / `apps/chat/vite.config.ts`）**：
   - Admin 将 12 个功能面板改为 `React.lazy` 并配置 vendor 分包，入口 JS 从 `1,887.01 kB` 降至 `49.27 kB`（gzip `17.51 kB`）；
   - Chat 将设置弹窗、项目弹窗/概览、右侧资料面板内容、Generative UI 渲染器及导出逻辑改为按需加载并配置 vendor 分包，入口 JS 从 `1,654.88 kB` 降至 `501.21 kB`（gzip `119.08 kB`）；同步将本地 `.agents/` 技能目录加入 ESLint/Prettier 忽略清单。
-- **验证**：全量测试与静态门禁通过（Vitest 21 文件 / 122 项含 `theme.test.ts` 3 项、桌面 6 项、API pytest 494 项、RAG 11 项、根路径 lint/format/typecheck/contracts 全绿）；Playwright 桌面端 10 项回归（含更新后的 `memories-settings.spec.ts` 深色持久化验证）全通过；重建 `admin` / `chat` 并通过 `scripts/verify-compose.ps1`；真实浏览器验证 Admin（`8080`）懒加载页签与浅色保持、Chat（`8081`）深色切换/重载持久化/右侧懒加载资料栏及视觉对比度，全程零控制台与 HTTP 404/5xx 报错。提交可通过 `git log -1 --oneline -- apps/chat/src/lib/theme.ts` 查询。
+- **验证**：全量测试与静态门禁通过（Vitest 21 文件 / 122 项含 `theme.test.ts` 3 项、桌面 6 项、API pytest 494 项、RAG 11 项、根路径 lint/format/typecheck/contracts 全绿）；Playwright 桌面端 10 项回归（含更新后的 `memories-settings.spec.ts` 深色持久化验证）全通过；重建 `admin` / `chat` 并通过 `scripts/verify-compose.ps1`；真实浏览器验证 Admin（`8080`）懒加载页签与浅色保持、Chat（`8081`）深色切换/重载持久化/右侧懒加载资料栏及视觉对比度，全程零控制台与 HTTP 404/5xx 报错。提交为 `68592d5`。
+
+## IMP-117 V2-08 办公文档企业模板、沙箱中文版式套件与后台预置模板查看页
+
+2026-11-23，按第二批定稿路线（[v2-roadmap.md](v2-roadmap.md)）完成第 5 项 `V2-08`：
+
+- **沙箱内置中文排版助手库（`infra/artifacts/eap_office_kit.py` + `infra/artifacts/sandbox.Dockerfile`）**：
+  - 在 `eap/sandbox:dev` 镜像预装 `eap_office_kit`（`PYTHONPATH=/opt/eap`），预置「商务蓝」（`#1952E6`，默认）、「现代极简黑白灰」与「稳重汇报风」3 套色板及 `Noto Sans CJK SC` 字体体系；
+  - 提供 `python-pptx`（16:9 封面、章节页、页眉页码、KPI 指标卡、双栏、斑马纹表格与原生图表配色）、`python-docx`（A4 东亚字体、封面编制表、摘要框、KPI 条、跨页重复表头与防断行表格、页码）及 `openpyxl`（主题表头、斑马纹、CJK 双字节自动列宽、冻结表头与横向打印）成套排版函数。
+- **后端配置持久化、管理接口与代码生成注入（`0045_office_template_settings` + `office_templates.py` / `artifact_service.py` / `main.py`）**：
+  - 新建 `control_office_settings` 持久化全局默认风格；新增 `GET /api/v1/admin/office-templates` 与 `PUT /api/v1/admin/office-templates/default`（声明 `custom_upload_supported=False`）；
+  - `ArtifactService.code` 读取默认风格并自动注入色板规范与 `eap_office_kit` 调用指引；同步重新生成 `@eap/contracts`。
+- **管理后台「办公模板」页（`apps/admin/src/OfficeTemplatesPanel.tsx` / `catalog.ts` / `App.tsx`）**：
+  - 在「能力集成」下新增懒加载「办公模板」页，组合 Ant Design 官方组件呈现 3 套预置风格卡片、PPT/Word/Excel 实时色板版式缩略图、详情抽屉与一键切换默认风格（暂不支持自定义母版上传）。
+- **验证**：全量 `pnpm check` 通过（Vitest 122 项、桌面 6 项、API pytest 500 项含新增 `test_office_templates.py` 6 项、RAG 11 项及全部静态检查）；Playwright `office-templates.spec.ts` 通过；重建 `sandbox` / `api` / `worker` / `mcp-knowledge` / `admin` 并迁移至 `0045_office_template_settings`；真实断网只读沙箱 `eap/sandbox:dev` 实测生成三格式文件并经 LibreOffice 导出 PDF 全部成功；真实浏览器（`http://127.0.0.1:8080/?tab=office-templates`）验证 3 套卡片、格式分段预览、详情抽屉、切换默认并整页刷新持久化及切回「商务蓝」，控制台与 HTTP 报错均为 0。提交可通过 `git log -1 --oneline -- apps/api/migrations/versions/0045_office_template_settings.py` 查询。

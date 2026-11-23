@@ -20,6 +20,7 @@ import {
   Building2,
   Cpu,
   ExternalLink,
+  FileSpreadsheet,
   HelpCircle,
   Home,
   LogOut,
@@ -68,6 +69,9 @@ const KnowledgePanel = lazy(() =>
 const UiComponentsPanel = lazy(() =>
   import("./UiComponentsPanel").then((m) => ({ default: m.UiComponentsPanel })),
 );
+const OfficeTemplatesPanel = lazy(() =>
+  import("./OfficeTemplatesPanel").then((m) => ({ default: m.OfficeTemplatesPanel })),
+);
 const DepartmentsPanel = lazy(() =>
   import("./DepartmentsPanel").then((m) => ({ default: m.DepartmentsPanel })),
 );
@@ -99,6 +103,7 @@ type TabKey =
   | "mcp"
   | "knowledge"
   | "ui-components"
+  | "office-templates"
   | "tenants"
   | "organizations"
   | "departments"
@@ -106,7 +111,14 @@ type TabKey =
   | "roles"
   | "feedback";
 
-const INTEGRATION_KEYS: TabKey[] = ["models", "tools", "mcp", "skills", "ui-components"];
+const INTEGRATION_KEYS: TabKey[] = [
+  "models",
+  "tools",
+  "mcp",
+  "skills",
+  "ui-components",
+  "office-templates",
+];
 const GOVERNANCE_KEYS: TabKey[] = [
   "tenants",
   "organizations",
@@ -145,6 +157,11 @@ const TAB_META: Record<TabKey, { title: string; tooltip: string }> = {
   "ui-components": {
     title: "Generative UI",
     tooltip: "管理可在对话中动态渲染的官方图表、指标卡与业务工单组件。",
+  },
+  "office-templates": {
+    title: "办公模板",
+    tooltip:
+      "查看沙箱内置的 PPT / Word / Excel 企业预置排版风格与色板规范，并设置工作空间默认模板风格。",
   },
   tenants: { title: "租户管理", tooltip: "管理登录与数据隔离的租户范围、状态和基础信息。" },
   organizations: { title: "组织管理", tooltip: "管理企业组织资料、部门与人员规模。" },
@@ -636,6 +653,7 @@ function Resources({
             />
           )}
           {activeTab === "ui-components" && <UiComponentsPanel {...props} />}
+          {activeTab === "office-templates" && <OfficeTemplatesPanel />}
           {activeTab === "tenants" && (
             <DirectoryPanel
               key={`tenants-${selectedTenant}`}
@@ -891,6 +909,19 @@ function Console() {
                     <span className="eap-nav-item-label">
                       <Sparkles size={13} />
                       <span>Generative UI</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === "office-templates"}
+                    className={`eap-nav-item ${activeTab === "office-templates" ? "is-active" : ""}`}
+                    style={{ paddingBlock: 5, fontSize: 12.5 }}
+                    onClick={() => setActiveTab("office-templates")}
+                  >
+                    <span className="eap-nav-item-label">
+                      <FileSpreadsheet size={13} />
+                      <span>办公模板</span>
                     </span>
                   </button>
                 </div>
