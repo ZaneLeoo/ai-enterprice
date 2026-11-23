@@ -1283,8 +1283,9 @@ function WorkspaceBody({
                                         EmptyBelow: viewingProject
                                           ? ProjectOverviewSessionsSlot
                                           : undefined,
+                                        dockComposerOnEmpty: Boolean(viewingProject),
                                         composerPlaceholder: viewingProject
-                                          ? `在“${viewingProject.name}”中新建对话…`
+                                          ? `在“${viewingProject.name}”中开始对话…`
                                           : undefined,
                                         ComposerExtra: ComposerOptions,
                                         ComposerEnd: ComposerModelSelector,

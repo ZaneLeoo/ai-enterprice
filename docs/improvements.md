@@ -1204,10 +1204,10 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
   - 新增迁移 `0046_control_tool_icons` 为 `control_tools` 表添加 `icon` 列，并为内置工具与预置 MCP 工具初始化语义化 Lucide 图标；
   - 在 Admin「Tool Registry」卡片左上角图标位直接提供悬停高亮与点击 Popover 弹窗（无需在编辑抽屉加表单项），内置实时英文名搜索与 8 列滚动分批渲染，支持 **Lucide 全库 2,000+ 图标**点选即存（`PATCH /api/v1/admin/tools/{id}`）及一键恢复默认；
   - 后端在 `tool.started` / `tool.completed` / `tool.failed` / `tool.cancelled` 的 SSE payload 中追加 `icon` 字段，同步重新生成 `@eap/contracts`；Chat 端通过同步常用集 + `import("./lucide-full-catalog")` 异步分包按需渲染所选 Lucide 图标，首屏主包零膨胀。
-- **项目功能对齐 Kimi 极简分类与 5 文件夹 3D 轮播（`thread-list.aui.tsx` / `project-overview.tsx` / `session-organization-context.tsx` / `App.tsx`）**：
-  - 前端移除项目自定义指令栏与简介字段，保持项目纯粹用于会话归类；左侧栏「项目」下常驻「新建项目」与扁平项目项（去掉侧栏嵌套会话子列表）；
-  - 点击「新建项目」切换主画布为 Kimi 风格居中创建视图（`新建项目` + `同一件事，都在这里聊` + 5 文件夹 3D 横向轮播切换图标配色 + 单行 `400px` 圆角输入框与输入文字后渐进浮现的深炭黑「创建」按钮）；
-  - 项目主页支持点击左上角大号文件夹徽标原位循环切换图标配色、点击项目标题原位内联重命名。
+- **项目功能 1:1 对齐 Kimi 白底 `AI` 水印文件夹、5 卡片扇形轮播、32 枚彩色贴纸与独立「指令」卡片（`project_service.py` / `project-stickers.tsx` / `project-visuals.tsx` / `project-icon-view.tsx` / `project-overview.tsx` / `thread-list.aui.tsx` / `thread.aui.tsx` / `App.tsx`）**：
+  - 扩展后端 `ProjectIcon` 枚举支持 32 种项目图标并重新生成 `@eap/contracts`；使用矢量 SVG 1:1 绘制 Kimi 纯白线条文件夹（左上斜切圆角顶耳、`1.5px` 柔和浅灰描边、横向内袋折线、左下角压印 **`AI`** 水印、右下角 `+` 号或 32 枚彩色像素/立体贴纸）；
+  - 点击「新建项目」切换主画布为 Kimi 1:1 居中创建视图：`新建项目` + `同一件事，都在这里聊` + **5 卡片扇形倾斜轮播**（`translate3d(±172px, 6px, 0) scale(0.5625) rotate(±4deg)` 与 `translate3d(±296px, 14px, 0) scale(0.394) rotate(±5.5deg)`，点击左右预设文件夹丝滑旋转至中央并自动填入 `内容创作 / 学习研究 / 个人生活 / 工作项目 / 代码开发`）+ `424×40` 无外框浅灰胶囊输入栏与 `62×32` 纯黑「创建」按钮；
+  - 项目主页采用「左上白底文件夹封面（点击弹出 `8×4` 32 枚彩色贴纸选择面板，同步更新左侧栏图标）+ 正下方可原位重命名标题 + 右上独立 **『指令』卡片**（双卡插画 + `"添加指令，让 AI 按照你的偏好回答"`，点击弹出独立指令弹窗）+ 中部双聊天气泡空状态（`"项目里的对话，共享同一份背景 · 让 AI 越来越懂你"`）或对话列表 + 底部固定停靠输入框（`dockComposerOnEmpty`）」布局（不引入与企业知识库/本地工作区重叠的项目文件上传）。
 - **右侧工作区「网页」来源直接新标签页打开（`knowledge-sources.tsx` / `workspace-context.tsx` / `workspace-panel-content.tsx`）**：
   - 去掉右侧工作区内的纯文字 `WebPreview` 摘要预览页；正文内联网页引用、回答底部单条网页来源以及右侧工作区「网页 N」列表项点击后均直接在新标签页打开真实原网页（`target="_blank" rel="noopener noreferrer"`）。
 - **思考链垂线对齐、「显示工具技术详情」开关与「个人记忆」`?` 悬浮提示精简（`run-activity.tsx` / `tool-fallback.aui.tsx` / `settings-dialog.tsx`）**：

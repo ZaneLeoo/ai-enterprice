@@ -2691,7 +2691,39 @@ export interface components {
        * @default folder
        * @enum {string}
        */
-      icon?: "folder" | "briefcase" | "code" | "chart" | "book" | "rocket" | "shield" | "sparkles";
+      icon?:
+        | "folder"
+        | "briefcase"
+        | "code"
+        | "chart"
+        | "book"
+        | "rocket"
+        | "shield"
+        | "sparkles"
+        | "write"
+        | "croissant"
+        | "computer"
+        | "terminal"
+        | "robot"
+        | "coin"
+        | "herb"
+        | "graduation"
+        | "lab"
+        | "joystick"
+        | "search"
+        | "verified"
+        | "money"
+        | "rainbow"
+        | "news"
+        | "lightning"
+        | "trophy"
+        | "target"
+        | "heart"
+        | "globe"
+        | "camera"
+        | "music"
+        | "coffee"
+        | "lightbulb";
       /**
        * Instructions
        * @default
@@ -2708,7 +2740,40 @@ export interface components {
       description?: string | null;
       /** Icon */
       icon?:
-        | ("folder" | "briefcase" | "code" | "chart" | "book" | "rocket" | "shield" | "sparkles")
+        | (
+            | "folder"
+            | "briefcase"
+            | "code"
+            | "chart"
+            | "book"
+            | "rocket"
+            | "shield"
+            | "sparkles"
+            | "write"
+            | "croissant"
+            | "computer"
+            | "terminal"
+            | "robot"
+            | "coin"
+            | "herb"
+            | "graduation"
+            | "lab"
+            | "joystick"
+            | "search"
+            | "verified"
+            | "money"
+            | "rainbow"
+            | "news"
+            | "lightning"
+            | "trophy"
+            | "target"
+            | "heart"
+            | "globe"
+            | "camera"
+            | "music"
+            | "coffee"
+            | "lightbulb"
+          )
         | null;
       /** Instructions */
       instructions?: string | null;
@@ -2738,7 +2803,39 @@ export interface components {
        * @default folder
        * @enum {string}
        */
-      icon?: "folder" | "briefcase" | "code" | "chart" | "book" | "rocket" | "shield" | "sparkles";
+      icon?:
+        | "folder"
+        | "briefcase"
+        | "code"
+        | "chart"
+        | "book"
+        | "rocket"
+        | "shield"
+        | "sparkles"
+        | "write"
+        | "croissant"
+        | "computer"
+        | "terminal"
+        | "robot"
+        | "coin"
+        | "herb"
+        | "graduation"
+        | "lab"
+        | "joystick"
+        | "search"
+        | "verified"
+        | "money"
+        | "rainbow"
+        | "news"
+        | "lightning"
+        | "trophy"
+        | "target"
+        | "heart"
+        | "globe"
+        | "camera"
+        | "music"
+        | "coffee"
+        | "lightbulb";
       /** Id */
       id: string;
       /**

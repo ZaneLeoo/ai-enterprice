@@ -31,7 +31,6 @@ import { RunActivity, type RunActivityEntry, type RunActivityStatus } from "./ru
 import { ToolFallback } from "./tool-fallback.aui";
 import { ToolGroupContent, ToolGroupRoot, ToolGroupTrigger } from "./tool-group.aui";
 import { TooltipIconButton } from "./tooltip-icon-button";
-import { BrandMark } from "../../brand-mark";
 import { Button } from "../../ui/button";
 import { Skeleton } from "../../ui/skeleton";
 import { cn } from "../../../lib/utils";
@@ -182,8 +181,10 @@ export type ThreadComponents = {
   MessageAfter?: ComponentType<{ messageId: string; role: string }> | undefined;
   /** Optional content rendered at the top of the message group (e.g. fallback context summary banner). */
   ThreadTop?: ComponentType | undefined;
-  /** Optional content rendered below the composer when the thread is empty (e.g. Project Overview chat list). */
+  /** Optional content rendered below the welcome header when the thread is empty (e.g. Project Overview chat list). */
   EmptyBelow?: ComponentType | undefined;
+  /** Keep the composer docked at the bottom even when the thread has 0 messages (used by Project Overview). */
+  dockComposerOnEmpty?: boolean | undefined;
   /** Optional override placeholder for the empty-thread composer input. */
   composerPlaceholder?: string | undefined;
 };
@@ -270,7 +271,9 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
     ThreadNotice,
     ThreadTop,
     EmptyBelow,
+    dockComposerOnEmpty = false,
   } = useContext(ThreadComponentsContext);
+  const centerEmptyComposer = isEmpty && !dockComposerOnEmpty;
 
   return (
     <ThreadPrimitive.Root
@@ -290,12 +293,19 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
         <div
           className={cn(
             "mx-auto flex w-full max-w-(--thread-max-width) flex-1 flex-col px-5 pt-4",
-            isEmpty && "justify-center",
+            centerEmptyComposer && "justify-center",
           )}
         >
           <AuiIf condition={isNewChatView}>
             <Welcome />
           </AuiIf>
+          {dockComposerOnEmpty && EmptyBelow && (
+            <AuiIf condition={isNewChatView}>
+              <div className="flex min-h-0 flex-1 flex-col">
+                <EmptyBelow />
+              </div>
+            </AuiIf>
+          )}
           <AuiIf condition={isHistoryLoadingView}>
             <ThreadHistorySkeleton />
           </AuiIf>
@@ -310,10 +320,10 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
           <ThreadPrimitive.ViewportFooter
             className={cn(
               "aui-thread-viewport-footer bg-background relative flex flex-col gap-3 overflow-visible pb-4 md:pb-5",
-              !isEmpty && "sticky bottom-0 mt-auto pt-1.5",
+              !centerEmptyComposer && "sticky bottom-0 mt-auto pt-1.5",
             )}
           >
-            {!isEmpty && (
+            {!centerEmptyComposer && (
               <div
                 aria-hidden="true"
                 className="from-background pointer-events-none absolute inset-x-0 -top-7 h-7 bg-gradient-to-t to-transparent"
@@ -328,7 +338,7 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
                 <ThreadSuggestions />
               </AuiIf>
             </ComposerPanel>
-            {EmptyBelow && (
+            {!dockComposerOnEmpty && EmptyBelow && (
               <AuiIf condition={isNewChatView}>
                 <EmptyBelow />
               </AuiIf>
@@ -535,13 +545,9 @@ const ThreadScrollToBottom: FC = () => {
 const ThreadWelcome: FC = () => {
   return (
     <div className="aui-thread-welcome-root mb-7 flex flex-col items-center gap-2 px-2 text-center">
-      <BrandMark className="fade-in zoom-in-95 animate-in fill-mode-both mb-1 size-10 rounded-[11px] shadow-[0_6px_18px_-8px_rgba(25,82,230,0.45)] duration-200" />
       <h2 className="aui-thread-welcome-message-inner fade-in slide-in-from-bottom-1 animate-in fill-mode-both text-[26px] leading-tight font-semibold tracking-[-0.02em] duration-200">
         今天要处理哪件事？
       </h2>
-      <p className="text-muted-foreground fade-in slide-in-from-bottom-1 animate-in fill-mode-both text-[13.5px] duration-300">
-        描述你手上的业务问题、上传文档，或直接点选常用任务开始
-      </p>
     </div>
   );
 };

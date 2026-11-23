@@ -162,6 +162,7 @@ test.describe("V2-24 项目文件夹与会话置顶", () => {
         const projectId = projectMatch[1]!;
         const body = request.postDataJSON() as {
           name?: string;
+          instructions?: string;
           icon?: string;
           color?: string;
         };
@@ -170,6 +171,7 @@ test.describe("V2-24 项目文件夹与会话置顶", () => {
             ? {
                 ...p,
                 ...(body.name !== undefined ? { name: body.name } : {}),
+                ...(body.instructions !== undefined ? { instructions: body.instructions } : {}),
                 ...(body.icon !== undefined ? { icon: body.icon } : {}),
                 ...(body.color !== undefined ? { color: body.color } : {}),
               }
@@ -360,30 +362,44 @@ test.describe("V2-24 项目文件夹与会话置顶", () => {
 
     await page.goto(chatUrl);
 
-    // 1. 左侧栏点击「新建项目」进入 Kimi 风格新建项目视图（5 文件夹轮播 + 单行圆角输入框）
+    // 1. 左侧栏点击「新建项目」进入 Kimi 风格新建项目视图（5 文件夹扇形轮播 + 点击预设自动填词 + 无框浅灰输入胶囊）
     await page.locator('[data-slot="eap_projects-empty-create"]').click();
     const createView = page.locator('[data-slot="eap_project-create-view"]');
     await expect(createView).toBeVisible();
     await expect(createView).toContainText("新建项目");
     await expect(createView).toContainText("同一件事，都在这里聊");
 
-    await createView.getByRole("radio", { name: "研发技术" }).click();
+    await createView.getByRole("radio", { name: "代码开发" }).click();
+    await expect(createView.getByLabel("项目名称")).toHaveValue("代码开发");
     await createView.getByLabel("项目名称").fill("华东供应链专项");
     await createView.getByRole("button", { name: "创建项目" }).click();
     await expect(createView).toBeHidden();
 
-    // 2. 右侧打开极简「项目主页」展示可点击切换的文件夹图标、可内联修改的项目标题与 `在“...”中新建对话…` 输入框
+    // 2. 右侧打开 Kimi 风格「项目主页」展示白底文件夹封面、独立「指令」卡片与底部固定输入框
     const overviewHeader = page.locator('[data-slot="eap_project-overview-header"]');
     await expect(overviewHeader).toContainText("华东供应链专项");
-    await expect(page.locator('[data-slot="eap_project-instructions-bar"]')).toHaveCount(0);
+
+    const instructionsBar = page.locator('[data-slot="eap_project-instructions-bar"]');
+    await expect(instructionsBar).toContainText("指令");
+    await expect(instructionsBar).toContainText("添加指令，让 AI 按照你的偏好回答");
+    await instructionsBar.click();
+
+    const instructionsDialog = page.locator('[data-slot="eap_project-instructions-dialog"]');
+    await expect(instructionsDialog).toBeVisible();
+    await instructionsDialog
+      .getByLabel("项目专属指令")
+      .fill("结论先行，所有金额统一以万元保留两位小数。");
+    await instructionsDialog.getByRole("button", { name: "保存" }).click();
+    await expect(instructionsDialog).toBeHidden();
+    await expect(instructionsBar).toContainText("结论先行，所有金额统一以万元保留两位小数。");
 
     const composer = page.getByRole("textbox", { name: "发送给工作助手" });
-    await expect(composer).toHaveAttribute("placeholder", "在“华东供应链专项”中新建对话…");
+    await expect(composer).toHaveAttribute("placeholder", "在“华东供应链专项”中开始对话…");
     await expect(page.locator('[data-slot="eap_project-overview-sessions"]')).toContainText(
-      "项目内对话（0）",
+      "项目里的对话，共享同一份背景",
     );
     await expect(page.locator('[data-slot="eap_project-overview-sessions"]')).toContainText(
-      "同一件事，都在这里聊",
+      "让 AI 越来越懂你",
     );
 
     // 3. 直接在项目主页发送消息创建项目内对话，顶栏出现项目面包屑
