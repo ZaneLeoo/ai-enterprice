@@ -70,7 +70,7 @@
 |                         | `V2-26` | 后端 `models.dev` 唯一能力源、全端能力过滤与默认模型落库      | 成本与治理 | 卸载前端 `model-bank`，后端统一实时同步 `models.dev` 并落库默认模型         |   S    | `[x] 已完成` |
 | **P2 高阶自主 Agent**   | `V2-10` | 受控 Python 数据分析沙箱（Code Interpreter）                  | 自主能力   | 读 Excel/CSV 做清洗、统计、建模与出图，解决大模型“算数不准”                 |   L    | `[x] 已完成` |
 |                         | `V2-11` | 子 Agent 委派与复杂长任务（Subagents / Deep Research）        | 自主能力   | 并行读多份长文档/本地目录并汇总深度报告，放开受控步数与上下文隔离           |   L    |    `[ ]`     |
-|                         | `V2-12` | 定时任务与主动触发（Schedule / Trigger）                      | 自主能力   | 对标 Claude Cowork/OpenClaw，实现定时巡检、早报汇总与事件推送               |  M–L   |    `[ ]`     |
+|                         | `V2-12` | 定时任务与主动触发（Schedule / Trigger）                      | 自主能力   | 对标 Kimi 定时任务：5 档周期、RunWorker 调度、双列卡片与右侧任务历史抽屉    |  M–L   | `[x] 已完成` |
 |                         | `V2-13` | 桌面端受控命令执行（Local Shell，可选开关）                   | 自主能力   | 面向研发/运维/数据岗，在授权目录内审批执行脚本与批处理                      |   M    |    `[ ]`     |
 |                         | `V2-14` | 可执行 Skill 扩展与团队 Skill 共享                            | 生态扩展   | 让 Skill 从纯文档升级为参数化 SOP / 受控脚本与团队复用资产                  |  M–L   |    `[ ]`     |
 |                         | `V2-15` | 轻量可视化 Workflow 编排                                      | 平台能力   | 对标 Dify/Coze，为固定业务流程提供确定性多步节点编排                        |   L    |    `[ ]`     |
@@ -211,10 +211,10 @@
 
 #### `V2-12` 定时任务与主动触发（Schedule / Trigger）
 
-- **现状差距**：目前仅支持对话式被动触发。
-- **核心交付**：
-  - 支持用户或管理员配置定时 Run（如“每周五 17:00 汇总本周工单与进展生成周报”），基于现有 Worker + 调度器执行并持久化为独立会话结果。
-  - 配合企微/钉钉/飞书 Webhook 或站内通知，实现结果主动触达。
+- **已交付范围（IMP-121，2026-11-23）**：
+  - 后端新增迁移 `0047_scheduled_tasks`（`scheduled_tasks`、`scheduled_task_runs` 与 `chat_sessions.scheduled_task_id` / `promoted_to_history`）、`ScheduleService` 与 `/api/v1/scheduled-tasks` REST 接口；在现有 `RunWorker` 内接入轻量 `SchedulePoller` 协程（`FOR UPDATE SKIP LOCKED` 原子抢占 + 确定性幂等键），自动剥离无人值守阻塞工具（`ask_user_question` / `local_workspace`），并支持单用户配额（总计 20 / 启用 10）、并发防重（`skipped_busy`）、连续 5 次失败自动暂停与 Worker 重启对账。
+  - Chat 端全面对齐 Kimi `/tasks` 极简视觉：侧栏「定时任务」入口与未读蓝点、居中 `800px` 双列卡片网格、5 档结构化周期弹窗（`每天 / 工作日 / 每周 / 每月 / 不重复`，5 分钟步进时间选择器与频率感知默认过期日期）、右侧悬浮「定时任务 / 任务历史」抽屉、结果会话顶栏面包屑与圆形抽屉开关按钮；定时结果会话默认集中收纳在任务历史中不刷屏左侧「最近」，用户追问或置顶后自动浮现到常规历史列表。
+  - 按负责人本轮精简决策，暂不引入「通过会话创建」与外部群机器人 Webhook 推送，后续按需扩展。
 
 #### `V2-13` 桌面端受控命令执行（Local Shell，可选开关）
 

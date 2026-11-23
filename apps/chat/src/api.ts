@@ -33,9 +33,19 @@ export type ChatProjectCreate = components["schemas"]["ChatProjectCreateInput"];
 export type ChatProjectUpdate = components["schemas"]["ChatProjectUpdateInput"];
 export type ProjectIcon = NonNullable<ChatProject["icon"]>;
 export type ProjectColor = NonNullable<ChatProject["color"]>;
+export type ScheduledTask = components["schemas"]["ScheduledTaskView"];
+export type ScheduledTaskList = components["schemas"]["ScheduledTaskListView"];
+export type ScheduledTaskRun = components["schemas"]["ScheduledTaskRunView"];
+export type ScheduledTaskCreate = components["schemas"]["ScheduledTaskCreateInput"];
+export type ScheduledTaskUpdate = components["schemas"]["ScheduledTaskUpdateInput"];
+export type ScheduleFrequency = ScheduledTask["frequency"];
+export type ScheduledTaskStatus = ScheduledTask["status"];
+export type ScheduledTaskRunStatus = ScheduledTaskRun["status"];
 export type SessionPatch = components["schemas"]["SessionPatch"];
 export type Session = Pick<SessionView, "id" | "title" | "updated_at" | "agent_id" | "status"> &
-  Partial<Pick<SessionView, "project_id" | "pinned_at">>;
+  Partial<
+    Pick<SessionView, "project_id" | "pinned_at" | "scheduled_task_id" | "promoted_to_history">
+  >;
 export type ChatMessage = Pick<ChatMessageView, "id" | "role" | "content" | "status" | "run_id"> &
   Partial<Pick<ChatMessageView, "created_at" | "attachments">>;
 export type Run = Pick<
@@ -261,6 +271,52 @@ export async function deleteProject(projectId: string): Promise<void> {
   await api<void>(`/projects/${encodeURIComponent(projectId)}`, { method: "DELETE" });
 }
 
+export async function listScheduledTasks(): Promise<ScheduledTaskList> {
+  return api<ScheduledTaskList>("/scheduled-tasks");
+}
+
+export async function createScheduledTask(input: ScheduledTaskCreate): Promise<ScheduledTask> {
+  return api<ScheduledTask>("/scheduled-tasks", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateScheduledTask(
+  taskId: string,
+  patch: ScheduledTaskUpdate,
+): Promise<ScheduledTask> {
+  return api<ScheduledTask>(`/scheduled-tasks/${encodeURIComponent(taskId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteScheduledTask(taskId: string): Promise<void> {
+  await api<void>(`/scheduled-tasks/${encodeURIComponent(taskId)}`, { method: "DELETE" });
+}
+
+export async function triggerScheduledTask(taskId: string): Promise<ScheduledTaskRun> {
+  return api<ScheduledTaskRun>(`/scheduled-tasks/${encodeURIComponent(taskId)}/run`, {
+    method: "POST",
+  });
+}
+
+export async function listScheduledTaskRuns(
+  taskId: string,
+  limit = 50,
+): Promise<ScheduledTaskRun[]> {
+  return api<ScheduledTaskRun[]>(
+    `/scheduled-tasks/${encodeURIComponent(taskId)}/runs?limit=${encodeURIComponent(String(limit))}`,
+  );
+}
+
+export async function markScheduledTaskRead(taskId: string): Promise<ScheduledTask> {
+  return api<ScheduledTask>(`/scheduled-tasks/${encodeURIComponent(taskId)}/read`, {
+    method: "POST",
+  });
+}
+
 export async function patchSession(sessionId: string, patch: SessionPatch): Promise<Session> {
   return api<Session>(`/sessions/${encodeURIComponent(sessionId)}`, {
     method: "PATCH",
@@ -327,6 +383,16 @@ export const controlErrors: Record<string, string> = {
   project_not_found: "该项目不存在或无权访问。",
   project_limit_exceeded: "个人项目数量已达上限（最多 50 个），请先清理不再使用的项目。",
   projects_unavailable: "项目文件夹服务尚未就绪。",
+  scheduled_task_not_found: "定时任务不存在或无权访问。",
+  scheduled_task_limit_exceeded: "个人定时任务数量已达上限（最多 20 个），请先清理旧任务。",
+  scheduled_task_active_limit_exceeded:
+    "同时启用的定时任务已达上限（最多 10 个），请先暂停部分任务。",
+  scheduled_task_busy: "该定时任务正在执行中，请等待当前运行完成。",
+  schedules_unavailable: "定时任务服务尚未就绪。",
+  schedule_time_in_past: "一次性任务的执行时间必须晚于当前时间。",
+  schedule_expired: "过期时间必须晚于下一次执行时间。",
+  invalid_timezone: "不支持的时区设置。",
+  invalid_run_time: "执行时间格式必须为 HH:MM。",
 };
 
 export function errorText(error: unknown): string {

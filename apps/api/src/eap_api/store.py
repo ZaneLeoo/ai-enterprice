@@ -49,6 +49,8 @@ class ChatStore:
         agent_id: str | None = None,
         *,
         project_id: str | None = None,
+        scheduled_task_id: str | None = None,
+        promoted_to_history: bool = True,
     ) -> dict[str, Any]:
         async with self.pool.connection() as conn, conn.transaction():
             if project_id is not None:
@@ -58,19 +60,38 @@ class ChatStore:
                 )
                 if await pcur.fetchone() is None:
                     raise StoreError("project_not_found", 404)
-            cursor = await conn.execute(
-                "INSERT INTO chat_sessions(id,tenant_id,user_id,thread_id,title,agent_id,project_id) "
-                "VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING *",
-                (
-                    str(uuid4()),
-                    identity.tenant_id,
-                    identity.user_id,
-                    str(uuid4()),
-                    title,
-                    agent_id,
-                    project_id,
-                ),
-            )
+            if scheduled_task_id is None and promoted_to_history:
+                cursor = await conn.execute(
+                    "INSERT INTO chat_sessions(id,tenant_id,user_id,thread_id,title,agent_id,project_id) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING *",
+                    (
+                        str(uuid4()),
+                        identity.tenant_id,
+                        identity.user_id,
+                        str(uuid4()),
+                        title,
+                        agent_id,
+                        project_id,
+                    ),
+                )
+            else:
+                cursor = await conn.execute(
+                    "INSERT INTO chat_sessions("
+                    "id,tenant_id,user_id,thread_id,title,agent_id,project_id,"
+                    "scheduled_task_id,promoted_to_history) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
+                    (
+                        str(uuid4()),
+                        identity.tenant_id,
+                        identity.user_id,
+                        str(uuid4()),
+                        title,
+                        agent_id,
+                        project_id,
+                        scheduled_task_id,
+                        promoted_to_history,
+                    ),
+                )
             row = await cursor.fetchone()
             assert row is not None
             if project_id is not None:
@@ -79,6 +100,14 @@ class ChatStore:
                     (project_id,),
                 )
             return row
+
+    async def promote_session(self, session_id: str, identity: Identity) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE chat_sessions SET promoted_to_history=true "
+                "WHERE id=%s AND tenant_id=%s AND user_id=%s AND NOT promoted_to_history",
+                (session_id, identity.tenant_id, identity.user_id),
+            )
 
     async def list_sessions(
         self,
@@ -97,7 +126,7 @@ class ChatStore:
                 pattern = f"%{escaped}%"
                 cursor = await conn.execute(
                     "SELECT *, CASE WHEN archived_at IS NULL THEN 'regular' ELSE 'archived' END AS status "
-                    "FROM chat_sessions WHERE tenant_id=%s AND user_id=%s AND title ILIKE %s ESCAPE '\\' "
+                    "FROM chat_sessions WHERE tenant_id=%s AND user_id=%s AND promoted_to_history AND title ILIKE %s ESCAPE '\\' "
                     "ORDER BY (pinned_at IS NULL), pinned_at DESC NULLS LAST, updated_at DESC, id DESC "
                     "LIMIT %s OFFSET %s",
                     (identity.tenant_id, identity.user_id, pattern, safe_limit, safe_offset),
@@ -105,7 +134,7 @@ class ChatStore:
             else:
                 cursor = await conn.execute(
                     "SELECT *, CASE WHEN archived_at IS NULL THEN 'regular' ELSE 'archived' END AS status "
-                    "FROM chat_sessions WHERE tenant_id=%s AND user_id=%s "
+                    "FROM chat_sessions WHERE tenant_id=%s AND user_id=%s AND promoted_to_history "
                     "ORDER BY (pinned_at IS NULL), pinned_at DESC NULLS LAST, updated_at DESC, id DESC "
                     "LIMIT %s OFFSET %s",
                     (identity.tenant_id, identity.user_id, safe_limit, safe_offset),
@@ -167,9 +196,18 @@ class ChatStore:
             else:
                 pin_expr = "pinned_at"
             touch_updated = "now()" if title is not None else "updated_at"
+            promote_expr = (
+                "true"
+                if (
+                    pinned is True
+                    or title is not None
+                    or (update_project and next_project is not None)
+                )
+                else "promoted_to_history"
+            )
             cursor = await conn.execute(
                 f"UPDATE chat_sessions SET title=%s, project_id=%s, pinned_at={pin_expr}, "
-                f"updated_at={touch_updated} "
+                f"promoted_to_history={promote_expr}, updated_at={touch_updated} "
                 "WHERE id=%s AND tenant_id=%s AND user_id=%s RETURNING *",
                 (next_title, next_project, session_id, identity.tenant_id, identity.user_id),
             )

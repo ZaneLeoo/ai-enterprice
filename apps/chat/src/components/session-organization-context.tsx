@@ -7,11 +7,14 @@ export type SessionOrganizationValue = {
   activeSessionId: string | null;
   viewingProjectId: string | null;
   creatingProject?: boolean;
+  viewingScheduledTasks: boolean;
+  scheduledTasksUnreadCount: number;
   hasMoreSessions: boolean;
   loadingMoreSessions: boolean;
   onLoadMoreSessions: () => Promise<void>;
   onSearchSessions: (query: string) => void;
   onSelectProject: (projectId: string) => void;
+  onOpenScheduledTasks: () => void;
   onSelectSession: (sessionId: string) => void;
   onOpenCreateProject: () => void;
   onOpenEditProject: (project: ChatProject, focusInstructions?: boolean) => void;

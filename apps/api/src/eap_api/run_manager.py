@@ -46,6 +46,7 @@ from eap_api.run_store import RunStore
 from eap_api.runtime_bindings import bound_tools, tool_refs_for_ui
 from eap_api.sandbox_contract import SANDBOX_TOOL_ID, SANDBOX_TOOL_NAME
 from eap_api.sandbox_service import SandboxService
+from eap_api.schedule_service import ScheduleService
 from eap_api.secret_vault import unseal
 from eap_api.store import ChatStore, Identity, StoreError
 from eap_api.web_contract import WEB_TOOL_IDS
@@ -76,6 +77,7 @@ class RunManager:
         self.compaction = ContextCompactionService(store, settings)
         self.memories = MemoryService(store, settings)
         self.projects = ProjectService(store)
+        self.schedules = ScheduleService(store, submit_run=self.submit)
         self.feedback = FeedbackService(store)
         self.attachments = AttachmentService(store, settings)
         self.sandbox = SandboxService(
@@ -98,6 +100,7 @@ class RunManager:
                 self.owner = None
                 raise RuntimeError("Only one Run Worker process may own this database")
             await self.runs.recover_worker()
+            await self.schedules.reconcile_interrupted_runs()
         else:
             # The API serves multiple HTTP instances in the future. It does not own the
             # execution lock and never marks a Worker-owned Run as interrupted.
@@ -117,12 +120,20 @@ class RunManager:
         attachment_ids: list[str] | None = None,
         edit_message_id: str | None = None,
         regenerate_run_id: str | None = None,
+        scheduled_mode: bool = False,
+        scheduled_task_id: str | None = None,
+        scheduled_task_run_id: str | None = None,
     ) -> dict[str, Any]:
         resolved_vision: list[bool] = [False]
 
         async def snapshot(
             conn: AsyncConnection[dict[str, Any]], session: dict[str, Any]
         ) -> dict[str, Any]:
+            if not scheduled_mode and session.get("promoted_to_history") is False:
+                await conn.execute(
+                    "UPDATE chat_sessions SET promoted_to_history=true WHERE id=%s",
+                    (session_id,),
+                )
             selected = await resolve_agent_for_principal(conn, session.get("agent_id"), principal)
             model_row = await select_agent_model(conn, selected, model_id)
             model = ModelConfig.model_validate(model_row["config"]).runtime_settings(
@@ -135,7 +146,13 @@ class RunManager:
             refs = tool_refs_for_ui(refs, ui_components)
             if not web_search_enabled:
                 refs = [ref for ref in refs if ref.id not in WEB_TOOL_IDS]
-            if workspace_id is not None:
+            if scheduled_mode:
+                refs = [
+                    ref
+                    for ref in refs
+                    if ref.id not in {WORKSPACE_TOOL_ID, "builtin:ask_user_question"}
+                ]
+            elif workspace_id is not None:
                 if not any(ref.id == WORKSPACE_TOOL_ID for ref in refs):
                     raise ControlError(
                         403,
@@ -145,7 +162,7 @@ class RunManager:
                 await self.workspace.require(principal.identity, workspace_id, session_id)
             else:
                 refs = [ref for ref in refs if ref.id != WORKSPACE_TOOL_ID]
-            return {
+            snap: dict[str, Any] = {
                 "model": model.name,
                 "provider": model.resolved_provider,
                 "thinking": model.thinking if model.resolved_provider == "deepseek" else None,
@@ -164,6 +181,11 @@ class RunManager:
                     "username": principal.username,
                 },
             }
+            if scheduled_task_id:
+                snap["scheduled_task_id"] = scheduled_task_id
+            if scheduled_task_run_id:
+                snap["scheduled_task_run_id"] = scheduled_task_run_id
+            return snap
 
         async def prepare_attachments(
             conn: AsyncConnection[dict[str, Any]],
@@ -236,11 +258,18 @@ class RunManager:
             await self.runs.emit(run["id"], kind, data)
 
         token = event_sink.set(sink)
+        raw_task_run_id = run.get("snapshot", {}).get("scheduled_task_run_id")
+        scheduled_task_run_id = (
+            raw_task_run_id if isinstance(raw_task_run_id, str) and raw_task_run_id else None
+        )
+        schedules: ScheduleService | None = getattr(self, "schedules", None)
         try:
             if claimed and await self.runs.status(run["id"]) != "running":
                 return
             if not claimed and not await self.runs.start(run["id"], resume=resume):
                 return
+            if scheduled_task_run_id and schedules is not None:
+                await schedules.mark_run_running(scheduled_task_run_id)
             snapshot = run["snapshot"]
             workspace_id = (
                 str(snapshot["workspace_id"])
@@ -467,27 +496,58 @@ class RunManager:
                     images=turn_images or None,
                 )
                 await self.runs.finish(run["id"], "succeeded", final_output=reply.reply)
+                if scheduled_task_run_id and schedules is not None:
+                    await schedules.sync_run_terminal(
+                        scheduled_task_run_id,
+                        status="succeeded",
+                        output_text=reply.reply,
+                    )
                 aux_model = await self._resolve_auxiliary_model(model)
                 self._schedule_compaction(run["session_id"], identity, aux_model)
-                if not self.stopping:
+                if not self.stopping and not scheduled_task_run_id:
                     self.memories.schedule_turn(
                         run["session_id"], identity, aux_model, str(run["input"]), reply.reply
                     )
         except AgentPaused:
             pass
         except asyncio.CancelledError:
-            await self.runs.finish(
-                run["id"],
-                "interrupted" if self.stopping else "cancelled",
-                "service_restarted" if self.stopping else None,
+            terminal_status: Literal["interrupted", "cancelled"] = (
+                "interrupted" if self.stopping else "cancelled"
             )
+            error_code = "service_restarted" if self.stopping else None
+            await self.runs.finish(run["id"], terminal_status, error_code)
+            if scheduled_task_run_id and schedules is not None:
+                await schedules.sync_run_terminal(
+                    scheduled_task_run_id,
+                    status=terminal_status,
+                    error_code=error_code,
+                )
         except (TimeoutError, AgentRunError) as error:
             code = error.code if isinstance(error, AgentRunError) else "agent_timeout"
             await self.runs.finish(run["id"], "failed", code)
+            if scheduled_task_run_id and schedules is not None:
+                await schedules.sync_run_terminal(
+                    scheduled_task_run_id,
+                    status="failed",
+                    error_code=code,
+                )
         except ControlError as error:
             await self.runs.finish(run["id"], "failed", error.code)
+            if scheduled_task_run_id and schedules is not None:
+                await schedules.sync_run_terminal(
+                    scheduled_task_run_id,
+                    status="failed",
+                    error_code=error.code,
+                    error_message=error.message,
+                )
         except Exception:  # noqa: BLE001 -- persistence boundary must never leak tool/model credentials.
             await self.runs.finish(run["id"], "failed", "runtime_error")
+            if scheduled_task_run_id and schedules is not None:
+                await schedules.sync_run_terminal(
+                    scheduled_task_run_id,
+                    status="failed",
+                    error_code="runtime_error",
+                )
         finally:
             async with self.store.pool.connection() as conn:
                 await conn.execute(
@@ -554,7 +614,12 @@ class RunManager:
             # Runner outages leave child cleanup pending; they must not keep
             # the parent model streaming after the user has pressed Stop.
             await self.runs.finish(run_id, "cancelled")
-        return await self.runs.get(run_id, identity)
+        cancelled = await self.runs.get(run_id, identity)
+        raw_task_run_id = cancelled.get("snapshot", {}).get("scheduled_task_run_id")
+        schedules: ScheduleService | None = getattr(self, "schedules", None)
+        if isinstance(raw_task_run_id, str) and raw_task_run_id and schedules is not None:
+            await schedules.sync_run_terminal(raw_task_run_id, status="cancelled")
+        return cancelled
 
     async def _resolve_auxiliary_model(self, fallback: ModelSettings) -> ModelSettings:
         try:

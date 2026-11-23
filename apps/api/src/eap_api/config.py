@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     run_worker_concurrency: int = Field(default=1, ge=1, le=8)
     run_worker_poll_seconds: float = Field(default=0.25, ge=0.05, le=5)
     run_worker_lease_seconds: int = Field(default=60, ge=15, le=300)
+    schedule_poll_seconds: float = Field(default=15.0, ge=1.0, le=300.0)
     desktop_latest_version: str = "0.2.0"
     desktop_min_version: str = "0.1.0"
     desktop_download_url: str = ""

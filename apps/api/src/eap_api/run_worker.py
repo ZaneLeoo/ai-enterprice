@@ -19,6 +19,7 @@ class RunWorker:
 
     async def run_forever(self) -> None:
         active: dict[str, asyncio.Task[None]] = {}
+        schedule_task = asyncio.create_task(self._poll_schedules(), name="eap-schedule-poller")
         try:
             while not self.stopping:
                 await self._maintain(active)
@@ -39,12 +40,32 @@ class RunWorker:
                     )
                 await asyncio.sleep(self.manager.settings.run_worker_poll_seconds)
         finally:
+            schedule_task.cancel()
             for task in active.values():
                 task.cancel()
-            await asyncio.gather(*active.values(), return_exceptions=True)
+            await asyncio.gather(schedule_task, *active.values(), return_exceptions=True)
+
+    async def _poll_schedules(self) -> None:
+        schedules = getattr(self.manager, "schedules", None)
+        if schedules is None:
+            return
+        poll_interval = getattr(self.manager.settings, "schedule_poll_seconds", 15.0)
+        while not self.stopping:
+            try:
+                await schedules.poll_due_tasks()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 -- poller failure must not crash the run worker.
+                logger.warning('{"event":"run_worker.schedule_poll_failed"}')
+            await asyncio.sleep(poll_interval)
 
     async def _execute(self, run: dict[str, Any]) -> None:
         run_id = str(run["id"])
+        raw_task_run_id = run.get("snapshot", {}).get("scheduled_task_run_id")
+        task_run_id = (
+            raw_task_run_id if isinstance(raw_task_run_id, str) and raw_task_run_id else None
+        )
+        schedules = getattr(self.manager, "schedules", None)
         try:
             model, limits = await self.manager.model_for_run(run)
             await self.manager.execute(
@@ -52,9 +73,22 @@ class RunWorker:
             )
         except ControlError as error:
             await self.manager.runs.finish(run_id, "failed", error.code)
+            if task_run_id and schedules is not None:
+                await schedules.sync_run_terminal(
+                    task_run_id,
+                    status="failed",
+                    error_code=error.code,
+                    error_message=error.message,
+                )
         except Exception:  # noqa: BLE001 -- worker boundary must not expose credentials.
             logger.warning('{"event":"run_worker.dispatch_failed"}')
             await self.manager.runs.finish(run_id, "failed", "runtime_error")
+            if task_run_id and schedules is not None:
+                await schedules.sync_run_terminal(
+                    task_run_id,
+                    status="failed",
+                    error_code="runtime_error",
+                )
 
     async def _maintain(self, active: dict[str, asyncio.Task[None]]) -> None:
         for run_id, task in list(active.items()):

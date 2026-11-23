@@ -22,6 +22,7 @@ import {
   useAuiState,
 } from "@assistant-ui/react";
 import {
+  AlarmClockCheckIcon,
   ArchiveIcon,
   ArchiveRestoreIcon,
   CheckIcon,
@@ -119,6 +120,30 @@ export const ThreadList: FC = () => {
   return (
     <ThreadListRoot>
       <ThreadListNew />
+      {org && (
+        <button
+          type="button"
+          data-slot="eap_sidebar-scheduled-tasks-nav"
+          data-active={org.viewingScheduledTasks ? "" : undefined}
+          onClick={org.onOpenScheduledTasks}
+          className="hover:bg-sidebar-accent data-active:bg-sidebar-accent-active data-active:text-sidebar-accent-foreground data-active:font-medium text-sidebar-foreground focus-visible:ring-ring mt-0.5 flex h-9 w-full items-center justify-between gap-2 rounded-[10px] px-2.5 text-left text-[13.5px] transition-colors outline-none focus-visible:ring-2"
+        >
+          <span className="flex min-w-0 items-center gap-2.5">
+            <AlarmClockCheckIcon
+              aria-hidden="true"
+              className="text-muted-foreground size-4 shrink-0"
+            />
+            <span className="truncate">定时任务</span>
+          </span>
+          {org.scheduledTasksUnreadCount > 0 && (
+            <span
+              data-slot="eap_sidebar-scheduled-tasks-unread"
+              aria-label={`${org.scheduledTasksUnreadCount} 条定时任务新结果`}
+              className="bg-primary size-1.5 shrink-0 rounded-full"
+            />
+          )}
+        </button>
+      )}
       {(hasAnyThreads || (org?.projects.length ?? 0) > 0) && (
         <ThreadListSearch value={search} onValueChange={setSearch} />
       )}

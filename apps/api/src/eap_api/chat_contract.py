@@ -32,6 +32,8 @@ class SessionView(BaseModel):
     title: str
     agent_id: str | None
     project_id: str | None = None
+    scheduled_task_id: str | None = None
+    promoted_to_history: bool = True
     pinned_at: datetime | None = None
     created_at: datetime
     updated_at: datetime

@@ -1214,4 +1214,19 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
   - 统一 `RunActivity` 折叠头、思考圆点（`CircleIcon`）与 `ToolFallbackTrigger` 的 `ps-0` + `16×16`（`size-4`）左侧图标槽位 + `gap-2`（`8px`），消除水平错位；
   - 在「设置 → 通用」新增「显示工具技术详情」开关（`localStorage["eap.chat.tool_tech_details"]`，默认关闭以隐藏 `"完成："` 前缀、等宽摘要胶囊、毫秒耗时与 JSON 技术详情折叠区）；
   - 将「设置 → 个人记忆」的 4 段说明文字收敛为标题与单行开关旁的 `?`（`CircleHelpIcon`）Tooltip。
-- **验证**：全量 `pnpm check` 通过（前端 Vitest 130 项、桌面 6 项、API pytest 505 项、RAG 11 项及全部静态检查）；Playwright 桌面回归（`projects-and-pins` / `web-sources` / `memories-settings` / `recovery` / `skills`）全部通过；重建 `api` / `worker` / `admin` / `chat` 并通过 `scripts/verify-compose.ps1`；真实浏览器（`http://127.0.0.1:8080` 与 `http://127.0.0.1:8081`）完成全链路视觉截图验收。提交可通过 `git log -1 --oneline -- apps/admin/src/ToolIconPicker.tsx` 查询。
+- **验证**：全量 `pnpm check` 通过（前端 Vitest 130 项、桌面 6 项、API pytest 505 项、RAG 11 项及全部静态检查）；Playwright 桌面回归（`projects-and-pins` / `web-sources` / `memories-settings` / `recovery` / `skills`）全部通过；重建 `api` / `worker` / `admin` / `chat` 并通过 `scripts/verify-compose.ps1`；真实浏览器（`http://127.0.0.1:8080` 与 `http://127.0.0.1:8081`）完成全链路视觉截图验收。提交为 `a3c7f3f`、`7dc2500`。
+
+## IMP-121 V2-12 定时任务后端调度器与 Kimi 风格管理界面
+
+2026-11-23，完成 `V2-12` 定时任务核心闭环并合入 `feat/phase-3-governance`（位于 `7dc2500` 之上）。经实地调研 Kimi 官网（`kimi.com/tasks` 与 `kimi.ai/tasks`）空态、创建弹窗、双列卡片与右侧任务历史抽屉，并按负责人确认的精简边界（暂不引入通过会话创建与外部群机器人 Webhook）：
+
+- **后端调度引擎与数据模型（`0047_scheduled_tasks` + `schedule_service.py` / `schedule_routes.py` / `store.py` / `run_manager.py` / `run_worker.py` / `chat_contract.py` / `main.py`）**：
+  - 新建 `scheduled_tasks`、`scheduled_task_runs` 表，扩展 `chat_sessions` 增加 `scheduled_task_id` 与 `promoted_to_history`（定时结果会话默认不进入普通「最近」列表，用户追问、置顶、重命名或移入项目时自动提升）；
+  - 支持 `每天 / 工作日（周一至周五）/ 每周 / 每月（平闰年月末截断）/ 不重复` 5 档结构化周期与 IANA 时区计算；
+  - 在现有 `RunWorker` 内新增轻量 `SchedulePoller` 协程（`FOR UPDATE SKIP LOCKED` + 确定性幂等键），复用 `RunManager.submit(..., scheduled_mode=True)` 自动剥离 `ask_user_question` 与 `local_workspace` 并跳过个人记忆静默提炼；内置并发跳过 `skipped_busy`、连续 5 次失败自动暂停、单用户总计 20 / 活跃 10 配额与 Worker 重启对账；
+  - 新增 `/api/v1/scheduled-tasks` 全量接口（`Cache-Control: no-store`）并重新生成 `@eap/contracts`；真库联调同步修正 `control_models` 联表字段（`COALESCE(m.display_name, m.id)` + 标量子查询 `run_count`）。
+- **Kimi 风格 Chat 定时任务界面（`schedule-helpers.ts` / `scheduled-tasks-page.tsx` / `scheduled-task-dialog.tsx` / `scheduled-task-drawer.tsx` / `thread-list.aui.tsx` / `session-organization-context.tsx` / `useConversation.ts` / `App.tsx`）**：
+  - 左侧栏新增「定时任务」导航入口与未读蓝点（`?view=tasks`）；主画布实现居中 `800px` Kimi 双列卡片网格（无多余状态徽章，右上角蓝开关 + `...` 菜单「现在运行 / 编辑 / 删除」，1280px 展开抽屉时平滑切为单列）与顶部居中深色 Toast；
+  - 弹窗复刻 Kimi 无边框浅灰控件、50 字内联计数、动态 2–3 列执行时间、5 分钟步进时间选择与频率感知默认过期日历，并适配企业执行助手/多模型与联网开关；
+  - 新增右侧悬浮圆角「定时任务 / 任务历史」抽屉与结果会话顶栏面包屑/圆形开关按钮；真机复检同步消除刷新 `?view=tasks` 等待 `/agents` 期间的空态闪现，并在切至「新建项目」时清理 `?view=tasks` URL 参数。
+- **验证与边界**：全量 `pnpm check` 通过（前端 Vitest 136 项、桌面 6 项、API pytest 510 项、RAG 11 项、契约与全部静态检查全绿）；Chat 生产懒加载分包构建通过；Playwright 桌面端 `scheduled-tasks.spec.ts` 与 `projects-and-pins.spec.ts` 4/4 通过。真实 Docker `eap-dev` 重建 `api` / `worker` / `mcp-knowledge` / `chat` 并自动迁移至 `0047_scheduled_tasks`、通过 `scripts/verify-compose.ps1`；真实浏览器（`http://127.0.0.1:8081`）完成全链路新建、暂停/开启、编辑、「现在运行」真实模型响应、右侧抽屉与历史隔离、深色模式、与 `7dc2500` 项目创建共存及删除清理验收（0 console error、0 HTTP 4xx/5xx），并完成真实 `worker` 容器 `SchedulePoller` 到点自动抢占与真实模型执行探针验收。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/schedule_service.py` 查询。

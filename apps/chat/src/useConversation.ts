@@ -48,6 +48,8 @@ export function useConversation(
   const [sending, setSending] = useState(false);
   const [connected, setConnected] = useState(true);
   const [sessionAgent, setSessionAgent] = useState<string | null | undefined>(undefined);
+  const [sessionTitle, setSessionTitle] = useState<string | null>(null);
+  const [sessionScheduledTaskId, setSessionScheduledTaskId] = useState<string | null>(null);
   const [contextSummary, setContextSummary] = useState<ContextSummary | null>(null);
   const [feedbackByRun, setFeedbackByRun] = useState<Record<string, MessageFeedback>>({});
   const [compacting, setCompacting] = useState(false);
@@ -106,6 +108,8 @@ export function useConversation(
         if (!mounted.current) return;
         setMessages(session.messages);
         setSessionAgent(session.agent_id);
+        setSessionTitle(session.title ?? null);
+        setSessionScheduledTaskId(session.scheduled_task_id ?? null);
         setContextSummary(session.context_summary ?? null);
         setFeedbackByRun(session.feedback_by_run ?? {});
         setRuns(list);
@@ -540,6 +544,8 @@ export function useConversation(
     sending,
     connected,
     sessionAgent,
+    sessionTitle,
+    sessionScheduledTaskId,
     contextSummary,
     feedbackByRun,
     compacting,
