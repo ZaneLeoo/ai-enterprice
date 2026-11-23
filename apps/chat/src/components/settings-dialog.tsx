@@ -63,6 +63,88 @@ const THEME_OPTIONS: ReadonlyArray<{
   { id: "system", label: "跟随系统", description: "随操作系统外观切换", icon: MonitorIcon },
 ];
 
+function ThemeMiniSkeleton({ mode }: { mode: ThemePreference }) {
+  if (mode === "system") {
+    return (
+      <div
+        aria-hidden="true"
+        className="border-border/70 relative flex h-16 w-full overflow-hidden rounded-lg border"
+      >
+        <div className="flex w-1/2 gap-1 bg-[#f5f6f8] p-1.5">
+          <div className="flex w-4 flex-col gap-1 pt-0.5">
+            <div className="h-1.5 w-3 rounded-full bg-slate-300" />
+            <div className="h-1 w-2.5 rounded-full bg-slate-200" />
+          </div>
+          <div className="flex flex-1 flex-col justify-between rounded-md bg-white p-1.5 shadow-[0_1px_2px_rgba(15,23,42,0.06)]">
+            <div className="ml-auto h-2 w-6 rounded-full bg-[#f2f3f5]" />
+            <div className="space-y-1">
+              <div className="h-1 w-8 rounded-full bg-slate-300" />
+              <div className="h-1 w-5 rounded-full bg-slate-200" />
+            </div>
+            <div className="h-2.5 w-full rounded-full border border-slate-200/80 bg-white" />
+          </div>
+        </div>
+        <div className="flex w-1/2 gap-1 bg-[#111113] p-1.5">
+          <div className="flex flex-1 flex-col justify-between rounded-md bg-[#1a1a1d] p-1.5 ring-1 ring-white/10">
+            <div className="ml-auto h-2 w-6 rounded-full bg-[#26262b]" />
+            <div className="space-y-1">
+              <div className="h-1 w-8 rounded-full bg-zinc-600" />
+              <div className="h-1 w-5 rounded-full bg-zinc-700" />
+            </div>
+            <div className="h-2.5 w-full rounded-full bg-[#232327] ring-1 ring-white/10" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const isDark = mode === "dark";
+  return (
+    <div
+      aria-hidden="true"
+      className={cn(
+        "border-border/70 flex h-16 w-full gap-1.5 overflow-hidden rounded-lg border p-1.5",
+        isDark ? "bg-[#111113]" : "bg-[#f5f6f8]",
+      )}
+    >
+      <div className="flex w-6 shrink-0 flex-col justify-between py-0.5">
+        <div className="space-y-1">
+          <div
+            className={cn("h-2 w-full rounded-sm", isDark ? "bg-white/15" : "bg-white shadow-2xs")}
+          />
+          <div className={cn("h-1 w-4 rounded-full", isDark ? "bg-zinc-700" : "bg-slate-300")} />
+          <div className={cn("h-1 w-5 rounded-full", isDark ? "bg-zinc-800" : "bg-slate-200")} />
+        </div>
+        <div className={cn("size-2 rounded-full", isDark ? "bg-zinc-700" : "bg-slate-300")} />
+      </div>
+      <div
+        className={cn(
+          "flex flex-1 flex-col justify-between rounded-md p-1.5",
+          isDark
+            ? "bg-[#1a1a1d] ring-1 ring-white/10"
+            : "bg-white shadow-[0_1px_2px_rgba(15,23,42,0.05)]",
+        )}
+      >
+        <div
+          className={cn("ml-auto h-2 w-8 rounded-full", isDark ? "bg-[#26262b]" : "bg-[#f2f3f5]")}
+        />
+        <div className="space-y-1">
+          <div className={cn("h-1 w-12 rounded-full", isDark ? "bg-zinc-600" : "bg-slate-300")} />
+          <div className={cn("h-1 w-8 rounded-full", isDark ? "bg-zinc-700" : "bg-slate-200")} />
+        </div>
+        <div
+          className={cn(
+            "flex h-2.5 w-full items-center justify-end rounded-full px-1",
+            isDark ? "bg-[#232327] ring-1 ring-white/10" : "border border-slate-200/80 bg-white",
+          )}
+        >
+          <div className={cn("size-1.5 rounded-full", isDark ? "bg-zinc-200" : "bg-zinc-900")} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function formatMemoryDate(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
@@ -285,15 +367,15 @@ export function SettingsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         data-slot="eap_settings-dialog"
-        className="flex h-[560px] max-h-[85dvh] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-[740px] sm:flex-row"
+        className="flex h-[580px] max-h-[86dvh] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-[780px] sm:flex-row"
       >
         <DialogDescription className="sr-only">
           管理企好AI 账号信息、外观主题与跨会话个人记忆设置。
         </DialogDescription>
 
         {/* Left Navigation Rail */}
-        <aside className="bg-muted/30 flex shrink-0 flex-row items-center gap-1 border-b px-3 py-2.5 sm:w-48 sm:flex-col sm:items-stretch sm:border-r sm:border-b-0 sm:p-3">
-          <DialogTitle className="hidden px-2.5 pt-1 pb-2.5 text-base font-semibold sm:block">
+        <aside className="bg-sidebar flex shrink-0 flex-row items-center gap-1 border-b px-3 py-2.5 sm:w-52 sm:flex-col sm:items-stretch sm:border-r sm:border-b-0 sm:p-3.5">
+          <DialogTitle className="hidden px-2.5 pt-1 pb-3 text-[15px] font-semibold tracking-tight sm:block">
             设置
           </DialogTitle>
           <nav
@@ -315,10 +397,10 @@ export function SettingsDialog({
                     onTabChange(item.id);
                   }}
                   className={cn(
-                    "flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition-colors",
+                    "flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-[13.5px] transition-colors",
                     active
-                      ? "bg-background text-foreground font-medium shadow-xs"
-                      : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                      ? "bg-background text-foreground font-medium shadow-[0_1px_2px_rgba(15,23,42,0.05)] dark:shadow-none"
+                      : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
                   )}
                 >
                   <span className="flex min-w-0 items-center gap-2">
@@ -379,7 +461,7 @@ export function SettingsDialog({
                 </div>
               </section>
 
-              <section className="rounded-xl border p-4">
+              <section className="border-border/80 rounded-2xl border p-4">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-sm font-medium">外观主题</h3>
                   <Badge variant="secondary" className="text-[11px]">
@@ -389,7 +471,7 @@ export function SettingsDialog({
                 <div
                   role="radiogroup"
                   aria-label="外观主题"
-                  className="mt-3 grid grid-cols-3 gap-2.5"
+                  className="mt-3.5 grid grid-cols-3 gap-3"
                 >
                   {THEME_OPTIONS.map((option) => {
                     const Icon = option.icon;
@@ -403,33 +485,38 @@ export function SettingsDialog({
                         data-slot={`theme-option-${option.id}`}
                         onClick={() => setThemePreference(option.id)}
                         className={cn(
-                          "focus-visible:ring-ring flex flex-col gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors outline-none focus-visible:ring-2",
+                          "focus-visible:ring-ring flex flex-col gap-2 rounded-xl border p-2.5 text-left transition-[border-color,background-color,box-shadow] outline-none focus-visible:ring-2",
                           selected
-                            ? "border-primary bg-primary-soft/50 text-foreground"
-                            : "border-border/80 bg-muted/20 text-foreground hover:bg-muted/50",
+                            ? "border-primary bg-primary-soft/35 text-foreground ring-primary/25 ring-1"
+                            : "border-border/80 bg-card/50 text-foreground hover:bg-accent/50",
                         )}
                       >
-                        <div className="flex items-center justify-between">
-                          <Icon
-                            aria-hidden="true"
-                            className={cn(
-                              "size-4",
-                              selected ? "text-primary" : "text-muted-foreground",
-                            )}
-                          />
+                        <ThemeMiniSkeleton mode={option.id} />
+                        <div className="flex items-center justify-between gap-1 px-0.5">
+                          <span className="flex items-center gap-1.5 text-xs font-medium">
+                            <Icon
+                              aria-hidden="true"
+                              className={cn(
+                                "size-3.5",
+                                selected ? "text-primary" : "text-muted-foreground",
+                              )}
+                            />
+                            <span>{option.label}</span>
+                          </span>
                           {selected && (
-                            <CheckIcon aria-hidden="true" className="text-primary size-3.5" />
+                            <span className="bg-primary text-primary-foreground flex size-4 items-center justify-center rounded-full">
+                              <CheckIcon aria-hidden="true" className="size-2.5 stroke-[2.5]" />
+                            </span>
                           )}
                         </div>
-                        <span className="text-xs font-medium">{option.label}</span>
-                        <span className="text-muted-foreground text-[11px]">
+                        <span className="text-muted-foreground px-0.5 text-[11px] leading-tight">
                           {option.description}
                         </span>
                       </button>
                     );
                   })}
                 </div>
-                <p className="text-muted-foreground mt-2.5 text-[11px]">
+                <p className="text-muted-foreground mt-3 text-[11px]">
                   外观偏好会保存在当前浏览器中，切换后立即生效并支持跟随系统自动明暗切换。
                 </p>
               </section>

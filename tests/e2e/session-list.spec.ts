@@ -22,7 +22,17 @@ test("官方 Sidebar 会话菜单连接重命名、归档和删除", async ({ pa
     const request = route.request();
     const url = new URL(request.url());
     const sessionMatch = url.pathname.match(/\/sessions\/([^/]+)(?:\/(archive|unarchive))?$/);
-    if (url.pathname.endsWith("/sessions") && request.method() === "GET") {
+    if (url.pathname.endsWith("/auth/session")) {
+      await route.fulfill({
+        json: {
+          authenticated: true,
+          tenant_id: "t1",
+          user_id: "u1",
+          username: "dylan",
+          display_name: "林志豪",
+        },
+      });
+    } else if (url.pathname.endsWith("/sessions") && request.method() === "GET") {
       await route.fulfill({ json: sessions });
     } else if (url.pathname.endsWith("/agents")) {
       await route.fulfill({ json: [] });

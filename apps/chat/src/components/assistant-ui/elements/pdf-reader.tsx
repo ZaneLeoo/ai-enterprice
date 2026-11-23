@@ -2,6 +2,7 @@
 
 import { PDFViewer, type Viewer } from "@embedpdf/viewer-react";
 import { useEffect, useRef } from "react";
+import { useThemePreference } from "../../../lib/theme";
 
 export type PdfReadingPosition = { page: number; zoom: number };
 
@@ -15,6 +16,7 @@ export default function PdfReader({
   position?: PdfReadingPosition | undefined;
   onPosition: (value: PdfReadingPosition) => void;
 }) {
+  const { resolved: resolvedTheme } = useThemePreference();
   const saved = useRef(position);
   const notify = useRef(onPosition);
   useEffect(() => {
@@ -54,17 +56,17 @@ export default function PdfReader({
       style={{ display: "block", height: "100%" }}
       locale="zh-CN"
       theme={{
-        preference: "system",
+        preference: resolvedTheme,
         tokens: {
-          accent: "var(--foreground)",
+          accent: "var(--primary)",
           background: "var(--background)",
-          surface: "var(--background)",
+          surface: "var(--card)",
           text: "var(--foreground)",
           "text-muted": "var(--muted-foreground)",
           border: "var(--border)",
           canvas: "var(--muted)",
           font: "inherit",
-          radius: "6px",
+          radius: "8px",
         },
       }}
       readOnly

@@ -56,8 +56,8 @@ export function ContextSummaryDivider({
           <button
             type="button"
             className={cn(
-              "border-border/80 bg-muted/40 text-muted-foreground hover:bg-muted/70 hover:text-foreground",
-              "focus-visible:ring-ring inline-flex max-w-full items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+              "border-border/75 bg-foreground/[0.03] text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground",
+              "focus-visible:ring-ring inline-flex max-w-full items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-normal transition-colors",
               "focus-visible:ring-2 focus-visible:outline-none",
             )}
           >

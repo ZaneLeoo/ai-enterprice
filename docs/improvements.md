@@ -1175,4 +1175,23 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 - **桌面壳 `0.2.0` 与 Chat 启动/设置更新提示（`apps/desktop/package.json` / `preload.cjs` / `main.mjs` / `apps/chat/src/lib/desktop-update.ts` / `desktop-bridge.ts` / `desktop-workspace-controls.tsx` / `settings-dialog.tsx` / `App.tsx`）**：
   - `@eap/desktop` 升版至 `0.2.0`，暴露 `capabilities.updateCheck` 与受限 `eap:open-external` 外链 IPC；
   - Chat 端新增语义化版本比较 `desktop-update.ts`，桌面启动时静默检测更新并在发现新版时展示可关闭顶部横幅 `DesktopUpdateBanner`，在「设置 → 通用 → 桌面客户端版本」展示当前版本、服务端最新版本、更新说明、「检查更新」与「下载新版安装包」操作（代码签名与 macOS 暂不阻塞）。
-- **验证**：全量 `pnpm check` 通过（Vitest 22 文件 / 130 项含 `desktop-update.test.ts`、桌面 6 项、API pytest 505 项含 `test_desktop_release.py` 5 项、RAG 11 项及全部静态检查）；Playwright 桌面端 7 项回归（`memories-settings.spec.ts` + `desktop-workspace.spec.ts`）通过；`scripts/build-desktop.ps1` 构建并校验 `apps/desktop/dist/QiHaoAI-Desktop-0.2.0-win-x64.exe`（`131.55 MB`）；重建 `api` / `worker` / `mcp-knowledge` / `chat` 并通过 `scripts/verify-compose.ps1`，线上 `GET /api/v1/desktop/release` 返回 `200` + `no-store` + `0.2.0`。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/desktop_routes.py` 查询。
+- **验证**：全量 `pnpm check` 通过（Vitest 22 文件 / 130 项含 `desktop-update.test.ts`、桌面 6 项、API pytest 505 项含 `test_desktop_release.py` 5 项、RAG 11 项及全部静态检查）；Playwright 桌面端 7 项回归（`memories-settings.spec.ts` + `desktop-workspace.spec.ts`）通过；`scripts/build-desktop.ps1` 构建并校验 `apps/desktop/dist/QiHaoAI-Desktop-0.2.0-win-x64.exe`（`131.55 MB`）；重建 `api` / `worker` / `mcp-knowledge` / `chat` 并通过 `scripts/verify-compose.ps1`，线上 `GET /api/v1/desktop/release` 返回 `200` + `no-store` + `0.2.0`。提交为 `9fb1256`。
+
+## IMP-119 对标 Kimi 与 Grok 的 Web Chat 全局 UI 设计体系重构
+
+2026-11-23，在完成对 Kimi Web 与 Grok Web 的实机深度体验、DOM/计算样式拆解与方案评审后，按「Kimi 三栏悬浮圆角画布骨架与中文克制质感 + Grok 无框思考流、无竖线表格与高占比文件预览」分四阶段（Phase A–D）完成 `apps/chat` 整体 UI 重构（仅覆盖现有真实业务功能，不引入任何空壳功能）：
+
+- **Phase A 全局悬浮画布壳层、统一色彩 Token 与无边线左侧栏（`styles.css` / `ui/sidebar.tsx` / `threadlist-sidebar.aui.tsx` / `thread-list.aui.tsx` / `App.tsx`，提交 `8558227`）**：
+  - 建立浅灰/深曜石外画布（浅色 `#F5F6F8` / 深色 `#111113`）+ 无硬右分割线的 `240px` 左侧栏 + `6px` 内缩 `14px` 悬浮圆角主对话卡片（浅色 `#FFFFFF` / 深色 `#1A1A1D`）+ 无底边线 `52px` 顶栏（侧栏展开时自动隐藏顶栏重复的侧栏开关，空白欢迎页隐藏顶栏冗余标题）；
+  - 统一「单色黑白灰层级 + 深炭黑/暖白主发送按钮 `--action-ink` + 仅在关键状态使用 `#1952E6` / `#4F80FF` 品牌蓝」的克制色彩体系与平滑缓动变量；左侧栏「新建对话」升级为白底圆角胶囊按钮（带 `Ctrl K` 键帽提示并绑定全局 `Ctrl+K` / `Cmd+K` 快捷键），会话选中态与悬停态统一为柔和单色灰阶胶囊，去除底部账户栏上方硬分割线。
+- **Phase B 欢迎页、悬浮输入区、无框思考链、无竖线表格与统一底栏（`thread.aui.tsx` / `run-activity.tsx` / `tool-fallback.aui.tsx` / `markdown-text.tsx` / `sources.aui.tsx` / `knowledge-sources.tsx` / `attachment.aui.tsx` / `feedback-reason-bar.tsx` / `project-overview.tsx`，提交 `4f1e3ba`）**：
+  - 欢迎页改为居中品牌标识、`26px` 标题与轻量单行圆角胶囊建议（移除三列方框卡片与 `→` 箭头）；输入框升级为 `22px` 圆角高留白悬浮卡片（上方带 `28px` 滚动渐变遮罩，底部附件/Agent/联网搜索/模型控件统一为 `32px` 圆角胶囊，发送/停止按钮采用深炭黑/暖白实心圆按钮）；
+  - 移除助手回复的强制 `ps-[22px]` 左缩进，思考链与工具调用流去除左侧竖线和时间轴圆点，改为 Grok 风格无框扁平单行披露流；
+  - 正文排版升级为 `15px`、`1.72` 行高，Markdown 表格去除全部竖向列边框并增加右上角悬停「复制表格」按钮（一键复制 TSV）；行内引用升级为 Kimi 风格浅灰圆角胶囊，回答底栏将 4 个 `15px` 极简操作图标与叠放图标来源胶囊合并至同一水平行。
+- **Phase C 产物卡片封面缩略图与右侧悬浮圆角工作区（`artifact-card.tsx` / `office-tool.aui.tsx` / `sandbox-tool.aui.tsx` / `workspace-panel.tsx` / `workspace-panel-content.tsx` / `artifact-preview.tsx`，提交 `203729b`）**：
+  - `ArtifactCard` 统一为 `16px` 圆角克制卡片，已完成办公文档自动接入 `/api/v1/artifacts/{id}/thumbnail` 展示封面缩略图（加载失败或离线测试自动静默回退）；
+  - 右侧「文件与资料」升级为与主对话卡片并排 `6px` 间距的 `14px` 悬浮圆角卡片，在 `<1280px` 桌面视口打开时自动收起左侧栏以确保主对话区不被挤压；
+  - 将原先堆叠的 5 层横条压缩为「单行 `52px` 一体化分类顶栏 + 单行紧凑预览副栏」，列表项由带框大卡片改为 Kimi 风格 `40px` 无边框单行 Hover 条目，将约 90% 纵向高度完整还给 PDF/文件/引用阅读器。
+- **Phase D 设置弹窗可视化主题缩略图卡片、全局弹窗动效收口与全链路实测（`settings-dialog.tsx` / `ui/dialog.tsx` / `ui/popover.tsx` / `context-summary-divider.tsx`）**：
+  - 将「设置 → 通用 → 外观主题」升级为 3 张 Kimi 风格可视化迷你界面骨架卡片（`浅色` / `深色` / `跟随系统` 对角双色分栏，选中态配品牌蓝边框与对勾徽标）；统一 `Dialog`（`18px` 圆角 + 轻柔背景模糊）与 `Popover`（`12px` 圆角）阴影与 `180ms` 微缩放过渡。
+- **验证**：全量 `pnpm check` 通过（前端 Vitest 22 文件 / 130 项、桌面 6 项、API pytest 505 项、RAG 11 项及契约/ESLint/Prettier/TypeScript/Ruff/Pyright 全绿）；桌面端 Playwright 44 项回归全部通过；重建 `chat` 容器并通过 `scripts/verify-compose.ps1`；真实浏览器（`http://127.0.0.1:8081`）在浅色与深色模式下实测欢迎页、无框思考链、无竖线表格、带封面缩略图的 PPT 产物卡、右侧悬浮圆角 PDF 阅读器及设置弹窗 3 张主题缩略图卡片，全程零控制台与 HTTP 报错。提交可通过 `git log -1 --oneline -- apps/chat/src/components/settings-dialog.tsx` 查询。
