@@ -32,6 +32,7 @@ from eap_api.control_tools import router as tools_router
 from eap_api.control_tools import seed_builtin_tools
 from eap_api.control_ui_components import router as ui_components_router
 from eap_api.control_ui_components import seed_ui_components
+from eap_api.desktop_routes import router as desktop_router
 from eap_api.feedback_routes import admin_router as admin_feedback_router
 from eap_api.feedback_routes import router as feedback_router
 from eap_api.identity_admin import router as identity_admin_router
@@ -167,6 +168,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "/api/v1/attachments",
                 "/api/v1/memories",
                 "/api/v1/projects",
+                "/api/v1/desktop",
             )
         ):
             response.headers["Cache-Control"] = "no-store"
@@ -223,6 +225,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return error_response(exc.status, exc.code, exc.message)
 
     app.include_router(router)
+    app.include_router(desktop_router)
     app.include_router(public_agents_router)
     app.include_router(tool_router)
     app.include_router(skill_router)

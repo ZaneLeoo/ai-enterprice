@@ -129,6 +129,7 @@ export type DesktopCapabilities = {
   watchDir?: boolean | undefined;
   dropPath?: boolean | undefined;
   projectRules?: boolean | undefined;
+  updateCheck?: boolean | undefined;
 };
 
 export type DesktopAppInfo = {
@@ -150,6 +151,7 @@ export type DesktopBridge = {
   platform: string;
   capabilities?: DesktopCapabilities | undefined;
   getAppInfo?: () => Promise<DesktopAppInfo>;
+  openExternalUrl?: (url: string) => Promise<{ ok: boolean }>;
   selectDirectory: () => Promise<DesktopFolder | null>;
   recentDirectories: () => Promise<DesktopRecentFolder[]>;
   activateDirectory: (dirPath: string) => Promise<DesktopFolder>;

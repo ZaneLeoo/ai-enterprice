@@ -50,6 +50,13 @@ class Settings(BaseSettings):
     run_worker_concurrency: int = Field(default=1, ge=1, le=8)
     run_worker_poll_seconds: float = Field(default=0.25, ge=0.05, le=5)
     run_worker_lease_seconds: int = Field(default=60, ge=15, le=300)
+    desktop_latest_version: str = "0.2.0"
+    desktop_min_version: str = "0.1.0"
+    desktop_download_url: str = ""
+    desktop_release_notes: str = (
+        "同步接入跨会话记忆与 AGENTS.md 项目规范、对话编辑重发/赞踩反馈/导出、"
+        "项目文件夹与会话置顶、深色模式及内网版本更新检测。"
+    )
 
 
 @lru_cache

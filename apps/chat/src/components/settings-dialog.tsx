@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   BrainIcon,
   CheckIcon,
+  DownloadIcon,
   FileTextIcon,
   Loader2Icon,
   LogOutIcon,
@@ -11,6 +12,7 @@ import {
   MoonIcon,
   PencilIcon,
   PlusIcon,
+  RefreshCwIcon,
   SlidersHorizontalIcon,
   SunIcon,
   Trash2Icon,
@@ -431,6 +433,81 @@ export function SettingsDialog({
                   外观偏好会保存在当前浏览器中，切换后立即生效并支持跟随系统自动明暗切换。
                 </p>
               </section>
+
+              {isDesktop && desktop && (
+                <section data-slot="eap_desktop-version-section" className="rounded-xl border p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-medium">桌面客户端版本</h3>
+                    {desktop.updateState.status?.hasUpdate ? (
+                      <Badge className="text-[11px]">
+                        发现新版本 v{desktop.updateState.status.latestVersion}
+                      </Badge>
+                    ) : desktop.updateState.status ? (
+                      <Badge variant="secondary" className="text-[11px]">
+                        已是最新版本
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-sm font-medium">
+                        当前版本：v{desktop.appVersion ?? "0.2.0"}
+                        {desktop.updateState.status && (
+                          <span className="text-muted-foreground ml-2 text-xs font-normal">
+                            服务端最新：v{desktop.updateState.status.latestVersion}
+                          </span>
+                        )}
+                      </p>
+                      {desktop.updateState.status?.releaseNotes && (
+                        <p className="text-muted-foreground text-xs leading-relaxed">
+                          {desktop.updateState.status.releaseNotes}
+                        </p>
+                      )}
+                      {desktop.updateState.error && (
+                        <p role="alert" className="text-destructive text-xs">
+                          检查更新失败：{desktop.updateState.error}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {desktop.updateState.status?.hasUpdate &&
+                        desktop.updateState.status.downloadUrl && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() =>
+                              void desktop.openDownloadUrl(desktop.updateState.status!.downloadUrl!)
+                            }
+                          >
+                            <DownloadIcon aria-hidden="true" className="size-3.5" />
+                            <span>下载新版安装包</span>
+                          </Button>
+                        )}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={desktop.updateState.checking}
+                        onClick={() => void desktop.checkForUpdates()}
+                      >
+                        {desktop.updateState.checking ? (
+                          <Loader2Icon aria-hidden="true" className="size-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCwIcon aria-hidden="true" className="size-3.5" />
+                        )}
+                        <span>{desktop.updateState.checking ? "检查中…" : "检查更新"}</span>
+                      </Button>
+                    </div>
+                  </div>
+                  {desktop.updateState.status?.hasUpdate &&
+                    !desktop.updateState.status.downloadUrl && (
+                      <p className="text-muted-foreground mt-2.5 text-[11px]">
+                        管理员尚未配置内网下载链接，请向 IT 管理员获取最新版 Windows
+                        安装包覆盖升级。
+                      </p>
+                    )}
+                </section>
+              )}
             </div>
           )}
 

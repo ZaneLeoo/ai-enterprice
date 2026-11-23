@@ -239,7 +239,10 @@ test.describe("V2-06 左下角账户菜单、统一设置弹窗、个人记忆�
           watchDir: true,
           dropPath: true,
           projectRules: true,
+          updateCheck: true,
         },
+        getAppInfo: async () => ({ name: "企好AI", version: "0.1.0" }),
+        openExternalUrl: async () => ({ ok: true }),
         selectDirectory: async () => ({ path: "C:\\Projects\\Demo", name: "Demo" }),
         recentDirectories: async () => [{ path: "C:\\Projects\\Demo", name: "Demo", exists: true }],
         activateDirectory: async (p: string) => ({ path: p, name: "Demo" }),
@@ -317,10 +320,30 @@ test.describe("V2-06 左下角账户菜单、统一设置弹窗、个人记忆�
         });
         return;
       }
+      if (path.endsWith("/desktop/release")) {
+        await route.fulfill({
+          json: {
+            latest_version: "0.2.0",
+            min_version: "0.1.0",
+            download_url: "https://intranet.example/QiHaoAI-Desktop-0.2.0-win-x64.exe",
+            release_notes: "新增深色模式与项目文件夹",
+            platform: "win32",
+          },
+        });
+        return;
+      }
       await route.fulfill({ status: 404, json: { error: { code: "not_found" } } });
     });
 
     await page.goto(chatUrl);
+
+    // 启动后顶部出现版本更新横幅，可点击忽略隐藏
+    const updateBanner = page.locator('[data-slot="eap_desktop-update-banner"]');
+    await expect(updateBanner).toBeVisible();
+    await expect(updateBanner).toContainText("v0.2.0");
+    await expect(updateBanner).toContainText("v0.1.0");
+    await updateBanner.getByRole("button", { name: "忽略版本更新提示" }).click();
+    await expect(updateBanner).toBeHidden();
 
     // 切换到「本地电脑」并自动选中 Demo 目录
     await page.getByRole("button", { name: "选择运行环境" }).click();
@@ -329,13 +352,21 @@ test.describe("V2-06 左下角账户菜单、统一设置弹窗、个人记忆�
       "AGENTS.md",
     );
 
-    // 打开设置弹窗 -> 「项目规范」页签可见且展示只读 AGENTS.md 内容
+    // 打开设置弹窗 -> 「通用」页签可见桌面客户端版本信息与更新操作
     await page.getByRole("button", { name: "账户菜单" }).click();
     await page
       .locator('[data-slot="eap_account-menu"]')
       .getByRole("button", { name: "设置" })
       .click();
     const dialog = page.locator('[data-slot="eap_settings-dialog"]');
+    const versionSection = dialog.locator('[data-slot="eap_desktop-version-section"]');
+    await expect(versionSection).toBeVisible();
+    await expect(versionSection).toContainText("当前版本：v0.1.0");
+    await expect(versionSection).toContainText("服务端最新：v0.2.0");
+    await expect(versionSection.getByRole("button", { name: "下载新版安装包" })).toBeVisible();
+    await expect(versionSection.getByRole("button", { name: "检查更新" })).toBeVisible();
+
+    // 「项目规范」页签可见且展示只读 AGENTS.md 内容
     const rulesTab = dialog.getByRole("tab", { name: "项目规范" });
     await expect(rulesTab).toBeVisible();
     await rulesTab.click();

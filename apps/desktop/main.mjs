@@ -587,8 +587,18 @@ async function start() {
 
   handle("eap:app-info", async () => ({
     name: "企好AI",
-    version: String(manifest.version ?? "0.1.0"),
+    version: String(manifest.version ?? "0.2.0"),
   }));
+
+  handle("eap:open-external", async (rawUrl) => {
+    if (typeof rawUrl !== "string") throw new Error("无效的外部链接。");
+    const parsed = URL.parse(rawUrl.trim());
+    if (!parsed || !["http:", "https:"].includes(parsed.protocol)) {
+      throw new Error("仅支持打开 http 或 https 链接。");
+    }
+    await shell.openExternal(parsed.href);
+    return { ok: true };
+  });
 
   handle("eap:undo-list", async (rootPath) => {
     const root = requireAuthorizedRoot(rootPath);

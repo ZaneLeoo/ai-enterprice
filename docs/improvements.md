@@ -1164,4 +1164,15 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
   - `ArtifactService.code` 读取默认风格并自动注入色板规范与 `eap_office_kit` 调用指引；同步重新生成 `@eap/contracts`。
 - **管理后台「办公模板」页（`apps/admin/src/OfficeTemplatesPanel.tsx` / `catalog.ts` / `App.tsx`）**：
   - 在「能力集成」下新增懒加载「办公模板」页，组合 Ant Design 官方组件呈现 3 套预置风格卡片、PPT/Word/Excel 实时色板版式缩略图、详情抽屉与一键切换默认风格（暂不支持自定义母版上传）。
-- **验证**：全量 `pnpm check` 通过（Vitest 122 项、桌面 6 项、API pytest 500 项含新增 `test_office_templates.py` 6 项、RAG 11 项及全部静态检查）；Playwright `office-templates.spec.ts` 通过；重建 `sandbox` / `api` / `worker` / `mcp-knowledge` / `admin` 并迁移至 `0045_office_template_settings`；真实断网只读沙箱 `eap/sandbox:dev` 实测生成三格式文件并经 LibreOffice 导出 PDF 全部成功；真实浏览器（`http://127.0.0.1:8080/?tab=office-templates`）验证 3 套卡片、格式分段预览、详情抽屉、切换默认并整页刷新持久化及切回「商务蓝」，控制台与 HTTP 报错均为 0。提交可通过 `git log -1 --oneline -- apps/api/migrations/versions/0045_office_template_settings.py` 查询。
+- **验证**：全量 `pnpm check` 通过（Vitest 122 项、桌面 6 项、API pytest 500 项含新增 `test_office_templates.py` 6 项、RAG 11 项及全部静态检查）；Playwright `office-templates.spec.ts` 通过；重建 `sandbox` / `sandbox-runner` / `api` / `worker` / `mcp-knowledge` / `admin` 并迁移至 `0045_office_template_settings`；真实断网只读沙箱 `eap/sandbox:dev` 实测生成三格式文件并经 LibreOffice 导出 PDF 全部成功；真实浏览器（`http://127.0.0.1:8080/?tab=office-templates`）验证 3 套卡片、格式分段预览、详情抽屉、切换默认并整页刷新持久化及切回「商务蓝」；并在 Chat（`http://127.0.0.1:8081/`）实测真实模型在未指定配色下自动按「商务蓝 `#1952E6`」生成 3 页《2026 Q4 业务复盘简报（示例数据）.pptx》（20.2 秒、34.2 KB，封面/4 张 KPI 卡/斑马纹表格/双栏行动页与右侧 PDF 预览均清晰无错位，控制台与 HTTP 报错均为 0）。提交为 `c2f8d65`。
+
+## IMP-118 V2-09 桌面客户端 0.2.0 同步打包与内网版本更新检测
+
+2026-11-23，按第二批定稿路线（[v2-roadmap.md](v2-roadmap.md)）完成第 6 项 `V2-09`（第二批 6 项全部收官）：
+
+- **轻量内网版本清单接口（`apps/api/src/eap_api/desktop_routes.py` / `config.py` / `main.py`）**：
+  - 新增 `EAP_DESKTOP_LATEST_VERSION`（默认 `0.2.0`）、`EAP_DESKTOP_MIN_VERSION`（默认 `0.1.0`）、`EAP_DESKTOP_DOWNLOAD_URL` 与 `EAP_DESKTOP_RELEASE_NOTES` 配置；暴露 `GET /api/v1/desktop/release`（`Cache-Control: no-store`，严格校验下载链接仅允许 `http/https` 协议）；同步重新生成 `@eap/contracts`。
+- **桌面壳 `0.2.0` 与 Chat 启动/设置更新提示（`apps/desktop/package.json` / `preload.cjs` / `main.mjs` / `apps/chat/src/lib/desktop-update.ts` / `desktop-bridge.ts` / `desktop-workspace-controls.tsx` / `settings-dialog.tsx` / `App.tsx`）**：
+  - `@eap/desktop` 升版至 `0.2.0`，暴露 `capabilities.updateCheck` 与受限 `eap:open-external` 外链 IPC；
+  - Chat 端新增语义化版本比较 `desktop-update.ts`，桌面启动时静默检测更新并在发现新版时展示可关闭顶部横幅 `DesktopUpdateBanner`，在「设置 → 通用 → 桌面客户端版本」展示当前版本、服务端最新版本、更新说明、「检查更新」与「下载新版安装包」操作（代码签名与 macOS 暂不阻塞）。
+- **验证**：全量 `pnpm check` 通过（Vitest 22 文件 / 130 项含 `desktop-update.test.ts`、桌面 6 项、API pytest 505 项含 `test_desktop_release.py` 5 项、RAG 11 项及全部静态检查）；Playwright 桌面端 7 项回归（`memories-settings.spec.ts` + `desktop-workspace.spec.ts`）通过；`scripts/build-desktop.ps1` 构建并校验 `apps/desktop/dist/QiHaoAI-Desktop-0.2.0-win-x64.exe`（`131.55 MB`）；重建 `api` / `worker` / `mcp-knowledge` / `chat` 并通过 `scripts/verify-compose.ps1`，线上 `GET /api/v1/desktop/release` 返回 `200` + `no-store` + `0.2.0`。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/desktop_routes.py` 查询。

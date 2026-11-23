@@ -11,19 +11,22 @@ import {
   type ReactNode,
 } from "react";
 import {
+  ArrowUpCircleIcon,
   CheckIcon,
   ChevronDownIcon,
   CloudIcon,
+  DownloadIcon,
   FileTextIcon,
   FolderIcon,
   FolderOpenIcon,
   LaptopIcon,
   ShieldCheckIcon,
+  XIcon,
 } from "lucide-react";
 import { Button } from "../../ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover";
 import { cn } from "@/lib/utils";
-import type { GeneratedArtifact } from "../../../api";
+import { errorText, type GeneratedArtifact } from "../../../api";
 import {
   DEFAULT_PERMISSION_MODE,
   PERMISSION_TIERS,
@@ -37,6 +40,18 @@ import {
   type DesktopRecentFolder,
   type ExecutionMode,
 } from "../../../lib/desktop-bridge";
+import {
+  evaluateDesktopUpdate,
+  fetchDesktopRelease,
+  type DesktopUpdateStatus,
+} from "../../../lib/desktop-update";
+
+export type DesktopUpdateState = {
+  checking: boolean;
+  error: string;
+  status: DesktopUpdateStatus | null;
+  dismissed: boolean;
+};
 
 export type ArtifactSyncRecord = {
   status: "saving" | "saved" | "declined" | "error";
@@ -56,6 +71,11 @@ export type DesktopWorkspaceState = {
   disabled: boolean;
   localFilesRevision: number;
   projectRules: DesktopProjectRules | null;
+  appVersion: string | null;
+  updateState: DesktopUpdateState;
+  checkForUpdates: () => Promise<void>;
+  dismissUpdateBanner: () => void;
+  openDownloadUrl: (url: string) => Promise<void>;
   setMode: (next: ExecutionMode) => Promise<void>;
   chooseFolder: () => Promise<DesktopFolder | null>;
   selectRecentFolder: (folder: DesktopRecentFolder) => Promise<void>;
@@ -106,6 +126,13 @@ export function DesktopWorkspaceProvider({
     folderPath: string;
     rules: DesktopProjectRules | null;
   } | null>(null);
+  const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [updateState, setUpdateState] = useState<DesktopUpdateState>({
+    checking: false,
+    error: "",
+    status: null,
+    dismissed: false,
+  });
   const [artifactSync, setArtifactSync] = useState<Record<string, ArtifactSyncRecord>>({});
   const currentSessionRef = useRef<string | null>(sessionId);
   const autoAttemptedRef = useRef<Set<string>>(new Set());
@@ -423,6 +450,72 @@ export function DesktopWorkspaceProvider({
     [bridge],
   );
 
+  const checkForUpdates = useCallback(async () => {
+    if (!bridge) return;
+    setUpdateState((prev) => ({ ...prev, checking: true, error: "" }));
+    try {
+      const info = await bridge.getAppInfo?.().catch(() => null);
+      const currentVersion = info?.version?.trim() || appVersion || "0.1.0";
+      setAppVersion(currentVersion);
+      const release = await fetchDesktopRelease();
+      const status = evaluateDesktopUpdate(currentVersion, release);
+      setUpdateState((prev) => ({
+        checking: false,
+        error: "",
+        status,
+        dismissed: status.hasUpdate ? prev.dismissed : false,
+      }));
+    } catch (failure) {
+      setUpdateState((prev) => ({
+        ...prev,
+        checking: false,
+        error: errorText(failure),
+      }));
+    }
+  }, [appVersion, bridge]);
+
+  const dismissUpdateBanner = useCallback(() => {
+    setUpdateState((prev) => ({ ...prev, dismissed: true }));
+  }, []);
+
+  const openDownloadUrl = useCallback(
+    async (url: string) => {
+      if (bridge?.openExternalUrl) {
+        await bridge.openExternalUrl(url);
+        return;
+      }
+      window.open(url, "_blank", "noopener,noreferrer");
+    },
+    [bridge],
+  );
+
+  // Silent once-per-mount version check on Desktop startup.
+  useEffect(() => {
+    if (!bridge) return;
+    let cancelled = false;
+    void (async () => {
+      const info = await bridge.getAppInfo?.().catch(() => null);
+      const currentVersion = info?.version?.trim() || "0.1.0";
+      if (cancelled) return;
+      setAppVersion(currentVersion);
+      try {
+        const release = await fetchDesktopRelease();
+        if (cancelled) return;
+        setUpdateState((prev) => ({
+          ...prev,
+          checking: false,
+          error: "",
+          status: evaluateDesktopUpdate(currentVersion, release),
+        }));
+      } catch {
+        // Stay completely silent on startup if offline or endpoint unavailable.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [bridge]);
+
   const clearAll = useCallback(async () => {
     setPendingApproval(null);
     if (!bridge) return;
@@ -442,6 +535,11 @@ export function DesktopWorkspaceProvider({
       disabled,
       localFilesRevision,
       projectRules,
+      appVersion,
+      updateState,
+      checkForUpdates,
+      dismissUpdateBanner,
+      openDownloadUrl,
       setMode,
       chooseFolder,
       selectRecentFolder,
@@ -467,6 +565,11 @@ export function DesktopWorkspaceProvider({
       disabled,
       localFilesRevision,
       projectRules,
+      appVersion,
+      updateState,
+      checkForUpdates,
+      dismissUpdateBanner,
+      openDownloadUrl,
       setMode,
       chooseFolder,
       selectRecentFolder,
@@ -489,6 +592,67 @@ export function DesktopWorkspaceProvider({
 
 export function useDesktopWorkspace() {
   return useContext(DesktopWorkspaceContext);
+}
+
+export function DesktopUpdateBanner({ onOpenSettings }: { onOpenSettings: () => void }) {
+  const ws = useDesktopWorkspace();
+  const status = ws?.updateState.status;
+  if (!ws || !ws.isDesktop || !status?.hasUpdate || ws.updateState.dismissed) {
+    return null;
+  }
+
+  return (
+    <div
+      role="status"
+      data-slot="eap_desktop-update-banner"
+      className="border-primary/20 bg-primary-soft/65 text-foreground flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-5 py-2 text-xs"
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <ArrowUpCircleIcon aria-hidden="true" className="text-primary size-4 shrink-0" />
+        <span className="truncate font-medium">
+          发现企好AI 桌面端新版本 v{status.latestVersion}（当前 v{status.currentVersion}）
+        </span>
+        {status.releaseNotes && (
+          <span className="text-muted-foreground hidden truncate md:inline">
+            · {status.releaseNotes}
+          </span>
+        )}
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {status.downloadUrl ? (
+          <Button
+            type="button"
+            size="sm"
+            className="h-7 px-2.5 text-xs"
+            onClick={() => void ws.openDownloadUrl(status.downloadUrl!)}
+          >
+            <DownloadIcon className="size-3.5" />
+            <span>下载新版</span>
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 px-2.5 text-xs"
+            onClick={onOpenSettings}
+          >
+            查看更新说明
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="忽略版本更新提示"
+          className="text-muted-foreground hover:text-foreground size-7"
+          onClick={ws.dismissUpdateBanner}
+        >
+          <XIcon className="size-3.5" />
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 /**

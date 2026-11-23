@@ -610,7 +610,7 @@ test.describe("桌面端本地工作区控件与审批卡片", () => {
     });
 
     await page.goto(chatUrl);
-    await page.getByRole("button", { name: "季度汇报整理" }).click();
+    await page.getByRole("button", { name: "季度汇报整理", exact: true }).click();
     await expect(page.getByText(run.output)).toBeVisible();
 
     // 打开右侧「文件与资料」面板，默认进入「工作区」页签

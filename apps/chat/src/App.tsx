@@ -31,6 +31,7 @@ import { ConnectionState } from "./components/assistant-ui/elements/connection-s
 import { ContextSummaryDivider } from "./components/assistant-ui/elements/context-summary-divider";
 import { FeedbackReasonBar } from "./components/assistant-ui/elements/feedback-reason-bar";
 import {
+  DesktopUpdateBanner,
   DesktopWorkspaceControls,
   DesktopWorkspaceProvider,
   useDesktopWorkspace,
@@ -1138,6 +1139,12 @@ function WorkspaceBody({
                       <ReferenceSidebarHeaderToggle />
                     </div>
                   </header>
+                  <DesktopUpdateBanner
+                    onOpenSettings={() => {
+                      setSettingsTab("general");
+                      setSettingsOpen(true);
+                    }}
+                  />
                   {sidebarError && (
                     <p role="alert" className="text-destructive px-5 py-2 text-sm">
                       {sidebarError}
