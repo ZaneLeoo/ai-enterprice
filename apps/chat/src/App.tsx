@@ -1,5 +1,7 @@
 import {
   createContext,
+  lazy,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -50,21 +52,34 @@ import {
 import { TodoToolUI } from "./components/assistant-ui/elements/todo-tool.aui";
 import { Thread } from "./components/assistant-ui/elements/thread.aui";
 import { LoginScreen } from "./components/login-screen";
-import { DeleteProjectDialog, ProjectDialog } from "./components/project-dialog";
-import { ProjectOverviewSessions, ProjectOverviewWelcome } from "./components/project-overview";
 import { ProjectIconView } from "./components/project-icon-view";
 import { getProjectColorStyle } from "./components/project-visuals";
 import {
   SessionOrganizationProvider,
   type SessionOrganizationValue,
 } from "./components/session-organization-context";
-import { SettingsDialog, type SettingsTab } from "./components/settings-dialog";
+import type { SettingsTab } from "./components/settings-dialog";
 import { ThreadListSidebar } from "./components/assistant-ui/elements/threadlist-sidebar.aui";
 import { WorkOrderCardToolUI } from "./components/assistant-ui/elements/work-order-card.aui";
 import { WorkspaceApprovalCard } from "./components/assistant-ui/elements/workspace-approval-card";
 import { getDesktopBridge } from "./lib/desktop-bridge";
-import { downloadConversationMarkdown, exportConversationPdf } from "./lib/export-conversation";
 import { Button } from "./components/ui/button";
+
+const SettingsDialog = lazy(() =>
+  import("./components/settings-dialog").then((m) => ({ default: m.SettingsDialog })),
+);
+const ProjectDialog = lazy(() =>
+  import("./components/project-dialog").then((m) => ({ default: m.ProjectDialog })),
+);
+const DeleteProjectDialog = lazy(() =>
+  import("./components/project-dialog").then((m) => ({ default: m.DeleteProjectDialog })),
+);
+const ProjectOverviewWelcome = lazy(() =>
+  import("./components/project-overview").then((m) => ({ default: m.ProjectOverviewWelcome })),
+);
+const ProjectOverviewSessions = lazy(() =>
+  import("./components/project-overview").then((m) => ({ default: m.ProjectOverviewSessions })),
+);
 import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "./components/ui/sidebar";
 import {
@@ -200,12 +215,14 @@ const ProjectOverviewWelcomeSlot: FC = () => {
   const { project, onEditProject, onDeleteProject } = useContext(ProjectOverviewSlotContext);
   if (!project) return null;
   return (
-    <ProjectOverviewWelcome
-      project={project}
-      onEditProject={() => onEditProject(project, false)}
-      onEditInstructions={() => onEditProject(project, true)}
-      onDeleteProject={() => onDeleteProject(project)}
-    />
+    <Suspense fallback={null}>
+      <ProjectOverviewWelcome
+        project={project}
+        onEditProject={() => onEditProject(project, false)}
+        onEditInstructions={() => onEditProject(project, true)}
+        onDeleteProject={() => onDeleteProject(project)}
+      />
+    </Suspense>
   );
 };
 
@@ -215,13 +232,15 @@ const ProjectOverviewSessionsSlot: FC = () => {
   );
   if (!project) return null;
   return (
-    <ProjectOverviewSessions
-      project={project}
-      sessions={sessions}
-      onSelectSession={onSelectSession}
-      onTogglePin={onTogglePin}
-      onRemoveFromProject={onRemoveFromProject}
-    />
+    <Suspense fallback={null}>
+      <ProjectOverviewSessions
+        project={project}
+        sessions={sessions}
+        onSelectSession={onSelectSession}
+        onTogglePin={onTogglePin}
+        onRemoveFromProject={onRemoveFromProject}
+      />
+    </Suspense>
   );
 };
 
@@ -927,32 +946,44 @@ function WorkspaceBody({
                   setSettingsOpen(true);
                 }}
               />
-              <SettingsDialog
-                open={settingsOpen}
-                onOpenChange={setSettingsOpen}
-                tab={settingsTab}
-                onTabChange={setSettingsTab}
-                user={user}
-                onLogout={onLogout}
-                onAuthRequired={onAuthRequired}
-              />
-              <ProjectDialog
-                open={projectDialog.open}
-                mode={projectDialog.mode}
-                project={projectDialog.project}
-                focusInstructions={projectDialog.focusInstructions}
-                onOpenChange={(open) => setProjectDialog((prev) => ({ ...prev, open }))}
-                onSave={(payload) =>
-                  onSaveProject(projectDialog.mode, projectDialog.project?.id ?? null, payload)
-                }
-              />
-              <DeleteProjectDialog
-                project={deletingProject}
-                onOpenChange={(open) => {
-                  if (!open) setDeletingProject(null);
-                }}
-                onConfirm={onConfirmDeleteProject}
-              />
+              {settingsOpen && (
+                <Suspense fallback={null}>
+                  <SettingsDialog
+                    open={settingsOpen}
+                    onOpenChange={setSettingsOpen}
+                    tab={settingsTab}
+                    onTabChange={setSettingsTab}
+                    user={user}
+                    onLogout={onLogout}
+                    onAuthRequired={onAuthRequired}
+                  />
+                </Suspense>
+              )}
+              {projectDialog.open && (
+                <Suspense fallback={null}>
+                  <ProjectDialog
+                    open={projectDialog.open}
+                    mode={projectDialog.mode}
+                    project={projectDialog.project}
+                    focusInstructions={projectDialog.focusInstructions}
+                    onOpenChange={(open) => setProjectDialog((prev) => ({ ...prev, open }))}
+                    onSave={(payload) =>
+                      onSaveProject(projectDialog.mode, projectDialog.project?.id ?? null, payload)
+                    }
+                  />
+                </Suspense>
+              )}
+              {deletingProject && (
+                <Suspense fallback={null}>
+                  <DeleteProjectDialog
+                    project={deletingProject}
+                    onOpenChange={(open) => {
+                      if (!open) setDeletingProject(null);
+                    }}
+                    onConfirm={onConfirmDeleteProject}
+                  />
+                </Suspense>
+              )}
               <SidebarInset className="min-h-0 min-w-0 flex-row overflow-hidden">
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                   <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b px-5">
@@ -1059,12 +1090,16 @@ function WorkspaceBody({
                               type="button"
                               onClick={() => {
                                 setExportOpen(false);
-                                downloadConversationMarkdown({
-                                  title: activeSessionTitle,
-                                  messages: chat.messages,
-                                  runs: chat.runs,
-                                  contextSummary: chat.contextSummary,
-                                });
+                                void import("./lib/export-conversation").then(
+                                  ({ downloadConversationMarkdown }) => {
+                                    downloadConversationMarkdown({
+                                      title: activeSessionTitle,
+                                      messages: chat.messages,
+                                      runs: chat.runs,
+                                      contextSummary: chat.contextSummary,
+                                    });
+                                  },
+                                );
                               }}
                               className="hover:bg-accent flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors"
                             >
@@ -1078,12 +1113,16 @@ function WorkspaceBody({
                               type="button"
                               onClick={() => {
                                 setExportOpen(false);
-                                exportConversationPdf({
-                                  title: activeSessionTitle,
-                                  messages: chat.messages,
-                                  runs: chat.runs,
-                                  contextSummary: chat.contextSummary,
-                                });
+                                void import("./lib/export-conversation").then(
+                                  ({ exportConversationPdf }) => {
+                                    exportConversationPdf({
+                                      title: activeSessionTitle,
+                                      messages: chat.messages,
+                                      runs: chat.runs,
+                                      contextSummary: chat.contextSummary,
+                                    });
+                                  },
+                                );
                               }}
                               className="hover:bg-accent flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors"
                             >

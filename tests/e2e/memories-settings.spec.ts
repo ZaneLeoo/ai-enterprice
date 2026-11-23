@@ -144,7 +144,39 @@ test.describe("V2-06 左下角账户菜单、统一设置弹窗、个人记忆�
     );
     await expect(dialog.getByRole("tab", { name: "项目规范" })).toHaveCount(0);
     await expect(dialog).toContainText("外观主题");
-    await expect(dialog.getByRole("button", { name: /深色/ })).toBeDisabled();
+
+    // 验证外观主题切换与刷新持久化
+    const html = page.locator("html");
+    const lightOption = dialog.locator('[data-slot="theme-option-light"]');
+    const darkOption = dialog.locator('[data-slot="theme-option-dark"]');
+    await expect(lightOption).toHaveAttribute("aria-checked", "true");
+    await expect(html).not.toHaveClass(/\bdark\b/);
+
+    await darkOption.click();
+    await expect(darkOption).toHaveAttribute("aria-checked", "true");
+    await expect(dialog).toContainText("当前：深色");
+    await expect(html).toHaveClass(/\bdark\b/);
+    await expect(html).toHaveAttribute("data-theme", "dark");
+    await expect
+      .poll(() => page.evaluate(() => window.localStorage.getItem("eap.chat.theme")))
+      .toBe("dark");
+
+    // 刷新页面后应保持深色主题
+    await page.reload();
+    await expect(html).toHaveClass(/\bdark\b/);
+    await expect(html).toHaveAttribute("data-theme", "dark");
+
+    // 重新打开账户菜单 -> 设置，切回浅色主题
+    await page.getByRole("button", { name: "账户菜单" }).click();
+    await expect(accountMenu).toBeVisible();
+    await accountMenu.getByRole("button", { name: "设置" }).click();
+    await expect(dialog).toBeVisible();
+    await expect(darkOption).toHaveAttribute("aria-checked", "true");
+    await lightOption.click();
+    await expect(lightOption).toHaveAttribute("aria-checked", "true");
+    await expect(dialog).toContainText("当前：浅色");
+    await expect(html).not.toHaveClass(/\bdark\b/);
+    await expect(html).toHaveAttribute("data-theme", "light");
 
     // 切换到「个人记忆」页签
     await dialog.getByRole("tab", { name: /个人记忆/ }).click();

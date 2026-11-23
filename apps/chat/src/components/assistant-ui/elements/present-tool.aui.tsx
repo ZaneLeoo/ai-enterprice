@@ -1,11 +1,12 @@
 "use client";
 
-import { renderGenerativeUI } from "@assistant-ui/generative-ui/react";
 import { makeAssistantToolUI, type ToolCallMessagePartComponent } from "@assistant-ui/react";
-import { Component, type ReactNode } from "react";
-import { styledGenerativeUILibrary } from "./generative-ui";
+import { Component, lazy, Suspense, type ReactNode } from "react";
+import { Skeleton } from "../../ui/skeleton";
 import { hasGenerativeUIComponent, parsePresentResult } from "./present-schema";
 import { ToolFallback } from "./tool-fallback.aui";
+
+const PresentRenderer = lazy(() => import("./present-renderer"));
 
 type PresentArgs = Record<string, unknown>;
 
@@ -46,9 +47,9 @@ const PresentToolRenderer: ToolCallMessagePartComponent<PresentArgs, unknown> = 
 
   return (
     <GenerativeUIRenderBoundary fallback={<ToolFallback {...part} />} resetKey={part.result}>
-      <div data-slot="present-generative-ui" data-aui-theme="elements" className="my-2 min-w-0">
-        {renderGenerativeUI(parsed.node, styledGenerativeUILibrary, { status: "done" })}
-      </div>
+      <Suspense fallback={<Skeleton className="my-2 h-32 w-full rounded-xl" />}>
+        <PresentRenderer node={parsed.node} />
+      </Suspense>
     </GenerativeUIRenderBoundary>
   );
 };

@@ -190,7 +190,7 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: (session: UserSession)
     <div className="relative flex min-h-dvh flex-col items-center justify-between overflow-hidden bg-[#fafafb] px-6 py-8 text-[#0f172a] dark:bg-background dark:text-foreground">
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_45%_at_50%_0%,rgba(25,82,230,0.06),transparent_70%)]"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_45%_at_50%_0%,rgba(25,82,230,0.06),transparent_70%)] dark:bg-[radial-gradient(60%_45%_at_50%_0%,rgba(59,130,246,0.14),transparent_70%)]"
       />
       <div className="h-4 shrink-0" />
 
@@ -213,7 +213,7 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: (session: UserSession)
               name="username"
               autoComplete="username"
               autoFocus
-              className="bg-card h-10.5 rounded-xl border-[#e2e8f0] px-3.5 text-sm shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus-visible:border-[#1952e6] focus-visible:ring-[#1952e6]/15 dark:border-border"
+              className="bg-card dark:bg-card h-10.5 rounded-xl border-[#e2e8f0] px-3.5 text-sm shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus-visible:border-[#1952e6] focus-visible:ring-[#1952e6]/15 dark:border-border"
               value={username}
               onChange={(event) => {
                 setUsername(event.target.value);
@@ -235,7 +235,7 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: (session: UserSession)
                 type={revealPassword ? "text" : "password"}
                 name="password"
                 autoComplete="current-password"
-                className="bg-card h-10.5 rounded-xl border-[#e2e8f0] pr-10 pl-3.5 text-sm shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus-visible:border-[#1952e6] focus-visible:ring-[#1952e6]/15 dark:border-border"
+                className="bg-card dark:bg-card h-10.5 rounded-xl border-[#e2e8f0] pr-10 pl-3.5 text-sm shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus-visible:border-[#1952e6] focus-visible:ring-[#1952e6]/15 dark:border-border"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 placeholder="请输入密码"

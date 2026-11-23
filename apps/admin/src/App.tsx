@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { AdminLoginScreen, type AdminLoginFields } from "./AdminLoginScreen";
 import {
   Alert,
@@ -36,18 +36,6 @@ import { Route, Routes, useSearchParams } from "react-router-dom";
 import { PanelBoundary } from "./PanelBoundary";
 import { adminApi, AdminApiError, describeError } from "./api";
 import { McpLogo } from "./ProviderLogos";
-import { AgentsPanel } from "./AgentsPanel";
-import { McpPanel } from "./McpPanel";
-import { ModelsPanel } from "./ModelsPanel";
-import { SkillsPanel } from "./SkillsPanel";
-import { ToolsPanel } from "./ToolsPanel";
-import { KnowledgePanel } from "./KnowledgePanel";
-import { UiComponentsPanel } from "./UiComponentsPanel";
-import { DepartmentsPanel } from "./DepartmentsPanel";
-import { DirectoryPanel } from "./DirectoryPanel";
-import { FeedbackPanel } from "./FeedbackPanel";
-import { RolesPanel } from "./RolesPanel";
-import { UsersPanel } from "./UsersPanel";
 import type {
   ActionOptions,
   Agent,
@@ -68,6 +56,37 @@ import type {
   UiComponent,
 } from "./catalog";
 import { writeStoredDefaultModels } from "./knowledgeConfig";
+
+const AgentsPanel = lazy(() => import("./AgentsPanel").then((m) => ({ default: m.AgentsPanel })));
+const McpPanel = lazy(() => import("./McpPanel").then((m) => ({ default: m.McpPanel })));
+const ModelsPanel = lazy(() => import("./ModelsPanel").then((m) => ({ default: m.ModelsPanel })));
+const SkillsPanel = lazy(() => import("./SkillsPanel").then((m) => ({ default: m.SkillsPanel })));
+const ToolsPanel = lazy(() => import("./ToolsPanel").then((m) => ({ default: m.ToolsPanel })));
+const KnowledgePanel = lazy(() =>
+  import("./KnowledgePanel").then((m) => ({ default: m.KnowledgePanel })),
+);
+const UiComponentsPanel = lazy(() =>
+  import("./UiComponentsPanel").then((m) => ({ default: m.UiComponentsPanel })),
+);
+const DepartmentsPanel = lazy(() =>
+  import("./DepartmentsPanel").then((m) => ({ default: m.DepartmentsPanel })),
+);
+const DirectoryPanel = lazy(() =>
+  import("./DirectoryPanel").then((m) => ({ default: m.DirectoryPanel })),
+);
+const FeedbackPanel = lazy(() =>
+  import("./FeedbackPanel").then((m) => ({ default: m.FeedbackPanel })),
+);
+const RolesPanel = lazy(() => import("./RolesPanel").then((m) => ({ default: m.RolesPanel })));
+const UsersPanel = lazy(() => import("./UsersPanel").then((m) => ({ default: m.UsersPanel })));
+
+function PanelLazyFallback() {
+  return (
+    <div className="eap-dify-card" style={{ padding: "20px 24px" }}>
+      <Skeleton active paragraph={{ rows: 6 }} />
+    </div>
+  );
+}
 
 type AdminSession = { configured: boolean; username: string | null };
 type LoginFields = AdminLoginFields;
@@ -599,43 +618,45 @@ function Resources({
         {activeTab === "home" && (
           <HomeOverview data={data} loading={loading} onNavigate={onTabChange} />
         )}
-        {activeTab === "models" && <ModelsPanel {...props} />}
-        {activeTab === "agents" && <AgentsPanel {...props} initialEditingId={editingAgentId} />}
-        {activeTab === "skills" && <SkillsPanel {...props} />}
-        {activeTab === "tools" && <ToolsPanel {...props} />}
-        {activeTab === "mcp" && <McpPanel {...props} />}
-        {activeTab === "knowledge" && (
-          <KnowledgePanel
-            {...props}
-            onImmersiveChange={onImmersiveKnowledgeChange}
-            onNavigateTab={(tab) => {
-              onImmersiveKnowledgeChange?.(false);
-              onTabChange(tab as TabKey);
-            }}
-            onRefreshCatalog={() => void load()}
-          />
-        )}
-        {activeTab === "ui-components" && <UiComponentsPanel {...props} />}
-        {activeTab === "tenants" && (
-          <DirectoryPanel
-            key={`tenants-${selectedTenant}`}
-            {...panelProps}
-            resource="tenants"
-            title="租户"
-          />
-        )}
-        {activeTab === "organizations" && (
-          <DirectoryPanel
-            key={`organizations-${selectedTenant}`}
-            {...panelProps}
-            resource="organizations"
-            title="组织"
-          />
-        )}
-        {activeTab === "departments" && <DepartmentsPanel key={selectedTenant} {...panelProps} />}
-        {activeTab === "users" && <UsersPanel key={selectedTenant} {...panelProps} />}
-        {activeTab === "roles" && <RolesPanel key={selectedTenant} {...panelProps} />}
-        {activeTab === "feedback" && <FeedbackPanel {...panelProps} />}
+        <Suspense fallback={<PanelLazyFallback />}>
+          {activeTab === "models" && <ModelsPanel {...props} />}
+          {activeTab === "agents" && <AgentsPanel {...props} initialEditingId={editingAgentId} />}
+          {activeTab === "skills" && <SkillsPanel {...props} />}
+          {activeTab === "tools" && <ToolsPanel {...props} />}
+          {activeTab === "mcp" && <McpPanel {...props} />}
+          {activeTab === "knowledge" && (
+            <KnowledgePanel
+              {...props}
+              onImmersiveChange={onImmersiveKnowledgeChange}
+              onNavigateTab={(tab) => {
+                onImmersiveKnowledgeChange?.(false);
+                onTabChange(tab as TabKey);
+              }}
+              onRefreshCatalog={() => void load()}
+            />
+          )}
+          {activeTab === "ui-components" && <UiComponentsPanel {...props} />}
+          {activeTab === "tenants" && (
+            <DirectoryPanel
+              key={`tenants-${selectedTenant}`}
+              {...panelProps}
+              resource="tenants"
+              title="租户"
+            />
+          )}
+          {activeTab === "organizations" && (
+            <DirectoryPanel
+              key={`organizations-${selectedTenant}`}
+              {...panelProps}
+              resource="organizations"
+              title="组织"
+            />
+          )}
+          {activeTab === "departments" && <DepartmentsPanel key={selectedTenant} {...panelProps} />}
+          {activeTab === "users" && <UsersPanel key={selectedTenant} {...panelProps} />}
+          {activeTab === "roles" && <RolesPanel key={selectedTenant} {...panelProps} />}
+          {activeTab === "feedback" && <FeedbackPanel {...panelProps} />}
+        </Suspense>
       </div>
     </>
   );

@@ -45,9 +45,21 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { useThemePreference, type ThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 export type SettingsTab = "general" | "memory" | "project-rules";
+
+const THEME_OPTIONS: ReadonlyArray<{
+  id: ThemePreference;
+  label: string;
+  description: string;
+  icon: typeof SunIcon;
+}> = [
+  { id: "light", label: "浅色", description: "明亮通透的浅色界面", icon: SunIcon },
+  { id: "dark", label: "深色", description: "低眩光深炭色界面", icon: MoonIcon },
+  { id: "system", label: "跟随系统", description: "随操作系统外观切换", icon: MonitorIcon },
+];
 
 function formatMemoryDate(value: string): string {
   const date = new Date(value);
@@ -83,6 +95,11 @@ export function SettingsDialog({
   const desktop = useDesktopWorkspace();
   const isDesktop = Boolean(desktop?.isDesktop);
   const effectiveTab: SettingsTab = tab === "project-rules" && !isDesktop ? "general" : tab;
+  const {
+    preference: themePreference,
+    resolved: resolvedTheme,
+    setPreference: setThemePreference,
+  } = useThemePreference();
 
   const [loading, setLoading] = useState(false);
   const [loadedOnce, setLoadedOnce] = useState(false);
@@ -364,43 +381,54 @@ export function SettingsDialog({
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-sm font-medium">外观主题</h3>
                   <Badge variant="secondary" className="text-[11px]">
-                    深色模式预留中
+                    当前：{resolvedTheme === "dark" ? "深色" : "浅色"}
                   </Badge>
                 </div>
-                <div className="mt-3 grid grid-cols-3 gap-2.5">
-                  <div
-                    data-slot="theme-option-light"
-                    aria-current="true"
-                    className="border-primary bg-primary-soft/40 flex flex-col gap-1 rounded-lg border px-3 py-2.5"
-                  >
-                    <div className="flex items-center justify-between">
-                      <SunIcon aria-hidden="true" className="text-primary size-4" />
-                      <CheckIcon aria-hidden="true" className="text-primary size-3.5" />
-                    </div>
-                    <span className="text-xs font-medium">浅色</span>
-                    <span className="text-muted-foreground text-[11px]">当前默认</span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled
-                    className="border-border/70 bg-muted/20 flex cursor-not-allowed flex-col gap-1 rounded-lg border px-3 py-2.5 text-left opacity-60"
-                  >
-                    <MoonIcon aria-hidden="true" className="text-muted-foreground size-4" />
-                    <span className="text-xs font-medium">深色</span>
-                    <span className="text-muted-foreground text-[11px]">即将支持</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled
-                    className="border-border/70 bg-muted/20 flex cursor-not-allowed flex-col gap-1 rounded-lg border px-3 py-2.5 text-left opacity-60"
-                  >
-                    <MonitorIcon aria-hidden="true" className="text-muted-foreground size-4" />
-                    <span className="text-xs font-medium">跟随系统</span>
-                    <span className="text-muted-foreground text-[11px]">即将支持</span>
-                  </button>
+                <div
+                  role="radiogroup"
+                  aria-label="外观主题"
+                  className="mt-3 grid grid-cols-3 gap-2.5"
+                >
+                  {THEME_OPTIONS.map((option) => {
+                    const Icon = option.icon;
+                    const selected = themePreference === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        data-slot={`theme-option-${option.id}`}
+                        onClick={() => setThemePreference(option.id)}
+                        className={cn(
+                          "focus-visible:ring-ring flex flex-col gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors outline-none focus-visible:ring-2",
+                          selected
+                            ? "border-primary bg-primary-soft/50 text-foreground"
+                            : "border-border/80 bg-muted/20 text-foreground hover:bg-muted/50",
+                        )}
+                      >
+                        <div className="flex items-center justify-between">
+                          <Icon
+                            aria-hidden="true"
+                            className={cn(
+                              "size-4",
+                              selected ? "text-primary" : "text-muted-foreground",
+                            )}
+                          />
+                          {selected && (
+                            <CheckIcon aria-hidden="true" className="text-primary size-3.5" />
+                          )}
+                        </div>
+                        <span className="text-xs font-medium">{option.label}</span>
+                        <span className="text-muted-foreground text-[11px]">
+                          {option.description}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
                 <p className="text-muted-foreground mt-2.5 text-[11px]">
-                  界面已预留暗色语义 Token，深色主题将在后续版本统一开放切换。
+                  外观偏好会保存在当前浏览器中，切换后立即生效并支持跟随系统自动明暗切换。
                 </p>
               </section>
             </div>

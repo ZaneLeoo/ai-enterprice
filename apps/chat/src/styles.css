@@ -117,6 +117,7 @@
 }
 
 :root {
+  color-scheme: light;
   --background: var(--color-background);
   --foreground: var(--color-foreground);
   --primary: var(--color-primary);
@@ -158,14 +159,51 @@
 }
 
 .dark {
+  color-scheme: dark;
+  --color-background: oklch(0.185 0 0);
+  --color-foreground: oklch(0.96 0 0);
   --color-primary: oklch(0.623 0.214 259.815);
+  --color-primary-foreground: oklch(0.985 0 0);
   --color-primary-soft: oklch(0.282 0.091 267.935);
-  --color-primary-soft-hover: oklch(0.379 0.146 265.522);
-  --color-primary-soft-foreground: oklch(0.809 0.105 251.813);
+  --color-primary-soft-hover: oklch(0.35 0.12 265.522);
+  --color-primary-soft-foreground: oklch(0.84 0.095 251.813);
+  --color-secondary: oklch(0.265 0 0);
+  --color-secondary-foreground: oklch(0.95 0 0);
+  --color-muted: oklch(0.265 0 0);
+  --color-muted-foreground: oklch(0.715 0 0);
+  --color-accent: oklch(0.285 0 0);
+  --color-accent-foreground: oklch(0.96 0 0);
+  --color-border: oklch(1 0 0 / 12%);
+  --color-input: oklch(1 0 0 / 16%);
+  --color-ring: oklch(0.623 0.214 259.815);
+  --color-destructive: oklch(0.67 0.21 25);
+  --color-popover: oklch(0.225 0 0);
+  --color-popover-foreground: oklch(0.96 0 0);
+  --color-card: oklch(0.215 0 0);
+  --color-card-foreground: oklch(0.96 0 0);
+  --color-sidebar: oklch(0.155 0 0);
+  --color-sidebar-foreground: oklch(0.945 0 0);
+  --background: var(--color-background);
+  --foreground: var(--color-foreground);
   --primary: var(--color-primary);
+  --primary-foreground: var(--color-primary-foreground);
   --primary-soft: var(--color-primary-soft);
   --primary-soft-hover: var(--color-primary-soft-hover);
   --primary-soft-foreground: var(--color-primary-soft-foreground);
+  --secondary: var(--color-secondary);
+  --secondary-foreground: var(--color-secondary-foreground);
+  --muted: var(--color-muted);
+  --muted-foreground: var(--color-muted-foreground);
+  --accent: var(--color-accent);
+  --accent-foreground: var(--color-accent-foreground);
+  --border: var(--color-border);
+  --input: var(--color-input);
+  --ring: var(--color-ring);
+  --destructive: var(--color-destructive);
+  --popover: var(--color-popover);
+  --popover-foreground: var(--color-popover-foreground);
+  --card: var(--color-card);
+  --card-foreground: var(--color-card-foreground);
   --aui-success: oklch(0.72 0.17 149);
   --aui-warning: oklch(0.8 0.17 75);
   --aui-panel: color-mix(in oklab, var(--foreground) 6%, transparent);
@@ -174,14 +212,14 @@
   --chart-3: oklch(0.78 0.17 75);
   --chart-4: oklch(0.7 0.2 305);
   --chart-5: oklch(0.7 0.2 25);
-  --sidebar: hsl(240 5.9% 10%);
-  --sidebar-foreground: hsl(240 4.8% 95.9%);
-  --sidebar-primary: hsl(224.3 76.3% 48%);
-  --sidebar-primary-foreground: hsl(0 0% 100%);
-  --sidebar-accent: hsl(240 3.7% 15.9%);
-  --sidebar-accent-foreground: hsl(240 4.8% 95.9%);
-  --sidebar-border: hsl(240 3.7% 15.9%);
-  --sidebar-ring: hsl(217.2 91.2% 59.8%);
+  --sidebar: oklch(0.155 0 0);
+  --sidebar-foreground: oklch(0.945 0 0);
+  --sidebar-primary: var(--color-primary);
+  --sidebar-primary-foreground: var(--color-primary-foreground);
+  --sidebar-accent: oklch(0.25 0 0);
+  --sidebar-accent-foreground: oklch(0.97 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: var(--color-ring);
 }
 
 /* Official @assistant-ui/generative-ui vocabulary styles */

@@ -12,6 +12,7 @@ export default tseslint.config(
       "**/.venv/**",
       ".tools/**",
       ".local/**",
+      ".agents/**",
       "coverage/**",
       "test-results/**",
       "playwright-report/**",

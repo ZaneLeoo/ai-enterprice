@@ -1138,4 +1138,16 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 - **Chat 前端项目主页与 ChatGPT 风格可折叠历史侧栏（`thread-list.aui.tsx` / `thread.aui.tsx` / `project-dialog.tsx` / `project-overview.tsx` / `project-visuals.tsx` / `project-icon-view.tsx` / `session-organization-context.tsx` / `useConversation.ts` / `App.tsx`）**：
   - 左侧栏改为可折叠「项目」「已置顶」「最近」「已归档」分区（标题右侧箭头、展开态悬停显隐/折叠态常显 `>`），「最近」采用扁平时间序单行标题（移除 `今天/昨天/更早` 与右侧时间戳），悬停展示一键置顶按钮与 `...` 菜单，并接入 `IntersectionObserver` 底部哨兵实现渐进渲染、`limit=30` 远程分页与防抖服务端搜索；
   - 基于 `<Thread />` 的 `Welcome` / `EmptyBelow` 插槽与官方 shadcn `Dialog` 实现「项目主页」（项目标题、可编辑专属指令栏、原生完整输入框及项目内对话列表）及项目新建/编辑/安全删除弹窗；顶栏在项目会话内提供可点击 `[图标] 项目名 / 会话标题` 面包屑无刷新返回项目主页。
-- **验证**：全量 `pnpm check` 通过（前端 Vitest 119 项、桌面 6 项、API pytest 494 项含 `test_projects_and_pins.py` 6 项、RAG 11 项及全部静态检查）；Playwright 桌面 5 项回归（`projects-and-pins.spec.ts` + `web-sources.spec.ts`）通过；重建 `api` / `worker` / `mcp-knowledge` / `chat` 并通过 `scripts/verify-compose.ps1`；真实浏览器（`http://127.0.0.1:8081`）与真实 DeepSeek 验证项目专属指令生效、面包屑无刷新返回项目主页、删项目保会话、可折叠「项目 / 已置顶 / 最近」、hover 一键置顶/取消置顶与折叠展开，全程零控制台与 HTTP 5xx 报错。提交可通过 `git log -1 --oneline -- apps/api/migrations/versions/0044_chat_projects_and_pins.py` 查询。
+- **验证**：全量 `pnpm check` 通过（前端 Vitest 119 项、桌面 6 项、API pytest 494 项含 `test_projects_and_pins.py` 6 项、RAG 11 项及全部静态检查）；Playwright 桌面 5 项回归（`projects-and-pins.spec.ts` + `web-sources.spec.ts`）通过；重建 `api` / `worker` / `mcp-knowledge` / `chat` 并通过 `scripts/verify-compose.ps1`；真实浏览器（`http://127.0.0.1:8081`）与真实 DeepSeek 验证项目专属指令生效、面包屑无刷新返回项目主页、删项目保会话、可折叠「项目 / 已置顶 / 最近」、hover 一键置顶/取消置顶与折叠展开，全程零控制台与 HTTP 5xx 报错。提交为 `7a0df00`。
+
+## IMP-116 V2-25 Chat 深色主题转正与 Admin/Chat 首屏按需分包优化
+
+2026-11-23，按第二批定稿路线（[v2-roadmap.md](v2-roadmap.md)）完成第 4 项 `V2-25`：
+
+- **Chat 深色主题与首屏无闪烁切换（`apps/chat/src/lib/theme.ts` / `apps/chat/index.html` / `apps/chat/src/main.tsx` / `apps/chat/src/styles.css` / `settings-dialog.tsx` / `login-screen.tsx`）**：
+  - 新增 `theme.ts` 管理 `light | dark | system` 三态偏好，持久化于 `localStorage["eap.chat.theme"]`，支持跨标签 `storage` 同步与 `prefers-color-scheme` 实时响应；在 `index.html` 注入首屏绘制前同步脚本消除重载白屏闪烁；
+  - 补全 `styles.css` `.dark` 全量 Tailwind v4 `--color-*` 与语义变量（低眩光双层中性深炭色、半透明细边线与 `color-scheme: dark`）；激活「设置 → 通用 → 外观主题」三态单选切换，Admin 端保持浅色企业控制台风格不变。
+- **Admin/Chat `React.lazy` 按需懒加载与 Rolldown 拆包（`apps/admin/src/App.tsx` / `apps/admin/vite.config.ts` / `apps/chat/src/App.tsx` / `workspace-panel.tsx` / `workspace-panel-content.tsx` / `present-tool.aui.tsx` / `present-renderer.tsx` / `apps/chat/vite.config.ts`）**：
+  - Admin 将 12 个功能面板改为 `React.lazy` 并配置 vendor 分包，入口 JS 从 `1,887.01 kB` 降至 `49.27 kB`（gzip `17.51 kB`）；
+  - Chat 将设置弹窗、项目弹窗/概览、右侧资料面板内容、Generative UI 渲染器及导出逻辑改为按需加载并配置 vendor 分包，入口 JS 从 `1,654.88 kB` 降至 `501.21 kB`（gzip `119.08 kB`）；同步将本地 `.agents/` 技能目录加入 ESLint/Prettier 忽略清单。
+- **验证**：全量测试与静态门禁通过（Vitest 21 文件 / 122 项含 `theme.test.ts` 3 项、桌面 6 项、API pytest 494 项、RAG 11 项、根路径 lint/format/typecheck/contracts 全绿）；Playwright 桌面端 10 项回归（含更新后的 `memories-settings.spec.ts` 深色持久化验证）全通过；重建 `admin` / `chat` 并通过 `scripts/verify-compose.ps1`；真实浏览器验证 Admin（`8080`）懒加载页签与浅色保持、Chat（`8081`）深色切换/重载持久化/右侧懒加载资料栏及视觉对比度，全程零控制台与 HTTP 404/5xx 报错。提交可通过 `git log -1 --oneline -- apps/chat/src/lib/theme.ts` 查询。
