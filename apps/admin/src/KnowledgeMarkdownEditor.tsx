@@ -1,5 +1,5 @@
-import { Alert, Button, Flex, Input, Space, Spin, Tabs, Tag, Typography } from "antd";
-import { FileText, ImageIcon, Pencil, Save } from "lucide-react";
+import { Alert, Button, Flex, Input, Space, Spin, Tabs, Tag, Tooltip, Typography } from "antd";
+import { FileText, ImageIcon, Pencil, RefreshCw, Save } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { components } from "@eap/contracts";
 import { describeError } from "./api";
@@ -18,6 +18,9 @@ export function DraftDocumentPane({
   dirty,
   onRetryParse,
   retrying,
+  onDescribeImage,
+  describingAssetId = null,
+  hasVisionModel = false,
 }: {
   draft: Draft | null;
   baseId: string | null;
@@ -28,6 +31,9 @@ export function DraftDocumentPane({
   dirty: boolean;
   onRetryParse: () => void;
   retrying: boolean;
+  onDescribeImage?: (assetId: string) => void;
+  describingAssetId?: string | null;
+  hasVisionModel?: boolean;
 }) {
   const [tab, setTab] = useState("chunks");
   const [pageUrl, setPageUrl] = useState("");
@@ -213,23 +219,47 @@ export function DraftDocumentPane({
           ))}
           {assets.map((asset, index) => {
             const image = images.find((item) => item.url === asset.id);
+            const retryDisabledReason = !hasVisionModel
+              ? "请先在左侧配置图片描述模型"
+              : !image
+                ? "该图片已从 Markdown 移除"
+                : dirty
+                  ? "请先保存当前修改后再重新生成描述"
+                  : undefined;
             return (
               <Flex vertical gap={8} key={asset.id} className="eap-knowledge-chunk-card">
-                <Space>
-                  <Typography.Text strong>图片 {index + 1}</Typography.Text>
-                  {!!asset.pages?.length && (
-                    <Typography.Text type="secondary">
-                      第 {asset.pages.join("、")} 页
-                    </Typography.Text>
+                <Flex justify="space-between" align="center" wrap="wrap" gap={8}>
+                  <Space>
+                    <Typography.Text strong>图片 {index + 1}</Typography.Text>
+                    {!!asset.pages?.length && (
+                      <Typography.Text type="secondary">
+                        第 {asset.pages.join("、")} 页
+                      </Typography.Text>
+                    )}
+                    {!image && <Tag>已从 Markdown 移除</Tag>}
+                  </Space>
+                  {onDescribeImage && (
+                    <Tooltip title={retryDisabledReason}>
+                      <Button
+                        size="small"
+                        icon={<RefreshCw size={12} />}
+                        loading={describingAssetId === asset.id}
+                        disabled={
+                          saving || Boolean(describingAssetId) || Boolean(retryDisabledReason)
+                        }
+                        onClick={() => onDescribeImage(asset.id)}
+                      >
+                        重新生成描述
+                      </Button>
+                    </Tooltip>
                   )}
-                  {!image && <Tag>已从 Markdown 移除</Tag>}
-                </Space>
+                </Flex>
                 <KnowledgeImage key={assetUrls[index]} src={assetUrls[index]!} description="" />
                 {image && (
                   <Input.TextArea
                     aria-label={`图片 ${index + 1} 描述`}
                     value={image.alt ?? ""}
-                    disabled={saving}
+                    disabled={saving || describingAssetId === asset.id}
                     autoSize={{ minRows: 3, maxRows: 10 }}
                     onChange={(event) =>
                       onMarkdownChange(

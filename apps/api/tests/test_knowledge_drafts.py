@@ -146,9 +146,59 @@ def test_markdown_spacing_and_repeated_element_sources_survive_rechunking() -> N
     )
     config = ChunkingConfig(remove_extra_spaces=False)
     chunks = split_document(document, config)
-    assert [chunk.element_ids for chunk in chunks] == [["first"], ["second"]]
-    assert [chunk.pages for chunk in chunks] == [[1], [2]]
+    assert [chunk.element_ids for chunk in chunks] == [["first", "second"]]
+    assert [chunk.pages for chunk in chunks] == [[1, 2]]
     assert document_markdown(document) == "重复文字\n\n\n\n重复文字\n"
+
+
+def test_split_document_maps_merged_chunks_to_all_contributing_sources() -> None:
+    document = KnowledgeParsedDocument(
+        elements=[
+            KnowledgeParsedElement(
+                id="intro-1", kind="text", content="第一步：检查总电源。", heading="操作", pages=[1]
+            ),
+            KnowledgeParsedElement(
+                id="img-1",
+                kind="image",
+                content="电源开关位置图",
+                heading="操作",
+                pages=[2],
+                asset_id="img-a",
+            ),
+            KnowledgeParsedElement(
+                id="intro-2",
+                kind="text",
+                content="第二步：确认指示灯常亮。",
+                heading="操作",
+                pages=[3],
+            ),
+            KnowledgeParsedElement(
+                id="img-2",
+                kind="image",
+                content="指示灯面板图",
+                heading="操作",
+                pages=[3],
+                asset_id="img-b",
+            ),
+            KnowledgeParsedElement(
+                id="table-1",
+                kind="table",
+                content="| 指标 | 正常值 |\n| --- | --- |\n| 电压 | 220V |",
+                rows=[["指标", "正常值"], ["电压", "220V"]],
+                heading="操作",
+                pages=[4],
+            ),
+        ]
+    )
+    chunks = split_document(document, ChunkingConfig(max_chunk_chars=800))
+    assert len(chunks) == 2
+    assert chunks[0].element_ids == ["intro-1", "img-1", "intro-2", "img-2"]
+    assert chunks[0].pages == [1, 2, 3]
+    assert chunks[0].asset_ids == ["img-a", "img-b"]
+    assert chunks[1].kind == "table"
+    assert chunks[1].element_ids == ["table-1"]
+    assert chunks[1].pages == [4]
+    assert chunks[1].asset_ids == []
 
 
 def test_image_and_table_sources_are_retained_in_a_combined_chunk() -> None:

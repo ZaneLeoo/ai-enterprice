@@ -1,6 +1,7 @@
 """Draft editing, publication requests and authenticated document assets."""
 
 import hashlib
+import re
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
@@ -22,10 +23,15 @@ from eap_api.knowledge_base import (
 )
 from eap_api.knowledge_chunking import chunker_fingerprint
 from eap_api.knowledge_config import ChunkingConfig
-from eap_api.knowledge_engine import freeze_models, providers
+from eap_api.knowledge_engine import call_engine, freeze_models, providers
 from eap_api.knowledge_models import embedding_settings
 from eap_api.knowledge_storage import KnowledgeStorage
-from eap_api.knowledge_structure import document_markdown, source_kind, split_document
+from eap_api.knowledge_structure import (
+    document_markdown,
+    element_markdown,
+    source_kind,
+    split_document,
+)
 
 router = APIRouter(
     prefix=f"{ADMIN_PATH}/knowledge-bases",
@@ -117,6 +123,11 @@ class DraftPrepare(BaseModel):
 
 
 class DraftPublish(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(gt=0)
+
+
+class DraftImageDescribe(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(gt=0)
 
@@ -414,6 +425,120 @@ async def save_draft_content(
                 Jsonb(parsed.model_dump()),
                 Jsonb([chunk.model_dump() for chunk in chunks]),
                 payload.max_chunk_chars,
+                tenant_id(),
+                document_id,
+                document["current_version"],
+            ),
+        )
+        text = parsed.markdown
+        storage_key = document["storage_key"].removesuffix("/source") + "/extracted.txt"
+        await KnowledgeStorage().write(storage_key, text.encode("utf-8"))
+        await conn.execute(
+            "UPDATE knowledge_document_versions SET extracted_storage_key=%s,extracted_char_count=%s "
+            "WHERE tenant_id=%s AND document_id=%s AND version=%s",
+            (
+                storage_key,
+                len(text),
+                tenant_id(),
+                document_id,
+                document["current_version"],
+            ),
+        )
+    return await get_draft(base_id, document_id, db)
+
+
+def _replace_image_markdown(markdown: str, asset_id: str, replacement: str) -> str | None:
+    pattern = re.compile(rf"!\[[^\]]*\]\({re.escape(asset_id)}\)")
+    updated, count = pattern.subn(lambda _match: replacement, markdown, count=1)
+    return updated if count > 0 else None
+
+
+@router.post("/{base_id}/documents/{document_id}/draft/images/{asset_id}/describe")
+async def describe_draft_image(
+    base_id: str,
+    document_id: str,
+    asset_id: str,
+    payload: DraftImageDescribe,
+    db: ControlDB,
+) -> KnowledgeDraftView:
+    settings = get_settings()
+    async with db.pool.connection() as conn, conn.transaction():
+        document = await require_document(conn, base_id, document_id)
+        draft = await require_draft(conn, document, payload.expected_revision)
+        if draft["status"] not in {"ready", "published", "failed"}:
+            raise ControlError(
+                409, "knowledge_draft_busy", "请等待文档处理完成后再重新生成图片描述。"
+            )
+        parsed = KnowledgeParsedDocument.model_validate(draft["parsed"])
+        asset = next((item for item in parsed.assets if item.id == asset_id), None)
+        if asset is None:
+            raise ControlError(404, "knowledge_asset_not_found", "文档图片不存在。")
+        element = next((item for item in parsed.elements if item.asset_id == asset_id), None)
+        if element is None:
+            raise ControlError(
+                422, "knowledge_draft_invalid", "该图片已从当前文档内容中移除，无法生成描述。"
+            )
+        provider_cfg = await providers(conn, settings, document, require_analysis=False)
+        if not provider_cfg.get("vision"):
+            raise ControlError(
+                422, "knowledge_vision_model_required", "请先为知识库配置图片描述模型。"
+            )
+        asset_key = asset.storage_key
+        heading = element.heading
+        caption = element.content
+
+    response = await call_engine(
+        settings,
+        "/describe-image",
+        {
+            "asset_key": asset_key,
+            "heading": heading,
+            "caption": caption,
+            "providers": provider_cfg,
+        },
+    )
+    description = str(response.get("description") or "").strip()
+    if not description:
+        raise ControlError(
+            502, "knowledge_model_output_empty", "图片描述模型返回了空内容，请稍后重试。"
+        )
+
+    async with db.pool.connection() as conn, conn.transaction():
+        document = await require_document(conn, base_id, document_id)
+        draft = await require_draft(conn, document, payload.expected_revision)
+        if draft["status"] not in {"ready", "published", "failed"}:
+            raise ControlError(409, "knowledge_draft_busy", "请等待文档处理完成后再保存图片描述。")
+        parsed = KnowledgeParsedDocument.model_validate(draft["parsed"])
+        target = next((item for item in parsed.elements if item.asset_id == asset_id), None)
+        if target is None:
+            raise ControlError(422, "knowledge_draft_invalid", "该图片已从当前文档内容中移除。")
+        target.content = description
+        if sum(len(item.content) for item in parsed.elements) > 2_000_000:
+            raise ControlError(413, "document_text_too_large", "文档解析结果超过大小限制。")
+        if parsed.markdown is not None:
+            replaced = _replace_image_markdown(parsed.markdown, asset_id, element_markdown(target))
+            if replaced is None:
+                raise ControlError(
+                    422, "knowledge_draft_invalid", "Markdown 中未找到对应图片，请刷新后重试。"
+                )
+            parsed.markdown = replaced
+        else:
+            parsed.markdown = document_markdown(parsed)
+        parsed.warnings = [
+            warning for warning in parsed.warnings if f"图片 {asset_id} " not in warning
+        ]
+        config = parsed.chunking_config or ChunkingConfig.model_validate(
+            {**document["chunking_config"], "max_chunk_chars": draft["max_chunk_chars"]}
+        )
+        parsed.chunking_config = config
+        chunks = split_document(parsed, config)
+        await conn.execute(
+            "UPDATE knowledge_document_drafts SET parsed=%s,chunks=%s,revision=revision+1,"
+            "status='ready',error_message=NULL,updated_at=now() "
+            "WHERE tenant_id=%s AND document_id=%s AND document_version=%s",
+            (
+                Jsonb(parsed.model_dump()),
+                Jsonb([chunk.model_dump() for chunk in chunks]),
                 tenant_id(),
                 document_id,
                 document["current_version"],

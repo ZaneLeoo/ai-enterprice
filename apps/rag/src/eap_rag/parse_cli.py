@@ -4,12 +4,42 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 from eap_rag.content import Element, markdown_table
 
 os.environ.setdefault("OMP_NUM_THREADS", "2")
 os.environ.setdefault("DOCLING_NUM_THREADS", "2")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+
+
+def _table_descendant_refs(document: Any, table_cls: type[Any]) -> set[str]:
+    """Collect self_refs of items nested beneath any TableItem (directly or via groups)."""
+    parent_of: dict[str, str] = {}
+    table_refs: set[str] = set()
+    for item, _ in document.iterate_items(with_groups=True):
+        ref = getattr(item, "self_ref", None)
+        if not isinstance(ref, str):
+            continue
+        if isinstance(item, table_cls):
+            table_refs.add(ref)
+        parent = getattr(item, "parent", None)
+        cref = getattr(parent, "cref", None)
+        if isinstance(cref, str):
+            parent_of[ref] = cref
+    nested: set[str] = set()
+    for ref in parent_of:
+        if ref in table_refs:
+            continue
+        cursor: str | None = parent_of.get(ref)
+        seen: set[str] = set()
+        while cursor and cursor not in seen:
+            if cursor in table_refs:
+                nested.add(ref)
+                break
+            seen.add(cursor)
+            cursor = parent_of.get(cursor)
+    return nested
 
 
 def parse(source: Path, destination: Path, media_type: str) -> None:
@@ -62,8 +92,11 @@ def parse(source: Path, destination: Path, media_type: str) -> None:
         document.save_as_json(destination / "docling.json", image_mode=ImageRefMode.PLACEHOLDER)
         raw = json.loads((destination / "docling.json").read_text(encoding="utf-8"))
         heading = ""
+        table_descendants = _table_descendant_refs(document, TableItem)
         for index, (item, _) in enumerate(document.iterate_items()):
             if not isinstance(item, DocItem):
+                continue
+            if getattr(item, "self_ref", None) in table_descendants:
                 continue
             label = str(item.label.value)
             item_pages = sorted({prov.page_no for prov in item.prov})

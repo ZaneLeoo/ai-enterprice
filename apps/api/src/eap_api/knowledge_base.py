@@ -75,6 +75,7 @@ class KnowledgeBaseView(KnowledgeBaseInput):
     model_config = ConfigDict(extra="ignore")
     id: str
     tenant_id: str
+    active_release_id: str | None = None
     created_by_user_id: str | None
     created_at: datetime
     updated_at: datetime

@@ -481,6 +481,25 @@ function ToolFallbackResult({
   );
 }
 
+function extractToolErrorText(
+  status: ToolCallMessagePartStatus | undefined,
+  result: unknown,
+): string {
+  if (status?.type === "incomplete" && status.error !== undefined && status.error !== null) {
+    const text = formatUnknownValue(status.error).trim();
+    if (text) return text;
+  }
+  const parsed = parseJsonObject(result);
+  if (parsed) {
+    if (typeof parsed.error === "string" && parsed.error.trim()) return parsed.error.trim();
+    if (typeof parsed.message === "string" && parsed.message.trim()) return parsed.message.trim();
+  }
+  if (typeof result === "string" && result.trim()) {
+    return result.trim();
+  }
+  return "工具执行失败，请稍后重试。";
+}
+
 function ToolFallbackError({
   status,
   className,
@@ -496,18 +515,20 @@ function ToolFallbackError({
   if (!errorText) return null;
 
   const isCancelled = status.reason === "cancelled";
-  const headerText = isCancelled ? "Cancelled reason:" : "Error:";
+  const headerText = isCancelled ? "已停止原因" : "失败原因";
 
   return (
     <div
       data-slot="tool-fallback-error"
-      className={cn("aui-tool-fallback-error", className)}
+      role="alert"
+      className={cn(
+        "aui-tool-fallback-error border-destructive/20 bg-destructive/5 rounded-md border px-3 py-2 text-xs",
+        className,
+      )}
       {...props}
     >
-      <p className="aui-tool-fallback-error-header text-muted-foreground font-semibold">
-        {headerText}
-      </p>
-      <p className="aui-tool-fallback-error-reason text-muted-foreground break-words whitespace-pre-line">
+      <p className="aui-tool-fallback-error-header text-destructive font-medium">{headerText}</p>
+      <p className="aui-tool-fallback-error-reason text-destructive/90 mt-0.5 break-words whitespace-pre-line">
         {errorText}
       </p>
     </div>
@@ -1337,10 +1358,18 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
     (status?.type === "incomplete" && status.reason === "cancelled");
   const isUnfinished = toolEvent?.eapToolEvent === "tool.started" && status?.type === "complete";
   const visibleResult = isUnfinished ? "运行已结束，未收到工具的完成结果。" : result;
+  const errorMessage =
+    isError && !isUnfinished && !isCancelled
+      ? extractToolErrorText(status, visibleResult)
+      : undefined;
   const displayStatus = isCancelled
     ? ({ type: "incomplete", reason: "cancelled" } as const)
     : isError || isUnfinished
-      ? ({ type: "incomplete", reason: "error" } as const)
+      ? ({
+          type: "incomplete",
+          reason: "error",
+          ...(errorMessage ? { error: errorMessage } : {}),
+        } as const)
       : status;
   const isRequiresAction = status?.type === "requires-action";
   const isWebTool = toolName === "web_search" || toolName === "web_fetch";
@@ -1395,8 +1424,16 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
         <ToolFallbackError status={displayStatus} />
         {isUnfinished && <p className="text-muted-foreground text-sm">{String(visibleResult)}</p>}
         {isCancelled && <p className="text-muted-foreground text-sm">工具执行已停止。</p>}
-        {toolEvent?.sources && toolEvent.sources.length > 0 && (
+        {toolEvent?.sources && toolEvent.sources.length > 0 ? (
           <KnowledgeToolSourcesList sources={toolEvent.sources} />
+        ) : (
+          toolName === "knowledge_search" &&
+          !isError &&
+          !isCancelled &&
+          !isUnfinished &&
+          status?.type === "complete" && (
+            <p className="text-muted-foreground text-xs">未检索到相关知识片段。</p>
+          )
         )}
         {isWebTool &&
           !isError &&

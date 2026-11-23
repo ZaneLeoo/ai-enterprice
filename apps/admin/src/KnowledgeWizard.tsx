@@ -125,6 +125,7 @@ export function DifyKnowledgeWizard({
   const [markdown, setMarkdown] = useState<string | null>(null);
   const [rechunking, setRechunking] = useState(false);
   const [parsing, setParsing] = useState(false);
+  const [describingAssetId, setDescribingAssetId] = useState<string | null>(null);
   const [splitPct, setSplitPct] = useState(50);
   const splitRef = useRef<HTMLDivElement | null>(null);
   const previewFile = fileList[0]?.originFileObj;
@@ -236,7 +237,7 @@ export function DifyKnowledgeWizard({
       description: current?.description ?? `围绕 ${fileObj?.name ?? finalTitle} 构建的企业知识库`,
       enabled: current?.enabled ?? true,
       chunking_config: { ...normChunking, mode: "general" as const },
-      retrieval_config: normalizeRetrieval({ ...retrieval, search_method: "semantic" }, normTech),
+      retrieval_config: normalizeRetrieval(retrieval, normTech),
       indexing_technique: normTech,
       keyword_number: keywordNumber,
       embedding_model_id: normTech === "high_quality" ? embeddingModelId : null,
@@ -284,6 +285,28 @@ export function DifyKnowledgeWizard({
       setPreviewError(error instanceof Error ? error.message : describeError(error));
     } finally {
       setRechunking(false);
+    }
+  }
+
+  async function describeSingleImage(assetId: string) {
+    if (!draft || previewLoading || describingAssetId) return;
+    setDescribingAssetId(assetId);
+    setPreviewError(null);
+    try {
+      const kb = await saveBaseConfiguration();
+      const updated = await adminApi<KnowledgeDraft>(
+        `/knowledge-bases/${kb.id}/documents/${draft.document_id}/draft/images/${assetId}/describe`,
+        {
+          method: "POST",
+          body: JSON.stringify({ expected_revision: draft.revision }),
+        },
+      );
+      setDraft(updated);
+      setMarkdown(null);
+    } catch (error) {
+      setPreviewError(describeError(error));
+    } finally {
+      setDescribingAssetId(null);
     }
   }
 
@@ -571,13 +594,14 @@ export function DifyKnowledgeWizard({
                   您可以随时在知识库设置中更改检索方法与重排序策略。
                 </Typography.Text>
                 <RetrievalStrategyEditor
-                  value={{ ...retrieval, search_method: "semantic" }}
+                  value={retrieval}
                   onChange={(next) => {
                     setRetrieval(next);
                   }}
                   indexingTechnique={indexingTechnique}
                   models={models}
-                  semanticOnly
+                  allowedMethods={["semantic", "hybrid"]}
+                  engineRankWithoutRerank
                 />
               </div>
 
@@ -649,6 +673,9 @@ export function DifyKnowledgeWizard({
               dirty={markdownDirty || chunksDirty}
               onRetryParse={() => void reparseDocument()}
               retrying={parsing}
+              onDescribeImage={(assetId) => void describeSingleImage(assetId)}
+              describingAssetId={describingAssetId}
+              hasVisionModel={Boolean(visionModelId)}
             />
           </div>
         </div>
@@ -811,7 +838,9 @@ export function DifyKnowledgeWizard({
                     <Typography.Text>
                       {indexingTechnique === "economical"
                         ? "倒排索引"
-                        : (SEARCH_METHOD_META[retrieval.search_method]?.title ?? "混合检索")}
+                        : (SEARCH_METHOD_META[
+                            createdBase.retrieval_config?.search_method ?? retrieval.search_method
+                          ]?.title ?? "混合检索")}
                     </Typography.Text>
                   </Flex>
                 </div>

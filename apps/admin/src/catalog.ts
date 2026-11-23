@@ -195,6 +195,7 @@ export type KnowledgeBase = {
   name: string;
   description: string;
   enabled: boolean;
+  active_release_id?: string | null;
   chunking_config?: KnowledgeChunkingConfig;
   retrieval_config?: KnowledgeRetrievalConfig;
   indexing_technique?: KnowledgeIndexingTechnique;

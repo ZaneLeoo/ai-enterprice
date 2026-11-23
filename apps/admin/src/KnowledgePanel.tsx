@@ -302,6 +302,12 @@ export function KnowledgePanel({
     if (!base || !query.trim()) return;
     await read("knowledge-search", async () => {
       const cfg = normalizeRetrieval(testRetrieval, base.indexing_technique);
+      const rerankActive =
+        cfg.search_method === "hybrid"
+          ? cfg.reranking_mode === "reranking_model"
+          : Boolean(cfg.reranking_enable);
+      const thresholdSupported =
+        !base.active_release_id || cfg.search_method === "full_text" || rerankActive;
       const res = await adminApi<{
         sources: HitSource[];
         no_answer: boolean;
@@ -313,10 +319,10 @@ export function KnowledgePanel({
           query: query.trim(),
           search_method: cfg.search_method,
           top_k: cfg.top_k,
-          score_threshold_enabled: cfg.score_threshold_enabled,
+          score_threshold_enabled: thresholdSupported ? cfg.score_threshold_enabled : false,
           min_score: cfg.score_threshold,
           reranking_mode: cfg.reranking_mode,
-          reranking_enable: cfg.reranking_mode === "reranking_model",
+          reranking_enable: rerankActive,
           vector_weight: cfg.vector_weight,
           keyword_weight: cfg.keyword_weight,
         }),
@@ -1309,6 +1315,7 @@ export function KnowledgePanel({
                     onChange={setSettingsRetrieval}
                     indexingTechnique={settingsTechnique}
                     models={data.models}
+                    engineRankWithoutRerank={Boolean(base.active_release_id)}
                   />
                 </div>
 
@@ -1502,6 +1509,7 @@ export function KnowledgePanel({
           onChange={setTestRetrieval}
           indexingTechnique={base?.indexing_technique ?? "high_quality"}
           models={data.models}
+          engineRankWithoutRerank={Boolean(base?.active_release_id)}
         />
       </Drawer>
       <Drawer

@@ -61,7 +61,7 @@ export type HitSource = {
   start_char?: number;
   end_char?: number;
   content: string;
-  score: number;
+  score: number | null;
   ranking?: string;
   vector_score?: number | null;
   keyword_score?: number | null;
@@ -78,6 +78,7 @@ export type RetrievalDiagnostic = {
   knowledge_base_id: string;
   config: KnowledgeRetrievalConfig;
   reranking_applied: boolean;
+  threshold_applied?: boolean;
   fallback_reason: string | null;
   indexing_technique?: KnowledgeIndexingTechnique;
 };

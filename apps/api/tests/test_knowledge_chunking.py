@@ -9,16 +9,21 @@ from eap_api.knowledge_chunking import chunk_text, chunker_fingerprint, preproce
 from eap_api.knowledge_config import ChunkingConfig
 
 
-def test_each_explicit_separator_ends_a_unit_even_when_far_below_size_limit() -> None:
+def test_whitespace_separator_merges_short_units_while_preserving_boundaries() -> None:
     text = "第一条设备流程。\n\n第二条报工流程。\n\n第三条复核流程。"
-    chunks = chunk_text(text)
-    assert [c.text for c in chunks] == [
-        "第一条设备流程。\n\n",
-        "第二条报工流程。\n\n",
+    merged = chunk_text(text)
+    assert [c.text for c in merged] == [text]
+    assert "".join(c.text for c in merged) == text
+
+    hard_split_text = "第一条设备流程。第二条报工流程。第三条复核流程。"
+    hard_chunks = chunk_text(hard_split_text, ChunkingConfig(separator="。"))
+    assert [c.text for c in hard_chunks] == [
+        "第一条设备流程。",
+        "第二条报工流程。",
         "第三条复核流程。",
     ]
-    assert "".join(c.text for c in chunks) == text
-    assert all(b.start == a.end for a, b in pairwise(chunks))
+    assert "".join(c.text for c in hard_chunks) == hard_split_text
+    assert all(b.start == a.end for a, b in pairwise(hard_chunks))
 
 
 def test_overlap_only_splits_an_oversized_unit_without_crossing_hard_boundary() -> None:
@@ -60,7 +65,9 @@ def test_markdown_sections_keep_their_heading_with_body_without_kb_specific_rule
         assert "处理：检查供电。" in chunk.text
     assert all(c.text == processed[c.start : c.end] for c in chunks)
     assert all(b.start == a.end for a, b in pairwise(chunks))
-    assert len(chunk_text(text, media_type="text/plain")) == 82
+    plain = chunk_text(text, media_type="text/plain")
+    assert len(plain) == 2
+    assert all(len(c.text) <= config.max_chunk_chars for c in plain)
 
 
 def test_markdown_headings_are_boundaries_without_a_blank_before_the_heading() -> None:
@@ -118,9 +125,9 @@ def test_code_fences_do_not_create_fake_sections_or_remove_their_blank_lines(fen
 
 def test_blank_units_are_omitted_and_chunk_count_is_bounded() -> None:
     chunks = chunk_text("\n\n甲\n\n\n\n乙\n\n", ChunkingConfig(remove_extra_spaces=False))
-    assert [c.text for c in chunks] == ["甲\n\n", "乙\n\n"]
+    assert [c.text for c in chunks] == ["甲\n\n\n\n乙\n\n"]
     with pytest.raises(ControlError, match="knowledge_chunks_invalid"):
-        chunk_text("甲\n\n" * 4001)
+        chunk_text("甲|" * 4001, ChunkingConfig(separator="|"))
 
 
 def test_legacy_jobs_keep_previous_algorithm_and_fingerprint_distinguishes_new_work() -> None:
@@ -132,4 +139,50 @@ def test_legacy_jobs_keep_previous_algorithm_and_fingerprint_distinguishes_new_w
     processed = preprocess(text, config, media_type="text/markdown", legacy=True)
     assert all(c.text == processed[c.start : c.end] for c in legacy)
     assert all(b.start == a.end - 30 for a, b in pairwise(legacy))
-    assert ":v4:" in chunker_fingerprint(config)
+    assert ":v5:" in chunker_fingerprint(config)
+
+
+def test_adjacent_short_whitespace_paragraphs_merge_up_to_max_chunk_chars() -> None:
+    lines = [f"第{i:02d}行：主轴温度与润滑油压正常。" for i in range(1, 21)]
+    text = "\n\n".join(lines)
+    config = ChunkingConfig(max_chunk_chars=150, chunk_overlap=20)
+    chunks = chunk_text(text, config)
+    assert 1 < len(chunks) < 10
+    assert all(len(c.text) <= 150 for c in chunks)
+    assert "".join(c.text for c in chunks) == text
+    assert all(b.start == a.end for a, b in pairwise(chunks))
+    for line in lines:
+        assert any(line in c.text for c in chunks)
+
+
+def test_markdown_tables_remain_isolated_when_merging_short_paragraphs() -> None:
+    text = (
+        "第一段说明。\n\n"
+        "第二段补充。\n\n"
+        "| 项目 | 标准 |\n| --- | --- |\n| 油位 | 1/2以上 |\n\n"
+        "第三段总结。\n\n"
+        "第四段备注。"
+    )
+    chunks = chunk_text(text, ChunkingConfig(max_chunk_chars=800), media_type="text/markdown")
+    assert [c.text for c in chunks] == [
+        "第一段说明。\n\n第二段补充。\n\n",
+        "| 项目 | 标准 |\n| --- | --- |\n| 油位 | 1/2以上 |\n\n",
+        "第三段总结。\n\n第四段备注。",
+    ]
+
+
+def test_markdown_headings_stay_attached_to_body_and_never_merge_across_headings() -> None:
+    text = "## 第一节\n\n短正文甲。\n\n## 第二节\n\n短正文乙。\n\n### 第三节\n\n短正文丙。"
+    chunks = chunk_text(text, ChunkingConfig(max_chunk_chars=800), media_type="text/markdown")
+    assert [c.text for c in chunks] == [
+        "## 第一节\n短正文甲。\n\n",
+        "## 第二节\n短正文乙。\n\n",
+        "### 第三节\n短正文丙。",
+    ]
+
+
+@pytest.mark.parametrize("separator", ["END", "结束", "[.*]", "##"])
+def test_non_whitespace_custom_separators_remain_literal_hard_splits(separator: str) -> None:
+    text = separator.join(["短甲", "短乙", "短丙"])
+    chunks = chunk_text(text, ChunkingConfig(separator=separator, max_chunk_chars=800))
+    assert [c.text for c in chunks] == ["短甲" + separator, "短乙" + separator, "短丙"]

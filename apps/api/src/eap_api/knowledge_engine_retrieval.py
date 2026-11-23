@@ -82,7 +82,8 @@ async def native_candidates(
         selected.append(
             {
                 **row,
-                "score": 1 / (rank + 1),
+                "score": None,
+                "engine_rank": rank,
                 "vector_score": None,
                 "keyword_score": None,
                 "child_ordinal": None,

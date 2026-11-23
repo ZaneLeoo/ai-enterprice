@@ -38,10 +38,17 @@ export type WorkspaceOpenTab = {
   id: string;
   kind: "local" | "change" | "artifact" | "web" | "knowledge";
   title: string;
+  badge?: string | undefined;
   target: string;
 };
 
 const MAX_OPEN_TABS = 8;
+
+export function formatKnowledgeTabTitle(title: string, ordinal?: number): string {
+  if (ordinal === undefined) return title;
+  const suffix = ` · #${ordinal + 1}`;
+  return title.endsWith(suffix) ? title : `${title}${suffix}`;
+}
 
 function upsertTab(tabs: readonly WorkspaceOpenTab[], next: WorkspaceOpenTab): WorkspaceOpenTab[] {
   const filtered = tabs.filter((item) => item.id !== next.id);
@@ -233,12 +240,14 @@ export function ReferenceSidebarProvider({ children }: { children: ReactNode }) 
       if (target.web) {
         setActiveHref(null);
       } else {
+        const ordinal = target.ordinal ?? knowledgeSourceOrdinal(target.href);
         setActiveHref(target.href);
         setOpenTabs((tabs) =>
           upsertTab(tabs, {
             id: `source:${target.href}`,
             kind: nextKind,
-            title: target.title,
+            title: formatKnowledgeTabTitle(target.title, ordinal),
+            ...(ordinal !== undefined ? { badge: `#${ordinal + 1}` } : {}),
             target: target.href,
           }),
         );

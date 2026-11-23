@@ -83,6 +83,8 @@ async def chat_provider(
         "model": model.name,
         "api_key": model.api_key.get_secret_value(),
         "provider": model.resolved_provider,
+        "thinking": model.thinking,
+        "disable_thinking": True,
         "timeout_seconds": model.timeout_seconds,
     }, row["version"]
 

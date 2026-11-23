@@ -126,10 +126,13 @@ export function DifyScoreBar({ score }: { score: number }) {
 }
 
 function HitRanking({ source, index }: { source: HitSource; index: number }) {
-  if (source.ranking === "engine_rank") {
+  if (source.ranking === "engine_rank" || source.score == null) {
     return (
-      <span className="eap-meta-pill" title="召回结果中的排名">
-        召回排名 #{index + 1}
+      <span
+        className="eap-meta-pill"
+        title="未启用 Rerank 模型时按检索引擎返回顺序排序，不应用 Score 阈值过滤"
+      >
+        引擎排序 #{index + 1}
       </span>
     );
   }
@@ -703,6 +706,8 @@ export function RetrievalStrategyEditor({
   indexingTechnique = "high_quality",
   models = [],
   semanticOnly = false,
+  allowedMethods,
+  engineRankWithoutRerank = false,
 }: {
   value: KnowledgeRetrievalConfig;
   onChange: (next: KnowledgeRetrievalConfig) => void;
@@ -710,11 +715,19 @@ export function RetrievalStrategyEditor({
   indexingTechnique?: KnowledgeIndexingTechnique;
   models?: Model[];
   semanticOnly?: boolean;
+  allowedMethods?: KnowledgeSearchMethod[];
+  engineRankWithoutRerank?: boolean;
 }) {
   const totalWeight = value.vector_weight + value.keyword_weight;
   const semanticRatio =
     totalWeight > 0 ? Math.round((value.vector_weight / totalWeight) * 100) / 100 : 0.7;
   const [sysModalOpen, setSysModalOpen] = useState(false);
+  const rerankActive =
+    value.search_method === "hybrid"
+      ? value.reranking_mode === "reranking_model"
+      : Boolean(value.reranking_enable);
+  const thresholdUnsupported =
+    engineRankWithoutRerank && value.search_method !== "full_text" && !rerankActive;
 
   const renderTopKAndThreshold = () => (
     <Row gutter={[14, 12]} align="middle">
@@ -749,10 +762,15 @@ export function RetrievalStrategyEditor({
             <Space size={6}>
               <Switch
                 size="small"
-                checked={value.score_threshold_enabled}
+                disabled={thresholdUnsupported}
+                checked={!thresholdUnsupported && value.score_threshold_enabled}
                 onChange={(checked) => onChange({ ...value, score_threshold_enabled: checked })}
               />
-              <Typography.Text strong style={{ fontSize: 12.5 }}>
+              <Typography.Text
+                strong
+                {...(thresholdUnsupported ? { type: "secondary" as const } : {})}
+                style={{ fontSize: 12.5 }}
+              >
                 Score 阈值
               </Typography.Text>
             </Space>
@@ -762,7 +780,7 @@ export function RetrievalStrategyEditor({
               min={0}
               max={1}
               step={0.05}
-              disabled={!value.score_threshold_enabled}
+              disabled={thresholdUnsupported || !value.score_threshold_enabled}
               style={{ width: 72 }}
               value={value.score_threshold}
               onChange={(v) =>
@@ -777,11 +795,19 @@ export function RetrievalStrategyEditor({
             min={0}
             max={1}
             step={0.05}
-            disabled={!value.score_threshold_enabled}
+            disabled={thresholdUnsupported || !value.score_threshold_enabled}
             value={value.score_threshold}
             style={{ margin: "4px 0 0" }}
             onChange={(v) => onChange({ ...value, score_threshold: Number(v.toFixed(2)) })}
           />
+          {thresholdUnsupported && (
+            <Typography.Text
+              type="secondary"
+              style={{ fontSize: 11.5, display: "block", marginTop: 4 }}
+            >
+              未启用 Rerank 时按引擎排序返回，不支持分数阈值过滤；开启 Rerank 模型后可启用。
+            </Typography.Text>
+          )}
         </Col>
       )}
     </Row>
@@ -845,9 +871,8 @@ export function RetrievalStrategyEditor({
     );
   }
 
-  const methods: KnowledgeSearchMethod[] = semanticOnly
-    ? ["semantic"]
-    : ["semantic", "full_text", "hybrid"];
+  const methods: KnowledgeSearchMethod[] =
+    allowedMethods ?? (semanticOnly ? ["semantic"] : ["semantic", "full_text", "hybrid"]);
 
   return (
     <Flex vertical gap={10}>
@@ -1223,7 +1248,7 @@ export function DocumentChunkInspectorBody({
       style={!showMetaSider ? { gridTemplateColumns: "1fr" } : undefined}
     >
       <Flex vertical gap={12}>
-        {page?.chunker && !page.chunker.includes(":v4:") && (
+        {page?.chunker && !page.chunker.includes(":v5:") && (
           <Alert
             type="info"
             showIcon
@@ -1581,7 +1606,18 @@ export function DifyHitTestResultsList({
             <span className="eap-meta-pill">
               {(SEARCH_METHOD_META[diag.config.search_method] ?? SEARCH_METHOD_META.hybrid).title}
             </span>
-            {diag.reranking_applied && <span className="eap-meta-pill">Rerank 精排</span>}
+            {diag.reranking_applied ? (
+              <span className="eap-meta-pill">Rerank 精排</span>
+            ) : (
+              result.sources.some((s) => s.ranking === "engine_rank" || s.score == null) && (
+                <span className="eap-meta-pill">引擎排序</span>
+              )
+            )}
+            {diag.threshold_applied && (
+              <span className="eap-meta-pill">
+                Score ≥ {diag.config.score_threshold.toFixed(2)}
+              </span>
+            )}
           </Space>
         )}
       </Flex>

@@ -22,7 +22,21 @@ class Chunk:
 
 def chunker_fingerprint(config: ChunkingConfig) -> str:
     digest = hashlib.sha256(config.model_dump_json().encode()).hexdigest()[:16]
-    return f"{config.mode}:{config.max_chunk_chars}:{config.chunk_overlap}:v4:{digest}"
+    return f"{config.mode}:{config.max_chunk_chars}:{config.chunk_overlap}:v5:{digest}"
+
+
+_TABLE_ROW = re.compile(r"^ {0,3}\|.*\|[ \t]*$")
+_TABLE_SEP = re.compile(r"^ {0,3}\|?(?:[ \t]*:?-{3,}:?[ \t]*\|)+[ \t]*:?-{3,}:?[ \t]*\|?[ \t]*$")
+
+
+def _is_markdown_table(unit: str) -> bool:
+    """Detect a Markdown table block (optionally preceded by its heading line)."""
+    lines = [line for line in unit.splitlines() if line.strip()]
+    if len(lines) < 2:
+        return False
+    if not any(_TABLE_SEP.match(line) for line in lines):
+        return False
+    return sum(1 for line in lines if _TABLE_ROW.match(line)) >= 2
 
 
 def _markdown_headings(text: str) -> list[tuple[int, int]]:
@@ -105,29 +119,87 @@ def _split_legacy(
 
 
 def _split(
-    text: str, size: int, overlap: int, separator: str, *, protected_prefix: int = 0
+    text: str,
+    size: int,
+    overlap: int,
+    separator: str,
+    *,
+    protected_prefix: int = 0,
+    isolate_tables: bool = False,
 ) -> list[Chunk]:
-    """Honor every explicit separator; overlap applies only inside oversized units."""
+    """Split on explicit separators; merge short whitespace-delimited paragraphs up to size."""
     if not separator:
         return _split_legacy(text, size, overlap, "")
-    chunks: list[Chunk] = []
+
+    units: list[tuple[int, int]] = []
     start = 0
     while start < len(text):
         boundary = text.find(separator, max(start, protected_prefix))
         end = boundary + len(separator) if boundary >= 0 else len(text)
-        unit = text[start:end]
-        if unit.strip():
-            for chunk in _split_legacy(unit, size, overlap, ""):
-                chunks.append(
-                    replace(
-                        chunk, ordinal=len(chunks), start=start + chunk.start, end=start + chunk.end
-                    )
-                )
-                if len(chunks) > 4000:
-                    raise ControlError(
-                        422, "knowledge_chunks_invalid", "分块数量超出 4000 个限制。"
-                    )
+        units.append((start, end))
         start = end
+
+    merge_short = not separator.strip()
+    chunks: list[Chunk] = []
+
+    def append_chunk(chunk_start: int, chunk_end: int) -> None:
+        segment = text[chunk_start:chunk_end]
+        if not segment.strip():
+            return
+        chunks.append(Chunk(len(chunks), chunk_start, chunk_end, segment))
+        if len(chunks) > 4000:
+            raise ControlError(422, "knowledge_chunks_invalid", "分块数量超出 4000 个限制。")
+
+    def emit_unit(unit_start: int, unit_end: int) -> None:
+        unit = text[unit_start:unit_end]
+        if not unit.strip():
+            return
+        for chunk in _split_legacy(unit, size, overlap, ""):
+            chunks.append(
+                replace(
+                    chunk,
+                    ordinal=len(chunks),
+                    start=unit_start + chunk.start,
+                    end=unit_start + chunk.end,
+                )
+            )
+            if len(chunks) > 4000:
+                raise ControlError(422, "knowledge_chunks_invalid", "分块数量超出 4000 个限制。")
+
+    if not merge_short:
+        for unit_start, unit_end in units:
+            emit_unit(unit_start, unit_end)
+    else:
+        buf_start: int | None = None
+        buf_end: int = 0
+
+        def flush_buffer() -> None:
+            nonlocal buf_start, buf_end
+            if buf_start is not None:
+                append_chunk(buf_start, buf_end)
+                buf_start = None
+                buf_end = 0
+
+        for unit_start, unit_end in units:
+            unit = text[unit_start:unit_end]
+            if not unit.strip():
+                continue
+            is_table = isolate_tables and _is_markdown_table(unit)
+            if is_table or len(unit) > size:
+                flush_buffer()
+                emit_unit(unit_start, unit_end)
+                continue
+            if buf_start is None:
+                buf_start = unit_start
+                buf_end = unit_end
+            elif unit_end - buf_start <= size:
+                buf_end = unit_end
+            else:
+                flush_buffer()
+                buf_start = unit_start
+                buf_end = unit_end
+        flush_buffer()
+
     if not chunks:
         raise ControlError(422, "knowledge_chunks_invalid", "预处理后的文档内容为空。")
     return chunks
@@ -170,6 +242,7 @@ def chunk_text(
                     config.chunk_overlap,
                     config.separator,
                     protected_prefix=heading_marker.end() if heading_marker else 0,
+                    isolate_tables=media_type == "text/markdown",
                 ):
                     chunks.append(
                         replace(

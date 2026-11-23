@@ -18,9 +18,19 @@ from eap_rag.models import ModelClient, ModelResponseError
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 PARSE_LOCK = asyncio.Lock()
+IMAGE_DESCRIPTION_CONCURRENCY = 3
 ROOT = Path(os.environ.get("EAP_KNOWLEDGE_STORAGE_DIR", "/var/lib/eap/knowledge")).resolve()
 TOKEN = os.environ.get("EAP_RAG_TOKEN", "")
 logger = logging.getLogger("eap.rag")
+
+
+def _image_description_prompt(heading: str, caption: str) -> str:
+    return (
+        "描述这张文档图片中可见的文字、数量、位置、连线和箭头。"
+        "只描述可见信息，未标注的设备类型、部件用途和型号不要推断。"
+        "保留图中的编码与单位，使用中文，控制在600字以内。"
+        f"\n所属章节 {heading}\n图注 {caption}"
+    )
 
 
 def storage_path(key: str) -> Path:
@@ -109,25 +119,37 @@ async def prepare(payload: dict[str, Any]) -> dict[str, Any]:
 
         report_progress()
         vision = ModelClient(vision_config, ALLOWED_HOSTS)
-        try:
-            for element in elements:
-                if element.kind != "image" or element.asset_id is None:
-                    continue
-                try:
+        semaphore = asyncio.Semaphore(IMAGE_DESCRIPTION_CONCURRENCY)
+        image_elements = [
+            element
+            for element in elements
+            if element.kind == "image" and element.asset_id is not None
+        ]
+        image_warnings: list[str | None] = [None] * len(image_elements)
+
+        async def describe_one(idx: int, element: Element) -> None:
+            nonlocal completed_images
+            assert element.asset_id is not None
+            try:
+                async with semaphore:
                     element.content = await vision.complete(
-                        "描述这张文档图片中可见的文字、数量、位置、连线和箭头。"
-                        "只描述可见信息，未标注的设备类型、部件用途和型号不要推断。"
-                        "保留图中的编码与单位，使用中文，控制在600字以内。"
-                        f"\n所属章节 {element.heading}\n图注 {element.content}",
+                        _image_description_prompt(element.heading, element.content),
                         image=destination / (element.asset_id + ".png"),
                     )
-                except Exception as error:  # noqa: BLE001 -- preserve extracted images on provider failure.
-                    logger.warning("rag.image_description_failed type=%s", type(error).__name__)
-                    warnings.append(
-                        f"图片 {element.asset_id} 描述生成失败，已保留原图与图注，请手动补充描述或重新解析。"
-                    )
+            except Exception as error:  # noqa: BLE001 -- preserve extracted images on provider failure.
+                logger.warning("rag.image_description_failed type=%s", type(error).__name__)
+                image_warnings[idx] = (
+                    f"图片 {element.asset_id} 描述生成失败，已保留原图与图注，请手动补充描述或点击重新生成描述。"
+                )
+            finally:
                 completed_images += 1
                 report_progress()
+
+        try:
+            await asyncio.gather(
+                *(describe_one(idx, element) for idx, element in enumerate(image_elements))
+            )
+            warnings.extend(message for message in image_warnings if message is not None)
         finally:
             await vision.close()
     result["elements"] = [element.model_dump() for element in elements]
@@ -137,6 +159,28 @@ async def prepare(payload: dict[str, Any]) -> dict[str, Any]:
         else []
     )
     return result
+
+
+@app.post("/describe-image")
+async def describe_image(payload: dict[str, Any]) -> dict[str, str]:
+    image_path = storage_path(payload["asset_key"])
+    if not image_path.is_file():
+        raise HTTPException(404, "文档图片不存在。")
+    vision_config = payload.get("providers", {}).get("vision")
+    if not vision_config:
+        raise HTTPException(422, "请先配置图片描述模型。")
+    vision = ModelClient(vision_config, ALLOWED_HOSTS)
+    try:
+        description = await vision.complete(
+            _image_description_prompt(
+                str(payload.get("heading") or ""),
+                str(payload.get("caption") or "文档图片"),
+            ),
+            image=image_path,
+        )
+    finally:
+        await vision.close()
+    return {"description": description}
 
 
 @app.post("/releases")

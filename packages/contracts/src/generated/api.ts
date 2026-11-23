@@ -479,6 +479,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/admin/knowledge-bases/{base_id}/documents/{document_id}/draft/images/{asset_id}/describe": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Describe Draft Image */
+    post: operations["describe_draft_image_api_v1_admin_knowledge_bases__base_id__documents__document_id__draft_images__asset_id__describe_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/admin/knowledge-bases/{base_id}/documents/{document_id}/prepare": {
     parameters: {
       query?: never;
@@ -3397,6 +3414,11 @@ export interface components {
       /** Expected Revision */
       expected_revision: number;
     };
+    /** DraftImageDescribe */
+    DraftImageDescribe: {
+      /** Expected Revision */
+      expected_revision: number;
+    };
     /** DraftPrepare */
     DraftPrepare: {
       /** Expected Revision */
@@ -3794,6 +3816,8 @@ export interface components {
     };
     /** KnowledgeBaseView */
     KnowledgeBaseView: {
+      /** Active Release Id */
+      active_release_id?: string | null;
       /** Analysis Model Id */
       analysis_model_id?: string | null;
       chunking_config?: components["schemas"]["ChunkingConfig"];
@@ -4085,7 +4109,7 @@ export interface components {
       /** Rerank Score */
       rerank_score?: number | null;
       /** Score */
-      score: number;
+      score?: number | null;
       /**
        * Search Method
        * @default semantic
@@ -4884,6 +4908,11 @@ export interface components {
        * @default false
        */
       reranking_applied?: boolean;
+      /**
+       * Threshold Applied
+       * @default false
+       */
+      threshold_applied?: boolean;
     };
     /** RoleAssignment */
     RoleAssignment: {
@@ -11208,6 +11237,115 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["DraftContentEdit"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["KnowledgeDraftView"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  describe_draft_image_api_v1_admin_knowledge_bases__base_id__documents__document_id__draft_images__asset_id__describe_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        asset_id: string;
+        base_id: string;
+        document_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DraftImageDescribe"];
       };
     };
     responses: {

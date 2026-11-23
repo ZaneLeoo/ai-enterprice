@@ -226,10 +226,17 @@ export default function WorkspaceContent() {
                     role="tab"
                     aria-selected={active}
                     onClick={() => sidebar.activateTab(tab)}
-                    className="min-w-0 flex-1 truncate text-left"
+                    className="flex min-w-0 flex-1 items-center gap-1 text-left"
                     title={tab.title}
                   >
-                    {tab.title}
+                    <span className="min-w-0 truncate">
+                      {tab.badge && tab.title.endsWith(` · ${tab.badge}`)
+                        ? tab.title.slice(0, -(tab.badge.length + 3))
+                        : tab.title}
+                    </span>
+                    {tab.badge && (
+                      <span className="shrink-0 font-mono text-[11px] opacity-75">{tab.badge}</span>
+                    )}
                   </button>
                   <button
                     type="button"

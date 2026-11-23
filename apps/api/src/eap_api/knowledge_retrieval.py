@@ -77,7 +77,7 @@ class KnowledgeSource(BaseModel):
     start_char: int
     end_char: int
     content: str
-    score: float
+    score: float | None = None
     url: str
     vector_score: float | None = None
     keyword_score: float | None = None
@@ -96,6 +96,7 @@ class RetrievalDiagnostic(BaseModel):
     knowledge_base_id: str
     config: RetrievalConfig
     reranking_applied: bool = False
+    threshold_applied: bool = False
     fallback_reason: str | None = None
     indexing_technique: IndexingTechnique = "high_quality"
 
@@ -275,13 +276,27 @@ async def candidates(
     return [row for _, _, row in interleaved[:60]]
 
 
+def _rank_sort_key(row: dict[str, Any]) -> tuple[int, float, int, str, int]:
+    score = row.get("score")
+    if score is None:
+        return (1, 0.0, int(row.get("engine_rank", 0)), row["document_id"], row["ordinal"])
+    return (0, -float(score), 0, row["document_id"], row["ordinal"])
+
+
 def group_parent_hits(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     grouped: dict[tuple[str, int], list[dict[str, Any]]] = {}
     for row in rows:
         grouped.setdefault((row["job_id"], row["ordinal"]), []).append(row)
     result: list[dict[str, Any]] = []
     for leaves in grouped.values():
-        leaves.sort(key=lambda row: (-row["score"], row["child_ordinal"] or 0))
+        leaves.sort(
+            key=lambda row: (
+                row.get("score") is None,
+                -float(row["score"]) if row.get("score") is not None else 0.0,
+                int(row.get("engine_rank", 0)),
+                row["child_ordinal"] or 0,
+            )
+        )
         parent = dict(leaves[0])
         parent["child_hits"] = [
             ChildHit(
@@ -296,7 +311,7 @@ def group_parent_hits(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if leaf["child_ordinal"] is not None
         ]
         result.append(parent)
-    return sorted(result, key=lambda row: (-row["score"], row["document_id"], row["ordinal"]))
+    return sorted(result, key=_rank_sort_key)
 
 
 async def current_versions(
@@ -448,13 +463,21 @@ async def search(
                     diagnostic.fallback_reason = error.code
                 allowed = await current_versions(store, settings, load_scope, scope.tenant_id)
                 rows = [row for row in rows if version_key(row) in allowed]
-        ranked[base] = [
-            row
-            for row in group_parent_hits(rows)
-            if row.get("ranking") == "engine_rank"
-            or not config.score_threshold_enabled
-            or row["score"] >= config.score_threshold
-        ][: config.top_k]
+        threshold_applied = False
+        filtered: list[dict[str, Any]] = []
+        for row in group_parent_hits(rows):
+            score = row.get("score")
+            if (
+                config.score_threshold_enabled
+                and row.get("ranking") != "engine_rank"
+                and score is not None
+            ):
+                threshold_applied = True
+                if score < config.score_threshold:
+                    continue
+            filtered.append(row)
+        diagnostic.threshold_applied = threshold_applied
+        ranked[base] = filtered[: config.top_k]
     latest = await current_versions(store, settings, load_scope, scope.tenant_id)
     async with store.pool.connection() as conn:
         for base, (model_id, version, _) in base_models.items():

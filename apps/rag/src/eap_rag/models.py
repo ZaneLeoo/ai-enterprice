@@ -7,10 +7,33 @@ from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 
 import numpy as np
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, BadRequestError
 from openai.types.chat import ChatCompletionMessageParam
 
 logger = logging.getLogger("eap.rag")
+
+
+def disable_thinking_extra(config: dict[str, Any]) -> dict[str, Any]:
+    """Build provider-appropriate extra_body to disable thinking for RAG tasks."""
+    explicit = config.get("extra_body")
+    if isinstance(explicit, dict):
+        return dict(explicit)
+    provider = str(config.get("provider") or "").lower()
+    host = (urlsplit(config["base_url"]).hostname or "").lower()
+    model_name = str(config.get("model") or "").lower()
+    if provider == "deepseek" or host == "api.deepseek.com":
+        return {"thinking": {"type": "disabled"}}
+    if host.endswith(("bigmodel.cn", "z.ai", "volces.com")) or (
+        "glm" in model_name and host != "api.siliconflow.cn"
+    ):
+        return {"thinking": {"type": "disabled"}}
+    if (
+        host in {"api.siliconflow.cn", "dashscope.aliyuncs.com"}
+        or config.get("thinking") is False
+        or config.get("disable_thinking") is True
+    ):
+        return {"enable_thinking": False}
+    return {}
 
 
 class ModelResponseError(ValueError):
@@ -29,10 +52,11 @@ class ModelClient:
         if endpoint.scheme != "https" or endpoint.hostname not in allowed_hosts:
             raise ValueError("模型地址不在部署允许范围内。")
         self.config = config
+        self._thinking_extra_supported = True
         self.client = AsyncOpenAI(
             base_url=config["base_url"],
             api_key=config["api_key"],
-            timeout=config.get("timeout_seconds", 120),
+            timeout=max(float(config.get("timeout_seconds") or 120), 60.0),
             max_retries=1,
         )
 
@@ -64,20 +88,32 @@ class ModelClient:
                 },
             ]
         messages.append({"role": "user", "content": content})
-        extra: dict[str, Any] = {}
-        if self.config.get("provider") == "deepseek":
-            extra["thinking"] = {"type": "disabled"}
-        elif urlsplit(self.config["base_url"]).hostname == "api.siliconflow.cn":
-            extra["enable_thinking"] = False
+        extra = disable_thinking_extra(self.config) if self._thinking_extra_supported else {}
         max_tokens = int(kwargs.get("max_tokens") or 4096)
         for attempt in range(2):
-            response = await self.client.chat.completions.create(
-                model=self.config["model"],
-                messages=cast(list[ChatCompletionMessageParam], messages),
-                temperature=0,
-                max_tokens=max_tokens,
-                extra_body=extra or None,
-            )
+            try:
+                response = await self.client.chat.completions.create(
+                    model=self.config["model"],
+                    messages=cast(list[ChatCompletionMessageParam], messages),
+                    temperature=0,
+                    max_tokens=max_tokens,
+                    extra_body=extra or None,
+                )
+            except BadRequestError:
+                if not extra:
+                    raise
+                logger.warning(
+                    "rag.thinking_extra_rejected provider=%s", self.config.get("provider")
+                )
+                self._thinking_extra_supported = False
+                extra = {}
+                response = await self.client.chat.completions.create(
+                    model=self.config["model"],
+                    messages=cast(list[ChatCompletionMessageParam], messages),
+                    temperature=0,
+                    max_tokens=max_tokens,
+                    extra_body=None,
+                )
             choice = response.choices[0]
             if choice.finish_reason != "length":
                 if not choice.message.content:
