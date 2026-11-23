@@ -182,6 +182,10 @@ export type ThreadComponents = {
   MessageAfter?: ComponentType<{ messageId: string; role: string }> | undefined;
   /** Optional content rendered at the top of the message group (e.g. fallback context summary banner). */
   ThreadTop?: ComponentType | undefined;
+  /** Optional content rendered below the composer when the thread is empty (e.g. Project Overview chat list). */
+  EmptyBelow?: ComponentType | undefined;
+  /** Optional override placeholder for the empty-thread composer input. */
+  composerPlaceholder?: string | undefined;
 };
 
 const messageGroupBy = groupPartByType({
@@ -265,6 +269,7 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
     ComposerPanel = DefaultComposerPanel,
     ThreadNotice,
     ThreadTop,
+    EmptyBelow,
   } = useContext(ThreadComponentsContext);
 
   return (
@@ -317,6 +322,11 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
                 <ThreadSuggestions />
               </AuiIf>
             </ComposerPanel>
+            {EmptyBelow && (
+              <AuiIf condition={isNewChatView}>
+                <EmptyBelow />
+              </AuiIf>
+            )}
           </ThreadPrimitive.ViewportFooter>
         </div>
       </ThreadPrimitive.Viewport>
@@ -566,7 +576,7 @@ const ThreadSuggestionItem: FC = () => {
 
 const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
   const hasConversation = useAuiState((s) => s.thread.messages.length > 0);
-  const { ComposerBelow } = useContext(ThreadComponentsContext);
+  const { ComposerBelow, composerPlaceholder } = useContext(ThreadComponentsContext);
 
   return (
     <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col">
@@ -577,7 +587,7 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
         >
           <ComposerAttachments />
           <ComposerPrimitive.Input
-            placeholder={hasConversation ? "继续追问…" : "输入你的问题…"}
+            placeholder={hasConversation ? "继续追问…" : (composerPlaceholder ?? "输入你的问题…")}
             className="aui-composer-input caret-primary placeholder:text-muted-foreground/60 max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-base leading-6 outline-none"
             rows={1}
             maxLength={16000}

@@ -37,6 +37,10 @@ from eap_api.knowledge_contract import KNOWLEDGE_GUIDANCE, KNOWLEDGE_TOOL_ID
 from eap_api.mcp_policy import check_mcp_scope
 from eap_api.memory_service import MemoryService
 from eap_api.model_config import ModelSettings
+from eap_api.project_service import (
+    ProjectService,
+    format_project_instructions_for_system_prompt,
+)
 from eap_api.questions import QuestionService, answer_question
 from eap_api.run_store import RunStore
 from eap_api.runtime_bindings import bound_tools, tool_refs_for_ui
@@ -71,6 +75,7 @@ class RunManager:
         self.expiry_task: asyncio.Task[None] | None = None
         self.compaction = ContextCompactionService(store, settings)
         self.memories = MemoryService(store, settings)
+        self.projects = ProjectService(store)
         self.feedback = FeedbackService(store)
         self.attachments = AttachmentService(store, settings)
         self.sandbox = SandboxService(
@@ -379,6 +384,10 @@ class RunManager:
                 memory_context = await self.memories.prompt_context(identity)
                 if memory_context:
                     extra_context_parts.insert(0, memory_context)
+                project_row = await self.projects.for_session(run["session_id"], identity)
+                project_context = format_project_instructions_for_system_prompt(project_row)
+                if project_context:
+                    extra_context_parts.insert(0, project_context)
                 if workspace_id is not None:
                     project_rules = await self.workspace.project_rules(identity, workspace_id)
                     rules_context = format_project_rules_for_system_prompt(project_rules)

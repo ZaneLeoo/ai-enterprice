@@ -28,7 +28,14 @@ export type UserMemorySettingsUpdate = components["schemas"]["UserMemorySettings
 export type MessageFeedback = components["schemas"]["MessageFeedbackView"];
 export type MessageFeedbackInput = components["schemas"]["MessageFeedbackInput"];
 export type FeedbackRating = MessageFeedback["rating"];
-export type Session = Pick<SessionView, "id" | "title" | "updated_at" | "agent_id" | "status">;
+export type ChatProject = components["schemas"]["ChatProjectView"];
+export type ChatProjectCreate = components["schemas"]["ChatProjectCreateInput"];
+export type ChatProjectUpdate = components["schemas"]["ChatProjectUpdateInput"];
+export type ProjectIcon = NonNullable<ChatProject["icon"]>;
+export type ProjectColor = NonNullable<ChatProject["color"]>;
+export type SessionPatch = components["schemas"]["SessionPatch"];
+export type Session = Pick<SessionView, "id" | "title" | "updated_at" | "agent_id" | "status"> &
+  Partial<Pick<SessionView, "project_id" | "pinned_at">>;
 export type ChatMessage = Pick<ChatMessageView, "id" | "role" | "content" | "status" | "run_id"> &
   Partial<Pick<ChatMessageView, "created_at" | "attachments">>;
 export type Run = Pick<
@@ -216,6 +223,51 @@ export async function deleteRunFeedback(runId: string): Promise<void> {
   await api<void>(`/runs/${encodeURIComponent(runId)}/feedback`, { method: "DELETE" });
 }
 
+export async function listSessions(params?: {
+  limit?: number;
+  offset?: number;
+  q?: string;
+}): Promise<Session[]> {
+  const qs = new URLSearchParams();
+  if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+  if (params?.offset !== undefined && params.offset > 0) qs.set("offset", String(params.offset));
+  if (params?.q && params.q.trim()) qs.set("q", params.q.trim());
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return api<Session[]>(`/sessions${suffix}`);
+}
+
+export async function listProjects(): Promise<ChatProject[]> {
+  return api<ChatProject[]>("/projects");
+}
+
+export async function createProject(input: ChatProjectCreate): Promise<ChatProject> {
+  return api<ChatProject>("/projects", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateProject(
+  projectId: string,
+  patch: ChatProjectUpdate,
+): Promise<ChatProject> {
+  return api<ChatProject>(`/projects/${encodeURIComponent(projectId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteProject(projectId: string): Promise<void> {
+  await api<void>(`/projects/${encodeURIComponent(projectId)}`, { method: "DELETE" });
+}
+
+export async function patchSession(sessionId: string, patch: SessionPatch): Promise<Session> {
+  return api<Session>(`/sessions/${encodeURIComponent(sessionId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
 export const controlErrors: Record<string, string> = {
   agent_required: "请先选择一个可用的 Agent 并新建对话。",
   tool_gate_removed: "此次运行已因工具配置更新而中断，请重新发送消息。",
@@ -272,6 +324,9 @@ export const controlErrors: Record<string, string> = {
   memories_unavailable: "个人记忆服务尚未就绪。",
   message_not_found: "原消息不存在或已被替换，请刷新后重试。",
   feedback_unavailable: "回答反馈服务尚未就绪。",
+  project_not_found: "该项目不存在或无权访问。",
+  project_limit_exceeded: "个人项目数量已达上限（最多 50 个），请先清理不再使用的项目。",
+  projects_unavailable: "项目文件夹服务尚未就绪。",
 };
 
 export function errorText(error: unknown): string {

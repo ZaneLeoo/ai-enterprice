@@ -43,25 +43,73 @@ class ChatStore:
         await self.pool.close()
 
     async def create_session(
-        self, identity: Identity, title: str = "新对话", agent_id: str | None = None
+        self,
+        identity: Identity,
+        title: str = "新对话",
+        agent_id: str | None = None,
+        *,
+        project_id: str | None = None,
     ) -> dict[str, Any]:
-        async with self.pool.connection() as conn:
+        async with self.pool.connection() as conn, conn.transaction():
+            if project_id is not None:
+                pcur = await conn.execute(
+                    "SELECT id FROM chat_projects WHERE id=%s AND tenant_id=%s AND user_id=%s",
+                    (project_id, identity.tenant_id, identity.user_id),
+                )
+                if await pcur.fetchone() is None:
+                    raise StoreError("project_not_found", 404)
             cursor = await conn.execute(
-                "INSERT INTO chat_sessions(id,tenant_id,user_id,thread_id,title,agent_id) VALUES(%s,%s,%s,%s,%s,%s) RETURNING *",
-                (str(uuid4()), identity.tenant_id, identity.user_id, str(uuid4()), title, agent_id),
+                "INSERT INTO chat_sessions(id,tenant_id,user_id,thread_id,title,agent_id,project_id) "
+                "VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING *",
+                (
+                    str(uuid4()),
+                    identity.tenant_id,
+                    identity.user_id,
+                    str(uuid4()),
+                    title,
+                    agent_id,
+                    project_id,
+                ),
             )
             row = await cursor.fetchone()
             assert row is not None
+            if project_id is not None:
+                await conn.execute(
+                    "UPDATE chat_projects SET updated_at=now() WHERE id=%s",
+                    (project_id,),
+                )
             return row
 
-    async def list_sessions(self, identity: Identity) -> list[dict[str, Any]]:
+    async def list_sessions(
+        self,
+        identity: Identity,
+        *,
+        limit: int = 200,
+        offset: int = 0,
+        q: str | None = None,
+    ) -> list[dict[str, Any]]:
+        safe_limit = max(1, min(200, limit))
+        safe_offset = max(0, offset)
+        clean_q = (q or "").strip()
         async with self.pool.connection() as conn:
-            cursor = await conn.execute(
-                "SELECT *, CASE WHEN archived_at IS NULL THEN 'regular' ELSE 'archived' END AS status "
-                "FROM chat_sessions WHERE tenant_id=%s AND user_id=%s "
-                "ORDER BY updated_at DESC LIMIT 200",
-                (identity.tenant_id, identity.user_id),
-            )
+            if clean_q:
+                escaped = clean_q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                pattern = f"%{escaped}%"
+                cursor = await conn.execute(
+                    "SELECT *, CASE WHEN archived_at IS NULL THEN 'regular' ELSE 'archived' END AS status "
+                    "FROM chat_sessions WHERE tenant_id=%s AND user_id=%s AND title ILIKE %s ESCAPE '\\' "
+                    "ORDER BY (pinned_at IS NULL), pinned_at DESC NULLS LAST, updated_at DESC, id DESC "
+                    "LIMIT %s OFFSET %s",
+                    (identity.tenant_id, identity.user_id, pattern, safe_limit, safe_offset),
+                )
+            else:
+                cursor = await conn.execute(
+                    "SELECT *, CASE WHEN archived_at IS NULL THEN 'regular' ELSE 'archived' END AS status "
+                    "FROM chat_sessions WHERE tenant_id=%s AND user_id=%s "
+                    "ORDER BY (pinned_at IS NULL), pinned_at DESC NULLS LAST, updated_at DESC, id DESC "
+                    "LIMIT %s OFFSET %s",
+                    (identity.tenant_id, identity.user_id, safe_limit, safe_offset),
+                )
             return await cursor.fetchall()
 
     async def session(self, session_id: str, identity: Identity) -> dict[str, Any]:
@@ -89,15 +137,49 @@ class ChatStore:
     async def rename_session(
         self, session_id: str, identity: Identity, title: str
     ) -> dict[str, Any]:
-        async with self.pool.connection() as conn:
+        return await self.update_session(session_id, identity, title=title)
+
+    async def update_session(
+        self,
+        session_id: str,
+        identity: Identity,
+        *,
+        title: str | None = None,
+        pinned: bool | None = None,
+        project_id: str | None = None,
+        update_project: bool = False,
+    ) -> dict[str, Any]:
+        async with self.pool.connection() as conn, conn.transaction():
+            current = await self._session_for_update(conn, session_id, identity)
+            if update_project and project_id is not None:
+                pcur = await conn.execute(
+                    "SELECT id FROM chat_projects WHERE id=%s AND tenant_id=%s AND user_id=%s",
+                    (project_id, identity.tenant_id, identity.user_id),
+                )
+                if await pcur.fetchone() is None:
+                    raise StoreError("project_not_found", 404)
+            next_title = title.strip() if title is not None else str(current["title"])
+            next_project = project_id if update_project else current.get("project_id")
+            if pinned is True:
+                pin_expr = "COALESCE(pinned_at, now())"
+            elif pinned is False:
+                pin_expr = "NULL"
+            else:
+                pin_expr = "pinned_at"
+            touch_updated = "now()" if title is not None else "updated_at"
             cursor = await conn.execute(
-                "UPDATE chat_sessions SET title=%s,updated_at=now() "
+                f"UPDATE chat_sessions SET title=%s, project_id=%s, pinned_at={pin_expr}, "
+                f"updated_at={touch_updated} "
                 "WHERE id=%s AND tenant_id=%s AND user_id=%s RETURNING *",
-                (title.strip(), session_id, identity.tenant_id, identity.user_id),
+                (next_title, next_project, session_id, identity.tenant_id, identity.user_id),
             )
             row = await cursor.fetchone()
-            if row is None:
-                raise StoreError("session_not_found", 404)
+            assert row is not None
+            if update_project and next_project is not None:
+                await conn.execute(
+                    "UPDATE chat_projects SET updated_at=now() WHERE id=%s",
+                    (next_project,),
+                )
             return row
 
     async def archive_session(self, session_id: str, identity: Identity) -> dict[str, Any]:
@@ -105,7 +187,7 @@ class ChatStore:
             await self._session_for_update(conn, session_id, identity)
             await self._ensure_no_active_run(conn, session_id)
             cursor = await conn.execute(
-                "UPDATE chat_sessions SET archived_at=now(),updated_at=now() "
+                "UPDATE chat_sessions SET archived_at=now(), pinned_at=NULL, updated_at=now() "
                 "WHERE id=%s RETURNING *",
                 (session_id,),
             )

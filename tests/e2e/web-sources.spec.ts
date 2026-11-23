@@ -524,8 +524,9 @@ test("仅归档会话也能搜索并按日期分组，退出与重新登录清�
   });
   await page.goto("http://127.0.0.1:5174/?session=archive");
   const sidebar = page.locator('[data-slot="sidebar"]');
-  await expect(sidebar.getByText("今天", { exact: true })).toBeVisible();
-  await expect(sidebar.getByText("更早", { exact: true })).toBeVisible();
+  await expect(sidebar.getByRole("button", { name: "已归档", exact: true })).toBeVisible();
+  await expect(sidebar.getByRole("button", { name: "今日归档会话", exact: true })).toBeVisible();
+  await expect(sidebar.getByRole("button", { name: "以前的归档", exact: true })).toBeVisible();
   const search = page.getByRole("searchbox", { name: "搜索会话" });
   await search.fill("今日");
   await expect(sidebar.getByRole("button", { name: "今日归档会话", exact: true })).toBeVisible();

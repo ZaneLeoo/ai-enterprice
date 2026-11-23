@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FC,
   type ReactNode,
@@ -49,6 +50,14 @@ import {
 import { TodoToolUI } from "./components/assistant-ui/elements/todo-tool.aui";
 import { Thread } from "./components/assistant-ui/elements/thread.aui";
 import { LoginScreen } from "./components/login-screen";
+import { DeleteProjectDialog, ProjectDialog } from "./components/project-dialog";
+import { ProjectOverviewSessions, ProjectOverviewWelcome } from "./components/project-overview";
+import { ProjectIconView } from "./components/project-icon-view";
+import { getProjectColorStyle } from "./components/project-visuals";
+import {
+  SessionOrganizationProvider,
+  type SessionOrganizationValue,
+} from "./components/session-organization-context";
 import { SettingsDialog, type SettingsTab } from "./components/settings-dialog";
 import { ThreadListSidebar } from "./components/assistant-ui/elements/threadlist-sidebar.aui";
 import { WorkOrderCardToolUI } from "./components/assistant-ui/elements/work-order-card.aui";
@@ -61,10 +70,19 @@ import { SidebarInset, SidebarProvider, SidebarTrigger } from "./components/ui/s
 import {
   ApiError,
   api,
+  createProject,
+  deleteProject,
   errorText,
   isActive,
+  listProjects,
+  listSessions,
+  patchSession,
+  updateProject,
   type Agent,
   type ChatAttachment,
+  type ChatProject,
+  type ChatProjectCreate,
+  type ChatProjectUpdate,
   type ContextSummary,
   type MessageFeedback,
   type Session,
@@ -158,6 +176,53 @@ const ContextSummaryTopFallback: FC = () => {
   const { summary, matchedInMessages } = useContext(ContextSummarySlotContext);
   if (!summary || matchedInMessages) return null;
   return <ContextSummaryDivider summary={summary} />;
+};
+
+const ProjectOverviewSlotContext = createContext<{
+  project: ChatProject | null;
+  sessions: Session[];
+  onSelectSession: (id: string) => void;
+  onEditProject: (project: ChatProject, focusInstructions?: boolean) => void;
+  onDeleteProject: (project: ChatProject) => void;
+  onTogglePin: (sessionId: string, pinned: boolean) => Promise<void>;
+  onRemoveFromProject: (sessionId: string) => Promise<void>;
+}>({
+  project: null,
+  sessions: [],
+  onSelectSession: () => {},
+  onEditProject: () => {},
+  onDeleteProject: () => {},
+  onTogglePin: async () => {},
+  onRemoveFromProject: async () => {},
+});
+
+const ProjectOverviewWelcomeSlot: FC = () => {
+  const { project, onEditProject, onDeleteProject } = useContext(ProjectOverviewSlotContext);
+  if (!project) return null;
+  return (
+    <ProjectOverviewWelcome
+      project={project}
+      onEditProject={() => onEditProject(project, false)}
+      onEditInstructions={() => onEditProject(project, true)}
+      onDeleteProject={() => onDeleteProject(project)}
+    />
+  );
+};
+
+const ProjectOverviewSessionsSlot: FC = () => {
+  const { project, sessions, onSelectSession, onTogglePin, onRemoveFromProject } = useContext(
+    ProjectOverviewSlotContext,
+  );
+  if (!project) return null;
+  return (
+    <ProjectOverviewSessions
+      project={project}
+      sessions={sessions}
+      onSelectSession={onSelectSession}
+      onTogglePin={onTogglePin}
+      onRemoveFromProject={onRemoveFromProject}
+    />
+  );
 };
 
 const asThreadMessage = (message: ThreadMessageLike) => message;
@@ -381,11 +446,26 @@ function AgentSelector() {
 
 type WorkspaceProps = {
   sessionId: string | null;
+  viewingProjectId: string | null;
   select: (id: string) => void;
   switchSession: (id: string) => void;
+  selectProject: (id: string) => void;
   refresh: () => void;
   sessions: Session[];
+  projects: ChatProject[];
+  hasMoreSessions: boolean;
+  loadingMoreSessions: boolean;
+  onLoadMoreSessions: () => Promise<void>;
+  onSearchSessions: (query: string) => void;
   create: () => Promise<void>;
+  onSaveProject: (
+    mode: "create" | "edit",
+    projectId: string | null,
+    payload: ChatProjectCreate | ChatProjectUpdate,
+  ) => Promise<void>;
+  onConfirmDeleteProject: (projectId: string) => Promise<void>;
+  onTogglePinSession: (sessionId: string, pinned: boolean) => Promise<void>;
+  onMoveSessionToProject: (sessionId: string, projectId: string | null) => Promise<void>;
   sidebarError: string;
   agents: Agent[];
   selectedAgent: string | null;
@@ -429,10 +509,21 @@ function Workspace(props: WorkspaceProps) {
 
 function WorkspaceBody({
   sessionId,
+  viewingProjectId,
   switchSession,
+  selectProject,
   refresh,
   sessions,
+  projects,
+  hasMoreSessions,
+  loadingMoreSessions,
+  onLoadMoreSessions,
+  onSearchSessions,
   create,
+  onSaveProject,
+  onConfirmDeleteProject,
+  onTogglePinSession,
+  onMoveSessionToProject,
   sidebarError,
   agents,
   setSelectedAgent,
@@ -457,6 +548,13 @@ function WorkspaceBody({
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [exportOpen, setExportOpen] = useState(false);
   const [pendingFeedbackRunId, setPendingFeedbackRunId] = useState<string | null>(null);
+  const [projectDialog, setProjectDialog] = useState<{
+    open: boolean;
+    mode: "create" | "edit";
+    project: ChatProject | null;
+    focusInstructions: boolean;
+  }>({ open: false, mode: "create", project: null, focusInstructions: false });
+  const [deletingProject, setDeletingProject] = useState<ChatProject | null>(null);
   const showRunOutcome = chat.run != null && !running && chat.run.status !== "succeeded";
   const waitingInput = chat.run?.status === "waiting_input";
   const convertMessages = useMemo(() => createThreadMessageConverter(), []);
@@ -481,8 +579,17 @@ function WorkspaceBody({
       modelVision: Boolean(activeModel?.vision),
     });
   }, [attachmentAdapter, sessionId, activeModel?.name, activeModel?.vision]);
-  const activeSessionTitle =
-    (sessionId ? (sessions.find((s) => s.id === sessionId)?.title ?? "") : "").trim() || "新对话";
+  const activeSession = sessionId ? (sessions.find((s) => s.id === sessionId) ?? null) : null;
+  const viewingProject =
+    !sessionId && viewingProjectId
+      ? (projects.find((item) => item.id === viewingProjectId) ?? null)
+      : null;
+  const activeSessionProject = activeSession?.project_id
+    ? (projects.find((item) => item.id === activeSession.project_id) ?? null)
+    : null;
+  const activeSessionTitle = (activeSession?.title ?? "").trim() || "新对话";
+  const headerProject = viewingProject ?? activeSessionProject;
+  const headerProjectColor = headerProject ? getProjectColorStyle(headerProject.color) : null;
   const webSearchEnabled =
     webSearchAgent === activeAgentId &&
     agents.some((agent) => agent.id === activeAgentId && agent.web_search_available);
@@ -557,7 +664,7 @@ function WorkspaceBody({
   };
   const runtime = useExternalStoreRuntime<ThreadMessageLike>({
     messages,
-    suggestions: messages.length === 0 ? suggestions : [],
+    suggestions: messages.length === 0 && !viewingProject ? suggestions : [],
     adapters: {
       threadList,
       attachments: attachmentAdapter,
@@ -609,6 +716,8 @@ function WorkspaceBody({
         modelId,
         desktopWorkspace?.prepareWorkspaceForRun,
         uploadedAttachments.length ? uploadedAttachments : undefined,
+        undefined,
+        viewingProject?.id ?? null,
       );
     },
     onEdit: async (message) => {
@@ -737,6 +846,52 @@ function WorkspaceBody({
       />
     </div>
   ) : null;
+  const sessionOrganization = useMemo<SessionOrganizationValue>(
+    () => ({
+      projects,
+      sessions,
+      activeSessionId: sessionId,
+      viewingProjectId: viewingProject?.id ?? null,
+      hasMoreSessions,
+      loadingMoreSessions,
+      onLoadMoreSessions,
+      onSearchSessions,
+      onSelectProject: selectProject,
+      onSelectSession: (id) => {
+        void threadList.onSwitchToThread?.(id);
+      },
+      onOpenCreateProject: () =>
+        setProjectDialog({ open: true, mode: "create", project: null, focusInstructions: false }),
+      onOpenEditProject: (project, focusInstructions = false) =>
+        setProjectDialog({ open: true, mode: "edit", project, focusInstructions }),
+      onRequestDeleteProject: (project) => setDeletingProject(project),
+      onTogglePinSession,
+      onMoveSessionToProject,
+      onRenameSession: async (id, title) => {
+        await threadList.onRename?.(id, title);
+      },
+      onArchiveSession: async (id) => {
+        await threadList.onArchive?.(id);
+      },
+      onDeleteSession: async (id) => {
+        await threadList.onDelete?.(id);
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      projects,
+      sessions,
+      sessionId,
+      viewingProject?.id,
+      hasMoreSessions,
+      loadingMoreSessions,
+      onLoadMoreSessions,
+      onSearchSessions,
+      selectProject,
+      onTogglePinSession,
+      onMoveSessionToProject,
+    ],
+  );
   return (
     <AgentSelection.Provider
       value={{
@@ -753,230 +908,332 @@ function WorkspaceBody({
         onWebSearchChange: (enabled) => setWebSearchAgent(enabled ? activeAgentId : null),
       }}
     >
-      <AssistantRuntimeProvider runtime={runtime}>
-        <AttachmentErrorListener onNotice={setAttachmentNotice} />
-        <ReferenceSidebarProvider key={`${user?.tenant_id ?? ""}:${user?.user_id ?? ""}`}>
-          <WorkOrderCardToolUI />
-          <PresentToolUI />
-          <OfficeToolUIs />
-          <SandboxToolUI />
-          <QuestionToolUI />
-          <TodoToolUI />
-          <SidebarProvider className="h-dvh min-h-0 overflow-hidden">
-            <ThreadListSidebar
-              user={user}
-              onLogout={onLogout}
-              onOpenSettings={(nextTab) => {
-                setSettingsTab(nextTab);
-                setSettingsOpen(true);
-              }}
-            />
-            <SettingsDialog
-              open={settingsOpen}
-              onOpenChange={setSettingsOpen}
-              tab={settingsTab}
-              onTabChange={setSettingsTab}
-              user={user}
-              onLogout={onLogout}
-              onAuthRequired={onAuthRequired}
-            />
-            <SidebarInset className="min-h-0 min-w-0 flex-row overflow-hidden">
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b px-5">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <SidebarTrigger />
-                    <h1
-                      className="min-w-0 max-w-[42ch] truncate text-sm font-semibold"
-                      title={activeSessionTitle}
-                    >
-                      {activeSessionTitle}
-                    </h1>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {/* 空闲时不再重复“选择 Agent”：Agent 名由输入框里的选择器承担。 */}
-                    {(running || waitingInput || chat.run?.status === "failed") && (
-                      <AgentStatus
-                        state={running ? "working" : waitingInput ? "waiting" : "failed"}
-                        label={
-                          waitingInput
-                            ? `${activeAgentName} · 等待回答`
-                            : running
-                              ? `${activeAgentName} · 执行中`
-                              : `${activeAgentName} · 执行失败`
-                        }
-                      />
-                    )}
-                    {showCompactButton && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={compactButtonDisabled}
-                        aria-label="压缩上下文"
-                        title={
-                          unsummarizedSucceededCount <= 2
-                            ? "当前已是最新压缩状态，再进行几轮对话后可继续压缩"
-                            : "将较早对话压缩为滚动摘要以节省上下文（原始记录完整保留）"
-                        }
-                        onClick={() => void chat.compact()}
-                      >
-                        {chat.compacting ? (
-                          <Loader2Icon className="animate-spin" />
-                        ) : (
-                          <SparklesIcon />
-                        )}
-                        <span>{chat.compacting ? "压缩中…" : "压缩上下文"}</span>
-                      </Button>
-                    )}
-                    {messages.length > 0 && (
-                      <Popover open={exportOpen} onOpenChange={setExportOpen}>
-                        <PopoverTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            aria-label="导出对话"
-                            title="导出当前整段对话为 Markdown 或 PDF"
+      <SessionOrganizationProvider value={sessionOrganization}>
+        <AssistantRuntimeProvider runtime={runtime}>
+          <AttachmentErrorListener onNotice={setAttachmentNotice} />
+          <ReferenceSidebarProvider key={`${user?.tenant_id ?? ""}:${user?.user_id ?? ""}`}>
+            <WorkOrderCardToolUI />
+            <PresentToolUI />
+            <OfficeToolUIs />
+            <SandboxToolUI />
+            <QuestionToolUI />
+            <TodoToolUI />
+            <SidebarProvider className="h-dvh min-h-0 overflow-hidden">
+              <ThreadListSidebar
+                user={user}
+                onLogout={onLogout}
+                onOpenSettings={(nextTab) => {
+                  setSettingsTab(nextTab);
+                  setSettingsOpen(true);
+                }}
+              />
+              <SettingsDialog
+                open={settingsOpen}
+                onOpenChange={setSettingsOpen}
+                tab={settingsTab}
+                onTabChange={setSettingsTab}
+                user={user}
+                onLogout={onLogout}
+                onAuthRequired={onAuthRequired}
+              />
+              <ProjectDialog
+                open={projectDialog.open}
+                mode={projectDialog.mode}
+                project={projectDialog.project}
+                focusInstructions={projectDialog.focusInstructions}
+                onOpenChange={(open) => setProjectDialog((prev) => ({ ...prev, open }))}
+                onSave={(payload) =>
+                  onSaveProject(projectDialog.mode, projectDialog.project?.id ?? null, payload)
+                }
+              />
+              <DeleteProjectDialog
+                project={deletingProject}
+                onOpenChange={(open) => {
+                  if (!open) setDeletingProject(null);
+                }}
+                onConfirm={onConfirmDeleteProject}
+              />
+              <SidebarInset className="min-h-0 min-w-0 flex-row overflow-hidden">
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                  <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b px-5">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <SidebarTrigger />
+                      {viewingProject && headerProjectColor ? (
+                        <div className="flex min-w-0 items-center gap-2">
+                          <ProjectIconView
+                            icon={viewingProject.icon}
+                            className={`size-4 shrink-0 ${headerProjectColor.iconClass}`}
+                          />
+                          <h1
+                            className="min-w-0 max-w-[42ch] truncate text-sm font-semibold"
+                            title={viewingProject.name}
                           >
-                            <DownloadIcon />
-                            <span>导出</span>
-                          </Button>
-                        </PopoverTrigger>
-                        <PopoverContent
-                          align="end"
-                          sideOffset={6}
-                          data-slot="eap_export-menu"
-                          className="w-52 rounded-xl p-1.5"
+                            {viewingProject.name}
+                          </h1>
+                        </div>
+                      ) : (
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          {activeSessionProject && headerProjectColor && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => selectProject(activeSessionProject.id)}
+                                title={`返回项目「${activeSessionProject.name}」主页`}
+                                className="hover:bg-muted flex max-w-[14rem] shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium transition-colors"
+                              >
+                                <ProjectIconView
+                                  icon={activeSessionProject.icon}
+                                  className={`size-3.5 shrink-0 ${headerProjectColor.iconClass}`}
+                                />
+                                <span className="truncate">{activeSessionProject.name}</span>
+                              </button>
+                              <span aria-hidden="true" className="text-muted-foreground/60 text-xs">
+                                /
+                              </span>
+                            </>
+                          )}
+                          <h1
+                            className="min-w-0 max-w-[42ch] truncate text-sm font-semibold"
+                            title={activeSessionTitle}
+                          >
+                            {activeSessionTitle}
+                          </h1>
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {/* 空闲时不再重复“选择 Agent”：Agent 名由输入框里的选择器承担。 */}
+                      {(running || waitingInput || chat.run?.status === "failed") && (
+                        <AgentStatus
+                          state={running ? "working" : waitingInput ? "waiting" : "failed"}
+                          label={
+                            waitingInput
+                              ? `${activeAgentName} · 等待回答`
+                              : running
+                                ? `${activeAgentName} · 执行中`
+                                : `${activeAgentName} · 执行失败`
+                          }
+                        />
+                      )}
+                      {showCompactButton && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={compactButtonDisabled}
+                          aria-label="压缩上下文"
+                          title={
+                            unsummarizedSucceededCount <= 2
+                              ? "当前已是最新压缩状态，再进行几轮对话后可继续压缩"
+                              : "将较早对话压缩为滚动摘要以节省上下文（原始记录完整保留）"
+                          }
+                          onClick={() => void chat.compact()}
                         >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setExportOpen(false);
-                              downloadConversationMarkdown({
-                                title: activeSessionTitle,
-                                messages: chat.messages,
-                                runs: chat.runs,
-                                contextSummary: chat.contextSummary,
-                              });
-                            }}
-                            className="hover:bg-accent flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors"
-                          >
-                            <FileTextIcon
-                              aria-hidden="true"
-                              className="text-muted-foreground size-3.5 shrink-0"
-                            />
-                            <span>导出为 Markdown (.md)</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setExportOpen(false);
-                              exportConversationPdf({
-                                title: activeSessionTitle,
-                                messages: chat.messages,
-                                runs: chat.runs,
-                                contextSummary: chat.contextSummary,
-                              });
-                            }}
-                            className="hover:bg-accent flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors"
-                          >
-                            <PrinterIcon
-                              aria-hidden="true"
-                              className="text-muted-foreground size-3.5 shrink-0"
-                            />
-                            <span>导出为 PDF（打印保存）</span>
-                          </button>
-                        </PopoverContent>
-                      </Popover>
-                    )}
-                    <ReferenceSidebarHeaderToggle />
-                  </div>
-                </header>
-                {sidebarError && (
-                  <p role="alert" className="text-destructive px-5 py-2 text-sm">
-                    {sidebarError}
-                  </p>
-                )}
-                <div className="min-h-0 flex-1">
-                  <MessageFallback
-                    text={messages
-                      .map((message) =>
-                        typeof message.content === "string"
-                          ? message.content
-                          : message.content
-                              .filter((part) => part.type === "text")
-                              .map((part) => part.text)
-                              .join("\n"),
-                      )
-                      .join("\n\n")}
-                  >
-                    <QuestionToolProvider
-                      activeRunId={chat.run?.id ?? null}
-                      messages={messages}
-                      waiting={waitingInput}
-                      enabled={!chat.loading && running && chat.run?.status !== "cancelling"}
-                      onAnswer={chat.respondToQuestion}
-                      onStop={chat.cancel}
-                      onReload={chat.reload}
-                    >
-                      <ComposerModel.Provider
-                        value={{
-                          models,
-                          value: modelId,
-                          disabled: chat.loading || chat.sending || running,
-                          onChange: (nextModel) => {
-                            setAttachmentNotice("");
-                            setSelectedModel(nextModel);
-                          },
-                        }}
-                      >
-                        <RunStopContext.Provider value={() => void chat.cancel()}>
-                          <RunNoticeContext.Provider value={runNotice}>
-                            <ContextSummarySlotContext.Provider
-                              value={{
-                                summary: chat.contextSummary,
-                                matchedInMessages: summaryMatchedInMessages,
-                                pendingFeedbackRunId,
-                                feedbackByRun: chat.feedbackByRun,
-                                onSubmitFeedbackDetail: async (targetRunId, reason, comment) => {
-                                  await chat.submitFeedback(targetRunId, {
-                                    rating: "negative",
-                                    reason,
-                                    comment,
-                                  });
-                                },
-                                onCloseFeedbackDetail: () => setPendingFeedbackRunId(null),
-                              }}
+                          {chat.compacting ? (
+                            <Loader2Icon className="animate-spin" />
+                          ) : (
+                            <SparklesIcon />
+                          )}
+                          <span>{chat.compacting ? "压缩中…" : "压缩上下文"}</span>
+                        </Button>
+                      )}
+                      {messages.length > 0 && (
+                        <Popover open={exportOpen} onOpenChange={setExportOpen}>
+                          <PopoverTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              aria-label="导出对话"
+                              title="导出当前整段对话为 Markdown 或 PDF"
                             >
-                              <Thread
-                                autoFocus={false}
-                                components={{
-                                  ComposerExtra: ComposerOptions,
-                                  ComposerEnd: ComposerModelSelector,
-                                  ComposerBelow: DesktopWorkspaceControls,
-                                  ComposerPanel: ComposerDockPanel,
-                                  ThreadNotice: ThreadNoticeSlot,
-                                  MessageAfter: ContextSummaryAfterMessage,
-                                  ThreadTop: ContextSummaryTopFallback,
-                                }}
+                              <DownloadIcon />
+                              <span>导出</span>
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent
+                            align="end"
+                            sideOffset={6}
+                            data-slot="eap_export-menu"
+                            className="w-52 rounded-xl p-1.5"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setExportOpen(false);
+                                downloadConversationMarkdown({
+                                  title: activeSessionTitle,
+                                  messages: chat.messages,
+                                  runs: chat.runs,
+                                  contextSummary: chat.contextSummary,
+                                });
+                              }}
+                              className="hover:bg-accent flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors"
+                            >
+                              <FileTextIcon
+                                aria-hidden="true"
+                                className="text-muted-foreground size-3.5 shrink-0"
                               />
-                            </ContextSummarySlotContext.Provider>
-                          </RunNoticeContext.Provider>
-                        </RunStopContext.Provider>
-                      </ComposerModel.Provider>
-                    </QuestionToolProvider>
-                  </MessageFallback>
+                              <span>导出为 Markdown (.md)</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setExportOpen(false);
+                                exportConversationPdf({
+                                  title: activeSessionTitle,
+                                  messages: chat.messages,
+                                  runs: chat.runs,
+                                  contextSummary: chat.contextSummary,
+                                });
+                              }}
+                              className="hover:bg-accent flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors"
+                            >
+                              <PrinterIcon
+                                aria-hidden="true"
+                                className="text-muted-foreground size-3.5 shrink-0"
+                              />
+                              <span>导出为 PDF（打印保存）</span>
+                            </button>
+                          </PopoverContent>
+                        </Popover>
+                      )}
+                      <ReferenceSidebarHeaderToggle />
+                    </div>
+                  </header>
+                  {sidebarError && (
+                    <p role="alert" className="text-destructive px-5 py-2 text-sm">
+                      {sidebarError}
+                    </p>
+                  )}
+                  <div className="min-h-0 flex-1">
+                    <MessageFallback
+                      text={messages
+                        .map((message) =>
+                          typeof message.content === "string"
+                            ? message.content
+                            : message.content
+                                .filter((part) => part.type === "text")
+                                .map((part) => part.text)
+                                .join("\n"),
+                        )
+                        .join("\n\n")}
+                    >
+                      <QuestionToolProvider
+                        activeRunId={chat.run?.id ?? null}
+                        messages={messages}
+                        waiting={waitingInput}
+                        enabled={!chat.loading && running && chat.run?.status !== "cancelling"}
+                        onAnswer={chat.respondToQuestion}
+                        onStop={chat.cancel}
+                        onReload={chat.reload}
+                      >
+                        <ComposerModel.Provider
+                          value={{
+                            models,
+                            value: modelId,
+                            disabled: chat.loading || chat.sending || running,
+                            onChange: (nextModel) => {
+                              setAttachmentNotice("");
+                              setSelectedModel(nextModel);
+                            },
+                          }}
+                        >
+                          <RunStopContext.Provider value={() => void chat.cancel()}>
+                            <RunNoticeContext.Provider value={runNotice}>
+                              <ContextSummarySlotContext.Provider
+                                value={{
+                                  summary: chat.contextSummary,
+                                  matchedInMessages: summaryMatchedInMessages,
+                                  pendingFeedbackRunId,
+                                  feedbackByRun: chat.feedbackByRun,
+                                  onSubmitFeedbackDetail: async (targetRunId, reason, comment) => {
+                                    await chat.submitFeedback(targetRunId, {
+                                      rating: "negative",
+                                      reason,
+                                      comment,
+                                    });
+                                  },
+                                  onCloseFeedbackDetail: () => setPendingFeedbackRunId(null),
+                                }}
+                              >
+                                <ProjectOverviewSlotContext.Provider
+                                  value={{
+                                    project: viewingProject,
+                                    sessions,
+                                    onSelectSession: (id) => {
+                                      void threadList.onSwitchToThread?.(id);
+                                    },
+                                    onEditProject: (project, focusInstructions = false) =>
+                                      setProjectDialog({
+                                        open: true,
+                                        mode: "edit",
+                                        project,
+                                        focusInstructions,
+                                      }),
+                                    onDeleteProject: (project) => setDeletingProject(project),
+                                    onTogglePin: onTogglePinSession,
+                                    onRemoveFromProject: (id) => onMoveSessionToProject(id, null),
+                                  }}
+                                >
+                                  <Thread
+                                    autoFocus={false}
+                                    components={{
+                                      Welcome: viewingProject
+                                        ? ProjectOverviewWelcomeSlot
+                                        : undefined,
+                                      EmptyBelow: viewingProject
+                                        ? ProjectOverviewSessionsSlot
+                                        : undefined,
+                                      composerPlaceholder: viewingProject
+                                        ? `在“${viewingProject.name}”中新建对话…`
+                                        : undefined,
+                                      ComposerExtra: ComposerOptions,
+                                      ComposerEnd: ComposerModelSelector,
+                                      ComposerBelow: DesktopWorkspaceControls,
+                                      ComposerPanel: ComposerDockPanel,
+                                      ThreadNotice: ThreadNoticeSlot,
+                                      MessageAfter: ContextSummaryAfterMessage,
+                                      ThreadTop: ContextSummaryTopFallback,
+                                    }}
+                                  />
+                                </ProjectOverviewSlotContext.Provider>
+                              </ContextSummarySlotContext.Provider>
+                            </RunNoticeContext.Provider>
+                          </RunStopContext.Provider>
+                        </ComposerModel.Provider>
+                      </QuestionToolProvider>
+                    </MessageFallback>
+                  </div>
                 </div>
-              </div>
-              <ReferenceInspectorSidebar />
-            </SidebarInset>
-          </SidebarProvider>
-        </ReferenceSidebarProvider>
-      </AssistantRuntimeProvider>
+                <ReferenceInspectorSidebar />
+              </SidebarInset>
+            </SidebarProvider>
+          </ReferenceSidebarProvider>
+        </AssistantRuntimeProvider>
+      </SessionOrganizationProvider>
     </AgentSelection.Provider>
   );
 }
 
+const SESSION_PAGE_SIZE = 30;
+
+function mergeSessionLists(primary: Session[], secondary: Session[]): Session[] {
+  const seen = new Set<string>();
+  const merged: Session[] = [];
+  for (const item of [...primary, ...secondary]) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    merged.push(item);
+  }
+  return merged;
+}
+
 export function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [hasMoreSessions, setHasMoreSessions] = useState(false);
+  const [loadingMoreSessions, setLoadingMoreSessions] = useState(false);
+  const loadedOffsetRef = useRef(0);
+  const loadingMoreRef = useRef(false);
+  const [projects, setProjects] = useState<ChatProject[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
   const [user, setUser] = useState<UserSession | null>(null);
@@ -985,6 +1242,13 @@ export function App() {
     typeof window === "undefined"
       ? null
       : new URLSearchParams(window.location.search).get("session"),
+  );
+  const [viewingProjectId, setViewingProjectId] = useState<string | null>(() =>
+    typeof window === "undefined"
+      ? null
+      : new URLSearchParams(window.location.search).get("session")
+        ? null
+        : new URLSearchParams(window.location.search).get("project"),
   );
   const [error, setError] = useState("");
   const [workspaceKey, setWorkspaceKey] = useState<string>(() =>
@@ -997,6 +1261,9 @@ export function App() {
       setAuthRequired(true);
       setUser(null);
       setSessions([]);
+      setHasMoreSessions(false);
+      loadedOffsetRef.current = 0;
+      setProjects([]);
       setAgents([]);
       setError("");
       return true;
@@ -1004,13 +1271,26 @@ export function App() {
     return false;
   }, []);
   const loadCatalogAndSessions = useCallback(() => {
-    void api<Session[]>("/sessions")
+    const fetchLimit = Math.max(SESSION_PAGE_SIZE, loadedOffsetRef.current || SESSION_PAGE_SIZE);
+    void listSessions({ limit: Math.min(200, fetchLimit), offset: 0 })
       .then((items) => {
         setSessions(items);
+        loadedOffsetRef.current = items.length;
+        setHasMoreSessions(items.length >= Math.min(200, fetchLimit));
         setError("");
       })
       .catch((failure: unknown) => {
         if (!handleAuthFailure(failure)) setError(errorText(failure));
+      });
+    void listProjects()
+      .then((items) => {
+        setProjects(Array.isArray(items) ? items : []);
+      })
+      .catch((failure: unknown) => {
+        if (!handleAuthFailure(failure)) {
+          // Projects list degrades gracefully when unavailable in legacy mocks.
+          setProjects([]);
+        }
       });
     void api<Agent[]>("/agents")
       .then((items) => {
@@ -1023,6 +1303,42 @@ export function App() {
         if (!handleAuthFailure(failure)) setError(errorText(failure));
       });
   }, [handleAuthFailure]);
+  const handleLoadMoreSessions = useCallback(async () => {
+    if (loadingMoreRef.current) return;
+    loadingMoreRef.current = true;
+    setLoadingMoreSessions(true);
+    try {
+      const offset = loadedOffsetRef.current;
+      const batch = await listSessions({ limit: SESSION_PAGE_SIZE, offset });
+      if (batch.length === 0) {
+        setHasMoreSessions(false);
+        return;
+      }
+      loadedOffsetRef.current = offset + batch.length;
+      setSessions((prev) => mergeSessionLists(prev, batch));
+      setHasMoreSessions(batch.length >= SESSION_PAGE_SIZE);
+    } catch (failure: unknown) {
+      handleAuthFailure(failure);
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMoreSessions(false);
+    }
+  }, [handleAuthFailure]);
+  const handleSearchSessions = useCallback(
+    (query: string) => {
+      const trimmed = query.trim();
+      if (!trimmed) return;
+      void listSessions({ limit: 50, q: trimmed })
+        .then((matches) => {
+          if (matches.length === 0) return;
+          setSessions((prev) => mergeSessionLists(prev, matches));
+        })
+        .catch((failure: unknown) => {
+          handleAuthFailure(failure);
+        });
+    },
+    [handleAuthFailure],
+  );
   const refresh = useCallback(() => {
     void api<UserSession | unknown>("/auth/session")
       .then((session) => {
@@ -1037,6 +1353,7 @@ export function App() {
             setAuthRequired(true);
             setUser(null);
             setSessions([]);
+            setProjects([]);
             setAgents([]);
             setError("");
             return;
@@ -1051,19 +1368,111 @@ export function App() {
       });
   }, [handleAuthFailure, loadCatalogAndSessions]);
   const select = useCallback((id: string) => {
+    setViewingProjectId(null);
     setSelected(id);
     setWorkspaceKey(id);
     window.history.replaceState(null, "", `?session=${encodeURIComponent(id)}`);
   }, []);
   const promoteSession = useCallback((id: string) => {
+    setViewingProjectId(null);
     setSelected(id);
     window.history.replaceState(null, "", `?session=${encodeURIComponent(id)}`);
+  }, []);
+  const selectProject = useCallback((projectId: string) => {
+    setSelected(null);
+    setViewingProjectId(projectId);
+    setWorkspaceKey(`project-${projectId}-${Date.now()}`);
+    window.history.replaceState(null, "", `?project=${encodeURIComponent(projectId)}`);
   }, []);
   const reportError = useCallback(
     (failure: unknown) => {
       if (!handleAuthFailure(failure)) setError(errorText(failure));
     },
     [handleAuthFailure],
+  );
+  const handleSaveProject = useCallback(
+    async (
+      mode: "create" | "edit",
+      projectId: string | null,
+      payload: ChatProjectCreate | ChatProjectUpdate,
+    ) => {
+      try {
+        if (mode === "create") {
+          const created = await createProject(payload as ChatProjectCreate);
+          setProjects((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
+          selectProject(created.id);
+        } else if (projectId) {
+          const updated = await updateProject(projectId, payload as ChatProjectUpdate);
+          setProjects((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+        }
+        loadCatalogAndSessions();
+      } catch (failure) {
+        reportError(failure);
+        throw new Error(errorText(failure), { cause: failure });
+      }
+    },
+    [loadCatalogAndSessions, reportError, selectProject],
+  );
+  const handleConfirmDeleteProject = useCallback(
+    async (projectId: string) => {
+      try {
+        await deleteProject(projectId);
+        setProjects((prev) => prev.filter((item) => item.id !== projectId));
+        setSessions((prev) =>
+          prev.map((item) =>
+            item.project_id === projectId ? { ...item, project_id: null } : item,
+          ),
+        );
+        if (viewingProjectId === projectId) {
+          setViewingProjectId(null);
+          setWorkspaceKey(`new-${Date.now()}`);
+          window.history.replaceState(null, "", window.location.pathname);
+        }
+        loadCatalogAndSessions();
+      } catch (failure) {
+        reportError(failure);
+      }
+    },
+    [loadCatalogAndSessions, reportError, viewingProjectId],
+  );
+  const handleTogglePinSession = useCallback(
+    async (targetSessionId: string, pinned: boolean) => {
+      try {
+        const updated = await patchSession(targetSessionId, { pinned });
+        setSessions((prev) =>
+          prev.map((item) =>
+            item.id === targetSessionId
+              ? {
+                  ...item,
+                  pinned_at: updated.pinned_at ?? (pinned ? new Date().toISOString() : null),
+                }
+              : item,
+          ),
+        );
+        loadCatalogAndSessions();
+      } catch (failure) {
+        reportError(failure);
+      }
+    },
+    [loadCatalogAndSessions, reportError],
+  );
+  const handleMoveSessionToProject = useCallback(
+    async (targetSessionId: string, targetProjectId: string | null) => {
+      try {
+        const updated = await patchSession(targetSessionId, { project_id: targetProjectId });
+        setSessions((prev) =>
+          prev.map((item) =>
+            item.id === targetSessionId
+              ? { ...item, project_id: updated.project_id ?? targetProjectId }
+              : item,
+          ),
+        );
+        loadCatalogAndSessions();
+      } catch (failure) {
+        reportError(failure);
+      }
+    },
+    [loadCatalogAndSessions, reportError],
   );
   const handleAuthRequired = useCallback(() => {
     setAuthRequired(true);
@@ -1072,6 +1481,7 @@ export function App() {
   const handleLoggedIn = useCallback(
     (session: UserSession) => {
       setSelected(null);
+      setViewingProjectId(null);
       setWorkspaceKey(`new-${Date.now()}`);
       window.history.replaceState(null, "", window.location.pathname);
       setUser(session);
@@ -1085,6 +1495,7 @@ export function App() {
     refresh();
   }, [refresh]);
   async function create() {
+    setViewingProjectId(null);
     setSelected(null);
     setWorkspaceKey(`new-${Date.now()}`);
     window.history.replaceState(null, "", window.location.pathname);
@@ -1101,8 +1512,10 @@ export function App() {
     setUser(null);
     setAuthRequired(true);
     setSessions([]);
+    setProjects([]);
     setAgents([]);
     setSelected(null);
+    setViewingProjectId(null);
     setWorkspaceKey(`new-${Date.now()}`);
     window.history.replaceState(null, "", window.location.pathname);
   }
@@ -1113,15 +1526,26 @@ export function App() {
     <Workspace
       key={workspaceKey}
       sessionId={selected}
+      viewingProjectId={viewingProjectId}
       select={promoteSession}
       switchSession={select}
+      selectProject={selectProject}
       refresh={refresh}
       sessions={sessions}
+      projects={projects}
+      hasMoreSessions={hasMoreSessions}
+      loadingMoreSessions={loadingMoreSessions}
+      onLoadMoreSessions={handleLoadMoreSessions}
+      onSearchSessions={handleSearchSessions}
+      create={create}
+      onSaveProject={handleSaveProject}
+      onConfirmDeleteProject={handleConfirmDeleteProject}
+      onTogglePinSession={handleTogglePinSession}
+      onMoveSessionToProject={handleMoveSessionToProject}
+      sidebarError={error}
       agents={agents}
       selectedAgent={selectedAgent}
       setSelectedAgent={setSelectedAgent}
-      create={create}
-      sidebarError={error}
       reportError={reportError}
       user={user}
       authRequired={authRequired}

@@ -1125,4 +1125,17 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
   - 运行期使用 `asyncio.Semaphore(4)` 并发转写（`thinking=False`、单条多模态消息图片置前、针对 VLM 偶发“未检测到图像”假阴性拒答自动重试、单图容错）并原位替换 `[图片 #N]` 写回 `extracted_text` 缓存复用；同步在运行过程推送视觉解析进度提示并重新生成 `@eap/contracts`。
 - **Chat 前端角标展示（`attachmentAdapter.ts` / `attachment.aui.tsx`）**：
   - 上传完成即建立 `localId` 元数据别名，在输入栏与消息文档卡紧凑展示 `含 N 图` 或 `扫描件 N 页` 角标及说明 Tooltip。
-- **验证**：全量 `pnpm check` 通过（前端 Vitest 117 项、桌面 6 项、API pytest 488 项含 `test_attachments.py` 11 项离线单测、RAG 11 项及全部静态检查）；重建 `api` / `worker` / `mcp-knowledge` / `chat` 并通过 `scripts/verify-compose.ps1` 与 `0043_attachment_visual_parsing` 校验；真实浏览器（`http://127.0.0.1:8081`）实测通过 5 图 + `32×32` 小图标 Word 文档（`含 5 图`，5/5 大区与总营收 `1400 万` 精准汇总）及 2 页纯扫描件 PDF（`扫描件 2 页`，13 秒完成 6/6 字段全提取），全程零控制台与 HTTP 5xx 报错。提交可通过 `git log -1 --oneline -- apps/api/migrations/versions/0043_attachment_visual_parsing.py` 查询。
+- **验证**：全量 `pnpm check` 通过（前端 Vitest 117 项、桌面 6 项、API pytest 488 项含 `test_attachments.py` 11 项离线单测、RAG 11 项及全部静态检查）；重建 `api` / `worker` / `mcp-knowledge` / `chat` 并通过 `scripts/verify-compose.ps1` 与 `0043_attachment_visual_parsing` 校验；真实浏览器（`http://127.0.0.1:8081`）实测通过 5 图 + `32×32` 小图标 Word 文档（`含 5 图`，5/5 大区与总营收 `1400 万` 精准汇总）及 2 页纯扫描件 PDF（`扫描件 2 页`，13 秒完成 6/6 字段全提取），全程零控制台与 HTTP 5xx 报错。提交为 `e67665c`。
+
+## IMP-115 V2-24 ChatGPT 风格「项目文件夹」、会话置顶与可折叠分页历史侧栏
+
+2026-11-23，按第二批定稿路线（[v2-roadmap.md](v2-roadmap.md)）及对标 ChatGPT 实时侧栏交互的补充确认，完成第 3 项 `V2-24`：
+
+- **后端项目、会话置顶与分页搜索（`0044_chat_projects_and_pins` + `project_service.py` / `project_routes.py` / `store.py` / `session_routes.py` / `run_manager.py` / `chat_contract.py`）**：
+  - 新建 `chat_projects` 表（单用户 50 上限、8 图标 6 色板、可选 8,000 字项目专属指令），为 `chat_sessions` 增加 `project_id`（`ON DELETE SET NULL` 保障删项目不删历史会话）与 `pinned_at` 及部分索引；
+  - 新增 `/api/v1/projects` 全量 CRUD（严格租户/用户隔离、排除已归档的 `session_count`、`Cache-Control: no-store`）；扩展 `POST /api/v1/sessions`（可选 `project_id`）、`PATCH /api/v1/sessions/{id}`（`title` / `pinned` / `project_id`，归档自动清除置顶）与 `GET /api/v1/sessions`（`limit` / `offset` / `q` 服务端分页及转义 `ILIKE` 搜索，置顶优先排序并复用单请求 Agent 鉴权缓存）；
+  - `RunManager.execute` 将所属项目专属指令注入系统提示词；同步重新生成 `@eap/contracts`。
+- **Chat 前端项目主页与 ChatGPT 风格可折叠历史侧栏（`thread-list.aui.tsx` / `thread.aui.tsx` / `project-dialog.tsx` / `project-overview.tsx` / `project-visuals.tsx` / `project-icon-view.tsx` / `session-organization-context.tsx` / `useConversation.ts` / `App.tsx`）**：
+  - 左侧栏改为可折叠「项目」「已置顶」「最近」「已归档」分区（标题右侧箭头、展开态悬停显隐/折叠态常显 `>`），「最近」采用扁平时间序单行标题（移除 `今天/昨天/更早` 与右侧时间戳），悬停展示一键置顶按钮与 `...` 菜单，并接入 `IntersectionObserver` 底部哨兵实现渐进渲染、`limit=30` 远程分页与防抖服务端搜索；
+  - 基于 `<Thread />` 的 `Welcome` / `EmptyBelow` 插槽与官方 shadcn `Dialog` 实现「项目主页」（项目标题、可编辑专属指令栏、原生完整输入框及项目内对话列表）及项目新建/编辑/安全删除弹窗；顶栏在项目会话内提供可点击 `[图标] 项目名 / 会话标题` 面包屑无刷新返回项目主页。
+- **验证**：全量 `pnpm check` 通过（前端 Vitest 119 项、桌面 6 项、API pytest 494 项含 `test_projects_and_pins.py` 6 项、RAG 11 项及全部静态检查）；Playwright 桌面 5 项回归（`projects-and-pins.spec.ts` + `web-sources.spec.ts`）通过；重建 `api` / `worker` / `mcp-knowledge` / `chat` 并通过 `scripts/verify-compose.ps1`；真实浏览器（`http://127.0.0.1:8081`）与真实 DeepSeek 验证项目专属指令生效、面包屑无刷新返回项目主页、删项目保会话、可折叠「项目 / 已置顶 / 最近」、hover 一键置顶/取消置顶与折叠展开，全程零控制台与 HTTP 5xx 报错。提交可通过 `git log -1 --oneline -- apps/api/migrations/versions/0044_chat_projects_and_pins.py` 查询。

@@ -212,6 +212,7 @@ export function useConversation(
     prepareWorkspace?: (targetSessionId: string) => Promise<string | undefined>,
     attachments?: ChatAttachment[],
     replay?: { editMessageId?: string | undefined; regenerateRunId?: string | undefined },
+    projectId?: string | null,
   ) {
     if (sendLock.current || isActive(run)) return;
     if ((!sessionId && !agentId) || (sessionId && sessionAgent === null)) {
@@ -249,7 +250,10 @@ export function useConversation(
         (
           await api<Session>("/sessions", {
             method: "POST",
-            body: JSON.stringify({ agent_id: agentId! } satisfies SessionInput),
+            body: JSON.stringify({
+              agent_id: agentId!,
+              ...(projectId ? { project_id: projectId } : {}),
+            } satisfies SessionInput),
           })
         ).id;
       const workspaceId = prepareWorkspace

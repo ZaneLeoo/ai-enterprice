@@ -31,6 +31,8 @@ class SessionView(BaseModel):
     thread_id: str
     title: str
     agent_id: str | None
+    project_id: str | None = None
+    pinned_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
     archived_at: datetime | None = None

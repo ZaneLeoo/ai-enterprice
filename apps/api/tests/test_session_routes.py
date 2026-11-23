@@ -43,6 +43,26 @@ class FakeStore:
         self.sessions[session_id]["title"] = title
         return self.sessions[session_id]
 
+    async def update_session(
+        self,
+        session_id: str,
+        identity: Identity,
+        *,
+        title: str | None = None,
+        pinned: bool | None = None,
+        project_id: str | None = None,
+        update_project: bool = False,
+    ) -> dict[str, Any]:
+        if title is not None:
+            self.sessions[session_id]["title"] = title
+        if pinned is True:
+            self.sessions[session_id]["pinned_at"] = "2026-11-16T00:00:30Z"
+        elif pinned is False:
+            self.sessions[session_id]["pinned_at"] = None
+        if update_project:
+            self.sessions[session_id]["project_id"] = project_id
+        return self.sessions[session_id]
+
     async def archive_session(self, session_id: str, identity: Identity) -> dict[str, Any]:
         self.sessions[session_id]["status"] = "archived"
         self.sessions[session_id]["archived_at"] = "2026-11-16T00:01:00Z"
