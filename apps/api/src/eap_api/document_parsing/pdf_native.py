@@ -19,16 +19,23 @@ import pdfplumber
 import pypdfium2 as pdfium  # pyright: ignore[reportMissingTypeStubs]
 from PIL import Image
 
-from eap_api.document_parsing.base import PageTextCoverage, ParsedDocumentResult, ParsedElement
+from eap_api.document_parsing.base import (
+    PageTextCoverage,
+    ParsedDocumentResult,
+    ParsedElement,
+    ScannedPageRender,
+)
 from eap_api.document_parsing.media import (
     MAX_VISUAL_RENDER_SIDE,
     MIN_EMBEDDED_IMAGE_SIDE,
     markdown_table,
     normalize_pil_image,
 )
+from eap_api.document_parsing.scanned_pdf import merge_cross_page_tables
 
 PDF_MEDIA_TYPE = "application/pdf"
 PDF_IMAGE_RENDER_SCALE = 2.0
+SCANNED_PAGE_MAX_SIDE = 2000
 MIN_IMAGE_POINTS = 36.0
 LOW_COVERAGE_CHAR_THRESHOLD = 30
 HYBRID_COVERAGE_CHAR_THRESHOLD = 80
@@ -496,35 +503,13 @@ def _should_merge_cross_page_table(
     curr_page: int,
 ) -> tuple[bool, list[list[str]]]:
     """Merge continuation tables split across consecutive pages."""
-    if (
-        prev_element.kind != "table"
-        or not prev_element.rows
-        or not new_rows
-        or curr_page != prev_page + 1
-    ):
-        return False, new_rows
-    prev_rows = prev_element.rows
-    if len(prev_rows[0]) != len(new_rows[0]):
-        return False, new_rows
-
-    if new_rows[0] == prev_rows[0]:
-        return True, [*prev_rows, *new_rows[1:]]
-
-    first_new = new_rows[0]
-    if first_new[0] == "" and any(cell != "" for cell in first_new[1:]):
-        merged_last = list(prev_rows[-1])
-        for idx, val in enumerate(first_new):
-            if not val:
-                continue
-            if not merged_last[idx]:
-                merged_last[idx] = val
-            elif _is_cjk_char(merged_last[idx][-1]) and _is_cjk_char(val[0]):
-                merged_last[idx] = merged_last[idx] + val
-            else:
-                merged_last[idx] = merged_last[idx] + " " + val
-        return True, [*prev_rows[:-1], merged_last, *new_rows[1:]]
-
-    return False, new_rows
+    return merge_cross_page_tables(
+        prev_element,
+        new_rows,
+        prev_page=prev_page,
+        curr_page=curr_page,
+        allow_headerless_continuation=False,
+    )
 
 
 class PdfNativeParser:
@@ -542,6 +527,7 @@ class PdfNativeParser:
         media_type: str,
         *,
         skip_pages: set[int] | None = None,
+        render_low_coverage_pages: bool = True,
     ) -> ParsedDocumentResult:
         if media_type != PDF_MEDIA_TYPE:
             raise ValueError(f"Unsupported media type for PdfNativeParser: {media_type}")
@@ -551,6 +537,7 @@ class PdfNativeParser:
         coverages: list[PageTextCoverage] = []
         elements: list[ParsedElement] = []
         assets: list[dict[str, object]] = []
+        scanned_pages: list[ScannedPageRender] = []
         asset_counter = 0
         element_counter = 0
         heading = ""
@@ -584,7 +571,36 @@ class PdfNativeParser:
                 for page_idx, page in enumerate(pdf.pages):
                     page_no = page_idx + 1
                     cov = coverages[page_idx]
-                    if cov.needs_vlm or page_no in skip:
+                    if page_no in skip:
+                        continue
+                    if cov.needs_vlm:
+                        if render_low_coverage_pages:
+                            if pdf_doc is None:
+                                pdf_doc = pdfium.PdfDocument(str(source))
+                            rendered_scan = render_pdf_page_pil(
+                                pdf_doc, page_idx, PDF_IMAGE_RENDER_SCALE
+                            )
+                            if rendered_scan is not None:
+                                normalized_scan = normalize_pil_image(
+                                    rendered_scan,
+                                    min_side=MIN_EMBEDDED_IMAGE_SIDE,
+                                    max_side=SCANNED_PAGE_MAX_SIDE,
+                                    reject_blank=True,
+                                    output_format="PNG",
+                                )
+                                if normalized_scan is not None:
+                                    scan_bytes, _mime, _ext, scan_w, scan_h = normalized_scan
+                                    scan_filename = f"page-{page_no}.png"
+                                    scan_path = destination / scan_filename
+                                    scan_path.write_bytes(scan_bytes)
+                                    scanned_pages.append(
+                                        ScannedPageRender(
+                                            page_no=page_no,
+                                            filename=scan_filename,
+                                            width=scan_w,
+                                            height=scan_h,
+                                        )
+                                    )
                         continue
 
                     page_items: list[_PageItem] = []
@@ -792,6 +808,7 @@ class PdfNativeParser:
             parser=self.name,
             page_coverage=coverages,
             low_coverage_pages=low_coverage_pages,
+            scanned_pages=scanned_pages,
             raw={
                 "format": media_type,
                 "parser": self.name,
@@ -799,6 +816,7 @@ class PdfNativeParser:
                 "body_font_size": body_font_size,
                 "text_layer_coverage": [cov.model_dump() for cov in coverages],
                 "low_coverage_pages": low_coverage_pages,
+                "scanned_pages": [page.model_dump() for page in scanned_pages],
             },
         )
 

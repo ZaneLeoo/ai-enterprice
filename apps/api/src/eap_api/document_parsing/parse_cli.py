@@ -23,24 +23,23 @@ def _apply_memory_limit(memory_limit_mb: int) -> None:
     if memory_limit_mb <= 0:
         return
     try:
-        resource_mod: Any = importlib.import_module("resource")
+        resource: Any = importlib.import_module("resource")
     except ImportError:
         return
     limit_bytes = memory_limit_mb * 1024 * 1024
-    rlimit_as = getattr(resource_mod, "RLIMIT_AS", None)
+    rlimit_as: Any = getattr(resource, "RLIMIT_AS", None)
     if rlimit_as is None:
         return
     try:
-        infinity = int(getattr(resource_mod, "RLIM_INFINITY", -1))
-        soft_val, hard_val = resource_mod.getrlimit(rlimit_as)
+        rlim_infinity = int(getattr(resource, "RLIM_INFINITY", -1))
+        soft_val, hard_val = resource.getrlimit(rlimit_as)
         soft = int(soft_val)
         hard = int(hard_val)
-        target_soft = limit_bytes if hard in (-1, infinity) else min(limit_bytes, hard)
-        target_hard = target_soft if hard in (-1, infinity) else min(limit_bytes, hard)
-        if soft in (-1, infinity) or target_soft < soft:
-            resource_mod.setrlimit(rlimit_as, (target_soft, target_hard))
+        target_soft = limit_bytes if hard in (-1, rlim_infinity) else min(limit_bytes, hard)
+        target_hard = target_soft if hard in (-1, rlim_infinity) else min(limit_bytes, hard)
+        if soft in (-1, rlim_infinity) or target_soft < soft:
+            resource.setrlimit(rlimit_as, (target_soft, target_hard))
     except (OSError, ValueError):
-        # Ignore platforms or cgroup configs where raising/adjusting RLIMIT_AS is disallowed.
         pass
 
 
@@ -51,10 +50,17 @@ def parse_to_directory(
     *,
     preferred: str | None = None,
     memory_limit_mb: int = DEFAULT_MEMORY_LIMIT_MB,
+    render_scanned_pages: bool = True,
 ) -> dict[str, object]:
     _apply_memory_limit(memory_limit_mb)
     destination.mkdir(parents=True, exist_ok=True)
-    parsed = parse_document_native(source, destination, media_type, preferred=preferred)
+    parsed = parse_document_native(
+        source,
+        destination,
+        media_type,
+        preferred=preferred,
+        render_scanned_pages=render_scanned_pages,
+    )
 
     if sum(len(element.content) for element in parsed.elements) > MAX_EXTRACTED_CHARS:
         raise ValueError("文档解析结果超过大小限制。")
@@ -70,6 +76,10 @@ def parse_to_directory(
     if parsed.page_coverage:
         result["page_coverage"] = [cov.model_dump() for cov in parsed.page_coverage]
         result["low_coverage_pages"] = parsed.low_coverage_pages
+    if parsed.scanned_pages:
+        result["scanned_pages"] = [page.model_dump() for page in parsed.scanned_pages]
+    if parsed.warnings:
+        result["warnings"] = list(parsed.warnings)
 
     (destination / "raw.json").write_text(
         json.dumps(parsed.raw, ensure_ascii=False), encoding="utf-8"
@@ -87,6 +97,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("media_type", type=str)
     parser.add_argument("--memory-limit-mb", type=int, default=DEFAULT_MEMORY_LIMIT_MB)
     parser.add_argument("--preferred", type=str, default=None)
+    parser.add_argument("--skip-scanned-render", action="store_true", default=False)
     args = parser.parse_args(argv)
     try:
         parse_to_directory(
@@ -95,6 +106,7 @@ def main(argv: list[str] | None = None) -> int:
             args.media_type,
             preferred=args.preferred,
             memory_limit_mb=args.memory_limit_mb,
+            render_scanned_pages=not args.skip_scanned_render,
         )
     except MemoryError:
         print("document_parse_oom", file=sys.stderr)

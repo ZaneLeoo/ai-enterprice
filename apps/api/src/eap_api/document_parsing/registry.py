@@ -40,8 +40,16 @@ class ParserRegistry:
         media_type: str,
         *,
         preferred: str | None = None,
+        render_scanned_pages: bool = True,
     ) -> ParsedDocumentResult:
         parser = self.resolve(media_type, preferred=preferred)
+        if isinstance(parser, PdfNativeParser):
+            return parser.parse(
+                source,
+                destination,
+                media_type,
+                render_low_coverage_pages=render_scanned_pages,
+            )
         return parser.parse(source, destination, media_type)
 
 
@@ -54,9 +62,16 @@ def parse_document_native(
     media_type: str,
     *,
     preferred: str | None = None,
+    render_scanned_pages: bool = True,
 ) -> ParsedDocumentResult:
     """Parse a document via the default native pluggable registry."""
-    return DEFAULT_REGISTRY.parse(source, destination, media_type, preferred=preferred)
+    return DEFAULT_REGISTRY.parse(
+        source,
+        destination,
+        media_type,
+        preferred=preferred,
+        render_scanned_pages=render_scanned_pages,
+    )
 
 
 __all__ = ["DEFAULT_REGISTRY", "ParserRegistry", "parse_document_native"]

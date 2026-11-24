@@ -6,14 +6,18 @@ import asyncio
 import io
 import json
 import zipfile
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
 from docx import Document
 from docx.shared import Inches
 from PIL import Image, ImageDraw
+from psycopg.types.json import Jsonb
 from pypdf import PdfReader, PdfWriter
 
 from eap_api.config import Settings
@@ -32,11 +36,24 @@ from eap_api.document_parsing import (
     describe_image_file,
     image_description_prompt,
     inspect_pdf_coverage,
+    markdown_to_elements,
+    merge_cross_page_tables,
+    merge_hybrid_pdf_elements,
     run_parse_subprocess,
+    scanned_page_transcription_prompt,
+    strip_markdown_fences,
+    transcribe_scanned_page_file,
+    transcribe_scanned_pages,
 )
 from eap_api.document_parsing.pdf_native import (
     _should_merge_cross_page_table,  # pyright: ignore[reportPrivateUsage]
 )
+from eap_api.document_parsing.vision import (
+    _thinking_extra_fields,  # pyright: ignore[reportPrivateUsage]
+)
+from eap_api.knowledge_processing import KnowledgeProcessingWorker
+from eap_api.knowledge_storage import KnowledgeStorage
+from eap_api.store import ChatStore
 
 
 def _make_png_bytes(
@@ -592,3 +609,507 @@ def test_vision_prompt_caption_and_ssrf_validation(tmp_path: Path) -> None:
             )
         assert exc_info.value.status == 422
         assert exc_info.value.code == "model_endpoint_not_allowed"
+
+
+def test_thinking_extra_fields_all_branches() -> None:
+    assert _thinking_extra_fields(
+        {
+            "base_url": "https://api.siliconflow.cn/v1",
+            "model": "zai-org/GLM-5.3-Flash",
+            "thinking": False,
+            "disable_thinking": True,
+        }
+    ) == {"enable_thinking": False}
+
+    for host in ("open.bigmodel.cn", "api.z.ai", "ark.cn-beijing.volces.com"):
+        assert _thinking_extra_fields(
+            {
+                "base_url": f"https://{host}/v1",
+                "model": "custom-vision",
+                "thinking": False,
+            }
+        ) == {"thinking": {"type": "disabled"}}
+
+    assert _thinking_extra_fields(
+        {
+            "base_url": "https://gateway.example.com/v1",
+            "model": "glm-4v",
+            "thinking": False,
+        }
+    ) == {"thinking": {"type": "disabled"}}
+
+    assert _thinking_extra_fields(
+        {
+            "provider": "deepseek",
+            "base_url": "https://gateway.example.com/v1",
+            "model": "deepseek-vl2",
+            "thinking": False,
+        }
+    ) == {"thinking": {"type": "disabled"}}
+
+    assert _thinking_extra_fields(
+        {
+            "base_url": "https://api.deepseek.com/v1",
+            "model": "deepseek-chat",
+            "disable_thinking": True,
+        }
+    ) == {"thinking": {"type": "disabled"}}
+
+    assert (
+        _thinking_extra_fields(
+            {
+                "base_url": "https://api.siliconflow.cn/v1",
+                "model": "Qwen/Qwen2.5-VL-72B-Instruct",
+                "disable_thinking": False,
+                "thinking": True,
+            }
+        )
+        == {}
+    )
+
+
+def test_scanned_page_transcription_prompt_and_single_page_vlm(tmp_path: Path) -> None:
+    prompt = scanned_page_transcription_prompt(3)
+    assert "第 3 页" in prompt
+    assert "严禁猜测、修正、补全或编造任何数字、编码、金额、日期或文字" in prompt
+    assert "[字迹模糊]" in prompt
+    assert "GitHub Flavored Markdown" in prompt
+
+    settings = Settings(model_allowed_hosts="api.siliconflow.cn")
+    page_img = tmp_path / "page-1.png"
+    page_img.write_bytes(_make_png_bytes())
+    provider_config: dict[str, Any] = {
+        "base_url": "https://api.siliconflow.cn/v1",
+        "model": "zai-org/GLM-5.3-Flash",
+        "api_key": "sk-vlm-test",
+        "thinking": False,
+        "disable_thinking": True,
+    }
+
+    captured_requests: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body: dict[str, Any] = json.loads(request.content.decode("utf-8"))
+        captured_requests.append(body)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": (
+                                "```markdown\n"
+                                "# 第一章 检修规范\n\n"
+                                "| 备件编码 | 金额 |\n"
+                                "| --- | --- |\n"
+                                "| SP-1024 | ¥1200 |\n"
+                                "```"
+                            )
+                        },
+                        "finish_reason": "stop",
+                    }
+                ]
+            },
+        )
+
+    async def run() -> str:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await transcribe_scanned_page_file(
+                settings,
+                provider_config,
+                page_img,
+                page_no=1,
+                client=client,
+            )
+
+    markdown = asyncio.run(run())
+    assert not markdown.startswith("```")
+    assert not markdown.endswith("```")
+    assert "# 第一章 检修规范" in markdown
+    assert "| SP-1024 | ¥1200 |" in markdown
+    assert len(captured_requests) == 1
+    assert captured_requests[0]["temperature"] == 0
+    assert captured_requests[0]["enable_thinking"] is False
+
+
+def test_transcribe_scanned_pages_concurrency_progress_and_elements(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = Settings(model_allowed_hosts="open.bigmodel.cn")
+    (tmp_path / "page-1.png").write_bytes(_make_png_bytes())
+    (tmp_path / "page-2.png").write_bytes(_make_png_bytes(color_b=(180, 50, 40)))
+    progress_path = tmp_path / "progress.json"
+
+    provider_config: dict[str, Any] = {
+        "base_url": "https://open.bigmodel.cn/api/paas/v4",
+        "model": "glm-4v-plus",
+        "api_key": "sk-zhipu-test",
+        "thinking": False,
+        "disable_thinking": True,
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body: dict[str, Any] = json.loads(request.content.decode("utf-8"))
+        assert body.get("thinking") == {"type": "disabled"}
+        assert body.get("temperature") == 0
+        prompt_text = str(body["messages"][0]["content"][0]["text"])
+        if "第 1 页" in prompt_text:
+            content = (
+                "```markdown\n"
+                "# 设备台账\n\n"
+                "| 编号 | 名称 |\n"
+                "| --- | --- |\n"
+                "| EQ-01 | 主轴电机 |\n"
+                "```"
+            )
+        else:
+            content = "| 编号 | 名称 |\n| --- | --- |\n| EQ-02 | 冷却水泵 |\n\n本页签字确认无误。"
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": content}, "finish_reason": "stop"}]},
+        )
+
+    real_async_client = httpx.AsyncClient
+    transport = httpx.MockTransport(handler)
+
+    def make_mock_client(**_kwargs: Any) -> httpx.AsyncClient:
+        return real_async_client(transport=transport)
+
+    monkeypatch.setattr(
+        "eap_api.document_parsing.vision.httpx.AsyncClient",
+        make_mock_client,
+    )
+
+    elements_by_page, warnings = asyncio.run(
+        transcribe_scanned_pages(
+            settings,
+            provider_config,
+            tmp_path,
+            [
+                {"page_no": 1, "filename": "page-1.png", "width": 96, "height": 96},
+                {"page_no": 2, "filename": "page-2.png", "width": 96, "height": 96},
+            ],
+            progress_path=progress_path,
+        )
+    )
+
+    assert warnings == []
+    assert set(elements_by_page.keys()) == {1, 2}
+    assert all(el.pages == [1] for el in elements_by_page[1])
+    assert all(el.pages == [2] for el in elements_by_page[2])
+    p1_tables = [el for el in elements_by_page[1] if el.kind == "table"]
+    p2_tables = [el for el in elements_by_page[2] if el.kind == "table"]
+    assert len(p1_tables) == 1
+    assert p1_tables[0].rows == [["编号", "名称"], ["EQ-01", "主轴电机"]]
+    assert len(p2_tables) == 1
+    assert p2_tables[0].rows == [["编号", "名称"], ["EQ-02", "冷却水泵"]]
+    assert json.loads(progress_path.read_text(encoding="utf-8")) == {
+        "completed": 2,
+        "total": 2,
+    }
+
+
+def test_markdown_to_elements_and_hybrid_pdf_merging_and_cross_page_tables() -> None:
+    assert strip_markdown_fences("```md\n# 标题\n```") == "# 标题"
+    assert markdown_to_elements("   \n\n", page_no=1) == []
+
+    parsed_p2 = markdown_to_elements(
+        "```markdown\n"
+        "## 第二节 参数\n\n"
+        "| 项目 | 指标 |\n"
+        "| --- | --- |\n"
+        "| 压力 | 0.6 MPa |\n\n"
+        "> 印章文字：检验合格\n"
+        "```",
+        page_no=2,
+    )
+    assert [el.kind for el in parsed_p2] == ["text", "table", "text"]
+    assert all(el.pages == [2] for el in parsed_p2)
+    assert parsed_p2[0].content == "## 第二节 参数"
+    assert parsed_p2[1].rows == [["项目", "指标"], ["压力", "0.6 MPa"]]
+    assert parsed_p2[2].content == "> 印章文字：检验合格"
+    assert parsed_p2[2].heading == "## 第二节 参数"
+
+    # Cross-page helper: headerless continuation when explicitly allowed
+    prev_tbl = ParsedElement(
+        id="t1",
+        kind="table",
+        content="| 编号 | 金额 |\n| --- | --- |\n| A-01 | ¥100 |",
+        pages=[1],
+        rows=[["编号", "金额"], ["A-01", "¥100"]],
+    )
+    did_merge_hl, rows_hl = merge_cross_page_tables(
+        prev_tbl,
+        [["A-02", "¥200"]],
+        prev_page=1,
+        curr_page=2,
+        allow_headerless_continuation=True,
+    )
+    assert did_merge_hl is True
+    assert rows_hl == [["编号", "金额"], ["A-01", "¥100"], ["A-02", "¥200"]]
+
+    # Hybrid PDF: page 1 (native) -> page 2 (scanned) -> page 3 (native)
+    native_elements = [
+        ParsedElement(
+            id="n-0",
+            kind="text",
+            content="# 第一章 巡检明细",
+            pages=[1],
+            heading="# 第一章 巡检明细",
+        ),
+        ParsedElement(
+            id="n-1",
+            kind="table",
+            content="| 编号 | 设备 |\n| --- | --- |\n| A-01 | 主轴 |",
+            pages=[1],
+            heading="# 第一章 巡检明细",
+            rows=[["编号", "设备"], ["A-01", "主轴"]],
+        ),
+        ParsedElement(
+            id="n-2",
+            kind="text",
+            content="第三页电子总结正文。",
+            pages=[3],
+            heading="",
+        ),
+    ]
+
+    # Case A: Page 2 scanned table has repeated header + trailing paragraph inheriting heading
+    scanned_repeat = {
+        2: markdown_to_elements(
+            "| 编号 | 设备 |\n| --- | --- |\n| A-02 | 油泵 |\n\n扫描页补充说明。",
+            page_no=2,
+        )
+    }
+    merged_repeat = merge_hybrid_pdf_elements(native_elements, scanned_repeat, page_count=3)
+    assert [el.id for el in merged_repeat] == [f"e-{i}" for i in range(len(merged_repeat))]
+    assert [el.kind for el in merged_repeat] == ["text", "table", "text", "text"]
+    assert merged_repeat[1].pages == [1, 2]
+    assert merged_repeat[1].rows == [["编号", "设备"], ["A-01", "主轴"], ["A-02", "油泵"]]
+    assert merged_repeat[2].pages == [2]
+    assert merged_repeat[2].heading == "# 第一章 巡检明细"
+    assert merged_repeat[3].pages == [3]
+    assert merged_repeat[3].heading == "# 第一章 巡检明细"
+
+    # Case B: Page 2 scanned table is headerless continuation (first row is data row)
+    scanned_headerless = {
+        2: [
+            ParsedElement(
+                id="vlm-p2-0",
+                kind="table",
+                content="| A-02 | 油泵 |",
+                pages=[2],
+                heading="",
+                rows=[["A-02", "油泵"]],
+            )
+        ]
+    }
+    merged_headerless = merge_hybrid_pdf_elements(native_elements, scanned_headerless, page_count=3)
+    tables_hl = [el for el in merged_headerless if el.kind == "table"]
+    assert len(tables_hl) == 1
+    assert tables_hl[0].pages == [1, 2]
+    assert tables_hl[0].rows == [["编号", "设备"], ["A-01", "主轴"], ["A-02", "油泵"]]
+
+    # Negative case: separated by "## 下一章" heading on page 2 -> must NOT merge
+    scanned_with_heading = {
+        2: markdown_to_elements(
+            "## 下一章\n\n| 编号 | 设备 |\n| --- | --- |\n| B-01 | 风机 |",
+            page_no=2,
+        )
+    }
+    merged_sep = merge_hybrid_pdf_elements(native_elements, scanned_with_heading, page_count=3)
+    tables_sep = [el for el in merged_sep if el.kind == "table"]
+    assert len(tables_sep) == 2
+    assert tables_sep[0].pages == [1]
+    assert tables_sep[1].pages == [2]
+    assert tables_sep[1].heading == "## 下一章"
+
+
+def test_pdf_native_and_subprocess_scanned_render_toggle(tmp_path: Path) -> None:
+    scanned_pdf = tmp_path / "scanned_two.pdf"
+    scanned_pdf.write_bytes(_make_scanned_two_page_pdf())
+
+    parser = PdfNativeParser()
+    dest_render = tmp_path / "native_render"
+    res_render = parser.parse(scanned_pdf, dest_render, PDF_MEDIA_TYPE)
+    assert res_render.low_coverage_pages == [1, 2]
+    assert len(res_render.scanned_pages) == 2
+    assert (dest_render / "page-1.png").is_file()
+    assert (dest_render / "page-2.png").is_file()
+
+    dest_skip = tmp_path / "native_skip"
+    res_skip = parser.parse(scanned_pdf, dest_skip, PDF_MEDIA_TYPE, render_low_coverage_pages=False)
+    assert res_skip.low_coverage_pages == [1, 2]
+    assert res_skip.scanned_pages == []
+    assert not list(dest_skip.glob("page-*.png"))
+
+    sub_render_dest = tmp_path / "sub_render"
+    sub_render = asyncio.run(run_parse_subprocess(scanned_pdf, sub_render_dest, PDF_MEDIA_TYPE))
+    assert sub_render["low_coverage_pages"] == [1, 2]
+    assert len(sub_render.get("scanned_pages") or []) == 2
+    assert (sub_render_dest / "page-1.png").is_file()
+    assert (sub_render_dest / "page-2.png").is_file()
+
+    sub_skip_dest = tmp_path / "sub_skip"
+    sub_skip = asyncio.run(
+        run_parse_subprocess(scanned_pdf, sub_skip_dest, PDF_MEDIA_TYPE, render_scanned_pages=False)
+    )
+    assert sub_skip["low_coverage_pages"] == [1, 2]
+    assert sub_skip.get("scanned_pages", []) == []
+    assert not list(sub_skip_dest.glob("page-*.png"))
+
+
+class _FakeKnowledgeCursor:
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self._rows = rows
+
+    async def fetchone(self) -> dict[str, Any] | None:
+        return self._rows[0] if self._rows else None
+
+
+class _FakeKnowledgeConn:
+    def __init__(self, doc_row: dict[str, Any]) -> None:
+        self.doc_row = doc_row
+        self.saved_draft: dict[str, Any] | None = None
+
+    async def execute(self, query: str, params: tuple[Any, ...] = ()) -> _FakeKnowledgeCursor:
+        norm = " ".join(query.split())
+        if norm.startswith("SELECT d.*,k.enabled AS base_enabled"):
+            return _FakeKnowledgeCursor([self.doc_row])
+        if norm.startswith("UPDATE knowledge_document_drafts SET status='processing'"):
+            return _FakeKnowledgeCursor([])
+        if norm.startswith("SELECT status,current_version FROM knowledge_documents"):
+            return _FakeKnowledgeCursor(
+                [
+                    {
+                        "status": self.doc_row["status"],
+                        "current_version": self.doc_row["current_version"],
+                    }
+                ]
+            )
+        if norm.startswith("UPDATE knowledge_document_drafts SET status='ready'"):
+            parsed_arg = params[0]
+            chunks_arg = params[1]
+            self.saved_draft = {
+                "parsed": parsed_arg.obj if isinstance(parsed_arg, Jsonb) else parsed_arg,
+                "chunks": chunks_arg.obj if isinstance(chunks_arg, Jsonb) else chunks_arg,
+            }
+            return _FakeKnowledgeCursor([])
+        if norm.startswith(
+            (
+                "UPDATE knowledge_document_versions SET status='ready'",
+                "UPDATE knowledge_documents SET status='ready'",
+                "UPDATE knowledge_processing_jobs SET status='succeeded'",
+            )
+        ):
+            return _FakeKnowledgeCursor([])
+        raise AssertionError(f"Unexpected SQL in worker test: {norm}")
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncGenerator[_FakeKnowledgeConn, None]:
+        yield self
+
+
+class _FakeKnowledgePool:
+    def __init__(self, conn: _FakeKnowledgeConn) -> None:
+        self._conn = conn
+
+    @asynccontextmanager
+    async def connection(self) -> AsyncGenerator[_FakeKnowledgeConn, None]:
+        yield self._conn
+
+
+class _FakeKnowledgeStore:
+    def __init__(self, conn: _FakeKnowledgeConn) -> None:
+        self.pool = _FakeKnowledgePool(conn)
+
+
+def _make_twelve_page_hybrid_pdf() -> bytes:
+    text_stream = (
+        b"BT /F1 16 Tf 72 720 Td (Electronic Manual Page) Tj ET\n"
+        b"BT /F1 11 Tf 72 680 Td "
+        b"(Sufficient electronic text layer coverage for native pdfplumber extraction.) Tj ET"
+    )
+    electronic_reader = PdfReader(io.BytesIO(_build_raw_pdf([text_stream] * 11)))
+    scanned_reader = PdfReader(io.BytesIO(_make_scanned_two_page_pdf()))
+    writer = PdfWriter()
+    for page in electronic_reader.pages:
+        writer.add_page(page)
+    writer.add_page(scanned_reader.pages[0])
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def test_knowledge_worker_prepare_without_vision_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = KnowledgeStorage(str(tmp_path))
+    monkeypatch.setattr("eap_api.knowledge_processing.KnowledgeStorage", lambda: storage)
+
+    async def forbid_call_engine(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise AssertionError("call_engine must not be called in prepare()")
+
+    monkeypatch.setattr("eap_api.knowledge_processing.call_engine", forbid_call_engine)
+    settings = Settings()
+
+    def build_job_and_conn(
+        source_key: str, job_id: str
+    ) -> tuple[dict[str, Any], _FakeKnowledgeConn]:
+        doc_row: dict[str, Any] = {
+            "id": "doc-1",
+            "tenant_id": "t-1",
+            "knowledge_base_id": "kb-1",
+            "status": "ready",
+            "current_version": 1,
+            "base_enabled": True,
+            "analysis_model_id": None,
+            "vision_model_id": None,
+            "embedding_model_id": None,
+            "active_release_id": None,
+            "chunking_config": {},
+            "version_storage_key": source_key,
+            "media_type": PDF_MEDIA_TYPE,
+            "original_filename": "manual.pdf",
+        }
+        job: dict[str, Any] = {
+            "id": job_id,
+            "kind": "prepare",
+            "tenant_id": "t-1",
+            "document_id": "doc-1",
+            "document_version": 1,
+            "started_at": datetime(2026, 11, 24, tzinfo=UTC),
+            "payload": {"max_chunk_chars": 1600},
+        }
+        return job, _FakeKnowledgeConn(doc_row)
+
+    # Case 1: Pure scanned PDF + vision=None -> 422 knowledge_vision_model_required
+    scanned_key = "tenants/t-1/knowledge-bases/kb-1/documents/doc-1/v1/source"
+    storage.path_for(scanned_key).parent.mkdir(parents=True, exist_ok=True)
+    storage.path_for(scanned_key).write_bytes(_make_scanned_two_page_pdf())
+    scanned_job, scanned_conn = build_job_and_conn(scanned_key, "job-scan")
+    worker_scan = KnowledgeProcessingWorker(
+        cast(ChatStore, _FakeKnowledgeStore(scanned_conn)), settings
+    )
+
+    with pytest.raises(ControlError) as exc_info:
+        asyncio.run(worker_scan.prepare(scanned_job))
+    assert exc_info.value.status == 422
+    assert exc_info.value.code == "knowledge_vision_model_required"
+    assert "检测到扫描件 PDF" in exc_info.value.message
+
+    # Case 2: 12-page hybrid PDF (pages 1-11 electronic, page 12 scanned) + vision=None
+    hybrid_key = "tenants/t-1/knowledge-bases/kb-1/documents/doc-2/v1/source"
+    storage.path_for(hybrid_key).parent.mkdir(parents=True, exist_ok=True)
+    storage.path_for(hybrid_key).write_bytes(_make_twelve_page_hybrid_pdf())
+    hybrid_job, hybrid_conn = build_job_and_conn(hybrid_key, "job-hybrid")
+    worker_hybrid = KnowledgeProcessingWorker(
+        cast(ChatStore, _FakeKnowledgeStore(hybrid_conn)), settings
+    )
+
+    asyncio.run(worker_hybrid.prepare(hybrid_job))
+    assert hybrid_conn.saved_draft is not None
+    saved_parsed = cast(dict[str, Any], hybrid_conn.saved_draft["parsed"])
+    assert saved_parsed["elements"]
+    assert any("第 12 页" in w for w in saved_parsed["warnings"])
+    assert hybrid_conn.saved_draft["chunks"]

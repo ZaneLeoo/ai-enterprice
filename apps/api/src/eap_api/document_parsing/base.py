@@ -35,6 +35,15 @@ class PageTextCoverage(BaseModel):
     needs_vlm: bool = False
 
 
+class ScannedPageRender(BaseModel):
+    """Rendered PNG metadata for a low-coverage/scanned PDF page awaiting VLM or OCR."""
+
+    page_no: int = Field(ge=1)
+    filename: str
+    width: int = Field(ge=1)
+    height: int = Field(ge=1)
+
+
 class ParsedDocumentResult(BaseModel):
     """Unified output emitted by pluggable parsers and consumed by the background worker."""
 
@@ -43,9 +52,13 @@ class ParsedDocumentResult(BaseModel):
     page_count: int | None = None
     parser: str
     markdown: str | None = None
-    raw: dict[str, Any] = Field(default_factory=dict)
+    raw: dict[str, Any] = Field(default_factory=lambda: dict[str, Any]())
     page_coverage: list[PageTextCoverage] = Field(default_factory=lambda: list[PageTextCoverage]())
     low_coverage_pages: list[int] = Field(default_factory=lambda: list[int]())
+    scanned_pages: list[ScannedPageRender] = Field(
+        default_factory=lambda: list[ScannedPageRender]()
+    )
+    warnings: list[str] = Field(default_factory=lambda: list[str]())
 
 
 @runtime_checkable
@@ -69,4 +82,5 @@ __all__ = [
     "PageTextCoverage",
     "ParsedDocumentResult",
     "ParsedElement",
+    "ScannedPageRender",
 ]

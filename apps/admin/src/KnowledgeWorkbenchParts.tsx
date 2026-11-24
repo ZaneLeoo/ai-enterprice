@@ -104,8 +104,10 @@ export function KnowledgeProcessingModels({
           clearLabel="仅提取原图与图注"
           placeholder="选择支持图片输入的模型"
         />
-        <Typography.Text type="secondary">
-          用于解析时生成图片描述，请选择支持图片输入的模型。未配置时可手动填写描述。
+        <Typography.Text type="secondary" style={{ display: "block", marginTop: 4, fontSize: 12 }}>
+          {vision
+            ? "用于解析扫描件 PDF 页面与生成内嵌图片描述。"
+            : "未配置视觉模型时仅支持提取原生电子文本与表格；若上传扫描件 PDF 或需识别流程图，请配置视觉模型。"}
         </Typography.Text>
       </div>
     </Flex>

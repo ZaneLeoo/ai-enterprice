@@ -1268,4 +1268,22 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 - **验证**：
   - **离线门禁**：重新生成 `@eap/contracts`；新增 `apps/api/tests/test_document_parsing.py` 并更新 `test_knowledge_chunking.py`、`test_knowledge_base.py`、`test_knowledge_drafts.py`；全量 `pnpm check` 退出码 `0`（契约一致、ESLint/Prettier/TypeScript 通过、Vitest 140 项、桌面 6 项、API pytest **534 项**、RAG pytest 26 项、Ruff 与 Pyright strict 0 错）。
   - **本地与 Linux 容器实测**：4 份真实样本本地子进程实测 `QH-CNC-850` 1.10s（2 图 + 跨页故障表合并 `pages=[2, 3]`）、差旅 DOCX 0.93s、扫描件 `low_coverage_pages=[1, 2]`、`AC37` 15 页 2.95s（5/5 图含准确图注、12/12 原生表且 p06/p07/p08 纵向合并单元格 100% 还原、`low_coverage_pages=[12]`）；Linux `eap-dev-worker-1` 容器实测 AC37 4.76s 零警告通过，收紧至 `64 MiB` 限制时安全返回 `document_parse_memory_limit` 不影响主进程。
-  - **真实浏览器端到端复测**：重建 `api` / `worker` / `mcp-knowledge` / `admin` 容器，在 `http://127.0.0.1:8080/` 新建 `阶段2原生直解复测` 知识库完成 5 文档上传、解析、单图重试、发布及 3 组混合检索召回测试（均 #1 精准命中，PostgreSQL 实核 `parser` / 资产数 / 分段数与 `v6` 指纹一致，扫描件最短分段由 27 字提升至 126 字，0 控制台报错）。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/document_parsing/pdf_native.py` 查询。
+  - **真实浏览器端到端复测**：重建 `api` / `worker` / `mcp-knowledge` / `admin` 容器，在 `http://127.0.0.1:8080/` 新建 `阶段2原生直解复测` 知识库完成 5 文档上传、解析、单图重试、发布及 3 组混合检索召回测试（均 #1 精准命中，PostgreSQL 实核 `parser` / 资产数 / 分段数与 `v6` 指纹一致，扫描件最短分段由 27 字提升至 126 字，0 控制台报错）。提交为 `f6b8072`。
+
+## IMP-124 知识库重构阶段 3：扫描页与混合型 PDF 按页 VLM 转写、跨页续表合并与无视觉模型友好提示
+
+2026-11-24，在阶段 2 获验收通过后推进阶段 3，并按负责人最新拍板彻底去掉 `rapidocr-onnxruntime` 离线 OCR 兜底（不引入 `onnxruntime` / `opencv-python`，避免传统 OCR 破坏表格与流程图结构导致检索误导），改为清晰友好的无视觉模型提示机制，同时彻底切断 `KnowledgeProcessingWorker.prepare()` 对 `apps/rag /prepare` 的回退调用：
+
+1. **修复 `vision.py` 关闭思考条件并新增严格防幻觉扫描页 VLM 转写（`apps/api/src/eap_api/document_parsing/vision.py`）**：
+   - 修复阶段 2 验收指出的 `_thinking_extra_fields()` 条件隐患：只要 `disable_thinking=True` 或 `thinking is False`，即按 provider/host/model（覆盖 `api.siliconflow.cn`、`dashscope.aliyuncs.com`、`bigmodel.cn`、`z.ai`、`volces.com`、`deepseek` 与通用网关 `glm`/`qwen`）下发关闭思考参数，保留收窄的 `is_thinking_extra_error()` 400 安全回退；
+   - 新增 `scanned_page_transcription_prompt(page_no)`（`temperature=0`，严禁猜测、修正或补全任何数字、编码、金额、日期，局部不可辨认标 `[字迹模糊]`）及 `transcribe_scanned_page_file()` / `transcribe_scanned_pages()`（`Semaphore(3)` 有界并发 + 与内嵌图统一的原子进度写盘）。
+2. **按页混合 PDF 归并与跨页表格拼接（`apps/api/src/eap_api/document_parsing/{base,pdf_native,scanned_pdf,registry,parse_cli,runner}.py`）**：
+   - `PdfNativeParser` 在子进程内对 `low_coverage_pages` 通过 `pypdfium2` 渲染高清 PNG（`page-{page_no}.png`，`max_side=2000`），无视觉模型时支持 `--skip-scanned-render` 跳过渲染同时保留 `low_coverage_pages` 诊断；
+   - 新建 `scanned_pdf.py` 提供 `strip_markdown_fences()`、`markdown_to_elements()`（解析标题、GFM 表格为 `kind="table"` + `rows`、正文/印章引用块并打上物理页码 `[page_no]`）、`merge_cross_page_tables()`（覆盖重复表头、首列为空折行续行与 VLM 无表头续表，保留 `pages=[p, p+1]`）及 `merge_hybrid_pdf_elements()`（按物理页码合并原生电子页与 VLM 扫描页、跨页延续 `heading` 并重编顺序 ID）。
+3. **切断 `apps/rag /prepare` 回退与无视觉模型友好提示闭环（`knowledge_processing.py` / `KnowledgeWorkbenchParts.tsx`）**：
+   - `KnowledgeProcessingWorker.prepare()` 彻底移除对 `call_engine("/prepare")` 的回退调用：有视觉模型时自动产出 `pdf-vlm`（纯扫描）或 `hybrid-pdfplumber-vlm`（电子页原生 + 扫描页 VLM）；
+   - 未配置视觉模型时：纯扫描件 PDF（无原生正文）直接抛出 `ControlError(422, "knowledge_vision_model_required", "检测到扫描件 PDF，当前知识库未配置视觉模型，为保证表格与版面识别准确度，请先在知识库设置中配置视觉模型后重新解析。")`，并支持在向导第 2 步原地选好视觉模型点击「重试解析」直接恢复；混合型 PDF 保留全部原生电子正文与表格并在草稿 `warnings` 明确列出具体扫描页码与未识别内嵌图数量；Admin `KnowledgeModelPickers` 在视觉模型留空时展示温和提示文案。
+
+- **验证**：
+  - **离线门禁**：在 `apps/api/tests/test_document_parsing.py` 新增 6 项阶段 3 单测并在 `apps/admin/src/KnowledgeWorkbenchParts.test.tsx` 新增前端文案测试；全量 `pnpm check` 退出码 `0`（契约、ESLint 0 警告、Prettier、TypeScript、Vitest 25 文件 / **141 项**、桌面 6 项、API pytest **540 项**、Pyright strict 0 错、RAG pytest 26 项且 `apps/rag` 零修改），`apps/api` 依赖树零 `onnxruntime`/`rapidocr`/`torch`/`PyMuPDF`。
+  - **真实浏览器与 PostgreSQL / 容器日志实测**：重建 `api`/`worker`/`mcp-knowledge`/`admin` 并通过 `scripts/verify-compose.ps1`；在 `http://127.0.0.1:8080/` 完成三场景端到端复测：① 无视觉模型上传 `设备验收单_纯扫描件.pdf` 3.78s 准确触发 422 引导横幅，原地配置 `zai-org/GLM-5.3-Flash` 重试 24.74s 生成 5 段（`parser=pdf-vlm`），PostgreSQL 逐字核验 6 列表格与全部编号/金额/日期/红章文字零篡改（注：第 2 页非数值汉字「易损备件」被模型识别为「出损备件」）；② 无视觉模型上传 15 页 `AC37-maintenance-manual.pdf` 保留 14 个电子页（41 段，`parser=native-pdfplumber`）并展示「第 12 页扫描页」+「5 张内嵌图」双告警；③ 有视觉模型上传 15 页 AC37 总耗时 91.43s 生成 47 段（`parser=hybrid-pdfplumber-vlm`，5 张内嵌图均生成中文描述），第 12 页 `SR-026` 全部 12 项现场字段以标准 GFM 表格 100% 精准还原且物理页码为 `[12]`；`docker logs eap-dev-rag-1` 证实全程 **0 次 `/prepare` 调用**，召回测试精准命中 `SR-026` 与 `ACC-2026-11-8842`。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/document_parsing/scanned_pdf.py` 查询。

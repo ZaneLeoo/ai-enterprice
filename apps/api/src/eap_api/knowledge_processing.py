@@ -2,15 +2,20 @@
 
 import asyncio
 import hashlib
-import shutil
-from typing import Any
+from typing import Any, cast
 
 from psycopg.types.json import Jsonb
 
 from eap_api.config import Settings
 from eap_api.control_db import fetch_one
 from eap_api.control_errors import ControlError
-from eap_api.document_parsing import describe_document_images, run_parse_subprocess
+from eap_api.document_parsing import (
+    ParsedElement,
+    describe_document_images,
+    merge_hybrid_pdf_elements,
+    run_parse_subprocess,
+    transcribe_scanned_pages,
+)
 from eap_api.knowledge_config import ChunkingConfig
 from eap_api.knowledge_engine import call_engine, providers
 from eap_api.knowledge_keyword import extract_keywords
@@ -139,44 +144,67 @@ class KnowledgeProcessingWorker:
         destination_path = storage.path_for(output_key)
         progress_key = image_progress_key(source_key, job["id"], str(job["started_at"].timestamp()))
         progress_path = storage.path_for(progress_key)
+        vision_config = document["providers"].get("vision")
 
         result = await run_parse_subprocess(
             source_path,
             destination_path,
             document["media_type"],
+            render_scanned_pages=bool(vision_config),
         )
-        low_coverage_pages = list(result.get("low_coverage_pages") or [])
-        if low_coverage_pages and document["media_type"] == "application/pdf":
-            # Stage 2 transition: scanned/hybrid PDFs fall back to the existing apps/rag Docling
-            # baseline until Stage 3 replaces this branch with VLM + RapidOCR ONNX transcription.
-            page_coverage = result.get("page_coverage", [])
-            await asyncio.to_thread(shutil.rmtree, destination_path, True)
-            result = await call_engine(
-                self.settings,
-                "/prepare",
-                {
-                    "source_key": source_key,
-                    "output_key": output_key,
-                    "progress_key": progress_key,
-                    "filename": document["original_filename"],
-                    "media_type": document["media_type"],
-                    "max_chars": job["payload"]["max_chunk_chars"],
-                    "providers": document["providers"],
-                },
+        warnings: list[str] = list(result.get("warnings") or [])
+        low_coverage_pages: list[int] = [
+            int(p) for p in cast(list[Any], result.get("low_coverage_pages") or [])
+        ]
+        scanned_pages: list[dict[str, Any]] = list(result.get("scanned_pages") or [])
+        assets: list[dict[str, Any]] = list(result.get("assets") or [])
+        native_raw_elements: list[dict[str, Any]] = list(result.get("elements") or [])
+        total_vision_tasks = (len(scanned_pages) + len(assets)) if vision_config else 0
+
+        if low_coverage_pages and not vision_config:
+            if not native_raw_elements:
+                raise ControlError(
+                    422,
+                    "knowledge_vision_model_required",
+                    "检测到扫描件 PDF，当前知识库未配置视觉模型，为保证表格与版面识别准确度，请先在知识库设置中配置视觉模型后重新解析。",
+                )
+            page_list = "、".join(str(p) for p in low_coverage_pages)
+            warnings.append(
+                f"检测到第 {page_list} 页为扫描页，当前知识库未配置视觉模型，已保留其余电子页正文与表格；如需识别扫描页内容，请先在知识库设置中配置视觉模型后重新解析。"
             )
-            if page_coverage:
-                result.setdefault("page_coverage", page_coverage)
-                result.setdefault("low_coverage_pages", low_coverage_pages)
-        else:
-            vision_config = document["providers"].get("vision")
-            result["warnings"] = await describe_document_images(
+        elif vision_config and scanned_pages:
+            scanned_by_page, scan_warnings = await transcribe_scanned_pages(
+                self.settings,
+                vision_config,
+                destination_path,
+                scanned_pages,
+                progress_path=progress_path,
+                total_override=total_vision_tasks or None,
+            )
+            warnings.extend(scan_warnings)
+            native_elements = [ParsedElement.model_validate(el) for el in native_raw_elements]
+            merged_elements = merge_hybrid_pdf_elements(
+                native_elements,
+                scanned_by_page,
+                page_count=int(result.get("page_count") or 0),
+            )
+            result["elements"] = [el.model_dump() for el in merged_elements]
+            result["parser"] = "hybrid-pdfplumber-vlm" if native_elements else "pdf-vlm"
+
+        if assets:
+            image_warnings = await describe_document_images(
                 self.settings,
                 vision_config,
                 destination_path,
                 result.get("elements", []),
-                result.get("assets", []),
+                assets,
                 progress_path=progress_path,
+                initial_completed=len(scanned_pages) if vision_config else 0,
+                total_override=total_vision_tasks or None,
             )
+            warnings.extend(image_warnings)
+
+        result["warnings"] = warnings
         await self.context(job)
         if not result.get("elements"):
             raise ControlError(

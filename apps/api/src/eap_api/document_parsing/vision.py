@@ -1,7 +1,7 @@
-"""Bounded OpenAI-compatible Vision description client for knowledge-base assets.
+"""Bounded OpenAI-compatible Vision client for embedded figure descriptions & scanned-page Markdown.
 
-Replaces apps/rag image description calls with an in-API client enforcing SSRF allowlists,
-narrowed BadRequest thinking-parameter fallback, bounded concurrency, and original caption prompts.
+Enforces SSRF allowlists, vendor-aware thinking-disable headers with narrowed BadRequest fallback,
+bounded concurrency, unified atomic progress reporting, and strict anti-hallucination prompts.
 """
 
 from __future__ import annotations
@@ -18,11 +18,14 @@ import httpx
 
 from eap_api.config import Settings
 from eap_api.control_errors import ControlError
+from eap_api.document_parsing.base import ParsedElement
+from eap_api.document_parsing.scanned_pdf import markdown_to_elements, strip_markdown_fences
 
 logger = logging.getLogger("eap.document_parsing.vision")
 
 IMAGE_DESCRIPTION_CONCURRENCY = 3
 DEFAULT_VISION_MAX_TOKENS = 2048
+SCANNED_PAGE_MAX_TOKENS = 4096
 MAX_VISION_RETRY_TOKENS = 4096
 
 _THINKING_ERROR_HINTS = (
@@ -45,15 +48,41 @@ def image_description_prompt(heading: str, caption: str | None) -> str:
     )
 
 
+def scanned_page_transcription_prompt(page_no: int) -> str:
+    return (
+        f"你是企业文档高精度视觉转写助手。请将这份 PDF 第 {page_no} 页的扫描图像忠实转写为结构化 Markdown 文本。\n"
+        "严格遵守以下规则：\n"
+        "1. 按阅读顺序完整转写全部可见标题（使用 # / ##）、段落、编号条款、设备型号、备件编码、金额、日期、签字和印章文字。\n"
+        "2. 页内表格必须输出为标准 GitHub Flavored Markdown 表格（| 列1 | 列2 | 与 | --- | --- |），保留全部行列内容。\n"
+        "3. 严禁猜测、修正、补全或编造任何数字、编码、金额、日期或文字；如确有局部模糊无法辨认，如实标注 [字迹模糊]。\n"
+        "4. 页内若有印章、手写批注或示意图，在对应位置按可见信息简要记录（如 `> 印章文字：...`），不要推断未标注信息。\n"
+        "5. 直接输出纯净 Markdown 正文，不要使用 ```markdown 代码块包裹，不要寒暄或总结。"
+    )
+
+
 def _thinking_extra_fields(config: dict[str, Any]) -> dict[str, Any]:
-    if not (config.get("disable_thinking") and config.get("thinking")):
+    """Build provider-appropriate extra fields to disable thinking for knowledge Vision tasks."""
+    explicit = config.get("extra_body")
+    if isinstance(explicit, dict):
+        return dict(cast(dict[str, Any], explicit))
+    if config.get("disable_thinking") is False and config.get("thinking") is not False:
         return {}
-    base_url = str(config.get("base_url") or "").lower()
+    provider = str(config.get("provider") or "").lower()
+    host = (urlsplit(str(config.get("base_url") or "")).hostname or "").lower()
     model = str(config.get("model") or "").lower()
-    if "siliconflow" in base_url or "dashscope" in base_url or "qwen" in model:
-        return {"enable_thinking": False}
-    if "bigmodel" in base_url or "volces" in base_url:
+    if provider == "deepseek" or host == "api.deepseek.com":
         return {"thinking": {"type": "disabled"}}
+    if host.endswith(("bigmodel.cn", "z.ai", "volces.com")) or (
+        "glm" in model and host != "api.siliconflow.cn"
+    ):
+        return {"thinking": {"type": "disabled"}}
+    if (
+        host in {"api.siliconflow.cn", "dashscope.aliyuncs.com"}
+        or "qwen" in model
+        or config.get("thinking") is False
+        or config.get("disable_thinking") is True
+    ):
+        return {"enable_thinking": False}
     return {}
 
 
@@ -86,20 +115,20 @@ def _validate_provider_url(base_url: str, settings: Settings) -> str:
 
 
 def _extract_choice_text(choice: dict[str, Any]) -> str:
-    message_raw = choice.get("message")
-    if not isinstance(message_raw, dict):
+    message = choice.get("message")
+    if not isinstance(message, dict):
         return ""
-    message = cast(dict[str, Any], message_raw)
-    content: Any = message.get("content")
+    message_dict = cast(dict[str, Any], message)
+    content: Any = message_dict.get("content")
     if isinstance(content, str):
         return content.strip()
     if isinstance(content, list):
         parts: list[str] = []
-        for raw_item in cast(list[Any], content):
-            if isinstance(raw_item, dict):
-                item = cast(dict[str, Any], raw_item)
-                if item.get("type") == "text":
-                    text = item.get("text")
+        for item in cast(list[Any], content):
+            if isinstance(item, dict):
+                item_dict = cast(dict[str, Any], item)
+                if item_dict.get("type") == "text":
+                    text = item_dict.get("text")
                     if isinstance(text, str):
                         parts.append(text)
         return "".join(parts).strip()
@@ -152,17 +181,15 @@ async def _post_vision_completion(
     return cast(dict[str, Any], data)
 
 
-async def describe_image_file(
+async def _complete_vision_prompt(
     settings: Settings,
     provider_config: dict[str, Any],
     image_path: Path,
     *,
-    heading: str,
-    caption: str | None,
-    max_tokens: int = DEFAULT_VISION_MAX_TOKENS,
+    prompt: str,
+    max_tokens: int,
     client: httpx.AsyncClient | None = None,
 ) -> str:
-    """Call the configured OpenAI-compatible Vision model to describe one image asset."""
     base_url = _validate_provider_url(str(provider_config.get("base_url") or ""), settings)
     model_name = str(provider_config.get("model") or "").strip()
     api_key = str(provider_config.get("api_key") or "").strip()
@@ -173,7 +200,6 @@ async def describe_image_file(
     suffix = image_path.suffix.lower()
     mime = "image/jpeg" if suffix in {".jpg", ".jpeg"} else "image/png"
     encoded = base64.b64encode(raw_bytes).decode("ascii")
-    prompt = image_description_prompt(heading, caption)
     extra_fields = _thinking_extra_fields(provider_config)
     timeout = max(90.0, float(provider_config.get("timeout_seconds") or 90.0))
     endpoint = f"{base_url}/chat/completions"
@@ -201,12 +227,13 @@ async def describe_image_file(
                         ],
                     }
                 ],
+                "temperature": 0,
                 "max_tokens": tokens,
             }
             data = await _post_vision_completion(
                 active_client, endpoint, api_key, payload, extra_fields
             )
-            choices_raw = data.get("choices")
+            choices_raw: Any = data.get("choices")
             first_raw: Any = (
                 cast(list[Any], choices_raw)[0]
                 if isinstance(choices_raw, list) and choices_raw
@@ -239,6 +266,124 @@ async def describe_image_file(
             await active_client.aclose()
 
 
+async def describe_image_file(
+    settings: Settings,
+    provider_config: dict[str, Any],
+    image_path: Path,
+    *,
+    heading: str,
+    caption: str | None,
+    max_tokens: int = DEFAULT_VISION_MAX_TOKENS,
+    client: httpx.AsyncClient | None = None,
+) -> str:
+    """Call the configured OpenAI-compatible Vision model to describe one embedded figure."""
+    return await _complete_vision_prompt(
+        settings,
+        provider_config,
+        image_path,
+        prompt=image_description_prompt(heading, caption),
+        max_tokens=max_tokens,
+        client=client,
+    )
+
+
+async def transcribe_scanned_page_file(
+    settings: Settings,
+    provider_config: dict[str, Any],
+    image_path: Path,
+    *,
+    page_no: int,
+    max_tokens: int = SCANNED_PAGE_MAX_TOKENS,
+    client: httpx.AsyncClient | None = None,
+) -> str:
+    """Call the configured Vision model to transcribe one rendered scanned PDF page to Markdown."""
+    raw = await _complete_vision_prompt(
+        settings,
+        provider_config,
+        image_path,
+        prompt=scanned_page_transcription_prompt(page_no),
+        max_tokens=max_tokens,
+        client=client,
+    )
+    return strip_markdown_fences(raw)
+
+
+def _write_progress(progress_path: Path | None, completed: int, total: int) -> None:
+    if progress_path is None or total <= 0:
+        return
+    tmp = progress_path.with_suffix(".tmp")
+    try:
+        tmp.write_text(
+            json.dumps({"completed": completed, "total": total}),
+            encoding="utf-8",
+        )
+        tmp.replace(progress_path)
+    except OSError:
+        logger.warning("vision.image_progress_unavailable")
+
+
+async def transcribe_scanned_pages(
+    settings: Settings,
+    provider_config: dict[str, Any],
+    destination: Path,
+    scanned_pages: list[dict[str, Any]],
+    *,
+    progress_path: Path | None = None,
+    total_override: int | None = None,
+) -> tuple[dict[int, list[ParsedElement]], list[str]]:
+    """Concurrently transcribe rendered scanned PDF pages via VLM into structured elements."""
+    if not scanned_pages:
+        return {}, []
+
+    total = total_override if total_override is not None else len(scanned_pages)
+    completed = 0
+    _write_progress(progress_path, completed, total)
+
+    semaphore = asyncio.Semaphore(IMAGE_DESCRIPTION_CONCURRENCY)
+    timeout = max(90.0, float(provider_config.get("timeout_seconds") or 90.0))
+    elements_by_page: dict[int, list[ParsedElement]] = {}
+    warnings_by_idx: list[str | None] = [None] * len(scanned_pages)
+
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(timeout, connect=10.0),
+        follow_redirects=False,
+        trust_env=False,
+    ) as client:
+
+        async def transcribe_one(idx: int, page_info: dict[str, Any]) -> None:
+            nonlocal completed
+            page_no = int(page_info["page_no"])
+            filename = str(page_info["filename"])
+            image_path = destination / filename
+            try:
+                async with semaphore:
+                    md = await transcribe_scanned_page_file(
+                        settings,
+                        provider_config,
+                        image_path,
+                        page_no=page_no,
+                        client=client,
+                    )
+                page_elements = markdown_to_elements(md, page_no=page_no)
+                if page_elements:
+                    elements_by_page[page_no] = page_elements
+                else:
+                    warnings_by_idx[idx] = f"第 {page_no} 页扫描页未识别到有效文字内容。"
+            except Exception as error:  # noqa: BLE001 -- degrade gracefully per page.
+                logger.warning(
+                    "vision.scanned_page_failed page=%s type=%s", page_no, type(error).__name__
+                )
+                warnings_by_idx[idx] = f"第 {page_no} 页扫描页视觉转写失败，请检查视觉模型后重试。"
+            finally:
+                completed += 1
+                _write_progress(progress_path, completed, total)
+
+        await asyncio.gather(*(transcribe_one(idx, info) for idx, info in enumerate(scanned_pages)))
+
+    warnings = [w for w in warnings_by_idx if w is not None]
+    return elements_by_page, warnings
+
+
 async def describe_document_images(
     settings: Settings,
     provider_config: dict[str, Any] | None,
@@ -247,12 +392,16 @@ async def describe_document_images(
     assets: list[dict[str, Any]],
     *,
     progress_path: Path | None = None,
+    initial_completed: int = 0,
+    total_override: int | None = None,
 ) -> list[str]:
     """Populate image element descriptions concurrently with bounded parallelism and progress."""
     if not assets:
         return []
     if not provider_config:
-        return ["图片已提取。配置视觉模型后可重新解析并生成图片描述。"]
+        return [
+            f"文档包含 {len(assets)} 张内嵌图片，当前知识库未配置视觉模型，已保留原图与图注；如需自动生成图片描述，请先在知识库设置中配置视觉模型后重新解析。"
+        ]
 
     image_elements = [
         el for el in elements if el.get("kind") == "image" and el.get("asset_id") is not None
@@ -265,23 +414,10 @@ async def describe_document_images(
         for asset in assets
         if "id" in asset
     }
-    total_images = len(image_elements)
-    completed_images = 0
+    total_images = total_override if total_override is not None else len(image_elements)
+    completed_images = initial_completed
+    _write_progress(progress_path, completed_images, total_images)
 
-    def report_progress() -> None:
-        if progress_path is None:
-            return
-        tmp = progress_path.with_suffix(".tmp")
-        try:
-            tmp.write_text(
-                json.dumps({"completed": completed_images, "total": total_images}),
-                encoding="utf-8",
-            )
-            tmp.replace(progress_path)
-        except OSError:
-            logger.warning("vision.image_progress_unavailable")
-
-    report_progress()
     semaphore = asyncio.Semaphore(IMAGE_DESCRIPTION_CONCURRENCY)
     timeout = max(90.0, float(provider_config.get("timeout_seconds") or 90.0))
     image_warnings: list[str | None] = [None] * len(image_elements)
@@ -316,7 +452,7 @@ async def describe_document_images(
                 )
             finally:
                 completed_images += 1
-                report_progress()
+                _write_progress(progress_path, completed_images, total_images)
 
         await asyncio.gather(
             *(describe_one(idx, element) for idx, element in enumerate(image_elements))
@@ -327,8 +463,12 @@ async def describe_document_images(
 
 __all__ = [
     "IMAGE_DESCRIPTION_CONCURRENCY",
+    "SCANNED_PAGE_MAX_TOKENS",
     "describe_document_images",
     "describe_image_file",
     "image_description_prompt",
     "is_thinking_extra_error",
+    "scanned_page_transcription_prompt",
+    "transcribe_scanned_page_file",
+    "transcribe_scanned_pages",
 ]

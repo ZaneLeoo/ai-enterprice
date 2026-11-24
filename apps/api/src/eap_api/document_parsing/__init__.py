@@ -1,10 +1,12 @@
 """Unified, pluggable document parsing package for EAP API, chat attachments, and KB worker."""
 
 from eap_api.document_parsing.base import (
+    DEFAULT_MEMORY_LIMIT_MB,
     DocumentParser,
     PageTextCoverage,
     ParsedDocumentResult,
     ParsedElement,
+    ScannedPageRender,
 )
 from eap_api.document_parsing.errors import DocumentParseError
 from eap_api.document_parsing.media import (
@@ -53,16 +55,25 @@ from eap_api.document_parsing.registry import (
     parse_document_native,
 )
 from eap_api.document_parsing.runner import (
-    DEFAULT_MEMORY_LIMIT_MB,
     DEFAULT_PARSE_TIMEOUT_SECONDS,
     run_parse_subprocess,
 )
+from eap_api.document_parsing.scanned_pdf import (
+    markdown_to_elements,
+    merge_cross_page_tables,
+    merge_hybrid_pdf_elements,
+    strip_markdown_fences,
+)
 from eap_api.document_parsing.vision import (
     IMAGE_DESCRIPTION_CONCURRENCY,
+    SCANNED_PAGE_MAX_TOKENS,
     describe_document_images,
     describe_image_file,
     image_description_prompt,
     is_thinking_extra_error,
+    scanned_page_transcription_prompt,
+    transcribe_scanned_page_file,
+    transcribe_scanned_pages,
 )
 
 __all__ = [
@@ -82,6 +93,7 @@ __all__ = [
     "OFFICE_MEDIA_TYPES",
     "PDF_MEDIA_TYPE",
     "PPTX_MEDIA_TYPE",
+    "SCANNED_PAGE_MAX_TOKENS",
     "SUPPORTED_NATIVE_OFFICE_TYPES",
     "TEXT_MEDIA_TYPES",
     "XLSX_MEDIA_TYPE",
@@ -94,6 +106,7 @@ __all__ = [
     "ParsedElement",
     "ParserRegistry",
     "PdfNativeParser",
+    "ScannedPageRender",
     "StructuredBlock",
     "StructuredOfficeResult",
     "decode_text_bytes",
@@ -108,6 +121,9 @@ __all__ = [
     "is_blank_pil_image",
     "is_thinking_extra_error",
     "markdown_table",
+    "markdown_to_elements",
+    "merge_cross_page_tables",
+    "merge_hybrid_pdf_elements",
     "normalize_pil_image",
     "normalize_visual_bytes",
     "open_safe_ooxml",
@@ -116,4 +132,8 @@ __all__ = [
     "render_pdf_page_pil",
     "run_parse_subprocess",
     "safe_xml_root",
+    "scanned_page_transcription_prompt",
+    "strip_markdown_fences",
+    "transcribe_scanned_page_file",
+    "transcribe_scanned_pages",
 ]

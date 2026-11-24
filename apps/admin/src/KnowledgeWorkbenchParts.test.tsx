@@ -1,7 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_RETRIEVAL_CONFIG } from "./knowledgeConfig";
-import { DifyHitTestResultsList, RetrievalStrategyEditor } from "./KnowledgeWorkbenchParts";
+import {
+  DifyHitTestResultsList,
+  KnowledgeProcessingModels,
+  RetrievalStrategyEditor,
+} from "./KnowledgeWorkbenchParts";
 
 describe("KnowledgeWorkbenchParts", () => {
   it("engineRankWithoutRerank 在关闭 Rerank 时禁用 Score 阈值并在开启后启用", () => {
@@ -83,5 +87,21 @@ describe("KnowledgeWorkbenchParts", () => {
 
     expect(html).toContain("引擎排序 #1");
     expect(html).not.toContain("SCORE");
+  });
+
+  it("KnowledgeProcessingModels 未选视觉模型时展示扫描件与流程图友好提示", () => {
+    const html = renderToStaticMarkup(
+      <KnowledgeProcessingModels
+        models={[]}
+        analysis={null}
+        vision={null}
+        onAnalysisChange={() => {}}
+        onVisionChange={() => {}}
+      />,
+    );
+
+    expect(html).toContain(
+      "未配置视觉模型时仅支持提取原生电子文本与表格；若上传扫描件 PDF 或需识别流程图，请配置视觉模型。",
+    );
   });
 });

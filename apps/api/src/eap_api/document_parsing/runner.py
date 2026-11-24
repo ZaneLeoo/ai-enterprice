@@ -25,6 +25,7 @@ async def run_parse_subprocess(
     timeout_seconds: float = DEFAULT_PARSE_TIMEOUT_SECONDS,
     memory_limit_mb: int = DEFAULT_MEMORY_LIMIT_MB,
     preferred: str | None = None,
+    render_scanned_pages: bool = True,
 ) -> dict[str, Any]:
     """Execute native parsing in an isolated child process with timeout and memory limits."""
     destination.mkdir(parents=True, exist_ok=True)
@@ -40,6 +41,8 @@ async def run_parse_subprocess(
     ]
     if preferred:
         cmd.extend(["--preferred", preferred])
+    if not render_scanned_pages:
+        cmd.append("--skip-scanned-render")
 
     process = await asyncio.create_subprocess_exec(
         *cmd,
@@ -94,4 +97,8 @@ async def run_parse_subprocess(
     return cast(dict[str, Any], json.loads(parsed_file.read_text(encoding="utf-8")))
 
 
-__all__ = ["DEFAULT_MEMORY_LIMIT_MB", "DEFAULT_PARSE_TIMEOUT_SECONDS", "run_parse_subprocess"]
+__all__ = [
+    "DEFAULT_MEMORY_LIMIT_MB",
+    "DEFAULT_PARSE_TIMEOUT_SECONDS",
+    "run_parse_subprocess",
+]
