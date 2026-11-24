@@ -207,6 +207,30 @@ def test_development_endpoint_is_absent_in_production(monkeypatch: pytest.Monkey
         get_settings.cache_clear()
 
 
+def test_production_chat_enabled_registers_runtime_routes_without_docs_or_dev_invoke(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("EAP_ENVIRONMENT", "prod")
+    monkeypatch.setenv("EAP_CHAT_ENABLED", "true")
+    get_settings.cache_clear()
+    try:
+        app = create_app()
+        paths = {
+            getattr(route, "path", "")
+            for item in app.routes
+            for route in getattr(getattr(item, "original_router", None), "routes", [item])
+        }
+        assert app.docs_url is None
+        assert app.openapi_url is None
+        assert "/api/v1/agent/invoke" not in paths
+        assert "/api/v1/auth/login" in paths
+        assert "/api/v1/sessions" in paths
+        assert "/api/v1/desktop/release" in paths
+        assert "/api/v1/desktop/download/windows" in paths
+    finally:
+        get_settings.cache_clear()
+
+
 def test_bound_skill_is_disclosed_and_read_on_demand_without_host_access() -> None:
     documents = {
         "/skills/procedure/SKILL.md": "---\nname: procedure\ndescription: A test procedure\n---\n"

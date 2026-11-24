@@ -89,7 +89,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         manager: RunManager | None = None
         index_worker: IndexWorker | None = None
         try:
-            if settings.chat_enabled and settings.environment != "prod":
+            if settings.chat_enabled:
                 store = ChatStore(settings.database_url.get_secret_value())
                 await store.open()
                 app.state.chat_store = store
@@ -233,7 +233,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(tool_router)
     app.include_router(skill_router)
     app.include_router(knowledge_public_router)
-    if settings.environment != "prod":
+    if settings.chat_enabled or settings.environment != "prod":
         app.include_router(user_auth_router)
         app.include_router(auth_router)
         app.include_router(admin_router)
@@ -248,7 +248,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(skills_router)
         app.include_router(tools_router)
         app.include_router(mcp_router)
-        if not settings.chat_enabled:
+        if settings.environment != "prod" and not settings.chat_enabled:
             app.include_router(agent_router)
         app.include_router(session_router)
         app.include_router(run_router)
