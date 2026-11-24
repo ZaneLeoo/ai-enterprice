@@ -147,7 +147,7 @@ async def require_document(conn: Conn, base_id: str, document_id: str) -> dict[s
     row = await fetch_one(
         conn,
         "SELECT d.*,k.enabled AS base_enabled,k.analysis_model_id,k.vision_model_id,"
-        "k.embedding_model_id,k.active_release_id,k.chunking_config,k.keyword_number "
+        "k.embedding_model_id,k.chunking_config,k.keyword_number "
         "FROM knowledge_documents d JOIN knowledge_bases k "
         "ON k.tenant_id=d.tenant_id AND k.id=d.knowledge_base_id "
         "WHERE d.tenant_id=%s AND d.knowledge_base_id=%s AND d.id=%s "
@@ -480,7 +480,7 @@ async def describe_draft_image(
             raise ControlError(
                 422, "knowledge_draft_invalid", "该图片已从当前文档内容中移除，无法生成描述。"
             )
-        provider_cfg = await providers(conn, settings, document, require_analysis=False)
+        provider_cfg = await providers(conn, settings, document)
         if not provider_cfg.get("vision"):
             raise ControlError(
                 422, "knowledge_vision_model_required", "请先为知识库配置图片描述模型。"

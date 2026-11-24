@@ -6,25 +6,24 @@ Phase 1 提供独立桌面聊天，assistant-ui Custom Runtime 对接 FastAPI Ru
 Deep Agents 使用后台发布的 Agent 与模型配置，供应商差异集中在模型适配层，PostgreSQL 保存会话、规范消息、运行、事件和 Checkpoint。
 Phase 2 提供管理员后台、模型库、Agent 草稿与发布版本、Skill 文档包和统一 Builtin/MCP 工具注册表。Chat 通过官方 model-selector 选择已发布 Agent，模型、Skill、工具按 Run 固定版本，资源启用状态在实际调度前重查。后续已交付本地组织身份、角色分组、知识库与业务 Generative UI，具体进展见进度文档。
 
-| 目录                   | 职责                                                                 |
-| ---------------------- | -------------------------------------------------------------------- |
-| apps/admin             | Ant Design 管理后台、模型/Agent/Skill/Tool/MCP 配置与版本操作        |
-| apps/chat              | assistant-ui、会话列表、消息、SSE 适配、工具状态、运行记录和错误恢复 |
-| apps/api               | FastAPI、Pydantic、配置、错误协议、Alembic 及后端测试                |
-| apps/rag               | Docling CPU 文档解析、结构化切片、LightRAG 发布与证据检索            |
-| packages/chat-ui       | 预留共享聊天组件和 Runtime Adapter                                   |
-| packages/ui-components | 预留受控 Generative UI 和组件 Registry                               |
-| packages/embed-sdk     | 预留后续嵌入 SDK，不含实现                                           |
-| infra                  | 前端和 API Dockerfile、Nginx 配置                                    |
-| scripts                | PowerShell 本地入口、质量执行器、提交检查和 Compose 验证             |
-| tests/e2e              | Playwright 基础浏览器验收                                            |
-| docs                   | 架构、开发、需求快照和阶段验收                                       |
+| 目录                   | 职责                                                                     |
+| ---------------------- | ------------------------------------------------------------------------ |
+| apps/admin             | Ant Design 管理后台、模型/Agent/Skill/Tool/MCP 配置与版本操作            |
+| apps/chat              | assistant-ui、会话列表、消息、SSE 适配、工具状态、运行记录和错误恢复     |
+| apps/api               | FastAPI、Pydantic、配置、错误协议、文档解析/知识检索、Alembic 及后端测试 |
+| packages/chat-ui       | 预留共享聊天组件和 Runtime Adapter                                       |
+| packages/ui-components | 预留受控 Generative UI 和组件 Registry                                   |
+| packages/embed-sdk     | 预留后续嵌入 SDK，不含实现                                               |
+| infra                  | 前端和 API Dockerfile、Nginx 配置                                        |
+| scripts                | PowerShell 本地入口、质量执行器、提交检查和 Compose 验证                 |
+| tests/e2e              | Playwright 基础浏览器验收                                                |
+| docs                   | 架构、开发、需求快照和阶段验收                                           |
 
 ## 数据与服务
 
 2026-11-12补充：Chat 统一资料面板将文件、网页快照和鉴权知识片段作为独立内容来源，阅读器/资源请求按需创建并在关闭时清理，不增加后台预览服务。新增 `user_questions` 保存受管提问及幂等决定，Run 的 `waiting_input` 属于单活动状态；LangGraph Checkpoint 负责原图暂停恢复及会话任务清单，PostgreSQL 产品事件负责前端回放。详见 [资料面板](workspace-panel.md) 与 [交互工具](interaction-tools.md)。
 
-Compose 基础使用 admin、chat、api、worker、rag、mcp-mock、mcp-knowledge、postgres、redis 九个服务。API 负责 HTTP、Run 创建、SSE 和控制操作，Run Worker 从 PostgreSQL 领取聊天 Run 并执行 Agent。rag 私有服务处理文档与知识索引，结构化任务由 API 的持久知识任务循环调度。可选 artifacts profile 增加私有 Runner，Office 任务容器由 Runner 临时创建/销毁。知识 MCP 独立进程，通过受保护运行凭证和当前 Agent 绑定读取有效资料。默认项目名 eap-dev，测试和生产命名约定分别为 eap-test 和 eap-prod。
+Compose 基础使用 admin、chat、api、worker、mcp-knowledge、postgres、redis 七个核心服务（可选 `demo` profile 提供 `mcp-mock`，可选 `sandbox`/`artifacts` profile 增加私有 `sandbox-runner`，Office 任务容器由 Runner 临时创建/销毁）。API 负责 HTTP、Run 创建、SSE 和控制操作，Worker 同时承担聊天 Run 消费、定时任务轮询及持久知识解析/发布任务（文档解析在子进程隔离执行）。知识 MCP 独立进程（严格只读根目录），通过受保护运行凭证和当前 Agent 绑定直接读取 PostgreSQL 统一知识索引。默认项目名 eap-dev，测试和生产命名约定分别为 eap-test 和 eap-prod。
 
 PostgreSQL 存储 chat_sessions、chat_messages、chat_runs、chat_run_events；Checkpoint 使用官方 AsyncPostgresSaver 自身的迁移表。
 控制平面存储 control_models/model_versions、control_agents/agent_versions、control_skills/skill_versions、control_tools/tool_versions、control_mcp_servers。知识库元数据存储 knowledge_bases、knowledge_documents、knowledge_document_versions。角色只用于组织资料和人员分组，已登录用户可以使用本租户内已启用且已发布的 Agent，工具、Skill、知识库和组件由 Agent 发布配置决定。配置与文档版本不可变，启用状态与生效指针单独维护。Fernet 加密模型 Key 和 MCP Token，密钥由部署配置提供，公开响应及 Run 快照使用资源引用。
@@ -83,16 +82,9 @@ Deep Agents 入口复用同一配置来源，已验证真实回复、工具、�
 
 ## 知识检索边界
 
-知识库与不可变文档版本按租户建立复合关系，原文及提取文本保存在 `knowledge-data` 卷。高质量索引生成 1024 维 pgvector；经济索引保存本地关键词和 GIN 倒排，不调用外部模型。父子分段只为子块生成向量，父块保留完整上下文，检索按最佳子块分数归并回父块。持久化索引任务冻结分段、索引方式、关键词数量及模型版本，分批写入，全部成功后才切换有效指针。`knowledge_config.py` 定义知识库持久化策略，`knowledge_chunking.py` 为预览和索引提供同一切分器，分段指纹与 Embedding profile 分开记录。新切片偏移对应预处理后文本，旧切片仍对应原提取文本。
+知识库与不可变文档版本按租户建立复合关系，原文及图片资产保存在 `knowledge-data` 卷。2026-11-24 按负责人简化决策，已彻底移除原 `apps/rag`（Docling + LightRAG）独立重型服务，将文档解析、结构化草稿、向量/全文索引与混合检索统一收敛至 `apps/api` 与 PostgreSQL（详见 [PostgreSQL 统一架构评估](rag-pg-unified-evaluation-2026-11-24.md)）：
 
-`knowledge_retrieval.py` 共用于管理端与独立 MCP，支持精确余弦、中文二元词/完整编码关键词检索、两路候选合并及经济倒排。`knowledge_models.py` 解析模型库的加密 Embedding/Rerank 凭据并复用安全校验，无绑定时保留部署环境默认；`knowledge_rerank.py` 提供可选外部精排。全文检索不调用 Embedding，也不要求当前向量模型与历史索引 profile 一致；需要向量的检索仍检查模型兼容性。多库分别使用自己的设置，再按库内排名交错合并。尚未建设 ANN、中文语言学分词或大规模性能优化；具体接口、诊断和降级行为见 [知识库工作台契约](knowledge-workbench-api.md)。
-
-已登录成员可以使用本租户内已启用且已发布的 Agent，并通过 Agent 的知识库与工具绑定访问资料。MCP 运行凭证由 API 注入。查询在供应商 I/O 前后及评分后复核当前 Agent、知识库、文档版本和资源状态。发布新版本后撤下旧片段，删除文档后由持久清理标记驱动索引与所有版本文件清理。
-
-2026-11-17 新增结构化上传流程。Docling 在 CPU 子进程解析 PDF/DOCX，完成后释放解析模型内存。统一元素保留文本、表格行列、图片资产、物理页码与位置，切片依文档结构和目标字符数生成，大表按行组重复表头。可选视觉模型生成图片描述。`knowledge_document_drafts` 保存可编辑草稿，`knowledge_processing_jobs` 保存解析及发布任务，原文与图片保存在 knowledge-data。
-
-发布将草稿快照写入独立 LightRAG release，索引构建完成后在 PostgreSQL 事务内同时切换知识库 release、文档发布版本与有效切片。草稿和已发布内容分别保存，编辑及新文件解析期间继续提供已发布资料。SDK 检索返回的块 ID 经 release 来源映射回连 EAP 的有效切片，来源接口读取发布时的图片快照。Deep Agents 使用这些证据生成最终回答。
-
-首版 LightRAG 使用 rag-data 卷上的 JSON、NanoVectorDB 和 NetworkX，单个服务进程管理存储。按 release 隔离工作区和锁，发布副本只复制业务索引，工作区身份由 SDK 初始化。当前部署采用单 API 知识调度循环和单 RAG 服务，扩容及 PostgreSQL/Apache AGE 图存储需要后续专项改造与验收。
-
-当前数据库按权限使用精确检索，尚未做大规模吞吐量基准；阈值 0.45 是工程初值。真实企业评测集、质量阈值和性能目标需要业务资料校准。完整范围见 [Phase 4 验收](phase-4-acceptance.md)。
+- **可插拔文档解析与子进程隔离（`document_parsing/`）**：Worker 在独立子进程内（POSIX `RLIMIT_AS=1536 MiB`、超时 `180s` 强杀）执行原生解析——电子 PDF 使用 `pdfplumber` + `pypdfium2`（支持纵向合并单元格恢复、跨页续表合并、内嵌图提取与逐页文本覆盖率诊断），DOCX/XLSX/PPTX/TXT/Markdown 使用共用原生解析器（与聊天附件共用一套实现，禁用 `PyMuPDF` 与本地离线 OCR）。扫描页与内嵌图片按需调用后台配置的云端视觉模型（VLM，防幻觉 `temperature=0` 转写与有界并发描述）；未配置视觉模型时，纯扫描件 PDF 返回明确 422 引导，混合 PDF 保留电子页并给出扫描页告警。
+- **结构化草稿与分段发布（`knowledge_workflow.py` / `knowledge_processing.py` / `knowledge_chunking.py`）**：`knowledge_document_drafts` 保存可编辑 Markdown、结构化元素与图片描述，`knowledge_processing_jobs` 驱动异步解析与发布。通用分段器 `:v7:` 保护标题层级、合并纯标题小节、按完整行边界拆分超长 Markdown 表格并自动重复两行表头；发布仅需 Embedding 模型（不再要求文字分析模型），批量生成标题上下文增强的 1024 维向量后，在单事务内原子写入 `knowledge_chunks` 并切换 `active_index_job_id` / `published_version`。结构化工作台当前仅开放通用分段，父子分段留待后续独立迭代。
+- **PostgreSQL 统一混合检索与 Rerank（`knowledge_retrieval.py` / `knowledge_keyword.py` / `knowledge_rerank.py`）**：`knowledge_retrieval.py` 共用于管理端与独立只读 `mcp-knowledge` 容器（使用纯内存 `jieba` 分词器，不写磁盘缓存），支持：① **pgvector HNSW** 余弦向量索引（`m=16, ef_construction=64`，事务内启用 `SET LOCAL hnsw.iterative_scan = relaxed_order`）；② **无 PG 扩展中文分词 + 原子工业编码 `tsvector` GIN 全文索引**（保留 `SR-026`、`ERR-512`、`ACC-2026-11-8842` 等编码完整词元）；③ 默认混合检索（目录存在已启用 Rerank 模型时自动启用精排）与严格真实分数阈值过滤（`score_threshold` 过滤后全空返回 `no_answer=True`）。多库检索按轮转交错与 11,000 字符预算公平分配给 MCP 载荷。
+- **授权与隔离**：已登录成员可以使用本租户内已启用且已发布的 Agent，并通过 Agent 的知识库与工具绑定访问资料。MCP 运行凭证由 API 注入。查询在供应商 I/O 前后及评分后复核当前 Agent、知识库、文档版本和资源状态。发布新版本后撤下旧片段，删除文档后由持久清理标记驱动索引与所有版本文件清理。真实企业评测集与大规模吞吐压测仍需结合正式业务资料继续校准。

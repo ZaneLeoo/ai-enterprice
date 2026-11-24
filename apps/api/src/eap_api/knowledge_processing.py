@@ -133,7 +133,6 @@ class KnowledgeProcessingWorker:
                     conn,
                     self.settings,
                     job["payload"].get("models", row),
-                    require_analysis=False,
                 )
             else:
                 row["providers"] = {}
@@ -307,6 +306,14 @@ class KnowledgeProcessingWorker:
             require_embedding(resolved_embed)
 
         contents = [str(chunk["content"]) for chunk in raw_chunks]
+        embed_inputs = [
+            (
+                f"{heading}\n{content}"
+                if (heading := str(chunk.get("heading") or "").strip()) and heading not in content
+                else content
+            )
+            for chunk, content in zip(raw_chunks, contents, strict=True)
+        ]
         keywords = await asyncio.to_thread(extract_keywords, contents, keyword_number)
         search_tokens = await asyncio.to_thread(
             lambda: [
@@ -319,7 +326,7 @@ class KnowledgeProcessingWorker:
         vectors: list[list[float]] = []
         for offset in range(0, len(raw_chunks), BATCH_SIZE):
             batch_texts = [
-                text[:MAX_INPUT_CHARS] for text in contents[offset : offset + BATCH_SIZE]
+                text[:MAX_INPUT_CHARS] for text in embed_inputs[offset : offset + BATCH_SIZE]
             ]
             async with self.store.pool.connection() as conn:
                 resolved_embed, _ = await embedding_settings(

@@ -42,6 +42,8 @@ def _compact_source(source: KnowledgeSource, content: str | None = None) -> dict
         "url": source.url,
         "content": source.content if content is None else content,
     }
+    if source.heading:
+        item["heading"] = source.heading
     if source.pages:
         item["pages"] = source.pages
     if source.asset_urls:

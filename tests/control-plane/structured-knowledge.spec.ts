@@ -19,7 +19,7 @@ async function body<T>(response: APIResponse, expected = 200): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-test("真实 Docling 与 LightRAG 完成上传、人工调整、发布、隔离和 Agent 访问", async ({
+test("真实结构化解析与 PostgreSQL 统一检索完成上传、人工调整、发布、隔离和 Agent 访问", async ({
   page,
 }, testInfo) => {
   test.skip(!credentials || !process.env.EAP_RAG_MANUAL, "需要独立真实模型验收服务");

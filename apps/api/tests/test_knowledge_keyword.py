@@ -1,5 +1,9 @@
 """Unit tests for jieba Chinese segmentation and intact industrial-code lexical search."""
 
+from typing import Any
+
+import pytest
+
 from eap_api.knowledge_keyword import (
     KeywordTerm,
     _quote_tsquery_lexeme,  # pyright: ignore[reportPrivateUsage]
@@ -78,3 +82,32 @@ def test_build_tsquery_safely_escapes_special_operators_and_quotes() -> None:
     ]
     assert build_tsquery(direct_terms) == r"'a''b\\c|&!()' | 'err-409'"
     assert build_tsquery([]) is None
+
+
+def test_tokenizer_in_memory_fallback_without_tempdir(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tempfile
+
+    import eap_api.knowledge_keyword as kk
+
+    def raise_no_tmp(*_args: Any, **_kwargs: Any) -> str:
+        raise FileNotFoundError("No usable temporary directory found")
+
+    monkeypatch.setattr(tempfile, "gettempdir", raise_no_tmp)
+    monkeypatch.setattr(kk, "_TOKENIZER", None)
+
+    # Re-trigger tokenizer init or test build_search_tokens / keyword_terms directly
+    # Since _TOKENIZER is None, let's invoke build_search_tokens which uses jieba/tokenizer
+    # Wait, knowledge_keyword.py initializes _TOKENIZER at module load time. Let's make sure our test exercises the tokenizer creation or reset.
+    tokenizer = kk._InMemoryTokenizer()  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(kk, "_TOKENIZER", tokenizer)
+
+    snippet_zh = "10 维修记录 SR-026 主轴冷却流量不足 ERR-512"
+    heading = "10 维修记录 SR-026"
+    head_prose, body_prose, codes = build_search_tokens(snippet_zh, heading)
+    assert isinstance(head_prose, str)
+    assert isinstance(body_prose, str)
+    assert "err-512" in codes
+    assert "sr-026" in codes
+
+    terms = keyword_terms("主轴冷却 ERR-512")
+    assert any(t["term"] == "err-512" for t in terms)

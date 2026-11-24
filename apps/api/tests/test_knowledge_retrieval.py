@@ -385,3 +385,49 @@ def test_search_returns_standard_no_answer_when_no_upgraded_docs(
     assert result.no_answer is True
     assert result.sources == []
     assert result.message == search_result([]).message
+
+
+def test_heading_propagation_and_mcp_compact_source() -> None:
+    from eap_api.knowledge_retrieval import KnowledgeSource
+    from eap_api.mcp_knowledge import _compact_source  # pyright: ignore[reportPrivateUsage]
+
+    source = KnowledgeSource(
+        citation_id="cite-1",
+        knowledge_base_id="kb-1",
+        document_id="doc-1",
+        document_title="设备手册",
+        original_filename="manual.pdf",
+        document_version=1,
+        job_id="job-1",
+        ordinal=1,
+        start_char=0,
+        end_char=100,
+        content="出现 ERR-512 时检查冷却液流量。",
+        score=0.95,
+        url="http://localhost/doc",
+        heading="10 维修记录 SR-026（扫描附件）",
+        pages=[12],
+    )
+    assert source.heading == "10 维修记录 SR-026（扫描附件）"
+
+    compact_with_heading = _compact_source(source)
+    assert compact_with_heading["heading"] == "10 维修记录 SR-026（扫描附件）"
+
+    source_no_heading = KnowledgeSource(
+        citation_id="cite-2",
+        knowledge_base_id="kb-1",
+        document_id="doc-1",
+        document_title="设备手册",
+        original_filename="manual.pdf",
+        document_version=1,
+        job_id="job-1",
+        ordinal=2,
+        start_char=101,
+        end_char=200,
+        content="无标题段落内容。",
+        score=0.90,
+        url="http://localhost/doc",
+    )
+    assert not source_no_heading.heading
+    compact_no_heading = _compact_source(source_no_heading)
+    assert "heading" not in compact_no_heading

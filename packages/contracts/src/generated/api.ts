@@ -3816,8 +3816,6 @@ export interface components {
     };
     /** KnowledgeBaseView */
     KnowledgeBaseView: {
-      /** Active Release Id */
-      active_release_id?: string | null;
       /** Analysis Model Id */
       analysis_model_id?: string | null;
       chunking_config?: components["schemas"]["ChunkingConfig"];
@@ -4102,6 +4100,11 @@ export interface components {
       document_version: number;
       /** End Char */
       end_char: number;
+      /**
+       * Heading
+       * @default
+       */
+      heading?: string;
       /** Job Id */
       job_id: string;
       /** Keyword Score */

@@ -22,6 +22,23 @@ _jieba: Any = jieba
 _jieba.setLogLevel(logging.WARNING)
 
 
+class _InMemoryTokenizer(_jieba.Tokenizer):  # type: ignore[misc]
+    """Build jieba's prefix dictionary strictly in memory (safe for read-only containers)."""
+
+    def initialize(self, dictionary: str | None = None) -> None:
+        if dictionary:
+            self.dictionary = dictionary
+            self.initialized = False
+        with self.lock:
+            if self.initialized:
+                return
+            self.FREQ, self.total = self.gen_pfdict(self.get_dict_file())
+            self.initialized = True
+
+
+_TOKENIZER: Any = _InMemoryTokenizer()
+
+
 class KeywordTerm(TypedDict):
     term: str
     weight: float
@@ -86,7 +103,7 @@ def _quote_tsquery_lexeme(token: str) -> str:
 
 
 def _jieba_cut_search(segment: str) -> list[str]:
-    cut_fn: Any = _jieba.cut_for_search
+    cut_fn: Any = _TOKENIZER.cut_for_search
     return [str(tok).strip() for tok in cut_fn(segment) if str(tok).strip()]
 
 

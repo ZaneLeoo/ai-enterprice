@@ -20,8 +20,6 @@ class Settings(BaseSettings):
     admin_cookie_secure: bool = False
     identity_tenant_id: str = "demo-enterprise"
     knowledge_storage_dir: str = ".local/knowledge"
-    knowledge_rag_url: str = ""
-    knowledge_rag_token: SecretStr = SecretStr("")
     artifact_enabled: bool = False
     artifact_storage_dir: str = ".local/artifacts"
     artifact_runner_url: str = "http://sandbox-runner:8030"

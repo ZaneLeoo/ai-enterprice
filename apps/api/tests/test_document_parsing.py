@@ -1048,12 +1048,9 @@ def test_knowledge_worker_prepare_without_vision_model(
 ) -> None:
     storage = KnowledgeStorage(str(tmp_path))
     monkeypatch.setattr("eap_api.knowledge_processing.KnowledgeStorage", lambda: storage)
-
-    async def forbid_call_engine(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
-        raise AssertionError("call_engine must not be called in prepare()")
-
-    monkeypatch.setattr("eap_api.knowledge_engine.call_engine", forbid_call_engine)
     settings = Settings()
+
+    # Case 1: Pure scanned PDF + vision=None -> 422 knowledge_vision_model_required
 
     def build_job_and_conn(
         source_key: str, job_id: str
@@ -1068,7 +1065,6 @@ def test_knowledge_worker_prepare_without_vision_model(
             "analysis_model_id": None,
             "vision_model_id": None,
             "embedding_model_id": None,
-            "active_release_id": None,
             "chunking_config": {},
             "version_storage_key": source_key,
             "media_type": PDF_MEDIA_TYPE,
@@ -1249,9 +1245,6 @@ def test_knowledge_worker_publish_indexes_postgresql_in_batches_without_rag_or_a
         embed_batches.append(list(texts))
         return [[0.1, 0.2, 0.3] for _ in texts]
 
-    async def forbid_call_engine(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
-        raise AssertionError("call_engine must not be called in publish()")
-
     def noop_require_embedding(_settings: Settings) -> None:
         return
 
@@ -1259,7 +1252,6 @@ def test_knowledge_worker_publish_indexes_postgresql_in_batches_without_rag_or_a
     monkeypatch.setattr("eap_api.knowledge_processing.embedding_settings", fake_embedding_settings)
     monkeypatch.setattr("eap_api.knowledge_processing.require_embedding", noop_require_embedding)
     monkeypatch.setattr("eap_api.knowledge_processing.embed", fake_embed)
-    monkeypatch.setattr("eap_api.knowledge_engine.call_engine", forbid_call_engine)
 
     conn = _PublishConn()
     worker = KnowledgeProcessingWorker(cast(ChatStore, _PublishStore(conn)), Settings())
@@ -1275,7 +1267,11 @@ def test_knowledge_worker_publish_indexes_postgresql_in_batches_without_rag_or_a
             "models": {"embedding_model_id": "embed-1", "embedding_model_version": 1},
             "chunks": [
                 {"id": "c-1", "heading": "主轴报警", "content": "出现 ERR-409 时检查主轴冷却。"},
-                {"id": "c-2", "heading": "备件型号", "content": "更换 SP-FL40U 滤芯并复位。"},
+                {
+                    "id": "c-2",
+                    "heading": "备件型号",
+                    "content": "备件型号：更换 SP-FL40U 滤芯并复位。",
+                },
                 {"id": "c-3", "heading": "验收标准", "content": "记录 186,500.00 小时寿命。"},
             ],
         },
@@ -1284,6 +1280,10 @@ def test_knowledge_worker_publish_indexes_postgresql_in_batches_without_rag_or_a
     asyncio.run(worker.publish(publish_job))
 
     assert [len(batch) for batch in embed_batches] == [2, 1]
+    # Assert heading-contextualized embedding input propagation
+    assert embed_batches[0][0] == "主轴报警\n出现 ERR-409 时检查主轴冷却。"
+    # Assert heading is not duplicated when already present in content
+    assert embed_batches[0][1] == "备件型号：更换 SP-FL40U 滤芯并复位。"
     assert conn.completed_progress == [2, 3]
     assert len(conn.inserted_chunks) == 3
     # Verify embedding, keywords, and search_tsv tokens (head_toks, body_toks, code_toks) are written.
@@ -1307,20 +1307,17 @@ def test_knowledge_worker_publish_indexes_postgresql_in_batches_without_rag_or_a
     )
 
 
-def test_migration_0049_cleanup_lightrag_indexes_metadata() -> None:
-    from eap_api.knowledge_config import ENGINE_UPGRADE_NOTICE
-
+def test_migration_0050_drop_legacy_release_columns_metadata() -> None:
     migration_path = (
         Path(__file__).resolve().parents[1]
         / "migrations"
         / "versions"
-        / "0049_cleanup_lightrag_indexes.py"
+        / "0050_drop_legacy_release_columns.py"
     )
-    spec = importlib.util.spec_from_file_location("migration_0049", migration_path)
+    spec = importlib.util.spec_from_file_location("migration_0050", migration_path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
 
-    assert module.revision == "0049_cleanup_lightrag_indexes"
-    assert module.down_revision == "0048_knowledge_pg_unified_search"
-    assert module.ENGINE_UPGRADE_NOTICE == ENGINE_UPGRADE_NOTICE
+    assert module.revision == "0050_drop_legacy_release_columns"
+    assert module.down_revision == "0049_cleanup_lightrag_indexes"

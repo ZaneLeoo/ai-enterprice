@@ -58,7 +58,7 @@ pwsh -NoProfile -File scripts/ci-check.ps1 -IncludeE2E -IncludeDocker
 - `pnpm check`：ESLint、Prettier、TypeScript（包含测试配置）、Vitest、Ruff、Pyright、pytest。
 - 默认 `ci-check.ps1`：上述检查加前端生产构建。
 - `-IncludeE2E`：Playwright 启动自己的开发服务器，检查渲染、路由、键盘和基本窄屏溢出。运行前停止手工启动的 5173/5174 进程；测试结束自行关闭服务器。
-- `-IncludeDocker`：要求已有 healthy 的六服务容器，检查命名、绑定地址、持久卷、HTTP、API 到数据库连接和 Redis。
+- `-IncludeDocker`：要求已有 healthy 的核心服务容器（7 个基础服务，启用办公沙箱时为 8 个），检查命名、绑定地址、持久卷、HTTP、API 到数据库连接和 Redis。
 - `ci-check.sh`：具备 pnpm/uv 的 Bash 环境可用的薄入口；Windows 主入口为 PowerShell。
 
 脚本名中的 CI 指统一自动检查入口，不代表已经配置远程流水线。完整移动端业务适配不是 V1 交付要求。
@@ -294,29 +294,22 @@ pwsh -NoProfile -File scripts/verify-control-browser.ps1
 
 DeepSeek 暂不可用时，真实链路脚本可显式追加 `--siliconflow-chat`，浏览器脚本可加 `-SiliconFlowChat`，仅在一次性测试库中使用 Qwen/Qwen3-30B-A3B-Instruct-2507，不修改 `.env` 或项目默认模型。报告位于忽略的 `.local/phase-4-results/knowledge-live.json`。模拟企业样本的成功不能替代真实企业业务验收；详见阶段验收中的质量范围。
 
-## Docling 与 LightRAG 文档工作流
+## 结构化文档解析与 PostgreSQL 统一检索工作流
 
-2026-11-17，Admin 在原有三步向导与分段页面中接入自动解析、Markdown 编辑、实时预览与发布。Docling 负责解析文件，API 使用原有分隔符、长度、重叠和清洗规则切片。右侧提供分段预览、解析文档与原文件页签。专用 `structured-knowledge.spec.ts` 中的旧工作台浏览器步骤仍需随新界面调整，以下历史完整验收命令应在完成调整后再执行。
-
-2026-11-17 新增 `apps/rag` 与 Compose 的 `rag` 服务。API、知识 MCP 通过私有网络访问该服务，服务使用独立的 `EAP_KNOWLEDGE_RAG_TOKEN`。运行初始化脚本会为新旧 `.env` 补齐随机 Token，然后重新创建相关容器。
+2026-11-24，知识库重构已全面移除原独立 `apps/rag`（Docling + LightRAG）服务，将 PDF/DOCX/XLSX/PPTX/TXT/Markdown 结构化解析、按需云端视觉模型转写/图片描述、Markdown 实时编辑预览以及 PostgreSQL 统一混合检索（pgvector HNSW + 无扩展 `jieba` `tsvector` GIN + 可选 Rerank）收归 `apps/api` 与 PostgreSQL（评测数据见 [rag-pg-unified-evaluation-2026-11-24.md](rag-pg-unified-evaluation-2026-11-24.md)）。
 
 ```powershell
 pwsh -NoProfile -File scripts/init-env.ps1
-docker compose build api rag admin chat
-docker compose up -d
+docker compose build api admin chat
+docker compose up -d --remove-orphans
 ```
 
-API 启动应用数据库迁移，当前最新为 `0033_draft_chunk_size`。rag、API 使用相同 UID 10001 访问 knowledge-data，rag-data 保存 LightRAG release，rag-models 保存 CPU 解析模型缓存。首次 PDF 解析需要下载 Docling/OCR 模型，离线部署需预置缓存。卷需要随业务数据备份，RAG 镜像可重新构建。
+- API 启动自动应用数据库迁移（当前最新包含 `0048_knowledge_pg_unified_search`、`0049_cleanup_lightrag_indexes` 与 `0050_drop_legacy_release_columns`）。不再需要 `EAP_KNOWLEDGE_RAG_TOKEN`、`rag` 容器或 `rag-data`/`rag-models` 卷；仅保留 `knowledge-data` 卷保存上传原文与图片资产。
+- 文档解析由 `worker` 进程派发独立子进程执行（内存上限 `1536 MiB`、超时 `180s`），电子型 PDF/Office 文档直接本地秒级解析，扫描页与内嵌图片按需调用后台配置的视觉模型（未配置视觉模型时，纯扫描件返回受控 422 引导并支持原地补配重试，混合件保留电子页并给出告警）。
+- 后台知识库点击「添加文件」或「导入文档创建」，上传后自动解析进入三步向导第二步：右侧支持「分段预览 / 解析文档 / 原文件 / 图片 (N)」页签，编辑 Markdown 或单图重试描述后点击「保存并重新分段」即可实时预览 `:v7:` 切片（超长表格按行切分并重复两行表头），确认后点击「发布入库」直接写入 PostgreSQL。
+- 新建知识库只需配置 Embedding 模型（无需文字分析模型）；目录中存在已启用 Rerank 模型时默认自动启用「混合检索 + Rerank 精排 + 真实 Score 阈值」。`pnpm check` 统一检查前端契约/Lint/格式/类型/单测与 `apps/api` 的 Ruff、Pyright、pytest。
 
-RAG 服务设置 2 CPU 和 4 GiB 内存上限，单文档 CPU 子进程解析后退出，图片描述、文字分析和 Embedding 使用后台配置的远程模型。首次交付采用单 API 知识任务循环、单 RAG 服务及本地 JSON/NanoVectorDB/NetworkX 存储。并发处理和高可用部署需另行验证。
-
-后台知识库点击“添加文件”或“导入文档创建”，上传后自动解析并进入原有第二步。在“解析文档”中编辑 Markdown 并实时预览，通过空行和自定义分隔符调整边界，点击“保存并重新分段”或左侧“预览块”应用当前配置。确认“分段预览”后点击“发布入库”，检索测试查询已发布资料，Agent 通过整库绑定使用相同证据。
-
-2026-11-17，表格功能完成负责人验证，提交为 `cb1eee4`。第二步的配置与预览分栏可以拖动调整宽度。旧发布快照中的标题空块在重新分段并发布后更新，来源 ID 映射修复可以直接读取既有 LightRAG 索引。
-
-图片首版在上传前和左侧解析配置中提供图片描述模型，需由管理员选择支持图片输入的模型。自动解析完成后打开“图片”页签查看原图、放大并修订描述。保存并重新分段后在原有预览区核对结果，再发布入库。知识库设置可以修改后续使用的模型，现有文档通过“编辑文档”进入向导，选择“重新解析原文件”按新模型处理。该操作会覆盖当前 Markdown 与分段，页面提供确认提示。未配置视觉模型或单张图片描述失败时保留原图与图注，可手动编辑描述。
-
-`pnpm check` 同时检查 API 与 RAG 的 Ruff、Pyright 和 pytest。真实模型浏览器验收使用一次性数据库，并复用本机模型目录中的加密凭据。先启动以下隔离服务，待 18000 端口就绪再运行测试。
+隔离验收（真实模型浏览器专项需在独立测试库运行，复用本机模型目录中的加密凭据）：
 
 ```powershell
 $structuredScripts = (Resolve-Path scripts).Path
@@ -334,8 +327,4 @@ pnpm exec playwright test --config playwright.control.config.ts tests/control-pl
 docker stop --timeout 20 eap-structured-verification
 ```
 
-该专项会调用真实模型并重启本地 rag 服务，应在独立验收环境运行。模型名称和 15 页合成手册属于固定评测夹具，普通应用配置通过后台选取。隔离 API 停止后删除临时数据库与凭据，保留其知识库 ID 清单，用于核对并清理共享卷内的验收目录。
-
-当前三步向导回归使用相同的隔离服务与 `EAP_STRUCTURED_CREDENTIALS`，运行 `pnpm exec playwright test --config playwright.control.config.ts tests/control-plane/knowledge.spec.ts -g '全屏三步向导'`，覆盖 Markdown 编辑、保存重分段、发布、召回详情和再次导入。普通 `verify-control-browser.ps1` 环境使用独立知识目录，缺少共享 RAG 目录，因此该专项按凭据条件跳过，避免将其视为真实解析验收。
-
-图片专项使用同一隔离服务、`EAP_STRUCTURED_CREDENTIALS` 和 `EAP_RAG_MANUAL`，运行 `pnpm exec playwright test --config playwright.control.config.ts tests/control-plane/knowledge-images.spec.ts`。覆盖真实视觉描述、图片预览与放大、描述编辑与 Markdown 同步、分段关联、发布召回、匿名资产访问拒绝，以及未配置视觉模型重新解析后仍读取原发布图片。模型名称和手册路径仅在专项评测夹具中固定。
+三步向导与图片专项回归可复用上述隔离服务，分别执行 `tests/control-plane/knowledge.spec.ts -g '全屏三步向导'` 与 `tests/control-plane/knowledge-images.spec.ts`。

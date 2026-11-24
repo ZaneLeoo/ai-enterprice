@@ -85,7 +85,6 @@ class KnowledgeBaseView(KnowledgeBaseInput):
     model_config = ConfigDict(extra="ignore")
     id: str
     tenant_id: str
-    active_release_id: str | None = None
     document_count: int = 0
     indexed_document_count: int = 0
     needs_republish_count: int = 0

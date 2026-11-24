@@ -1329,4 +1329,22 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 
 - **验证**：
   - **离线门禁**：同步 `@eap/contracts`；补充 `test_knowledge_retrieval.py`（升级待重发 `no_answer` 与 MCP 透传）、`test_document_parsing.py`（`0049` 迁移元信息与发布清错）与 `KnowledgeWorkbenchParts.test.tsx`（`KnowledgeEngineUpgradeBanner` 四分支）；全量 `pnpm check` 退出码 `0`（契约、ESLint 0 警告、Prettier、TypeScript、Vitest 25 文件 / **144 项**、桌面 6 项、API pytest **553 项**、Pyright strict 0 错、RAG pytest 26 项且 `apps/rag` 零修改）。
-  - **真库迁移与实时浏览器/API 实测**：重建容器后 `eap-dev-postgres-1` 自动升级至 `0049_cleanup_lightrag_indexes`（实核 `lightrag_jobs=0`、`null_embedding_chunks=0`、`kbs_with_release=0`、6 个旧库共 15 篇文档解绑并保留完整 `ready` 草稿、`阶段4PG统一检索复测` 53 段完好），通过 `scripts/verify-compose.ps1`；实时浏览器（`http://127.0.0.1:8080/`）实测发现并即时修复 `GET /documents` 上 `needs_republish` 在 `last_error=NULL` 时由 SQL 三值逻辑返回 `NULL` 引发的瞬时 500（改为 `COALESCE(..., false)`）；修复后复测：① 列表总览（6 库 / 15 篇）与卡片徽标准确显示；② 未重发旧库 `阶段1知识库复测` 召回测试 HTTP 200 返回明确升级 `no_answer` 提示；③ 无错误未发布库 `阶段3无视觉混合提示复测` `GET /documents` 返回 HTTP 200 (`needs_republish=[False]`)；④ `阶段3扫描与混合VLM复测` 2 篇旧文档无需重传一键重新发布为 PG 索引（`设备验收单_纯扫描件` 5 段 **1.29s**、召回精准命中 `ACC-2026-11-8842` 与 `186,500.00`；`AC37-maintenance-manual` 47 段 **4.05s**、15 次密集轮询全程 HTTP 200、0 次 500，库级 `needs_republish_count` 实时归 `0`）。提交可通过 `git log -1 --oneline -- apps/api/migrations/versions/0049_cleanup_lightrag_indexes.py` 查询。
+  - **真库迁移与实时浏览器/API 实测**：重建容器后 `eap-dev-postgres-1` 自动升级至 `0049_cleanup_lightrag_indexes`（实核 `lightrag_jobs=0`、`null_embedding_chunks=0`、`kbs_with_release=0`、6 个旧库共 15 篇文档解绑并保留完整 `ready` 草稿、`阶段4PG统一检索复测` 53 段完好），通过 `scripts/verify-compose.ps1`；实时浏览器（`http://127.0.0.1:8080/`）实测发现并即时修复 `GET /documents` 上 `needs_republish` 在 `last_error=NULL` 时由 SQL 三值逻辑返回 `NULL` 引发的瞬时 500（改为 `COALESCE(..., false)`）；修复后复测：① 列表总览（6 库 / 15 篇）与卡片徽标准确显示；② 未重发旧库 `阶段1知识库复测` 召回测试 HTTP 200 返回明确升级 `no_answer` 提示；③ 无错误未发布库 `阶段3无视觉混合提示复测` `GET /documents` 返回 HTTP 200 (`needs_republish=[False]`)；④ `阶段3扫描与混合VLM复测` 2 篇旧文档无需重传一键重新发布为 PG 索引（`设备验收单_纯扫描件` 5 段 **1.29s**、召回精准命中 `ACC-2026-11-8842` 与 `186,500.00`；`AC37-maintenance-manual` 47 段 **4.05s**、15 次密集轮询全程 HTTP 200、0 次 500，库级 `needs_republish_count` 实时归 `0`）。提交为 `c1ebfb8`。
+
+## IMP-127 知识库重构阶段 6：AC37 32 题与三文档全量验收、移除 `apps/rag` 与架构收口
+
+2026-11-24，在阶段 5（`c1ebfb8`）获验收通过后，严格按「先硬门槛验收、再彻底删除旧服务」原则完成阶段 6：
+
+1. **移除前全量硬门槛验收与实时捕获修复（`knowledge_processing.py` / `knowledge_retrieval.py` / `mcp_knowledge.py` / `knowledge_keyword.py`）**：
+   - 在新 `hybrid-pdfplumber-vlm` + PostgreSQL 统一检索（`top_k=5`、`hybrid` + `Qwen3-Reranker-4B` + 严格 `Score >= 0.45`）上重跑全部 AC37 32 题黄金基准并逐题人工复核；
+   - 人工逐题审核捕获 Q23 扫描表独立切片缺失小节标题导致归属谨慎，立即在向量化输入、Rerank 精排输入、`KnowledgeSource.heading` 与 MCP `_compact_source()` 传播 `source_metadata.heading`，复测达成自动与人工双 **32 / 32（100%，0 假阳性）**，29 道有答案题 Top-1 精排分 `0.9822–0.9999`，3 道不可答题全部在检索层以 `hits=0, no_answer=True` 拦截；
+   - 三文档实时 Chat 联调捕获严格只读 `mcp-knowledge` 容器（无 `/tmp` 挂载）下 `jieba` 写 `/tmp/jieba.cache` 抛 `FileNotFoundError`，立即引入纯内存 `_InMemoryTokenizer`（零磁盘读写、不放宽只读安全基线），随后三文档上传/PG 发布（2.09–2.91s）与多库 Chat 问答、右侧引用抽屉原图预览全部 0 错通过，且全过程 `eap-dev-rag-1` 零调用。
+2. **彻底删除重型 `apps/rag` 与废弃列清理（`0050_drop_legacy_release_columns.py` / `compose.yaml` / `scripts/*` / `knowledge_engine.py` / `config.py` / `knowledge_base.py` / `catalog.ts`）**：
+   - 删除整个 `apps/rag/` 目录、`infra/rag.Dockerfile`、`knowledge_engine_retrieval.py` 与 `test_knowledge_engine.py`（净删约 3,900+ 行）；
+   - 清理 `call_engine`、`require_analysis`、`knowledge_rag_url/token`、`EAP_KNOWLEDGE_RAG_TOKEN`、`rag` Compose 服务、`rag-data/rag-models` 卷，更新 `scripts/check.mjs`、`scripts/init-env.ps1` 与 `scripts/verify-compose.ps1`（预期容器数调整为 7 核心 / +1 可选 `sandbox-runner`）；
+   - 新增可逆迁移 `0050_drop_legacy_release_columns` 删除 `knowledge_bases` 废弃列 `active_release_id / release_profile / release_models` 并同步重新生成 `@eap/contracts`。
+3. **评估报告与架构/开发文档收口**：新增 [rag-pg-unified-evaluation-2026-11-24.md](rag-pg-unified-evaluation-2026-11-24.md)，同步更新 `docs/architecture.md`、`docs/development.md` 与 `docs/progress.md`。
+
+- **验证**：
+  - **离线门禁**：补齐 `_InMemoryTokenizer` 无 `/tmp` 单测、标题传播/MCP 精简载荷单测与 `0050` 迁移元信息单测；全量 `pnpm check` 退出码 `0`（契约、ESLint 0 警告、Prettier、TypeScript、Vitest 25 文件 / **144 项**、桌面 6 项、Ruff、Pyright strict 0 错、API pytest **550 项**）。
+  - **移除后容器与资源验证**：`docker compose --profile sandbox up -d --build --remove-orphans --wait` 移除 `eap-dev-rag-1` 并自动升级至 `0050_drop_legacy_release_columns`；`scripts/verify-compose.ps1` 退出码 `0`（8 容器全部 `healthy`）；全栈空闲内存由 ~1,048.5 MiB 降至 **~684.1 MiB**（另省 2–4 GiB 峰值内存与 **`4.95 GB`** 镜像体积）；只读 `mcp-knowledge` 容器移除后检索冒烟通过（AC37 Q23 `0.9992`、三文档 `ERR-512` `0.9985`）；全仓代码旧符号 0 残留。提交可通过 `git log -1 --oneline -- docs/rag-pg-unified-evaluation-2026-11-24.md` 查询。

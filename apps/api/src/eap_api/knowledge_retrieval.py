@@ -103,6 +103,7 @@ class KnowledgeSource(BaseModel):
     child_hits: list[ChildHit] = Field(default_factory=lambda: list[ChildHit]())
     pages: list[int] = Field(default_factory=lambda: list[int]())
     kind: str = "text"
+    heading: str = ""
     asset_urls: list[str] = Field(default_factory=list)
     original_url: str | None = None
     ranking: str = "similarity"
@@ -545,10 +546,26 @@ async def search(
                 try:
                     async with store.pool.connection() as conn:
                         selected_rerank = await rerank_settings(conn, settings, config)
+                    rerank_docs = [
+                        (
+                            f"{heading}\n{row['match_content']}"
+                            if (
+                                heading := str(
+                                    cast(dict[str, Any], row.get("source_metadata") or {}).get(
+                                        "heading"
+                                    )
+                                    or ""
+                                ).strip()
+                            )
+                            and heading not in row["match_content"]
+                            else row["match_content"]
+                        )
+                        for row in rows
+                    ]
                     scores = await rerank(
                         selected_rerank,
                         payload.query,
-                        [row["match_content"] for row in rows],
+                        rerank_docs,
                         selected_rerank.rerank_model
                         if selected_rerank is not settings
                         else config.reranking_model,
@@ -605,6 +622,7 @@ async def search(
         row.update(
             pages=metadata.get("pages", []),
             kind=metadata.get("kind", "text"),
+            heading=str(metadata.get("heading") or ""),
             asset_urls=[
                 document_path + "/assets/" + asset for asset in metadata.get("asset_ids", [])
             ],
