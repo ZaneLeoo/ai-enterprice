@@ -28,7 +28,12 @@ from eap_api.control_errors import ControlError
 from eap_api.knowledge_chunking import Chunk, chunk_text, chunker_fingerprint
 from eap_api.knowledge_config import ChunkingConfig, IndexingTechnique, RetrievalConfig
 from eap_api.knowledge_index import enqueue_index
-from eap_api.knowledge_models import embedding_settings, find_model, normalize_retrieval_model
+from eap_api.knowledge_models import (
+    default_rerank_model_id,
+    embedding_settings,
+    find_model,
+    normalize_retrieval_model,
+)
 from eap_api.knowledge_parser import (
     EXTENSION_TYPES,
     MAX_DOCUMENT_BYTES,
@@ -204,6 +209,20 @@ async def create_knowledge_base(payload: KnowledgeBaseInput, db: ControlDB) -> K
     knowledge_base_id = str(uuid4())
     try:
         async with db.pool.connection() as conn, conn.transaction():
+            if (
+                "retrieval_config" not in payload.model_fields_set
+                and payload.indexing_technique == "high_quality"
+            ):
+                rerank_id = await default_rerank_model_id(conn)
+                if rerank_id:
+                    payload.retrieval_config = payload.retrieval_config.model_copy(
+                        update={
+                            "search_method": "hybrid",
+                            "reranking_mode": "reranking_model",
+                            "reranking_enable": True,
+                            "reranking_model_id": rerank_id,
+                        }
+                    )
             await normalize_models(conn, payload)
             row = await fetch_one(
                 conn,
@@ -285,7 +304,9 @@ async def update_knowledge_base(
                 "analysis_model_id",
                 "vision_model_id",
             }:
-                await normalize_models(conn, effective)
+                await normalize_models(
+                    conn, effective, validate_analysis="analysis_model_id" in fields
+                )
             row = await fetch_one(
                 conn,
                 "UPDATE knowledge_bases SET name=%s,description=%s,enabled=%s,"
@@ -314,11 +335,14 @@ async def update_knowledge_base(
     return KnowledgeBaseView.model_validate(row)
 
 
-async def normalize_models(conn: Conn, payload: KnowledgeBaseInput) -> None:
+async def normalize_models(
+    conn: Conn, payload: KnowledgeBaseInput, *, validate_analysis: bool = True
+) -> None:
     settings = get_settings()
     from eap_api.knowledge_engine import chat_provider
 
-    await chat_provider(conn, settings, payload.analysis_model_id)
+    if validate_analysis and payload.analysis_model_id is not None:
+        await chat_provider(conn, settings, payload.analysis_model_id)
     await chat_provider(conn, settings, payload.vision_model_id, require_vision=True)
     if payload.embedding_model_id:
         model_id = await find_model(conn, payload.embedding_model_id)
@@ -596,7 +620,7 @@ async def list_document_chunks(
         if job and job["chunking_config"]
         else None,
         offset_basis="published_chunks"
-        if job and job["engine"] == "lightrag"
+        if job and job["engine"] in {"postgres", "lightrag"}
         else "preprocessed_text"
         if job and job["chunking_config"]
         else "extracted_text",

@@ -66,6 +66,7 @@ import {
   type ChunkPageResponse,
   DEFAULT_CHUNKING_CONFIG,
   DEFAULT_RETRIEVAL_CONFIG,
+  defaultRetrievalConfigForModels,
   type HitSource,
   normalizeChunking,
   normalizeRetrieval,
@@ -186,7 +187,6 @@ export function KnowledgePanel({
     useState<KnowledgeIndexingTechnique>("high_quality");
   const [settingsKeywordNum, setSettingsKeywordNum] = useState(10);
   const [settingsEmbedModelId, setSettingsEmbedModelId] = useState<string | null>(null);
-  const [settingsAnalysisModelId, setSettingsAnalysisModelId] = useState<string | null>(null);
   const [settingsVisionModelId, setSettingsVisionModelId] = useState<string | null>(null);
   const [settingsRetrieval, setSettingsRetrieval] =
     useState<KnowledgeRetrievalConfig>(DEFAULT_RETRIEVAL_CONFIG);
@@ -230,7 +230,6 @@ export function KnowledgePanel({
       setSettingsTechnique(tech);
       setSettingsKeywordNum(found.keyword_number ?? 10);
       setSettingsEmbedModelId(found.embedding_model_id ?? null);
-      setSettingsAnalysisModelId(found.analysis_model_id ?? null);
       setSettingsVisionModelId(found.vision_model_id ?? null);
       setSettingsRetrieval(normalizeRetrieval(found.retrieval_config, tech));
     }
@@ -271,7 +270,7 @@ export function KnowledgePanel({
   function openCreateBase() {
     baseForm.resetFields();
     setFormChunking({ ...DEFAULT_CHUNKING_CONFIG });
-    setFormRetrieval({ ...DEFAULT_RETRIEVAL_CONFIG });
+    setFormRetrieval(defaultRetrievalConfigForModels(data.models));
     setCreating(true);
   }
   async function createBase(values: KnowledgeBase) {
@@ -306,8 +305,6 @@ export function KnowledgePanel({
         cfg.search_method === "hybrid"
           ? cfg.reranking_mode === "reranking_model"
           : Boolean(cfg.reranking_enable);
-      const thresholdSupported =
-        !base.active_release_id || cfg.search_method === "full_text" || rerankActive;
       const res = await adminApi<{
         sources: HitSource[];
         no_answer: boolean;
@@ -319,10 +316,11 @@ export function KnowledgePanel({
           query: query.trim(),
           search_method: cfg.search_method,
           top_k: cfg.top_k,
-          score_threshold_enabled: thresholdSupported ? cfg.score_threshold_enabled : false,
+          score_threshold_enabled: cfg.score_threshold_enabled,
           min_score: cfg.score_threshold,
           reranking_mode: cfg.reranking_mode,
           reranking_enable: rerankActive,
+          reranking_model_id: cfg.reranking_model_id ?? null,
           vector_weight: cfg.vector_weight,
           keyword_weight: cfg.keyword_weight,
         }),
@@ -618,6 +616,7 @@ export function KnowledgePanel({
                     setSettingsTechnique(tech);
                     setSettingsKeywordNum(base.keyword_number ?? 10);
                     setSettingsEmbedModelId(base.embedding_model_id ?? null);
+                    setSettingsVisionModelId(base.vision_model_id ?? null);
                     setSettingsRetrieval(normalizeRetrieval(base.retrieval_config, tech));
                     setNavTab("settings");
                     setChunkDoc(null);
@@ -1294,9 +1293,7 @@ export function KnowledgePanel({
                   <Typography.Text strong>文档解析模型</Typography.Text>
                   <KnowledgeProcessingModels
                     models={data.models}
-                    analysis={settingsAnalysisModelId}
                     vision={settingsVisionModelId}
-                    onAnalysisChange={setSettingsAnalysisModelId}
                     onVisionChange={setSettingsVisionModelId}
                   />
                 </div>
@@ -1315,7 +1312,6 @@ export function KnowledgePanel({
                     onChange={setSettingsRetrieval}
                     indexingTechnique={settingsTechnique}
                     models={data.models}
-                    engineRankWithoutRerank={Boolean(base.active_release_id)}
                   />
                 </div>
 
@@ -1348,7 +1344,6 @@ export function KnowledgePanel({
                                 keyword_number: settingsKeywordNum,
                                 embedding_model_id:
                                   normTech === "high_quality" ? settingsEmbedModelId : null,
-                                analysis_model_id: settingsAnalysisModelId,
                                 vision_model_id: settingsVisionModelId,
                               }),
                             });
@@ -1509,7 +1504,6 @@ export function KnowledgePanel({
           onChange={setTestRetrieval}
           indexingTechnique={base?.indexing_technique ?? "high_quality"}
           models={data.models}
-          engineRankWithoutRerank={Boolean(base?.active_release_id)}
         />
       </Drawer>
       <Drawer
@@ -1596,7 +1590,11 @@ export function KnowledgePanel({
               配置本知识库的检索模式、权重与阈值，管理端召回测试与聊天端 MCP{" "}
               <code>knowledge_search</code> 共用此策略。
             </Typography.Paragraph>
-            <RetrievalStrategyEditor value={formRetrieval} onChange={setFormRetrieval} />
+            <RetrievalStrategyEditor
+              value={formRetrieval}
+              onChange={setFormRetrieval}
+              models={data.models}
+            />
           </div>
         </Form>
       </Drawer>

@@ -29,6 +29,7 @@ dependencies = [
     "pillow>=13.0.0",
     "pypdfium2>=5.15.2",
     "pdfplumber==0.11.11",
+    "jieba==0.42.1",
 ]
 
 [build-system]

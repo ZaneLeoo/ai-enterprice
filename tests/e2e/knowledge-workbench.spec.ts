@@ -76,12 +76,12 @@ test("知识工作台展示实际任务阶段，并可重试当前草稿", async
         json: {
           sources: [
             {
-              citation_id: "rank",
+              citation_id: "rerank",
               document_title: document.title,
               document_version: 2,
-              content: "排名召回片段",
-              score: 1,
-              ranking: "engine_rank",
+              content: "精排召回片段",
+              score: 0.92,
+              ranking: "rerank",
             },
             {
               citation_id: "similarity",
@@ -137,7 +137,8 @@ test("知识工作台展示实际任务阶段，并可重试当前草稿", async
   await page.getByRole("button", { name: "召回测试", exact: true }).click();
   await page.getByLabel("问题", { exact: true }).fill("多久保养？");
   await page.getByRole("button", { name: /^检\s*索$/ }).click();
-  await expect(page.getByText("召回排名 #1")).toBeVisible();
-  await expect(page.getByText("1.00", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("SCORE", { exact: true })).toHaveCount(2);
+  await expect(page.getByText("0.92", { exact: true })).toBeVisible();
   await expect(page.getByText("0.75", { exact: true })).toBeVisible();
+  await expect(page.getByText(/召回排名|引擎排序/)).toHaveCount(0);
 });

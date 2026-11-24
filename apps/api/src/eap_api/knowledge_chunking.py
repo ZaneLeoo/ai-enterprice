@@ -22,7 +22,7 @@ class Chunk:
 
 def chunker_fingerprint(config: ChunkingConfig) -> str:
     digest = hashlib.sha256(config.model_dump_json().encode()).hexdigest()[:16]
-    return f"{config.mode}:{config.max_chunk_chars}:{config.chunk_overlap}:v6:{digest}"
+    return f"{config.mode}:{config.max_chunk_chars}:{config.chunk_overlap}:v7:{digest}"
 
 
 _ATX_HEADING_LINE = re.compile(r"^ {0,3}#{1,6}[ \t]+\S")
@@ -87,6 +87,114 @@ def _is_markdown_table(unit: str) -> bool:
     if not any(_TABLE_SEP.match(line) for line in lines):
         return False
     return sum(1 for line in lines if _TABLE_ROW.match(line)) >= 2
+
+
+def _split_markdown_table(unit: str, size: int, overlap: int) -> list[Chunk]:
+    """Split an oversized Markdown table on complete row boundaries, repeating the 2-line header.
+
+    Continuation chunks keep their true ``[start, end]`` span in the preprocessed source Markdown so
+    ``split_document`` retains exact element/page provenance while prepending the header + separator
+    lines to ``chunk.text``. Safely falls back to ``_split_legacy`` when the header itself leaves
+    insufficient budget.
+    """
+    if len(unit) <= size:
+        return [Chunk(0, 0, len(unit), unit)]
+
+    line_spans: list[tuple[int, int, str]] = []
+    cursor = 0
+    for raw_line in unit.splitlines(keepends=True):
+        line_spans.append((cursor, cursor + len(raw_line), raw_line))
+        cursor += len(raw_line)
+
+    sep_idx: int | None = None
+    for idx in range(1, len(line_spans)):
+        if _TABLE_SEP.match(line_spans[idx][2]) and _TABLE_ROW.match(line_spans[idx - 1][2]):
+            sep_idx = idx
+            break
+    if sep_idx is None or sep_idx + 1 >= len(line_spans):
+        return _split_legacy(unit, size, overlap, "")
+
+    header_idx = sep_idx - 1
+    header_prefix = (
+        line_spans[header_idx][2].rstrip("\n") + "\n" + line_spans[sep_idx][2].rstrip("\n") + "\n"
+    )
+    row_budget = size - len(header_prefix)
+    if row_budget < 20:
+        return _split_legacy(unit, size, overlap, "")
+
+    # Identify contiguous table body rows immediately after the separator line.
+    body_end_idx = sep_idx + 1
+    while body_end_idx < len(line_spans):
+        line_text = line_spans[body_end_idx][2]
+        if not line_text.strip() or _TABLE_ROW.match(line_text):
+            body_end_idx += 1
+        else:
+            break
+    body_rows = [
+        span for span in line_spans[sep_idx + 1 : body_end_idx] if _TABLE_ROW.match(span[2])
+    ]
+    if not body_rows:
+        return _split_legacy(unit, size, overlap, "")
+
+    chunks: list[Chunk] = []
+    prefix_start = 0
+    header_end = line_spans[sep_idx][1]
+    table_start = line_spans[header_idx][0]
+
+    def _emit_chunk(start: int, end: int, text: str) -> None:
+        if not text.strip():
+            return
+        chunks.append(Chunk(len(chunks), start, end, text))
+        if len(chunks) > 4000:
+            raise ControlError(422, "knowledge_chunks_invalid", "分块数量超出 4000 个限制。")
+
+    # If leading heading/text + table header + first row exceeds size, emit leading text separately.
+    first_row = body_rows[0]
+    if table_start > 0 and (first_row[1] - prefix_start) > size:
+        for lead_chunk in _split_legacy(unit[:table_start], size, overlap, ""):
+            _emit_chunk(lead_chunk.start, lead_chunk.end, lead_chunk.text)
+        prefix_start = table_start
+
+    # Pack chunk #1 starting from prefix_start (contains original header lines verbatim).
+    row_cursor = 0
+    if (first_row[1] - prefix_start) <= size:
+        last_end = header_end
+        while row_cursor < len(body_rows) and (body_rows[row_cursor][1] - prefix_start) <= size:
+            last_end = body_rows[row_cursor][1]
+            row_cursor += 1
+        _emit_chunk(prefix_start, last_end, unit[prefix_start:last_end])
+    else:
+        # Degenerate single giant first row: split it while repeating header safely.
+        row_start, _row_end, row_text = first_row
+        for sub in _split_legacy(row_text, row_budget, 0, ""):
+            _emit_chunk(row_start + sub.start, row_start + sub.end, header_prefix + sub.text)
+        row_cursor = 1
+
+    # Pack continuation chunks #2..#N on complete row boundaries with repeated 2-line header.
+    while row_cursor < len(body_rows):
+        cont_start = body_rows[row_cursor][0]
+        if (body_rows[row_cursor][1] - cont_start) > row_budget:
+            r_start, _r_end, r_text = body_rows[row_cursor]
+            for sub in _split_legacy(r_text, row_budget, 0, ""):
+                _emit_chunk(r_start + sub.start, r_start + sub.end, header_prefix + sub.text)
+            row_cursor += 1
+            continue
+
+        cont_end = cont_start
+        while row_cursor < len(body_rows) and (body_rows[row_cursor][1] - cont_start) <= row_budget:
+            cont_end = body_rows[row_cursor][1]
+            row_cursor += 1
+        _emit_chunk(cont_start, cont_end, header_prefix + unit[cont_start:cont_end])
+
+    # Handle any non-table trailing text inside the same unit (without repeating table header).
+    if body_end_idx < len(line_spans):
+        tail_start = line_spans[body_end_idx][0]
+        tail_text = unit[tail_start:]
+        if tail_text.strip():
+            for sub in _split_legacy(tail_text, size, overlap, ""):
+                _emit_chunk(tail_start + sub.start, tail_start + sub.end, sub.text)
+
+    return chunks or _split_legacy(unit, size, overlap, "")
 
 
 def _markdown_headings(text: str) -> list[tuple[int, int]]:
@@ -179,6 +287,8 @@ def _split(
 ) -> list[Chunk]:
     """Split on explicit separators; merge short whitespace-delimited paragraphs up to size."""
     if not separator:
+        if isolate_tables and _is_markdown_table(text) and len(text) > size:
+            return _split_markdown_table(text, size, overlap)
         return _split_legacy(text, size, overlap, "")
 
     units: list[tuple[int, int]] = []
@@ -204,7 +314,12 @@ def _split(
         unit = text[unit_start:unit_end]
         if not unit.strip():
             return
-        for chunk in _split_legacy(unit, size, overlap, ""):
+        sub_chunks = (
+            _split_markdown_table(unit, size, overlap)
+            if isolate_tables and _is_markdown_table(unit) and len(unit) > size
+            else _split_legacy(unit, size, overlap, "")
+        )
+        for chunk in sub_chunks:
             chunks.append(
                 replace(
                     chunk,

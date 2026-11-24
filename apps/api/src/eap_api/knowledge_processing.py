@@ -1,4 +1,4 @@
-"""Durable structured-document work on the API's existing single index loop."""
+"""Durable structured-document preparation and PostgreSQL publication on the single index loop."""
 
 import asyncio
 import hashlib
@@ -16,9 +16,17 @@ from eap_api.document_parsing import (
     run_parse_subprocess,
     transcribe_scanned_pages,
 )
+from eap_api.embedding import (
+    BATCH_SIZE,
+    MAX_INPUT_CHARS,
+    embed,
+    require_embedding,
+    vector_literal,
+)
 from eap_api.knowledge_config import ChunkingConfig
-from eap_api.knowledge_engine import call_engine, providers
-from eap_api.knowledge_keyword import extract_keywords
+from eap_api.knowledge_engine import providers
+from eap_api.knowledge_keyword import build_search_tokens, extract_keywords
+from eap_api.knowledge_models import embedding_settings
 from eap_api.knowledge_storage import KnowledgeStorage
 from eap_api.knowledge_structure import document_markdown, split_document
 from eap_api.knowledge_workflow import (
@@ -41,7 +49,7 @@ class KnowledgeProcessingWorker:
             )
             await conn.execute(
                 "UPDATE knowledge_index_jobs SET status='queued',started_at=NULL "
-                "WHERE engine='lightrag' AND status='running'"
+                "WHERE engine IN ('postgres','lightrag') AND status='running'"
             )
 
     async def run_next(self) -> bool:
@@ -68,8 +76,6 @@ class KnowledgeProcessingWorker:
                 else:
                     await self.publish(job)
         except asyncio.CancelledError:
-            # The service may finish its idempotent release while the API restarts.
-            # Recovery replays this durable request with the same release ID.
             raise
         except Exception as error:  # noqa: BLE001 -- persist safe errors and keep the durable queue alive.
             message = (
@@ -106,8 +112,9 @@ class KnowledgeProcessingWorker:
         async with self.store.pool.connection() as conn:
             row = await fetch_one(
                 conn,
-                "SELECT d.*,k.enabled AS base_enabled,k.analysis_model_id,k.vision_model_id,"
-                "k.embedding_model_id,k.active_release_id,k.chunking_config,v.storage_key AS version_storage_key,v.media_type,"
+                "SELECT d.*,k.enabled AS base_enabled,k.vision_model_id,"
+                "k.embedding_model_id,k.chunking_config,k.keyword_number,"
+                "v.storage_key AS version_storage_key,v.media_type,"
                 "COALESCE(v.original_filename,d.original_filename) AS original_filename "
                 "FROM knowledge_documents d JOIN knowledge_bases k "
                 "ON k.tenant_id=d.tenant_id AND k.id=d.knowledge_base_id "
@@ -121,12 +128,15 @@ class KnowledgeProcessingWorker:
                 )
             if row["current_version"] != job["document_version"]:
                 raise ControlError(409, "knowledge_processing_superseded", "文档版本已变化。")
-            row["providers"] = await providers(
-                conn,
-                self.settings,
-                job["payload"].get("models", row),
-                require_analysis=job["kind"] == "publish",
-            )
+            if job["kind"] == "prepare":
+                row["providers"] = await providers(
+                    conn,
+                    self.settings,
+                    job["payload"].get("models", row),
+                    require_analysis=False,
+                )
+            else:
+                row["providers"] = {}
         return row
 
     async def prepare(self, job: dict[str, Any]) -> None:
@@ -274,35 +284,62 @@ class KnowledgeProcessingWorker:
 
     async def publish(self, job: dict[str, Any]) -> None:
         document = await self.context(job)
-        parent_release = document["active_release_id"]
+        raw_chunks = cast(list[dict[str, Any]], job["payload"].get("chunks") or [])
+        if not raw_chunks:
+            raise ControlError(422, "knowledge_chunks_invalid", "至少保留一个有效分段后再发布。")
+
+        models_snapshot = cast(dict[str, Any], job["payload"].get("models") or {})
+        embed_model_id = models_snapshot.get("embedding_model_id", document["embedding_model_id"])
+        embed_model_version = models_snapshot.get("embedding_model_version")
+        keyword_number = int(
+            job["payload"].get("keyword_number") or document.get("keyword_number") or 10
+        )
+
         async with self.store.pool.connection() as conn:
             await conn.execute(
-                "UPDATE knowledge_index_jobs SET status='running',started_at=now() WHERE id=%s",
+                "UPDATE knowledge_index_jobs SET status='running',started_at=now(),completed_chunks=0 "
+                "WHERE id=%s",
                 (job["id"],),
             )
-        await call_engine(
-            self.settings,
-            "/releases",
-            {
-                "tenant_id": job["tenant_id"],
-                "knowledge_base_id": document["knowledge_base_id"],
-                "release_id": job["id"],
-                "parent_release_id": parent_release,
-                "profile": job["payload"]["profile"],
-                "providers": document["providers"],
-                "document": {
-                    "document_id": document["id"],
-                    "job_id": job["id"],
-                    "title": document["title"],
-                    "chunks": job["payload"]["chunks"],
-                },
-            },
+            resolved_embed, _ = await embedding_settings(
+                conn, self.settings, embed_model_id, embed_model_version
+            )
+            require_embedding(resolved_embed)
+
+        contents = [str(chunk["content"]) for chunk in raw_chunks]
+        keywords = await asyncio.to_thread(extract_keywords, contents, keyword_number)
+        search_tokens = await asyncio.to_thread(
+            lambda: [
+                build_search_tokens(str(chunk["content"]), str(chunk.get("heading") or ""))
+                for chunk in raw_chunks
+            ]
         )
+
+        # Batch-embed chunks without holding DB connections during external HTTP I/O.
+        vectors: list[list[float]] = []
+        for offset in range(0, len(raw_chunks), BATCH_SIZE):
+            batch_texts = [
+                text[:MAX_INPUT_CHARS] for text in contents[offset : offset + BATCH_SIZE]
+            ]
+            async with self.store.pool.connection() as conn:
+                resolved_embed, _ = await embedding_settings(
+                    conn, self.settings, embed_model_id, embed_model_version
+                )
+                require_embedding(resolved_embed)
+            batch_vectors = await embed(resolved_embed, batch_texts)
+            vectors.extend(batch_vectors)
+            async with self.store.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE knowledge_index_jobs SET completed_chunks=%s "
+                    "WHERE tenant_id=%s AND id=%s AND status='running'",
+                    (len(vectors), job["tenant_id"], job["id"]),
+                )
+
         await self.context(job)
         async with self.store.pool.connection() as conn, conn.transaction():
             base = await fetch_one(
                 conn,
-                "SELECT active_release_id,enabled FROM knowledge_bases WHERE tenant_id=%s AND id=%s FOR UPDATE",
+                "SELECT enabled FROM knowledge_bases WHERE tenant_id=%s AND id=%s FOR SHARE",
                 (job["tenant_id"], document["knowledge_base_id"]),
             )
             current = await fetch_one(
@@ -320,7 +357,6 @@ class KnowledgeProcessingWorker:
             if (
                 not base
                 or not base["enabled"]
-                or base["active_release_id"] != parent_release
                 or not current
                 or current["status"] == "deleted"
                 or current["current_version"] != job["document_version"]
@@ -331,53 +367,57 @@ class KnowledgeProcessingWorker:
                 raise ControlError(
                     409, "knowledge_publish_superseded", "草稿或发布状态已变化，请重新发布。"
                 )
+
             await conn.execute(
                 "DELETE FROM knowledge_chunks WHERE tenant_id=%s AND job_id=%s",
                 (job["tenant_id"], job["id"]),
             )
-            offset = 0
-            keywords = extract_keywords([chunk["content"] for chunk in job["payload"]["chunks"]])
-            for ordinal, chunk in enumerate(job["payload"]["chunks"]):
-                content = chunk["content"]
+            char_offset = 0
+            for ordinal, (chunk, vector, kw, (head_toks, body_toks, code_toks)) in enumerate(
+                zip(raw_chunks, vectors, keywords, search_tokens, strict=True)
+            ):
+                content = str(chunk["content"])
                 await conn.execute(
                     "INSERT INTO knowledge_chunks(tenant_id,job_id,document_id,document_version,"
-                    "ordinal,start_char,end_char,content,content_sha256,keywords,source_metadata) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    "ordinal,start_char,end_char,content,content_sha256,embedding,keywords,"
+                    "search_tsv,source_metadata) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::vector,%s,"
+                    "setweight(to_tsvector('simple',%s),'A') "
+                    "|| setweight(to_tsvector('simple',%s),'C') "
+                    "|| array_to_tsvector(%s::text[]),%s)",
                     (
                         job["tenant_id"],
                         job["id"],
                         document["id"],
                         job["document_version"],
                         ordinal,
-                        offset,
-                        offset + len(content),
+                        char_offset,
+                        char_offset + len(content),
                         content,
                         hashlib.sha256(content.encode()).hexdigest(),
-                        keywords[ordinal],
+                        vector_literal(vector),
+                        kw,
+                        head_toks,
+                        body_toks,
+                        code_toks,
                         Jsonb({key: value for key, value in chunk.items() if key != "content"}),
                     ),
                 )
-                offset += len(content) + 2
+                char_offset += len(content) + 2
+
             await conn.execute(
-                "UPDATE knowledge_index_jobs SET status='succeeded',completed_chunks=chunk_count,finished_at=now() "
-                "WHERE id=%s",
+                "UPDATE knowledge_index_jobs SET status='succeeded',completed_chunks=chunk_count,"
+                "finished_at=now() WHERE id=%s",
                 (job["id"],),
             )
             await conn.execute(
-                "UPDATE knowledge_documents SET active_index_job_id=%s,published_version=%s,status='ready',"
-                "updated_at=now() WHERE tenant_id=%s AND id=%s",
+                "UPDATE knowledge_documents SET active_index_job_id=%s,published_version=%s,"
+                "status='ready',updated_at=now() WHERE tenant_id=%s AND id=%s",
                 (job["id"], job["document_version"], job["tenant_id"], document["id"]),
             )
             await conn.execute(
-                "UPDATE knowledge_bases SET active_release_id=%s,release_profile=%s,release_models=%s "
-                "WHERE tenant_id=%s AND id=%s",
-                (
-                    job["id"],
-                    job["payload"]["profile"],
-                    Jsonb(job["payload"]["models"]),
-                    job["tenant_id"],
-                    document["knowledge_base_id"],
-                ),
+                "DELETE FROM knowledge_chunks WHERE tenant_id=%s AND document_id=%s AND job_id<>%s",
+                (job["tenant_id"], document["id"], job["id"]),
             )
             await conn.execute(
                 "UPDATE knowledge_document_drafts SET status='published',updated_at=now() "
@@ -389,48 +429,6 @@ class KnowledgeProcessingWorker:
                 (job["id"],),
             )
 
-    async def cleanup_document(self, document: dict[str, Any]) -> None:
-        async with self.store.pool.connection() as conn:
-            base = await fetch_one(
-                conn,
-                "SELECT * FROM knowledge_bases WHERE tenant_id=%s AND id=%s",
-                (document["tenant_id"], document["knowledge_base_id"]),
-            )
-            if not base or not base["active_release_id"]:
-                return
-            model_config = await providers(
-                conn, self.settings, base["release_models"], require_analysis=True
-            )
-        parent = base["active_release_id"]
-        release = (
-            "cleanup-" + hashlib.sha256(f"{document['id']}:{parent}".encode()).hexdigest()[:32]
-        )
-        await call_engine(
-            self.settings,
-            "/releases",
-            {
-                "tenant_id": document["tenant_id"],
-                "knowledge_base_id": document["knowledge_base_id"],
-                "release_id": release,
-                "parent_release_id": parent,
-                "profile": base["release_profile"],
-                "providers": model_config,
-                "remove_document_id": document["id"],
-            },
-        )
-        async with self.store.pool.connection() as conn:
-            await conn.execute(
-                "UPDATE knowledge_bases SET active_release_id=%s "
-                "WHERE tenant_id=%s AND id=%s AND active_release_id=%s",
-                (release, document["tenant_id"], document["knowledge_base_id"], parent),
-            )
-        await call_engine(
-            self.settings,
-            "/purge-document",
-            {
-                "tenant_id": document["tenant_id"],
-                "knowledge_base_id": document["knowledge_base_id"],
-                "document_id": document["id"],
-                "active_release_id": release,
-            },
-        )
+    async def cleanup_document(self, _document: dict[str, Any]) -> None:
+        """PostgreSQL chunks are removed on delete; no external RAG service cleanup is needed."""
+        return

@@ -4114,7 +4114,7 @@ export interface components {
       score?: number | null;
       /**
        * Search Method
-       * @default semantic
+       * @default hybrid
        * @enum {string}
        */
       search_method?: "semantic" | "full_text" | "hybrid" | "inverted_index";
@@ -5379,6 +5379,8 @@ export interface components {
       reranking_enable?: boolean | null;
       /** Reranking Mode */
       reranking_mode?: ("weighted_score" | "reranking_model") | null;
+      /** Reranking Model Id */
+      reranking_model_id?: string | null;
       /** Score Threshold Enabled */
       score_threshold_enabled?: boolean | null;
       /** Search Method */

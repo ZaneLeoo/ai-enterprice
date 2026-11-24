@@ -7,6 +7,8 @@ import pytest
 from eap_api.control_errors import ControlError
 from eap_api.knowledge_chunking import chunk_text, chunker_fingerprint, preprocess
 from eap_api.knowledge_config import ChunkingConfig
+from eap_api.knowledge_structure import split_document
+from eap_api.knowledge_workflow import KnowledgeParsedDocument, KnowledgeParsedElement
 
 
 def test_whitespace_separator_merges_short_units_while_preserving_boundaries() -> None:
@@ -139,7 +141,7 @@ def test_legacy_jobs_keep_previous_algorithm_and_fingerprint_distinguishes_new_w
     processed = preprocess(text, config, media_type="text/markdown", legacy=True)
     assert all(c.text == processed[c.start : c.end] for c in legacy)
     assert all(b.start == a.end - 30 for a, b in pairwise(legacy))
-    assert ":v6:" in chunker_fingerprint(config)
+    assert ":v7:" in chunker_fingerprint(config)
 
 
 def test_bodyless_markdown_heading_merges_forward_into_next_section() -> None:
@@ -197,3 +199,80 @@ def test_non_whitespace_custom_separators_remain_literal_hard_splits(separator: 
     text = separator.join(["短甲", "短乙", "短丙"])
     chunks = chunk_text(text, ChunkingConfig(separator=separator, max_chunk_chars=800))
     assert [c.text for c in chunks] == ["短甲" + separator, "短乙" + separator, "短丙"]
+
+
+def test_oversized_markdown_table_splits_on_row_boundaries_and_repeats_header() -> None:
+    header = "| 编号 | 备件型号 | 保养要求 |\n| --- | --- | --- |\n"
+    rows = [
+        f"| R-{idx:02d} | SP-FL40U-{idx:02d} | 每班检查油位并记录扭矩 |" for idx in range(1, 16)
+    ]
+    table_text = header + "\n".join(rows)
+    config = ChunkingConfig(max_chunk_chars=260, chunk_overlap=20)
+
+    chunks = chunk_text(table_text, config, media_type="text/markdown")
+    assert len(chunks) > 2
+    assert all(len(c.text) <= 260 for c in chunks)
+    # Chunk #1 preserves original 2-line header; continuation chunks repeat it.
+    for idx, chunk in enumerate(chunks):
+        assert chunk.text.startswith(header), f"chunk {idx} missing repeated header"
+        body_lines = [line for line in chunk.text.splitlines() if line.strip()][2:]
+        assert body_lines
+        for line in body_lines:
+            assert line.startswith("| R-") and line.endswith("|")
+
+    # Every original body row appears intact across the split chunks.
+    combined_body = "\n".join(
+        line for chunk in chunks for line in chunk.text.splitlines()[2:] if line.strip()
+    )
+    for row in rows:
+        assert row in combined_body
+
+    # split_document() maps every continuation chunk back to the table ParsedElement & pages.
+    doc = KnowledgeParsedDocument(
+        elements=[
+            KnowledgeParsedElement(
+                id="intro",
+                kind="text",
+                content="设备备件清单说明如下。",
+                heading="备件清单",
+                pages=[3],
+            ),
+            KnowledgeParsedElement(
+                id="tbl-1",
+                kind="table",
+                content=table_text,
+                heading="备件清单",
+                pages=[4, 5],
+            ),
+        ]
+    )
+    draft_chunks = split_document(doc, config)
+    table_draft_chunks = [c for c in draft_chunks if "| 编号 | 备件型号 | 保养要求 |" in c.content]
+    assert len(table_draft_chunks) == len(chunks)
+    for draft_chunk in table_draft_chunks:
+        assert draft_chunk.kind == "table"
+        assert draft_chunk.element_ids == ["tbl-1"]
+        assert draft_chunk.pages == [4, 5]
+
+
+def test_markdown_table_fallback_when_header_or_single_row_exceeds_budget() -> None:
+    # Case 1: Table header itself leaves < 20 chars budget -> safe fallback without infinite loop.
+    wide_header = (
+        "| 非常长的第一列表头名称用于超出预算检测 | 非常长的第二列表头名称用于超出预算检测 | 第三列 |\n"
+        "| --- | --- | --- |\n"
+    )
+    wide_table = wide_header + "| 值甲 | 值乙 | 值丙 |\n| 值丁 | 值戊 | 值己 |"
+    cfg_small = ChunkingConfig(max_chunk_chars=100, chunk_overlap=10)
+    fallback_chunks = chunk_text(wide_table, cfg_small, media_type="text/markdown")
+    assert fallback_chunks
+    assert all(len(c.text) <= 100 for c in fallback_chunks)
+
+    # Case 2: Single body row exceeds max_chunk_chars -> bounded chunks, no infinite loop.
+    short_header = "| 项目 | 说明 |\n| --- | --- |\n"
+    giant_row = "| A-01 | " + "长参数说明" * 45 + " |"
+    giant_table = short_header + giant_row + "\n| A-02 | 正常短行 |"
+    cfg_row = ChunkingConfig(max_chunk_chars=120, chunk_overlap=10)
+    row_chunks = chunk_text(giant_table, cfg_row, media_type="text/markdown")
+    assert len(row_chunks) >= 3
+    assert all(len(c.text) <= 120 for c in row_chunks)
+    assert any("| A-02 | 正常短行 |" in c.text for c in row_chunks)

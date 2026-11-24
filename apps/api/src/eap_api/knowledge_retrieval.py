@@ -1,8 +1,13 @@
-"""Tenant and Agent binding scoped retrieval shared by administration and MCP."""
+"""Tenant and Agent binding scoped PostgreSQL retrieval shared by administration and MCP.
+
+Unified retrieval engine backed by pgvector HNSW (``vector_cosine_ops``), jieba-segmented
+PostgreSQL ``tsvector`` GIN lexical search, child-chunk support, optional Rerank, and strict
+real-score thresholding.
+"""
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
-from typing import Any, Self
+from typing import Any, LiteralString, Self, cast
 
 from fastapi import APIRouter, Depends
 from psycopg.types.json import Jsonb
@@ -14,7 +19,7 @@ from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.embedding import QUERY_INSTRUCTION, embed, profile_id, vector_literal
 from eap_api.knowledge_config import IndexingTechnique, RerankingMode, RetrievalConfig, SearchMethod
-from eap_api.knowledge_keyword import STOP_TERMS, keyword_terms
+from eap_api.knowledge_keyword import STOP_TERMS, build_tsquery, keyword_terms
 from eap_api.knowledge_models import embedding_settings, rerank_settings
 from eap_api.knowledge_rerank import rerank
 from eap_api.store import ChatStore
@@ -29,6 +34,9 @@ class SearchInput(BaseModel):
     search_method: SearchMethod | None = None
     reranking_mode: RerankingMode | None = None
     reranking_enable: bool | None = None
+    reranking_model_id: str | None = Field(
+        default=None, min_length=1, max_length=128, pattern=r"^[^\x00]+$"
+    )
     vector_weight: float | None = Field(default=None, ge=0, le=1)
     keyword_weight: float | None = Field(default=None, ge=0, le=1)
 
@@ -48,6 +56,8 @@ def effective_config(saved: object, payload: SearchInput) -> RetrievalConfig:
         values["score_threshold"] = payload.min_score
     if payload.reranking_mode is not None and payload.reranking_enable is None:
         values["reranking_enable"] = payload.reranking_mode == "reranking_model"
+    elif payload.reranking_enable is True and payload.reranking_mode is None:
+        values["reranking_mode"] = "reranking_model"
     try:
         return RetrievalConfig.model_validate(values)
     except ValueError:
@@ -82,7 +92,7 @@ class KnowledgeSource(BaseModel):
     vector_score: float | None = None
     keyword_score: float | None = None
     rerank_score: float | None = None
-    search_method: SearchMethod = "semantic"
+    search_method: SearchMethod = "hybrid"
     keywords: list[str] = Field(default_factory=lambda: list[str]())
     child_hits: list[ChildHit] = Field(default_factory=lambda: list[ChildHit]())
     pages: list[int] = Field(default_factory=lambda: list[int]())
@@ -137,8 +147,8 @@ async def visible_versions(
         "JOIN knowledge_index_jobs j ON j.tenant_id=d.tenant_id AND j.id=d.active_index_job_id "
         "AND j.document_id=d.id AND j.document_version=COALESCE(d.published_version,d.current_version) "
         "WHERE d.tenant_id=%s AND d.knowledge_base_id=ANY(%s) AND k.enabled "
-        "AND d.status='ready' AND j.status='succeeded' AND (%s OR j.profile=%s) "
-        "AND (j.engine='lightrag' OR j.indexing_technique=k.indexing_technique)",
+        "AND d.status='ready' AND j.status='succeeded' AND j.engine IN ('legacy','postgres') "
+        "AND (%s OR j.profile=%s) AND j.indexing_technique=k.indexing_technique",
         (
             scope.tenant_id,
             list(scope.knowledge_base_ids),
@@ -166,6 +176,15 @@ def version_key(row: dict[str, Any]) -> VersionKey:
     return row["document_id"], row["job_id"], row["document_version"]
 
 
+async def _enable_hnsw_iterative_scan(conn: Conn) -> None:
+    """Enable pgvector 0.8+ iterative HNSW scan so tenant/KB filtered queries retain full recall."""
+    try:
+        await conn.execute("SELECT '[0]'::vector(1)")
+        await conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
+    except Exception:  # noqa: BLE001 -- tolerate non-pgvector or mock connections cleanly.
+        return
+
+
 async def candidates(
     conn: Conn,
     tenant: str,
@@ -175,54 +194,143 @@ async def candidates(
     query: str,
     vector: list[float] | None,
 ) -> list[dict[str, Any]]:
-    """Union independent lexical/semantic top-N, then score on both dimensions."""
+    """Recall via HNSW vector index + GIN tsvector index, then score on normalized [0, 1] scale."""
     limit = max(config.top_k * 3, 15)
     has_vector = config.search_method in {"semantic", "hybrid"}
     inverted = config.search_method == "inverted_index"
-    terms = keyword_terms(query) if config.search_method != "semantic" else []
+    has_lexical = config.search_method in {"full_text", "hybrid", "inverted_index"}
+
+    terms = keyword_terms(query) if has_lexical else []
     if inverted:
         terms = [term for term in terms if term["term"] not in STOP_TERMS]
+    tsquery_expr = build_tsquery(terms) if (has_lexical and not inverted) else None
+
+    if not has_vector and not terms:
+        return []
+
+    doc_ids = sorted({key[0] for key in versions})
+    job_ids = sorted({key[1] for key in versions})
+    if not doc_ids or not job_ids:
+        return []
+
+    if has_vector:
+        await _enable_hnsw_iterative_scan(conn)
+
+    vec_str: str | None = None
+    if has_vector:
+        assert vector is not None
+        vec_str = vector_literal(vector)
+
+    cte_parts: list[str] = [
+        (
+            "terms AS (SELECT * FROM jsonb_to_recordset(%s::jsonb) "
+            "AS t(term text,weight float8,lexeme_query text,pattern text))"
+        )
+    ]
+    params: list[Any] = [Jsonb(terms)]
+    union_branches: list[str] = []
+
+    if has_vector and vec_str is not None:
+        # Directly hits knowledge_chunks_embedding_hnsw and knowledge_child_chunks_embedding_hnsw.
+        cte_parts.append(
+            "semantic_chunks AS ("
+            "SELECT c.job_id,c.ordinal FROM knowledge_chunks c "
+            "WHERE c.tenant_id=%s AND c.job_id=ANY(%s) AND c.embedding IS NOT NULL "
+            "ORDER BY c.embedding <=> %s::vector LIMIT %s)"
+        )
+        params.extend([tenant, job_ids, vec_str, limit])
+        union_branches.append("SELECT job_id,ordinal FROM semantic_chunks")
+
+        cte_parts.append(
+            "semantic_children AS ("
+            "SELECT h.job_id,h.parent_ordinal AS ordinal FROM knowledge_child_chunks h "
+            "WHERE h.tenant_id=%s AND h.job_id=ANY(%s) "
+            "ORDER BY h.embedding <=> %s::vector LIMIT %s)"
+        )
+        params.extend([tenant, job_ids, vec_str, limit])
+        union_branches.append("SELECT job_id,ordinal FROM semantic_children")
+
+    if inverted and terms:
+        term_list = [term["term"] for term in terms]
+        cte_parts.append(
+            "lexical_chunks AS ("
+            "SELECT c.job_id,c.ordinal FROM knowledge_chunks c "
+            "WHERE c.tenant_id=%s AND c.job_id=ANY(%s) AND c.keywords && %s::text[] "
+            "LIMIT %s)"
+        )
+        params.extend([tenant, job_ids, term_list, limit * 3])
+        union_branches.append("SELECT job_id,ordinal FROM lexical_chunks")
+    elif tsquery_expr is not None:
+        # Directly hits knowledge_chunks_search_tsv_gin and knowledge_child_chunks_search_tsv_gin.
+        # Cast directly to ::tsquery (never to_tsquery('simple', ...)) so atomic codes like
+        # 'sr-026' or 'f2-a073' stored via array_to_tsvector are not split on hyphens, and use
+        # ts_rank (not ts_rank_cd) so position-less code lexemes receive non-zero rank.
+        lexical_limit = max(limit * 2, 40)
+        cte_parts.append(
+            "lexical_chunks AS ("
+            "SELECT c.job_id,c.ordinal FROM knowledge_chunks c "
+            "WHERE c.tenant_id=%s AND c.job_id=ANY(%s) "
+            "AND c.search_tsv @@ %s::tsquery "
+            "ORDER BY ts_rank(c.search_tsv,%s::tsquery) DESC,c.job_id,c.ordinal "
+            "LIMIT %s)"
+        )
+        params.extend([tenant, job_ids, tsquery_expr, tsquery_expr, lexical_limit])
+        union_branches.append("SELECT job_id,ordinal FROM lexical_chunks")
+
+        cte_parts.append(
+            "lexical_children AS ("
+            "SELECT h.job_id,h.parent_ordinal AS ordinal FROM knowledge_child_chunks h "
+            "WHERE h.tenant_id=%s AND h.job_id=ANY(%s) "
+            "AND h.search_tsv @@ %s::tsquery "
+            "ORDER BY ts_rank(h.search_tsv,%s::tsquery) DESC,h.job_id,h.parent_ordinal "
+            "LIMIT %s)"
+        )
+        params.extend([tenant, job_ids, tsquery_expr, tsquery_expr, lexical_limit])
+        union_branches.append("SELECT job_id,ordinal FROM lexical_children")
+
+    if not union_branches:
+        return []
+
+    cte_parts.append("candidate_keys AS (" + " UNION ".join(union_branches) + ")")
+
     vector_sql = (
         "CASE WHEN u.embedding IS NOT NULL THEN greatest(0.0,least(1.0,1-(u.embedding <=> %s::vector))) END"
         if has_vector
         else "NULL::float8"
     )
-    match_sql = (
-        "t.term=ANY(u.keywords)"
-        if inverted
-        else (
-            "(t.pattern IS NOT NULL AND lower(u.content) ~ t.pattern) "
-            "OR (t.pattern IS NULL AND strpos(lower(u.content),t.term)>0)"
+    if has_vector and vec_str is not None:
+        params.append(vec_str)
+
+    if inverted:
+        keyword_sql = (
+            "(SELECT COALESCE(sum(CASE WHEN t.term=ANY(u.keywords) THEN t.weight ELSE 0 END) "
+            "/ NULLIF(sum(t.weight),0),0) FROM terms t)::float8"
         )
-    )
-    params: list[Any] = [Jsonb(terms)]
-    if has_vector:
-        assert vector is not None
-        params.append(vector_literal(vector))
-    params.extend(
-        [
-            tenant,
-            base_id,
-            sorted(key[0] for key in versions),
-            sorted(key[1] for key in versions),
-            inverted,
-            [term["term"] for term in terms],
-            limit,
-            limit,
-        ]
-    )
-    rows = await fetch_all(
-        conn,
-        "WITH terms AS (SELECT * FROM jsonb_to_recordset(%s::jsonb) AS t(term text,weight float8,pattern text)), "
-        "scored AS MATERIALIZED (SELECT c.job_id,c.document_id,c.document_version,c.ordinal,"
-        "c.start_char,c.end_char,c.content,c.keywords,c.source_metadata,u.child_ordinal,u.content AS match_content,"
-        "d.knowledge_base_id,d.title AS document_title,"
-        "COALESCE(v.original_filename,d.original_filename) AS original_filename, "
+    elif has_lexical and terms:
+        keyword_sql = (
+            "(SELECT COALESCE(sum(CASE WHEN COALESCE(u.search_tsv,to_tsvector('simple',u.content)) "
+            "@@ t.lexeme_query::tsquery THEN t.weight ELSE 0 END) "
+            "/ NULLIF(sum(t.weight),0),0) FROM terms t)::float8"
+        )
+    else:
+        keyword_sql = "0.0::float8"
+
+    params.extend([tenant, base_id, doc_ids, job_ids])
+
+    sql = (
+        "WITH "
+        + ", ".join(cte_parts)
+        + " SELECT c.job_id,c.document_id,c.document_version,c.ordinal,"
+        "c.start_char,c.end_char,c.content,c.keywords,c.source_metadata,u.child_ordinal,"
+        "u.content AS match_content,d.knowledge_base_id,d.title AS document_title,"
+        "COALESCE(v.original_filename,d.original_filename) AS original_filename,"
         + vector_sql
-        + " AS vector_score, "
-        "(SELECT COALESCE(sum(CASE WHEN " + match_sql + " THEN t.weight ELSE 0 END) "
-        "/ NULLIF(sum(t.weight),0),0) FROM terms t)::float8 AS keyword_score "
-        "FROM knowledge_chunks c JOIN knowledge_documents d ON d.tenant_id=c.tenant_id "
+        + " AS vector_score,"
+        + keyword_sql
+        + " AS keyword_score "
+        "FROM candidate_keys ck "
+        "JOIN knowledge_chunks c ON c.tenant_id=%s AND c.job_id=ck.job_id AND c.ordinal=ck.ordinal "
+        "JOIN knowledge_documents d ON d.tenant_id=c.tenant_id "
         "AND d.id=c.document_id AND d.active_index_job_id=c.job_id "
         "AND COALESCE(d.published_version,d.current_version)=c.document_version "
         "JOIN knowledge_document_versions v ON v.tenant_id=c.tenant_id "
@@ -230,42 +338,44 @@ async def candidates(
         "LEFT JOIN knowledge_child_chunks h ON h.tenant_id=c.tenant_id AND h.job_id=c.job_id AND h.parent_ordinal=c.ordinal "
         "CROSS JOIN LATERAL (SELECT h.ordinal AS child_ordinal,COALESCE(h.content,c.content) AS content,"
         "CASE WHEN h.ordinal IS NULL THEN c.embedding ELSE h.embedding END AS embedding,"
-        "CASE WHEN h.ordinal IS NULL THEN c.keywords ELSE h.keywords END AS keywords) u "
-        "WHERE c.tenant_id=%s AND d.knowledge_base_id=%s AND d.status='ready' "
-        "AND c.document_id=ANY(%s) AND c.job_id=ANY(%s) AND (NOT %s OR c.keywords && %s::text[])), "
-        "semantic AS (SELECT job_id,ordinal FROM scored WHERE vector_score IS NOT NULL GROUP BY job_id,ordinal "
-        "ORDER BY max(vector_score) DESC,job_id,ordinal LIMIT %s), "
-        "lexical AS (SELECT job_id,ordinal FROM scored WHERE keyword_score>0 GROUP BY job_id,ordinal "
-        "ORDER BY max(keyword_score) DESC,job_id,ordinal LIMIT %s) "
-        "SELECT s.* FROM scored s JOIN (SELECT * FROM semantic UNION SELECT * FROM lexical) u "
-        "ON u.job_id=s.job_id AND u.ordinal=s.ordinal",
-        tuple(params),
+        "CASE WHEN h.ordinal IS NULL THEN c.keywords ELSE h.keywords END AS keywords,"
+        "CASE WHEN h.ordinal IS NULL THEN c.search_tsv ELSE h.search_tsv END AS search_tsv) u "
+        "WHERE d.knowledge_base_id=%s AND d.status='ready' "
+        "AND c.document_id=ANY(%s) AND c.job_id=ANY(%s)"
     )
+
+    rows = await fetch_all(conn, cast(LiteralString, sql), tuple(params))
     for row in rows:
         vs, ks = row["vector_score"], row["keyword_score"]
         row["search_method"] = config.search_method
+        row["ranking"] = "similarity"
         if config.search_method == "semantic":
             row["score"], row["keyword_score"] = vs, None
         elif config.search_method in {"full_text", "inverted_index"}:
             row["score"] = ks
         else:
-            weight_sum = config.vector_weight + config.keyword_weight
-            row["score"] = (config.vector_weight * vs + config.keyword_weight * ks) / weight_sum
-    rows.sort(key=lambda row: (-row["score"], row["document_id"], row["ordinal"]))
+            if vs is None:
+                row["score"] = ks
+            else:
+                weight_sum = config.vector_weight + config.keyword_weight
+                row["score"] = (config.vector_weight * vs + config.keyword_weight * ks) / weight_sum
+
     rows = [
         row
         for row in rows
         if version_key(row) in versions
         and row["score"] is not None
-        and (has_vector or row["keyword_score"] > 0)
+        and (has_vector or (row["keyword_score"] or 0.0) > 0)
     ]
+    rows.sort(key=lambda row: (-float(row["score"]), row["document_id"], row["ordinal"]))
+
     # Retain at least one leaf per selected parent before filling extra child hits.
     grouped: dict[tuple[str, int], list[dict[str, Any]]] = {}
     for row in rows:
         grouped.setdefault((row["job_id"], row["ordinal"]), []).append(row)
     parents = sorted(
         grouped.values(),
-        key=lambda group: (-group[0]["score"], group[0]["document_id"], group[0]["ordinal"]),
+        key=lambda group: (-float(group[0]["score"]), group[0]["document_id"], group[0]["ordinal"]),
     )[:limit]
     interleaved = [
         (rank, group_index, row)
@@ -276,11 +386,8 @@ async def candidates(
     return [row for _, _, row in interleaved[:60]]
 
 
-def _rank_sort_key(row: dict[str, Any]) -> tuple[int, float, int, str, int]:
-    score = row.get("score")
-    if score is None:
-        return (1, 0.0, int(row.get("engine_rank", 0)), row["document_id"], row["ordinal"])
-    return (0, -float(score), 0, row["document_id"], row["ordinal"])
+def _rank_sort_key(row: dict[str, Any]) -> tuple[float, str, int]:
+    return (-float(row.get("score") or 0.0), row["document_id"], row["ordinal"])
 
 
 def group_parent_hits(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -291,9 +398,7 @@ def group_parent_hits(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for leaves in grouped.values():
         leaves.sort(
             key=lambda row: (
-                row.get("score") is None,
-                -float(row["score"]) if row.get("score") is not None else 0.0,
-                int(row.get("engine_rank", 0)),
+                -float(row.get("score") or 0.0),
                 row["child_ordinal"] or 0,
             )
         )
@@ -302,7 +407,7 @@ def group_parent_hits(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             ChildHit(
                 child_ordinal=leaf["child_ordinal"],
                 content=leaf["match_content"],
-                score=leaf["score"],
+                score=float(leaf["score"]),
                 vector_score=leaf["vector_score"],
                 keyword_score=leaf["keyword_score"],
                 rerank_score=leaf.get("rerank_score"),
@@ -332,17 +437,14 @@ async def search(
     configs: dict[str, RetrievalConfig] = {}
     base_models: dict[str, tuple[str | None, int | None, Settings]] = {}
     techniques: dict[str, IndexingTechnique] = {}
-    base_details: dict[str, dict[str, Any]] = {}
     async with store.pool.connection() as conn:
         bases = await fetch_all(
             conn,
-            "SELECT id,retrieval_config,indexing_technique,embedding_model_id,"
-            "analysis_model_id,vision_model_id,active_release_id,release_models FROM knowledge_bases "
-            "WHERE tenant_id=%s AND id=ANY(%s) AND enabled ORDER BY id",
+            "SELECT id,retrieval_config,indexing_technique,embedding_model_id "
+            "FROM knowledge_bases WHERE tenant_id=%s AND id=ANY(%s) AND enabled ORDER BY id",
             (scope.tenant_id, list(scope.knowledge_base_ids)),
         )
         for base in bases:
-            base_details[base["id"]] = base
             config = effective_config(base["retrieval_config"], payload)
             techniques[base["id"]] = base["indexing_technique"]
             if base["indexing_technique"] == "economical":
@@ -366,30 +468,26 @@ async def search(
             )
     diagnostics = [
         RetrievalDiagnostic(
-            knowledge_base_id=base, config=config, indexing_technique=techniques[base]
+            knowledge_base_id=base,
+            config=config,
+            indexing_technique=techniques[base],
+            threshold_applied=config.score_threshold_enabled,
         )
         for base, config in configs.items()
     ]
     if not any(before.values()):
         return search_result([], diagnostics)
+
     vectors: dict[str, list[float]] = {}
-    native_versions: set[VersionKey] = set()
-    async with store.pool.connection() as conn:
-        jobs = await fetch_all(
-            conn,
-            "SELECT document_id,id,document_version FROM knowledge_index_jobs "
-            "WHERE tenant_id=%s AND engine='lightrag' AND status='succeeded' AND id=ANY(%s)",
-            (scope.tenant_id, list({key[1] for values in before.values() for key in values})),
-        )
-        native_versions = {(job["document_id"], job["id"], job["document_version"]) for job in jobs}
     for base, config in configs.items():
-        if before[base] - native_versions and config.search_method in {"semantic", "hybrid"}:
+        if before[base] and config.search_method in {"semantic", "hybrid"}:
             selected = base_models[base][2]
             fingerprint = profile_id(selected)
             if fingerprint not in vectors:
                 vectors[fingerprint] = (
                     await embed(selected, [QUERY_INSTRUCTION + payload.query.strip()])
                 )[0]
+
     allowed = await current_versions(store, settings, load_scope, scope.tenant_id)
     ranked: dict[str, list[dict[str, Any]]] = {}
     for diagnostic in diagnostics:
@@ -398,44 +496,20 @@ async def search(
         if not versions:
             ranked[base] = []
             continue
-        legacy_versions = (
-            versions - native_versions
-            if config.search_method in {"semantic", "hybrid"}
-            else versions
-        )
-        async with store.pool.connection() as conn:
+        async with store.pool.connection() as conn, conn.transaction():
             model_id, model_version, selected = base_models[base]
             if config.search_method in {"semantic", "hybrid"}:
                 await embedding_settings(conn, settings, model_id, model_version)
-            rows = (
-                await candidates(
-                    conn,
-                    scope.tenant_id,
-                    base,
-                    legacy_versions,
-                    config,
-                    payload.query,
-                    vectors.get(profile_id(selected)),
-                )
-                if legacy_versions
-                else []
+            rows = await candidates(
+                conn,
+                scope.tenant_id,
+                base,
+                versions,
+                config,
+                payload.query,
+                vectors.get(profile_id(selected)),
             )
-        if versions & native_versions and config.search_method in {"semantic", "hybrid"}:
-            from eap_api.knowledge_engine_retrieval import native_candidates
 
-            rows.extend(
-                await native_candidates(
-                    store,
-                    settings,
-                    scope.tenant_id,
-                    base_details[base],
-                    versions & native_versions,
-                    payload.query,
-                    profile_id(selected),
-                    config.top_k * 3,
-                    config.search_method,
-                )
-            )
         if config.reranking_enable and config.reranking_mode == "reranking_model" and rows:
             # Recheck before sending any document to an external reranker.
             allowed = await current_versions(store, settings, load_scope, scope.tenant_id)
@@ -463,27 +537,25 @@ async def search(
                     diagnostic.fallback_reason = error.code
                 allowed = await current_versions(store, settings, load_scope, scope.tenant_id)
                 rows = [row for row in rows if version_key(row) in allowed]
-        threshold_applied = False
+
         filtered: list[dict[str, Any]] = []
         for row in group_parent_hits(rows):
             score = row.get("score")
-            if (
-                config.score_threshold_enabled
-                and row.get("ranking") != "engine_rank"
-                and score is not None
+            if config.score_threshold_enabled and (
+                score is None or float(score) < config.score_threshold
             ):
-                threshold_applied = True
-                if score < config.score_threshold:
-                    continue
+                continue
             filtered.append(row)
-        diagnostic.threshold_applied = threshold_applied
+        diagnostic.threshold_applied = config.score_threshold_enabled
         ranked[base] = filtered[: config.top_k]
+
     latest = await current_versions(store, settings, load_scope, scope.tenant_id)
     async with store.pool.connection() as conn:
         for base, (model_id, version, _) in base_models.items():
             if configs[base].search_method in {"semantic", "hybrid"} and ranked.get(base):
                 await embedding_settings(conn, settings, model_id, version)
-    # Fair rank interleaving avoids comparing scores from different search methods.
+
+    # Fair rank interleaving avoids comparing raw scores across different search methods.
     merged = sorted(
         ((rank, base, row) for base, rows in ranked.items() for rank, row in enumerate(rows)),
         key=lambda item: (item[0], item[1]),

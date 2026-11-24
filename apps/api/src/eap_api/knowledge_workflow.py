@@ -15,7 +15,7 @@ from eap_api.config import get_settings
 from eap_api.control_db import Conn, ControlDB, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.document_parsing import describe_image_file
-from eap_api.embedding import profile_id
+from eap_api.embedding import profile_id, require_embedding
 from eap_api.knowledge_base import (
     KnowledgeName,
     document_storage_key,
@@ -147,7 +147,7 @@ async def require_document(conn: Conn, base_id: str, document_id: str) -> dict[s
     row = await fetch_one(
         conn,
         "SELECT d.*,k.enabled AS base_enabled,k.analysis_model_id,k.vision_model_id,"
-        "k.embedding_model_id,k.active_release_id,k.chunking_config "
+        "k.embedding_model_id,k.active_release_id,k.chunking_config,k.keyword_number "
         "FROM knowledge_documents d JOIN knowledge_bases k "
         "ON k.tenant_id=d.tenant_id AND k.id=d.knowledge_base_id "
         "WHERE d.tenant_id=%s AND d.knowledge_base_id=%s AND d.id=%s "
@@ -607,10 +607,10 @@ async def publish_draft(
         draft = await require_draft(conn, document, payload.expected_revision)
         if draft["status"] not in {"ready", "published", "failed"} or not draft["chunks"]:
             raise ControlError(409, "knowledge_draft_not_ready", "请先完成解析并保存草稿。")
-        await providers(conn, settings, document, require_analysis=True)
         selected, model_version = await embedding_settings(
             conn, settings, document["embedding_model_id"]
         )
+        require_embedding(selected)
         chunks = [
             chunk.model_dump()
             for chunk in normalized_chunks(
@@ -630,14 +630,15 @@ async def publish_draft(
                 "revision": draft["revision"],
                 "chunks": chunks,
                 "profile": profile_id(selected),
+                "keyword_number": int(document.get("keyword_number") or 10),
             },
         )
         await conn.execute(
             "INSERT INTO knowledge_index_jobs(tenant_id,id,document_id,document_version,status,"
             "profile,model,dimensions,chunker,indexing_technique,keyword_number,"
             "embedding_model_id,embedding_model_version,engine,release_id,chunk_count,document_assets,chunking_config) "
-            "VALUES(%s,%s,%s,%s,'queued',%s,%s,1024,%s,'high_quality',10,"
-            "%s,%s,'lightrag',%s,%s,%s,%s)",
+            "VALUES(%s,%s,%s,%s,'queued',%s,%s,%s,%s,'high_quality',%s,"
+            "%s,%s,'postgres',NULL,%s,%s,%s)",
             (
                 tenant_id(),
                 job_id,
@@ -645,10 +646,11 @@ async def publish_draft(
                 document["current_version"],
                 profile_id(selected),
                 selected.embedding_model,
+                selected.embedding_dimensions,
                 chunker_fingerprint(config),
+                int(document.get("keyword_number") or 10),
                 document["embedding_model_id"],
                 model_version,
-                job_id,
                 len(chunks),
                 Jsonb(draft["parsed"].get("assets", [])),
                 Jsonb(config.model_dump()),

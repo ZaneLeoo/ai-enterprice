@@ -24,6 +24,7 @@ from eap_api.embedding import (
 )
 from eap_api.knowledge_chunking import Chunk, chunk_text, chunker_fingerprint
 from eap_api.knowledge_config import ChunkingConfig, IndexingTechnique
+from eap_api.knowledge_keyword import build_search_tokens
 from eap_api.knowledge_models import embedding_settings
 from eap_api.knowledge_storage import KnowledgeStorage
 from eap_api.store import ChatStore
@@ -289,7 +290,7 @@ class IndexWorker:
             config,
             job["keyword_number"],
             media_type=version["media_type"],
-            legacy=":v4:" not in job["chunker"],
+            legacy=not any(tag in job["chunker"] for tag in (":v4:", ":v5:", ":v6:", ":v7:")),
         )
         async with self.store.pool.connection() as conn:
             await conn.execute(
@@ -298,13 +299,23 @@ class IndexWorker:
             )
         for offset in range(0, len(chunks), BATCH_SIZE):
             batch = chunks[offset : offset + BATCH_SIZE]
+
+            def _tokenize_batch(items: list[Chunk] = batch) -> list[tuple[str, str, list[str]]]:
+                return [build_search_tokens(item.text) for item in items]
+
+            batch_tokens = await asyncio.to_thread(_tokenize_batch)
             async with self.store.pool.connection() as conn, conn.transaction():
                 await self.check_current(conn, job)
-                for chunk in batch:
+                for chunk, (head_toks, body_toks, code_toks) in zip(
+                    batch, batch_tokens, strict=True
+                ):
                     await conn.execute(
                         "INSERT INTO knowledge_chunks(tenant_id,job_id,document_id,document_version,"
-                        "ordinal,start_char,end_char,content,content_sha256,keywords) "
-                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        "ordinal,start_char,end_char,content,content_sha256,keywords,search_tsv) "
+                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,"
+                        "setweight(to_tsvector('simple',%s),'A') "
+                        "|| setweight(to_tsvector('simple',%s),'C') "
+                        "|| array_to_tsvector(%s::text[]))",
                         (
                             job["tenant_id"],
                             job["id"],
@@ -316,6 +327,9 @@ class IndexWorker:
                             chunk.text,
                             hashlib.sha256(chunk.text.encode()).hexdigest(),
                             list(chunk.keywords),
+                            head_toks,
+                            body_toks,
+                            code_toks,
                         ),
                     )
             if job["indexing_technique"] == "high_quality":
@@ -347,9 +361,13 @@ class IndexWorker:
                         )
                         for (parent, child), vector in zip(leaf_batch, vectors, strict=True):
                             if child:
+                                c_head, c_body, c_codes = build_search_tokens(child.text)
                                 await conn.execute(
-                                    "INSERT INTO knowledge_child_chunks(tenant_id,job_id,parent_ordinal,ordinal,start_char,end_char,content,keywords,embedding) "
-                                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s::vector)",
+                                    "INSERT INTO knowledge_child_chunks(tenant_id,job_id,parent_ordinal,ordinal,start_char,end_char,content,keywords,embedding,search_tsv) "
+                                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s::vector,"
+                                    "setweight(to_tsvector('simple',%s),'A') "
+                                    "|| setweight(to_tsvector('simple',%s),'C') "
+                                    "|| array_to_tsvector(%s::text[]))",
                                     (
                                         job["tenant_id"],
                                         job["id"],
@@ -360,6 +378,9 @@ class IndexWorker:
                                         child.text,
                                         list(child.keywords),
                                         vector_literal(vector),
+                                        c_head,
+                                        c_body,
+                                        c_codes,
                                     ),
                                 )
                             else:

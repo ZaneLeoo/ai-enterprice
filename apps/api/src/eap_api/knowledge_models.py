@@ -77,10 +77,22 @@ async def normalize_retrieval_model(
     return config
 
 
+async def default_rerank_model_id(conn: Conn) -> str | None:
+    row = await fetch_one(
+        conn,
+        "SELECT m.id FROM control_models m JOIN control_model_versions v "
+        "ON v.model_id=m.id AND v.version=m.current_version "
+        "WHERE m.enabled AND v.config->>'purpose'='rerank' ORDER BY m.created_at, m.id LIMIT 1",
+    )
+    return str(row["id"]) if row else None
+
+
 async def rerank_settings(conn: Conn, settings: Settings, config: RetrievalConfig) -> Settings:
     model_id = config.reranking_model_id
     if model_id is None and config.reranking_model:
         model_id = await find_model(conn, config.reranking_model)
+    if model_id is None and not settings.rerank_api_key.get_secret_value():
+        model_id = await default_rerank_model_id(conn)
     if model_id:
         selected, _ = await catalog_settings(conn, settings, model_id, "rerank")
         return selected

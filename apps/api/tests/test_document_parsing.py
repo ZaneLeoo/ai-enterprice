@@ -51,6 +51,7 @@ from eap_api.document_parsing.pdf_native import (
 from eap_api.document_parsing.vision import (
     _thinking_extra_fields,  # pyright: ignore[reportPrivateUsage]
 )
+from eap_api.knowledge_engine import freeze_models
 from eap_api.knowledge_processing import KnowledgeProcessingWorker
 from eap_api.knowledge_storage import KnowledgeStorage
 from eap_api.store import ChatStore
@@ -1050,7 +1051,7 @@ def test_knowledge_worker_prepare_without_vision_model(
     async def forbid_call_engine(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
         raise AssertionError("call_engine must not be called in prepare()")
 
-    monkeypatch.setattr("eap_api.knowledge_processing.call_engine", forbid_call_engine)
+    monkeypatch.setattr("eap_api.knowledge_engine.call_engine", forbid_call_engine)
     settings = Settings()
 
     def build_job_and_conn(
@@ -1113,3 +1114,181 @@ def test_knowledge_worker_prepare_without_vision_model(
     assert saved_parsed["elements"]
     assert any("第 12 页" in w for w in saved_parsed["warnings"])
     assert hybrid_conn.saved_draft["chunks"]
+
+
+def test_freeze_models_publishing_ignores_analysis_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def forbid_chat_provider(*_args: Any, **_kwargs: Any) -> tuple[Any, Any]:
+        raise AssertionError("chat_provider must not be called when publishing=True")
+
+    async def fake_embedding_settings(
+        _conn: Any, settings: Settings, model_id: str | None, _version: int | None = None
+    ) -> tuple[Settings, int]:
+        assert model_id == "embed-model-1"
+        return settings.model_copy(
+            update={
+                "embedding_base_url": "https://embed.example/v1",
+                "embedding_model": "text-embedding-3-small",
+            }
+        ), 3
+
+    def noop_require_embedding(_settings: Settings) -> None:
+        return
+
+    monkeypatch.setattr("eap_api.knowledge_engine.chat_provider", forbid_chat_provider)
+    monkeypatch.setattr("eap_api.knowledge_engine.embedding_settings", fake_embedding_settings)
+    monkeypatch.setattr("eap_api.knowledge_engine.require_embedding", noop_require_embedding)
+
+    snapshot = asyncio.run(
+        freeze_models(
+            cast(Any, object()),
+            Settings(),
+            {"embedding_model_id": "embed-model-1", "analysis_model_id": None},
+            publishing=True,
+        )
+    )
+    assert snapshot == {"embedding_model_id": "embed-model-1", "embedding_model_version": 3}
+
+
+def test_knowledge_worker_publish_indexes_postgresql_in_batches_without_rag_or_analysis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _PublishConn:
+        def __init__(self) -> None:
+            self.inserted_chunks: list[tuple[Any, ...]] = []
+            self.activated_doc: tuple[Any, ...] | None = None
+            self.completed_progress: list[int] = []
+            self.in_transaction = False
+            self.transactional_ops: list[str] = []
+
+        async def execute(self, query: str, params: tuple[Any, ...] = ()) -> _FakeKnowledgeCursor:
+            norm = " ".join(query.split())
+            if self.in_transaction:
+                self.transactional_ops.append(norm.split()[0])
+            if norm.startswith("SELECT d.*,k.enabled AS base_enabled"):
+                return _FakeKnowledgeCursor(
+                    [
+                        {
+                            "id": "doc-1",
+                            "tenant_id": "t-1",
+                            "knowledge_base_id": "kb-1",
+                            "status": "ready",
+                            "current_version": 2,
+                            "base_enabled": True,
+                            "vision_model_id": None,
+                            "embedding_model_id": "embed-1",
+                            "chunking_config": {},
+                            "keyword_number": 8,
+                            "version_storage_key": "tenants/t-1/doc-1/v2/source",
+                            "media_type": PDF_MEDIA_TYPE,
+                            "original_filename": "manual.pdf",
+                        }
+                    ]
+                )
+            if norm.startswith("UPDATE knowledge_index_jobs SET status='running'"):
+                return _FakeKnowledgeCursor([])
+            if norm.startswith("UPDATE knowledge_index_jobs SET completed_chunks=%s"):
+                self.completed_progress.append(int(params[0]))
+                return _FakeKnowledgeCursor([])
+            if norm.startswith("SELECT enabled FROM knowledge_bases"):
+                return _FakeKnowledgeCursor([{"enabled": True}])
+            if norm.startswith("SELECT status,current_version FROM knowledge_documents"):
+                return _FakeKnowledgeCursor([{"status": "ready", "current_version": 2}])
+            if norm.startswith("SELECT revision,status FROM knowledge_document_drafts"):
+                return _FakeKnowledgeCursor([{"revision": 4, "status": "publishing"}])
+            if norm.startswith("DELETE FROM knowledge_chunks"):
+                return _FakeKnowledgeCursor([])
+            if norm.startswith("INSERT INTO knowledge_chunks"):
+                self.inserted_chunks.append(params)
+                return _FakeKnowledgeCursor([])
+            if norm.startswith("UPDATE knowledge_documents SET active_index_job_id=%s"):
+                self.activated_doc = params
+                return _FakeKnowledgeCursor([])
+            if norm.startswith(
+                (
+                    "UPDATE knowledge_index_jobs SET status='succeeded'",
+                    "UPDATE knowledge_document_drafts SET status='published'",
+                    "UPDATE knowledge_processing_jobs SET status='succeeded'",
+                )
+            ):
+                return _FakeKnowledgeCursor([])
+            raise AssertionError(f"Unexpected SQL in publish() test: {norm}")
+
+        @asynccontextmanager
+        async def transaction(self) -> AsyncGenerator[_PublishConn, None]:
+            self.in_transaction = True
+            try:
+                yield self
+            finally:
+                self.in_transaction = False
+
+    class _PublishPool:
+        def __init__(self, conn: _PublishConn) -> None:
+            self._conn = conn
+
+        @asynccontextmanager
+        async def connection(self) -> AsyncGenerator[_PublishConn, None]:
+            yield self._conn
+
+    class _PublishStore:
+        def __init__(self, conn: _PublishConn) -> None:
+            self.pool = _PublishPool(conn)
+
+    embed_batches: list[list[str]] = []
+
+    async def fake_embedding_settings(
+        _conn: Any, settings: Settings, _model_id: str | None, _version: int | None = None
+    ) -> tuple[Settings, int]:
+        return settings, 1
+
+    async def fake_embed(_settings: Settings, texts: list[str]) -> list[list[float]]:
+        embed_batches.append(list(texts))
+        return [[0.1, 0.2, 0.3] for _ in texts]
+
+    async def forbid_call_engine(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise AssertionError("call_engine must not be called in publish()")
+
+    def noop_require_embedding(_settings: Settings) -> None:
+        return
+
+    monkeypatch.setattr("eap_api.knowledge_processing.BATCH_SIZE", 2)
+    monkeypatch.setattr("eap_api.knowledge_processing.embedding_settings", fake_embedding_settings)
+    monkeypatch.setattr("eap_api.knowledge_processing.require_embedding", noop_require_embedding)
+    monkeypatch.setattr("eap_api.knowledge_processing.embed", fake_embed)
+    monkeypatch.setattr("eap_api.knowledge_engine.call_engine", forbid_call_engine)
+
+    conn = _PublishConn()
+    worker = KnowledgeProcessingWorker(cast(ChatStore, _PublishStore(conn)), Settings())
+    publish_job: dict[str, Any] = {
+        "id": "job-pub-1",
+        "kind": "publish",
+        "tenant_id": "t-1",
+        "document_id": "doc-1",
+        "document_version": 2,
+        "payload": {
+            "revision": 4,
+            "keyword_number": 6,
+            "models": {"embedding_model_id": "embed-1", "embedding_model_version": 1},
+            "chunks": [
+                {"id": "c-1", "heading": "主轴报警", "content": "出现 ERR-409 时检查主轴冷却。"},
+                {"id": "c-2", "heading": "备件型号", "content": "更换 SP-FL40U 滤芯并复位。"},
+                {"id": "c-3", "heading": "验收标准", "content": "记录 186,500.00 小时寿命。"},
+            ],
+        },
+    }
+
+    asyncio.run(worker.publish(publish_job))
+
+    assert [len(batch) for batch in embed_batches] == [2, 1]
+    assert conn.completed_progress == [2, 3]
+    assert len(conn.inserted_chunks) == 3
+    # Verify embedding, keywords, and search_tsv tokens (head_toks, body_toks, code_toks) are written.
+    first = conn.inserted_chunks[0]
+    assert first[9] == "[0.1,0.2,0.3]"
+    assert first[10]  # keywords list
+    assert "主轴" in first[11]  # heading_prose
+    assert "冷却" in first[12]  # body_prose
+    assert "err-409" in first[13]  # intact_codes
+    assert conn.activated_doc == ("job-pub-1", 2, "t-1", "doc-1")
+    assert "INSERT" in conn.transactional_ops and "UPDATE" in conn.transactional_ops

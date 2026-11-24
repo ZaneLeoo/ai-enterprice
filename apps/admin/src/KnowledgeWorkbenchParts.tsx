@@ -67,30 +67,15 @@ import { imageDescriptionText } from "./knowledgeMarkdown";
 
 export function KnowledgeProcessingModels({
   models,
-  analysis,
   vision,
-  onAnalysisChange,
   onVisionChange,
 }: {
   models: Model[];
-  analysis: string | null;
   vision: string | null;
-  onAnalysisChange: (value: string | null) => void;
   onVisionChange: (value: string | null) => void;
 }) {
   return (
     <Flex vertical gap={12}>
-      <div>
-        <Typography.Text strong>文字分析模型</Typography.Text>
-        <DifyModelSelector
-          ariaLabel="文字分析模型"
-          purpose="inference"
-          models={models}
-          value={analysis}
-          onChange={onAnalysisChange}
-          placeholder="选择文字分析模型"
-        />
-      </div>
       <div>
         <Typography.Text strong>图片描述模型（可选）</Typography.Text>
         <DifyModelSelector
@@ -127,18 +112,8 @@ export function DifyScoreBar({ score }: { score: number }) {
   );
 }
 
-function HitRanking({ source, index }: { source: HitSource; index: number }) {
-  if (source.ranking === "engine_rank" || source.score == null) {
-    return (
-      <span
-        className="eap-meta-pill"
-        title="未启用 Rerank 模型时按检索引擎返回顺序排序，不应用 Score 阈值过滤"
-      >
-        引擎排序 #{index + 1}
-      </span>
-    );
-  }
-  return <DifyScoreBar score={source.score} />;
+function HitRanking({ source }: { source: HitSource }) {
+  return <DifyScoreBar score={source.score ?? 0} />;
 }
 
 export function ChunkingFieldsEditor({
@@ -335,7 +310,46 @@ export function ChunkingFieldsEditor({
       </div>
 
       {/* Accordion Card 2: Parent-Child Chunking */}
-      {!generalOnly && (
+      {generalOnly ? (
+        <div
+          className="eap-dify-accordion-card is-disabled"
+          style={{ opacity: 0.6, cursor: "not-allowed" }}
+        >
+          <button
+            type="button"
+            disabled
+            aria-disabled="true"
+            className="eap-dify-accordion-header"
+            style={{ cursor: "not-allowed" }}
+          >
+            <span
+              className="eap-agent-avatar"
+              style={{
+                width: 30,
+                height: 30,
+                borderRadius: 8,
+                background: "#f2f4f7",
+                color: "#98a2b3",
+                flexShrink: 0,
+              }}
+            >
+              <GitFork size={15} />
+            </span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <Space size={6}>
+                <Typography.Text strong style={{ fontSize: 13.5 }}>
+                  父子分段
+                </Typography.Text>
+                <span className="eap-meta-pill">暂不支持</span>
+              </Space>
+              <Typography.Text type="secondary" style={{ fontSize: 12, display: "block" }}>
+                结构化文档工作台当前仅支持通用分段，父子分段留待后续版本支持
+              </Typography.Text>
+            </div>
+            <Radio checked={false} disabled />
+          </button>
+        </div>
+      ) : (
         <div className={`eap-dify-accordion-card ${isParentChild ? "is-active" : ""}`}>
           <button
             type="button"
@@ -709,7 +723,6 @@ export function RetrievalStrategyEditor({
   models = [],
   semanticOnly = false,
   allowedMethods,
-  engineRankWithoutRerank = false,
 }: {
   value: KnowledgeRetrievalConfig;
   onChange: (next: KnowledgeRetrievalConfig) => void;
@@ -718,18 +731,11 @@ export function RetrievalStrategyEditor({
   models?: Model[];
   semanticOnly?: boolean;
   allowedMethods?: KnowledgeSearchMethod[];
-  engineRankWithoutRerank?: boolean;
 }) {
   const totalWeight = value.vector_weight + value.keyword_weight;
   const semanticRatio =
     totalWeight > 0 ? Math.round((value.vector_weight / totalWeight) * 100) / 100 : 0.7;
   const [sysModalOpen, setSysModalOpen] = useState(false);
-  const rerankActive =
-    value.search_method === "hybrid"
-      ? value.reranking_mode === "reranking_model"
-      : Boolean(value.reranking_enable);
-  const thresholdUnsupported =
-    engineRankWithoutRerank && value.search_method !== "full_text" && !rerankActive;
 
   const renderTopKAndThreshold = () => (
     <Row gutter={[14, 12]} align="middle">
@@ -764,15 +770,10 @@ export function RetrievalStrategyEditor({
             <Space size={6}>
               <Switch
                 size="small"
-                disabled={thresholdUnsupported}
-                checked={!thresholdUnsupported && value.score_threshold_enabled}
+                checked={value.score_threshold_enabled}
                 onChange={(checked) => onChange({ ...value, score_threshold_enabled: checked })}
               />
-              <Typography.Text
-                strong
-                {...(thresholdUnsupported ? { type: "secondary" as const } : {})}
-                style={{ fontSize: 12.5 }}
-              >
+              <Typography.Text strong style={{ fontSize: 12.5 }}>
                 Score 阈值
               </Typography.Text>
             </Space>
@@ -782,7 +783,7 @@ export function RetrievalStrategyEditor({
               min={0}
               max={1}
               step={0.05}
-              disabled={thresholdUnsupported || !value.score_threshold_enabled}
+              disabled={!value.score_threshold_enabled}
               style={{ width: 72 }}
               value={value.score_threshold}
               onChange={(v) =>
@@ -797,19 +798,11 @@ export function RetrievalStrategyEditor({
             min={0}
             max={1}
             step={0.05}
-            disabled={thresholdUnsupported || !value.score_threshold_enabled}
+            disabled={!value.score_threshold_enabled}
             value={value.score_threshold}
             style={{ margin: "4px 0 0" }}
             onChange={(v) => onChange({ ...value, score_threshold: Number(v.toFixed(2)) })}
           />
-          {thresholdUnsupported && (
-            <Typography.Text
-              type="secondary"
-              style={{ fontSize: 11.5, display: "block", marginTop: 4 }}
-            >
-              未启用 Rerank 时按引擎排序返回，不支持分数阈值过滤；开启 Rerank 模型后可启用。
-            </Typography.Text>
-          )}
         </Col>
       )}
     </Row>
@@ -1250,7 +1243,7 @@ export function DocumentChunkInspectorBody({
       style={!showMetaSider ? { gridTemplateColumns: "1fr" } : undefined}
     >
       <Flex vertical gap={12}>
-        {page?.chunker && !page.chunker.includes(":v6:") && (
+        {page?.chunker && !page.chunker.includes(":v7:") && (
           <Alert
             type="info"
             showIcon
@@ -1608,13 +1601,7 @@ export function DifyHitTestResultsList({
             <span className="eap-meta-pill">
               {(SEARCH_METHOD_META[diag.config.search_method] ?? SEARCH_METHOD_META.hybrid).title}
             </span>
-            {diag.reranking_applied ? (
-              <span className="eap-meta-pill">Rerank 精排</span>
-            ) : (
-              result.sources.some((s) => s.ranking === "engine_rank" || s.score == null) && (
-                <span className="eap-meta-pill">引擎排序</span>
-              )
-            )}
+            {diag.reranking_applied && <span className="eap-meta-pill">Rerank 精排</span>}
             {diag.threshold_applied && (
               <span className="eap-meta-pill">
                 Score ≥ {diag.config.score_threshold.toFixed(2)}
@@ -1657,7 +1644,7 @@ export function DifyHitTestResultsList({
                     · {source.content.length} 字符
                   </Typography.Text>
                 </Space>
-                <HitRanking source={source} index={idx} />
+                <HitRanking source={source} />
               </Flex>
 
               <Typography.Paragraph
@@ -1780,7 +1767,7 @@ export function DifyHitTestResultsList({
                     {detailModalSource.source.document_version}
                   </Typography.Text>
                 </Space>
-                <HitRanking source={detailModalSource.source} index={detailModalSource.idx} />
+                <HitRanking source={detailModalSource.source} />
               </Flex>
               <div
                 style={{

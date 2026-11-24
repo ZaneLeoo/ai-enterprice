@@ -43,7 +43,7 @@ import { DraftDocumentPane } from "./KnowledgeMarkdownEditor";
 import { draftMarkdown, parseMarkdown } from "./knowledgeMarkdown";
 import {
   DEFAULT_CHUNKING_CONFIG,
-  DEFAULT_RETRIEVAL_CONFIG,
+  defaultRetrievalConfigForModels,
   filterModelsByPurpose,
   normalizeChunking,
   normalizeRetrieval,
@@ -96,9 +96,6 @@ export function DifyKnowledgeWizard({
   const [embeddingModelId, setEmbeddingModelId] = useState<string | null>(
     () => targetBase?.embedding_model_id ?? resolveDefaultModelId(models, "embedding"),
   );
-  const [analysisModelId, setAnalysisModelId] = useState<string | null>(
-    () => targetBase?.analysis_model_id ?? resolveDefaultModelId(models, "inference"),
-  );
   const [visionModelId, setVisionModelId] = useState<string | null>(() => {
     if (targetBase) return targetBase.vision_model_id ?? null;
     const configured = readStoredDefaultModels().vision ?? null;
@@ -113,10 +110,7 @@ export function DifyKnowledgeWizard({
   const [retrieval, setRetrieval] = useState<KnowledgeRetrievalConfig>(() =>
     targetBase
       ? normalizeRetrieval(targetBase.retrieval_config, targetBase.indexing_technique)
-      : {
-          ...DEFAULT_RETRIEVAL_CONFIG,
-          reranking_model_id: resolveDefaultModelId(models, "rerank"),
-        },
+      : defaultRetrievalConfigForModels(models),
   );
   const [createdBase, setCreatedBase] = useState<KnowledgeBase | null>(targetBase);
   const [createdDoc, setCreatedDoc] = useState<UploadedDocSummary | null>(targetDocument);
@@ -241,7 +235,6 @@ export function DifyKnowledgeWizard({
       indexing_technique: normTech,
       keyword_number: keywordNumber,
       embedding_model_id: normTech === "high_quality" ? embeddingModelId : null,
-      analysis_model_id: analysisModelId,
       vision_model_id: visionModelId,
     };
     const saved = current
@@ -475,9 +468,7 @@ export function DifyKnowledgeWizard({
           <div style={{ marginBottom: 20 }}>
             <KnowledgeProcessingModels
               models={models}
-              analysis={analysisModelId}
               vision={visionModelId}
-              onAnalysisChange={setAnalysisModelId}
               onVisionChange={setVisionModelId}
             />
           </div>
@@ -522,9 +513,7 @@ export function DifyKnowledgeWizard({
               <div>
                 <KnowledgeProcessingModels
                   models={models}
-                  analysis={analysisModelId}
                   vision={visionModelId}
-                  onAnalysisChange={setAnalysisModelId}
                   onVisionChange={setVisionModelId}
                 />
                 <Popconfirm
@@ -600,8 +589,6 @@ export function DifyKnowledgeWizard({
                   }}
                   indexingTechnique={indexingTechnique}
                   models={models}
-                  allowedMethods={["semantic", "hybrid"]}
-                  engineRankWithoutRerank
                 />
               </div>
 

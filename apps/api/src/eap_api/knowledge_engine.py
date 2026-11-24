@@ -128,13 +128,14 @@ async def freeze_models(
     conn: Conn, settings: Settings, base: dict[str, Any], *, publishing: bool
 ) -> dict[str, Any]:
     snapshot: dict[str, Any] = {}
-    purpose = "analysis" if publishing else "vision"
-    model_id = base.get(f"{purpose}_model_id")
-    _, version = await chat_provider(conn, settings, model_id, require_vision=not publishing)
-    snapshot[f"{purpose}_model_id"] = model_id
-    snapshot[f"{purpose}_model_version"] = version
     if publishing:
         snapshot["embedding_model_id"] = base.get("embedding_model_id")
-        _, version = await embedding_settings(conn, settings, base.get("embedding_model_id"))
+        resolved, version = await embedding_settings(conn, settings, base.get("embedding_model_id"))
+        require_embedding(resolved)
         snapshot["embedding_model_version"] = version
+    else:
+        model_id = base.get("vision_model_id")
+        _, version = await chat_provider(conn, settings, model_id, require_vision=True)
+        snapshot["vision_model_id"] = model_id
+        snapshot["vision_model_version"] = version
     return snapshot

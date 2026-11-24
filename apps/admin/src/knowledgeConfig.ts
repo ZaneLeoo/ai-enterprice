@@ -287,3 +287,23 @@ export function resolveDefaultModelId(
   }
   return candidates[0]?.id ?? null;
 }
+
+export function defaultRetrievalConfigForModels(models: Model[]): KnowledgeRetrievalConfig {
+  const rerankModelId = resolveDefaultModelId(models, "rerank");
+  if (rerankModelId) {
+    return {
+      ...DEFAULT_RETRIEVAL_CONFIG,
+      search_method: "hybrid",
+      reranking_mode: "reranking_model",
+      reranking_enable: true,
+      reranking_model_id: rerankModelId,
+    };
+  }
+  return {
+    ...DEFAULT_RETRIEVAL_CONFIG,
+    search_method: "hybrid",
+    reranking_mode: "weighted_score",
+    reranking_enable: false,
+    reranking_model_id: null,
+  };
+}

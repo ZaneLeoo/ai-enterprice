@@ -1,15 +1,47 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_RETRIEVAL_CONFIG } from "./knowledgeConfig";
+import type { Model } from "./catalog";
 import {
+  DEFAULT_CHUNKING_CONFIG,
+  DEFAULT_RETRIEVAL_CONFIG,
+  defaultRetrievalConfigForModels,
+} from "./knowledgeConfig";
+import {
+  ChunkingFieldsEditor,
   DifyHitTestResultsList,
   KnowledgeProcessingModels,
   RetrievalStrategyEditor,
 } from "./KnowledgeWorkbenchParts";
 
+function makeModel(
+  id: string,
+  modelName: string,
+  displayName: string,
+  overrides: Partial<Model["config"]> = {},
+  enabled = true,
+): Model {
+  return {
+    id,
+    display_name: displayName,
+    enabled,
+    current_version: 1,
+    has_key: true,
+    config: {
+      provider: "openai-compatible",
+      model_name: modelName,
+      base_url: "https://api.example.com/v1",
+      thinking: false,
+      temperature: 0.2,
+      timeout_seconds: 30,
+      probe_max_tokens: 64,
+      ...overrides,
+    },
+  };
+}
+
 describe("KnowledgeWorkbenchParts", () => {
-  it("engineRankWithoutRerank 在关闭 Rerank 时禁用 Score 阈值并在开启后启用", () => {
-    const offHtml = renderToStaticMarkup(
+  it("RetrievalStrategyEditor 在 weighted_score 与 reranking_model 模式下均启用 Score 阈值", () => {
+    const weightedHtml = renderToStaticMarkup(
       <RetrievalStrategyEditor
         value={{
           ...DEFAULT_RETRIEVAL_CONFIG,
@@ -19,18 +51,14 @@ describe("KnowledgeWorkbenchParts", () => {
           score_threshold_enabled: true,
         }}
         onChange={() => {}}
-        engineRankWithoutRerank
       />,
     );
 
-    expect(offHtml).toContain(
-      "未启用 Rerank 时按引擎排序返回，不支持分数阈值过滤；开启 Rerank 模型后可启用。",
-    );
-    const offThresholdInputMatch = offHtml.match(/<input[^>]*aria-label="Score 阈值"[^>]*>/);
-    expect(offThresholdInputMatch).not.toBeNull();
-    expect(offThresholdInputMatch?.[0]).toContain("disabled");
+    const weightedThresholdMatch = weightedHtml.match(/<input[^>]*aria-label="Score 阈值"[^>]*>/);
+    expect(weightedThresholdMatch).not.toBeNull();
+    expect(weightedThresholdMatch?.[0]).not.toContain("disabled");
 
-    const onHtml = renderToStaticMarkup(
+    const rerankHtml = renderToStaticMarkup(
       <RetrievalStrategyEditor
         value={{
           ...DEFAULT_RETRIEVAL_CONFIG,
@@ -40,17 +68,15 @@ describe("KnowledgeWorkbenchParts", () => {
           score_threshold_enabled: true,
         }}
         onChange={() => {}}
-        engineRankWithoutRerank
       />,
     );
 
-    expect(onHtml).not.toContain("未启用 Rerank 时按引擎排序返回，不支持分数阈值过滤");
-    const thresholdInputMatch = onHtml.match(/<input[^>]*aria-label="Score 阈值"[^>]*>/);
-    expect(thresholdInputMatch).not.toBeNull();
-    expect(thresholdInputMatch?.[0]).not.toContain("disabled");
+    const rerankThresholdMatch = rerankHtml.match(/<input[^>]*aria-label="Score 阈值"[^>]*>/);
+    expect(rerankThresholdMatch).not.toBeNull();
+    expect(rerankThresholdMatch?.[0]).not.toContain("disabled");
   });
 
-  it("DifyHitTestResultsList 对 ranking=engine_rank 且 score=null 的命中渲染引擎排序 #1", () => {
+  it("DifyHitTestResultsList 渲染真实 SCORE 分数条而非引擎排序", () => {
     const html = renderToStaticMarkup(
       <DifyHitTestResultsList
         result={{
@@ -65,7 +91,7 @@ describe("KnowledgeWorkbenchParts", () => {
                 reranking_mode: "weighted_score",
               },
               reranking_applied: false,
-              threshold_applied: false,
+              threshold_applied: true,
               fallback_reason: null,
             },
           ],
@@ -77,31 +103,71 @@ describe("KnowledgeWorkbenchParts", () => {
               document_version: 1,
               ordinal: 0,
               content: "主轴温升异常排查步骤。",
-              score: null,
-              ranking: "engine_rank",
+              score: 0.87,
+              ranking: "similarity",
             },
           ],
         }}
       />,
     );
 
-    expect(html).toContain("引擎排序 #1");
-    expect(html).not.toContain("SCORE");
+    expect(html).toContain("SCORE");
+    expect(html).toContain("0.87");
+    expect(html).not.toContain("引擎排序");
   });
 
-  it("KnowledgeProcessingModels 未选视觉模型时展示扫描件与流程图友好提示", () => {
+  it("ChunkingFieldsEditor 在 generalOnly 时禁用父子分段并展示提示文案", () => {
     const html = renderToStaticMarkup(
-      <KnowledgeProcessingModels
-        models={[]}
-        analysis={null}
-        vision={null}
-        onAnalysisChange={() => {}}
-        onVisionChange={() => {}}
-      />,
+      <ChunkingFieldsEditor value={DEFAULT_CHUNKING_CONFIG} onChange={() => {}} generalOnly />,
     );
 
+    expect(html).toContain("父子分段");
+    expect(html).toContain("暂不支持");
+    expect(html).toContain("结构化文档工作台当前仅支持通用分段，父子分段留待后续版本支持");
+    const disabledMatch = html.match(/<button[^>]*aria-disabled="true"[^>]*>/);
+    expect(disabledMatch).not.toBeNull();
+    expect(disabledMatch?.[0]).toContain("disabled");
+  });
+
+  it("KnowledgeProcessingModels 不再渲染文字分析模型，保留可选图片描述模型与友好提示", () => {
+    const html = renderToStaticMarkup(
+      <KnowledgeProcessingModels models={[]} vision={null} onVisionChange={() => {}} />,
+    );
+
+    expect(html).not.toContain("文字分析模型");
+    expect(html).toContain("图片描述模型（可选）");
     expect(html).toContain(
       "未配置视觉模型时仅支持提取原生电子文本与表格；若上传扫描件 PDF 或需识别流程图，请配置视觉模型。",
     );
+  });
+
+  it("defaultRetrievalConfigForModels 存在启用 Rerank 模型时默认开启 reranking_model，否则回退 weighted_score", () => {
+    const enabledRerank = makeModel("rerank-1", "Qwen/Qwen3-Reranker-4B", "Rerank 模型", {
+      purpose: "rerank",
+      vision: false,
+    });
+    const disabledRerank = makeModel(
+      "rerank-2",
+      "bge-reranker",
+      "已停用 Rerank",
+      { purpose: "rerank", vision: false },
+      false,
+    );
+    const chatOnly = makeModel("chat-1", "deepseek-chat", "推理模型", {
+      purpose: "inference",
+      vision: false,
+    });
+
+    const withRerank = defaultRetrievalConfigForModels([chatOnly, enabledRerank]);
+    expect(withRerank.search_method).toBe("hybrid");
+    expect(withRerank.reranking_mode).toBe("reranking_model");
+    expect(withRerank.reranking_enable).toBe(true);
+    expect(withRerank.reranking_model_id).toBe("rerank-1");
+
+    const withoutRerank = defaultRetrievalConfigForModels([chatOnly, disabledRerank]);
+    expect(withoutRerank.search_method).toBe("hybrid");
+    expect(withoutRerank.reranking_mode).toBe("weighted_score");
+    expect(withoutRerank.reranking_enable).toBe(false);
+    expect(withoutRerank.reranking_model_id).toBeNull();
   });
 });
