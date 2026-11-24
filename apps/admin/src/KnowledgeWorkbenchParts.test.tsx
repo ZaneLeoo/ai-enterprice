@@ -218,4 +218,54 @@ describe("KnowledgeWorkbenchParts", () => {
     );
     expect(allIndexed).toBe("");
   });
+
+  it("ChunkingFieldsEditor 渲染 AI切片推荐按钮（PencilSparkles 图标）、禁用态与推荐结果卡片", () => {
+    const htmlDisabled = renderToStaticMarkup(
+      <ChunkingFieldsEditor
+        headerTitle="分段设置"
+        value={DEFAULT_CHUNKING_CONFIG}
+        onChange={() => {}}
+        recommendDisabled
+        onRecommend={() => {}}
+      />,
+    );
+    expect(htmlDisabled).toContain("分段设置");
+    expect(htmlDisabled).toContain("AI切片推荐");
+    expect(htmlDisabled).toContain("lucide-pencil-sparkles");
+    expect(htmlDisabled).toMatch(/<button[^>]*disabled=""[^>]*>[\s\S]*?AI切片推荐/);
+
+    const recommendation = {
+      document_type: "设备运维手册",
+      reason: "包含丰富的操作步骤和参数表格，建议保持完整表格与步骤分段。",
+      model_name: "硅基流动 · DeepSeek-V4.1-Flash",
+      chunking_config: {
+        ...DEFAULT_CHUNKING_CONFIG,
+        max_chunk_chars: 1200,
+        chunk_overlap: 150,
+      },
+    };
+
+    const htmlWithRec = renderToStaticMarkup(
+      <ChunkingFieldsEditor
+        headerTitle="分段设置"
+        value={DEFAULT_CHUNKING_CONFIG}
+        onChange={() => {}}
+        onRecommend={() => {}}
+        recommendation={recommendation}
+        onApplyRecommendation={() => {}}
+        canUndoRecommendation
+        onUndoRecommendation={() => {}}
+      />,
+    );
+
+    expect(htmlWithRec).toContain("设备运维手册");
+    expect(htmlWithRec).toContain("包含丰富的操作步骤和参数表格，建议保持完整表格与步骤分段。");
+    expect(htmlWithRec).toContain("硅基流动 · DeepSeek-V4.1-Flash");
+    expect(htmlWithRec).toContain("分段标识符：\\n\\n");
+    expect(htmlWithRec).toContain("最大长度：1200 字符");
+    expect(htmlWithRec).toContain("重叠：150 字符");
+    expect(htmlWithRec).toContain("预处理：清理连续空白");
+    expect(htmlWithRec).toContain("应用推荐");
+    expect(htmlWithRec).toContain("撤销恢复原参数");
+  });
 });

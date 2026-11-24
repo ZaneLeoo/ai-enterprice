@@ -16,9 +16,12 @@ import {
   Slider,
   Space,
   Switch,
+  Tag,
+  Tooltip,
   Typography,
 } from "antd";
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   Coins,
@@ -30,6 +33,7 @@ import {
   Layers,
   PanelRightClose,
   PanelRightOpen,
+  PencilSparkles,
   RefreshCw,
   RotateCcw,
   Save,
@@ -39,6 +43,7 @@ import {
   Sparkles,
   Target,
   TextSearch,
+  Undo2,
   Zap,
 } from "lucide-react";
 import type {
@@ -182,6 +187,21 @@ function HitRanking({ source }: { source: HitSource }) {
   return <DifyScoreBar score={source.score ?? 0} />;
 }
 
+export type ChunkingRecommendationResult = {
+  document_type: string;
+  reason: string;
+  chunking_config: KnowledgeChunkingConfig;
+  model_name: string;
+};
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function formatPreprocessingSummary(config: KnowledgeChunkingConfig): string {
+  const parts: string[] = [];
+  if (config.remove_extra_spaces) parts.push("清理连续空白");
+  if (config.remove_urls_emails) parts.push("删除 URL/邮箱");
+  return parts.length > 0 ? parts.join(" · ") : "保留原格式";
+}
+
 export function ChunkingFieldsEditor({
   value,
   onChange,
@@ -189,6 +209,16 @@ export function ChunkingFieldsEditor({
   onReset,
   loadingPreview = false,
   generalOnly = false,
+  headerTitle,
+  onRecommend,
+  recommendDisabled = false,
+  recommendDisabledReason = "请等待文档解析完成后使用",
+  recommendLoading = false,
+  recommendation = null,
+  recommendError = null,
+  onApplyRecommendation,
+  canUndoRecommendation = false,
+  onUndoRecommendation,
 }: {
   value: KnowledgeChunkingConfig;
   onChange: (next: KnowledgeChunkingConfig) => void;
@@ -196,6 +226,16 @@ export function ChunkingFieldsEditor({
   onReset?: () => void;
   loadingPreview?: boolean;
   generalOnly?: boolean;
+  headerTitle?: string | undefined;
+  onRecommend?: (() => void) | undefined;
+  recommendDisabled?: boolean | undefined;
+  recommendDisabledReason?: string | undefined;
+  recommendLoading?: boolean | undefined;
+  recommendation?: ChunkingRecommendationResult | null | undefined;
+  recommendError?: string | null | undefined;
+  onApplyRecommendation?: (() => void) | undefined;
+  canUndoRecommendation?: boolean | undefined;
+  onUndoRecommendation?: (() => void) | undefined;
 }) {
   const sepText = encodeSeparator(value.separator);
   const parentSepText = encodeSeparator(value.parent_separator ?? "\n\n");
@@ -204,6 +244,97 @@ export function ChunkingFieldsEditor({
 
   return (
     <Flex vertical gap={10}>
+      {(headerTitle || onRecommend) && (
+        <Flex justify="space-between" align="center" wrap="wrap" gap={8}>
+          <Typography.Text strong style={{ fontSize: 14 }}>
+            {headerTitle ?? "分段设置"}
+          </Typography.Text>
+          {onRecommend && (
+            <Tooltip title={recommendDisabled ? recommendDisabledReason : undefined}>
+              <span style={{ display: "inline-flex" }}>
+                <Button
+                  size="small"
+                  icon={<PencilSparkles size={14} />}
+                  loading={recommendLoading}
+                  disabled={recommendDisabled}
+                  onClick={onRecommend}
+                >
+                  AI切片推荐
+                </Button>
+              </span>
+            </Tooltip>
+          )}
+        </Flex>
+      )}
+
+      {recommendError && <Alert type="error" showIcon title={recommendError} />}
+
+      {recommendation && (
+        <div
+          role="region"
+          aria-label="AI切片推荐结果"
+          style={{
+            background: "#f5f8ff",
+            border: "1px solid #d1e0ff",
+            borderRadius: 10,
+            padding: "10px 12px",
+          }}
+        >
+          <Flex vertical gap={8}>
+            <Flex justify="space-between" align="center" wrap="wrap" gap={8}>
+              <Space size={6} wrap>
+                <Tag color="blue" style={{ margin: 0, fontWeight: 600 }}>
+                  {recommendation.document_type}
+                </Tag>
+                <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
+                  {recommendation.model_name}
+                </Typography.Text>
+              </Space>
+              <Space size={6} wrap>
+                {canUndoRecommendation && onUndoRecommendation && (
+                  <Button
+                    size="small"
+                    icon={<Undo2 size={12} />}
+                    disabled={loadingPreview}
+                    onClick={onUndoRecommendation}
+                  >
+                    撤销恢复原参数
+                  </Button>
+                )}
+                {onApplyRecommendation && (
+                  <Button
+                    size="small"
+                    type="primary"
+                    icon={<Check size={12} />}
+                    loading={loadingPreview}
+                    onClick={onApplyRecommendation}
+                  >
+                    应用推荐
+                  </Button>
+                )}
+              </Space>
+            </Flex>
+            <Typography.Text style={{ fontSize: 12.5, color: "#1d2939", lineHeight: 1.55 }}>
+              {recommendation.reason}
+            </Typography.Text>
+            <Flex wrap="wrap" gap={6}>
+              <span className="eap-meta-pill">
+                分段标识符：{encodeSeparator(recommendation.chunking_config.separator)}
+              </span>
+              <span className="eap-meta-pill">
+                最大长度：{recommendation.chunking_config.max_chunk_chars} 字符
+              </span>
+              <span className="eap-meta-pill">
+                重叠：{recommendation.chunking_config.chunk_overlap} 字符
+              </span>
+              <span className="eap-meta-pill">
+                预处理：{formatPreprocessingSummary(recommendation.chunking_config)}
+              </span>
+            </Flex>
+          </Flex>
+        </div>
+      )}
+
       {/* Accordion Card 1: General Chunking */}
       <div className={`eap-dify-accordion-card ${!isParentChild ? "is-active" : ""}`}>
         <button
@@ -1921,6 +2052,15 @@ export function ChunkPreviewWorkbench({
   onRunPreview,
   onSaveAsBaseDefault,
   onRebuildSelectedDoc,
+  onRecommend,
+  recommendDisabled = false,
+  recommendDisabledReason = "请等待文档解析完成后使用",
+  recommendLoading = false,
+  recommendation = null,
+  recommendError = null,
+  onApplyRecommendation,
+  canUndoRecommendation = false,
+  onUndoRecommendation,
 }: {
   readyDocs: { id: string; title: string; current_version: number }[];
   sourceMode: "document" | "text";
@@ -1938,6 +2078,15 @@ export function ChunkPreviewWorkbench({
   onRunPreview: () => void;
   onSaveAsBaseDefault: () => void;
   onRebuildSelectedDoc: () => void;
+  onRecommend?: () => void;
+  recommendDisabled?: boolean;
+  recommendDisabledReason?: string;
+  recommendLoading?: boolean;
+  recommendation?: ChunkingRecommendationResult | null;
+  recommendError?: string | null;
+  onApplyRecommendation?: () => void;
+  canUndoRecommendation?: boolean;
+  onUndoRecommendation?: () => void;
 }) {
   return (
     <Flex vertical gap={14}>
@@ -2034,6 +2183,15 @@ export function ChunkPreviewWorkbench({
           onPreview={onRunPreview}
           onReset={() => onConfigChange({ ...DEFAULT_CHUNKING_CONFIG })}
           loadingPreview={loadingPreview}
+          onRecommend={onRecommend ?? undefined}
+          recommendDisabled={recommendDisabled}
+          recommendDisabledReason={recommendDisabledReason}
+          recommendLoading={recommendLoading}
+          recommendation={recommendation}
+          recommendError={recommendError}
+          onApplyRecommendation={onApplyRecommendation}
+          canUndoRecommendation={canUndoRecommendation}
+          onUndoRecommendation={onUndoRecommendation}
         />
       </div>
 

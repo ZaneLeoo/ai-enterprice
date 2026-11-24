@@ -35,6 +35,7 @@ import type {
 } from "./catalog";
 import {
   ChunkingFieldsEditor,
+  type ChunkingRecommendationResult,
   IndexingTechniqueEditor,
   KnowledgeProcessingModels,
   RetrievalStrategyEditor,
@@ -120,6 +121,10 @@ export function DifyKnowledgeWizard({
   const [rechunking, setRechunking] = useState(false);
   const [parsing, setParsing] = useState(false);
   const [describingAssetId, setDescribingAssetId] = useState<string | null>(null);
+  const [recommending, setRecommending] = useState(false);
+  const [recommendation, setRecommendation] = useState<ChunkingRecommendationResult | null>(null);
+  const [recommendError, setRecommendError] = useState<string | null>(null);
+  const [previousChunking, setPreviousChunking] = useState<KnowledgeChunkingConfig | null>(null);
   const [splitPct, setSplitPct] = useState(50);
   const splitRef = useRef<HTMLDivElement | null>(null);
   const previewFile = fileList[0]?.originFileObj;
@@ -144,6 +149,9 @@ export function DifyKnowledgeWizard({
     setDraft(null);
     setMarkdown(null);
     setPreviewError(null);
+    setRecommendation(null);
+    setRecommendError(null);
+    setPreviousChunking(null);
     const f = nextFiles[0]?.originFileObj;
     if (f) {
       const baseTitle = f.name.replace(/\.[^.]+$/, "");
@@ -214,7 +222,9 @@ export function DifyKnowledgeWizard({
     };
   }, [step, draftPath, waitingForDraft]);
 
-  async function saveBaseConfiguration(): Promise<KnowledgeBase> {
+  async function saveBaseConfiguration(
+    overrideChunking?: KnowledgeChunkingConfig,
+  ): Promise<KnowledgeBase> {
     const fileObj = fileList[0]?.originFileObj;
     if (!fileObj && mode !== "edit_doc") throw new Error("请先选择文件。");
     const finalTitle = (
@@ -223,7 +233,7 @@ export function DifyKnowledgeWizard({
       targetDocument?.title ||
       "未命名文档"
     ).slice(0, 100);
-    const normChunking = normalizeChunking(chunking);
+    const normChunking = normalizeChunking(overrideChunking ?? chunking);
     const normTech: KnowledgeIndexingTechnique = "high_quality";
     const current = createdBase ?? targetBase;
     const payload = {
@@ -251,14 +261,14 @@ export function DifyKnowledgeWizard({
     return saved;
   }
 
-  async function refreshChunks() {
+  async function refreshChunks(overrideConfig?: KnowledgeChunkingConfig) {
     if (!createdBase || !draft || previewLoading) return;
     setPreviewError(null);
     setRechunking(true);
     try {
-      const config = normalizeChunking(chunking);
+      const config = normalizeChunking(overrideConfig ?? chunking);
       const parsed = parseMarkdown(markdownText, draft);
-      await saveBaseConfiguration();
+      await saveBaseConfiguration(config);
       const updated = await adminApi<KnowledgeDraft>(
         `/knowledge-bases/${createdBase.id}/documents/${draft.document_id}/draft/content`,
         {
@@ -279,6 +289,45 @@ export function DifyKnowledgeWizard({
     } finally {
       setRechunking(false);
     }
+  }
+
+  async function requestChunkingRecommendation() {
+    if (!createdBase || !draft || previewLoading || !markdownText.trim() || recommending) return;
+    setRecommending(true);
+    setRecommendError(null);
+    try {
+      const result = await adminApi<ChunkingRecommendationResult>(
+        `/knowledge-bases/${createdBase.id}/documents/${draft.document_id}/chunking-recommendation`,
+        {
+          method: "POST",
+          body: JSON.stringify({ markdown: markdownText }),
+        },
+      );
+      setRecommendation({
+        ...result,
+        chunking_config: normalizeChunking({ ...result.chunking_config, mode: "general" }),
+      });
+    } catch (error) {
+      setRecommendError(describeError(error));
+    } finally {
+      setRecommending(false);
+    }
+  }
+
+  function applyChunkingRecommendation() {
+    if (!recommendation) return;
+    const nextConfig = normalizeChunking({ ...recommendation.chunking_config, mode: "general" });
+    setPreviousChunking((prev) => prev ?? normalizeChunking(chunking));
+    setChunking(nextConfig);
+    void refreshChunks(nextConfig);
+  }
+
+  function undoChunkingRecommendation() {
+    if (!previousChunking) return;
+    const prevConfig = normalizeChunking({ ...previousChunking, mode: "general" });
+    setPreviousChunking(null);
+    setChunking(prevConfig);
+    void refreshChunks(prevConfig);
   }
 
   async function describeSingleImage(assetId: string) {
@@ -317,6 +366,9 @@ export function DifyKnowledgeWizard({
         }),
       });
       setMarkdown(null);
+      setRecommendation(null);
+      setRecommendError(null);
+      setPreviousChunking(null);
       setDraft({
         ...draft,
         status: "queued",
@@ -526,13 +578,8 @@ export function DifyKnowledgeWizard({
                 </Popconfirm>
               </div>
               <div>
-                <Typography.Text
-                  strong
-                  style={{ fontSize: 14, display: "block", marginBottom: 10 }}
-                >
-                  分段设置
-                </Typography.Text>
                 <ChunkingFieldsEditor
+                  headerTitle="分段设置"
                   value={chunking}
                   onChange={(next) => {
                     setChunking({ ...next, mode: "general" });
@@ -544,6 +591,17 @@ export function DifyKnowledgeWizard({
                   }}
                   loadingPreview={previewLoading}
                   generalOnly
+                  onRecommend={() => void requestChunkingRecommendation()}
+                  recommendDisabled={
+                    !createdBase || !draft || previewLoading || !markdownText.trim()
+                  }
+                  recommendDisabledReason="请等待文档解析完成后使用"
+                  recommendLoading={recommending}
+                  recommendation={recommendation}
+                  recommendError={recommendError}
+                  onApplyRecommendation={applyChunkingRecommendation}
+                  canUndoRecommendation={Boolean(previousChunking)}
+                  onUndoRecommendation={undoChunkingRecommendation}
                 />
               </div>
 

@@ -444,6 +444,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/admin/knowledge-bases/{base_id}/documents/{document_id}/chunking-recommendation": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Recommend Document Chunking */
+    post: operations["recommend_document_chunking_api_v1_admin_knowledge_bases__base_id__documents__document_id__chunking_recommendation_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/admin/knowledge-bases/{base_id}/documents/{document_id}/draft": {
     parameters: {
       query?: never;
@@ -3048,6 +3065,66 @@ export interface components {
        * @default
        */
       separator?: string;
+    };
+    /** ChunkingDocumentMetrics */
+    ChunkingDocumentMetrics: {
+      /** Article Clause Count */
+      article_clause_count: number;
+      /** Double Newline Count */
+      double_newline_count: number;
+      /** Double To Single Newline Ratio */
+      double_to_single_newline_ratio: number;
+      /** Faq Marker Count */
+      faq_marker_count: number;
+      /** Heading Count */
+      heading_count: number;
+      /** Headings */
+      headings?: components["schemas"]["ChunkingHeadingItem"][];
+      /** Hr Separator Count */
+      hr_separator_count: number;
+      /** Max Table Chars */
+      max_table_chars: number;
+      /** Section Count */
+      section_count: number;
+      /** Section Median Chars */
+      section_median_chars: number;
+      /** Section P90 Chars */
+      section_p90_chars: number;
+      /** Single Newline Count */
+      single_newline_count: number;
+      /** Table Char Ratio */
+      table_char_ratio: number;
+      /** Table Count */
+      table_count: number;
+      /** Total Chars */
+      total_chars: number;
+      /** Url Or Email Count */
+      url_or_email_count: number;
+    };
+    /** ChunkingHeadingItem */
+    ChunkingHeadingItem: {
+      /** Level */
+      level: number;
+      /** Text */
+      text: string;
+    };
+    /** ChunkingRecommendationInput */
+    ChunkingRecommendationInput: {
+      /** Markdown */
+      markdown?: string | null;
+      /** Model Id */
+      model_id?: string | null;
+    };
+    /** ChunkingRecommendationView */
+    ChunkingRecommendationView: {
+      chunking_config: components["schemas"]["ChunkingConfig"];
+      /** Document Type */
+      document_type: string;
+      metrics: components["schemas"]["ChunkingDocumentMetrics"];
+      /** Model Name */
+      model_name: string;
+      /** Reason */
+      reason: string;
     };
     /** ChunkPage */
     ChunkPage: {
@@ -10954,6 +11031,114 @@ export interface operations {
           "application/json": {
             [key: string]: unknown;
           };
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  recommend_document_chunking_api_v1_admin_knowledge_bases__base_id__documents__document_id__chunking_recommendation_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        base_id: string;
+        document_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ChunkingRecommendationInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ChunkingRecommendationView"];
         };
       };
       /** @description Bad Request */

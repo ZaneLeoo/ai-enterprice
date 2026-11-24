@@ -1347,4 +1347,21 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 
 - **验证**：
   - **离线门禁**：补齐 `_InMemoryTokenizer` 无 `/tmp` 单测、标题传播/MCP 精简载荷单测与 `0050` 迁移元信息单测；全量 `pnpm check` 退出码 `0`（契约、ESLint 0 警告、Prettier、TypeScript、Vitest 25 文件 / **144 项**、桌面 6 项、Ruff、Pyright strict 0 错、API pytest **550 项**）。
-  - **移除后容器与资源验证**：`docker compose --profile sandbox up -d --build --remove-orphans --wait` 移除 `eap-dev-rag-1` 并自动升级至 `0050_drop_legacy_release_columns`；`scripts/verify-compose.ps1` 退出码 `0`（8 容器全部 `healthy`）；全栈空闲内存由 ~1,048.5 MiB 降至 **~684.1 MiB**（另省 2–4 GiB 峰值内存与 **`4.95 GB`** 镜像体积）；只读 `mcp-knowledge` 容器移除后检索冒烟通过（AC37 Q23 `0.9992`、三文档 `ERR-512` `0.9985`）；全仓代码旧符号 0 残留。提交可通过 `git log -1 --oneline -- docs/rag-pg-unified-evaluation-2026-11-24.md` 查询。
+  - **移除后容器与资源验证**：`docker compose --profile sandbox up -d --build --remove-orphans --wait` 移除 `eap-dev-rag-1` 并自动升级至 `0050_drop_legacy_release_columns`；`scripts/verify-compose.ps1` 退出码 `0`（8 容器全部 `healthy`）；全栈空闲内存由 ~1,048.5 MiB 降至 **~684.1 MiB**（另省 2–4 GiB 峰值内存与 **`4.95 GB`** 镜像体积）；只读 `mcp-knowledge` 容器移除后检索冒烟通过（AC37 Q23 `0.9992`、三文档 `ERR-512` `0.9985`）；全仓代码旧符号 0 残留。提交为 `57a73cd`。
+
+## IMP-128 知识库重构阶段 7：管理后台「AI切片推荐」全篇结构体检、分层抽样与一键应用/撤销闭环
+
+2026-11-24，在阶段 6（`57a73cd`）获验收通过后，按负责人拍板的 UI 规范与采样算法独立交付阶段 7「AI切片推荐」能力：
+
+1. **后端 1ms 结构体检、跳过目录分层抽样与严格夹逼推荐引擎（`apps/api/src/eap_api/knowledge_chunking_recommend.py` / `knowledge_workflow.py` / `document_parsing/vision.py`）**：
+   - 新增受鉴权接口 `POST /api/v1/admin/knowledge-bases/{base_id}/documents/{document_id}/chunking-recommendation`（只读分析、绝不修改原文或草稿，支持传入未保存草稿 `markdown` 或自动读取已解析草稿 / `knowledge_document_versions.extracted_storage_key`）；
+   - `analyze_document_structure()` 在 ~1ms 内计算全篇总字符数、ATX 标题骨架（忽略代码块内伪标题，上限 30 条）、小节长度中位数与 P90、`\n\n` 与 `\n` 数量比、Markdown GFM 表格数/字符占比/最大单表字符数（不将表格分隔行误计为水平线）以及 FAQ、条款编号（`第X条/章`）、水平分隔线与 URL/邮箱计数；
+   - `sample_document_segments()` 识别并跳过前部目录页（`目录` 标题及连续点线/页码行）后，对长文档按 `15% / 50% / 85%` 各抽取 ~600 字符正文（短文档直取全文），总 Prompt 控制在 ~3,000 字符内；
+   - `resolve_recommendation_model()` 按「显式 `model_id` → 系统默认 `llm` → 已启用推理模型」顺序解析，遵循 `model_allowed_hosts` SSRF 白名单、关闭深度思考、`temperature=0`，无可用推理模型时抛出 `ControlError(422, "knowledge_recommendation_model_unavailable", ...)`；`sanitize_recommendation()` 对模型 JSON 输出做严格校验与安全夹逼（强制 `mode="general"`、`max_chunk_chars ∈ [100, 4000]`、`chunk_overlap ∈ [0, min(1000, max_chunk_chars // 2)]`、转义分隔符规范化及 NUL/超长回退）。
+2. **管理后台 `AI切片推荐`（`PencilSparkles`）与实时应用/撤销交互（`KnowledgeWorkbenchParts.tsx` / `KnowledgeWizard.tsx` / `KnowledgePanel.tsx`）**：
+   - 在 `ChunkingFieldsEditor` 标题栏右侧集成固定文案 **`AI切片推荐`** 与 `lucide-react` **`PencilSparkles`** 图标按钮，统一覆盖向导第 2 步、文档草稿编辑器与独立「分段预览与调优」抽屉；文档尚未解析完成无正文时按钮禁用并悬浮提示「请等待文档解析完成后使用」；
+   - 点击后展示紧凑推荐卡片（文档类型标签、模型名称、一句话中文推荐理由及分隔符/最大长度/重叠/预处理摘要），点击「应用推荐」将参数填入表单并立即触发右侧切片预览刷新（显式透传最新配置避免闭包陈旧值），同时提供一键「撤销恢复原参数」回退原参数并同步刷新预览。
+
+- **验证**：
+  - **离线门禁**：重新生成 `@eap/contracts`；新增 `apps/api/tests/test_knowledge_chunking_recommend.py`（6 项）并在 `apps/admin/src/KnowledgeWorkbenchParts.test.tsx` 补齐 `AI切片推荐`、`lucide-pencil-sparkles` 图标、禁用态与推荐结果卡断言；全量 `pnpm check` 退出码 `0`（契约、ESLint 0 警告、Prettier、TypeScript strict、Vitest 25 文件 / **145 项**、桌面 6 项、Ruff、Pyright strict 0 错、API pytest **556 项**）。
+  - **容器与真实浏览器多文档验收**：重建 `api`/`worker`/`mcp-knowledge`/`admin` 并通过 `scripts/verify-compose.ps1`；首轮实测捕获并即时修复 `knowledge_workflow.py` 中 `extracted_storage_key` 误查 `knowledge_documents` 导致的 500（改为 `LEFT JOIN knowledge_document_versions`）；修复重建后在 `http://127.0.0.1:8080/` 对 2 篇真实企业文档完成全闭环实测并补测 15 页 AC37 长手册：① `QH-CNC-850运维手册_src.pdf`（`4.62s`）识别为「设备运维手册」推荐 `1000 / 120 / \n\n`，应用后预览由 9 块刷新为 **7 块**，撤销后无损还原 `800 / 100` 与 9 块；② `员工差旅与费用报销制度_2026.docx`（`1.89s`）差异化识别为「差旅报销制度」推荐 `800 / 100 / \n\n`，应用后刷新预览并展示「撤销恢复原参数」；③ 15 页 `AC37-maintenance-manual.pdf`（`10,437` 字符、13 表、表格占比 `40.6%`，`1.72s`）经前/中/后三段抽样识别为「设备维修手册」推荐 `1200 / 120 / \n\n`；全程 0 控制台报错、0 HTTP 4xx/5xx。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/knowledge_chunking_recommend.py` 查询。

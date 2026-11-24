@@ -41,7 +41,7 @@ import {
   Target,
 } from "lucide-react";
 import type { UploadFile } from "antd";
-import { adminApi } from "./api";
+import { adminApi, describeError } from "./api";
 import { PanelBoundary } from "./PanelBoundary";
 import { useAdminPage, useResourceQuery } from "./pagination";
 import { ResourcePager, ResourceStatus } from "./ResourceListParts";
@@ -54,6 +54,7 @@ import type {
 } from "./catalog";
 import {
   ChunkingFieldsEditor,
+  type ChunkingRecommendationResult,
   ChunkPreviewWorkbench,
   DifyHitTestPromptBox,
   DifyHitTestResultsList,
@@ -178,6 +179,13 @@ export function KnowledgePanel({
   const [previewConfig, setPreviewConfig] =
     useState<KnowledgeChunkingConfig>(DEFAULT_CHUNKING_CONFIG);
   const [previewPage, setPreviewPage] = useState<ChunkPageResponse | null>(null);
+  const [previewRecommending, setPreviewRecommending] = useState(false);
+  const [previewRecommendation, setPreviewRecommendation] =
+    useState<ChunkingRecommendationResult | null>(null);
+  const [previewRecommendError, setPreviewRecommendError] = useState<string | null>(null);
+  const [previewPrevChunking, setPreviewPrevChunking] = useState<KnowledgeChunkingConfig | null>(
+    null,
+  );
   const [testRetrieval, setTestRetrieval] =
     useState<KnowledgeRetrievalConfig>(DEFAULT_RETRIEVAL_CONFIG);
   const [retrievalModalOpen, setRetrievalModalOpen] = useState(false);
@@ -410,19 +418,20 @@ export function KnowledgePanel({
     }
     setPreviewOpen(true);
   }
-  async function runChunkPreview() {
+  async function runChunkPreview(overrideConfig?: KnowledgeChunkingConfig) {
     if (!base) return;
+    const effective = normalizeChunking(overrideConfig ?? previewConfig);
     await read("knowledge-chunk-preview", async () => {
       const body =
         previewMode === "document"
           ? {
               document_id: previewDocId,
-              chunking_config: normalizeChunking(previewConfig),
+              chunking_config: effective,
               limit: 20,
             }
           : {
               text: previewText,
-              chunking_config: normalizeChunking(previewConfig),
+              chunking_config: effective,
               limit: 20,
             };
       const res = await adminApi<ChunkPageResponse>(`${path}/chunk-preview`, {
@@ -431,6 +440,42 @@ export function KnowledgePanel({
       });
       setPreviewPage(res);
     });
+  }
+  async function requestPreviewRecommendation() {
+    if (!base || previewMode !== "document" || !previewDocId || previewRecommending) return;
+    setPreviewRecommending(true);
+    setPreviewRecommendError(null);
+    try {
+      const result = await adminApi<ChunkingRecommendationResult>(
+        `${path}/documents/${previewDocId}/chunking-recommendation`,
+        { method: "POST", body: JSON.stringify({}) },
+      );
+      setPreviewRecommendation({
+        ...result,
+        chunking_config: normalizeChunking({ ...result.chunking_config, mode: "general" }),
+      });
+    } catch (error) {
+      setPreviewRecommendError(describeError(error));
+    } finally {
+      setPreviewRecommending(false);
+    }
+  }
+  function applyPreviewRecommendation() {
+    if (!previewRecommendation) return;
+    const nextConfig = normalizeChunking({
+      ...previewRecommendation.chunking_config,
+      mode: "general",
+    });
+    setPreviewPrevChunking((prev) => prev ?? normalizeChunking(previewConfig));
+    setPreviewConfig(nextConfig);
+    void runChunkPreview(nextConfig);
+  }
+  function undoPreviewRecommendation() {
+    if (!previewPrevChunking) return;
+    const prevConfig = normalizeChunking(previewPrevChunking);
+    setPreviewPrevChunking(null);
+    setPreviewConfig(prevConfig);
+    void runChunkPreview(prevConfig);
   }
   const activeDocuments = documents.filter((doc) => doc.status !== "deleted");
   const republishDocs = activeDocuments.filter((doc) => Boolean(doc.needs_republish));
@@ -1901,7 +1946,12 @@ export function KnowledgePanel({
             </Space>
           }
           open
-          onClose={() => setPreviewOpen(false)}
+          onClose={() => {
+            setPreviewOpen(false);
+            setPreviewRecommendation(null);
+            setPreviewRecommendError(null);
+            setPreviewPrevChunking(null);
+          }}
           size="large"
           destroyOnHidden
         >
@@ -1911,11 +1961,17 @@ export function KnowledgePanel({
             onSourceModeChange={(mode) => {
               setPreviewMode(mode);
               setPreviewPage(null);
+              setPreviewRecommendation(null);
+              setPreviewRecommendError(null);
+              setPreviewPrevChunking(null);
             }}
             selectedDocId={previewDocId}
             onSelectDocId={(id) => {
               setPreviewDocId(id);
               setPreviewPage(null);
+              setPreviewRecommendation(null);
+              setPreviewRecommendError(null);
+              setPreviewPrevChunking(null);
             }}
             sampleText={previewText}
             onSampleTextChange={setPreviewText}
@@ -1926,6 +1982,15 @@ export function KnowledgePanel({
             savingDefault={busy === "knowledge-save-chunking"}
             rebuildingDoc={busy === "knowledge-index-custom"}
             onRunPreview={() => void runChunkPreview()}
+            onRecommend={() => void requestPreviewRecommendation()}
+            recommendDisabled={previewMode !== "document" || !previewDocId}
+            recommendDisabledReason="请等待文档解析完成后使用"
+            recommendLoading={previewRecommending}
+            recommendation={previewRecommendation}
+            recommendError={previewRecommendError}
+            onApplyRecommendation={applyPreviewRecommendation}
+            canUndoRecommendation={Boolean(previewPrevChunking)}
+            onUndoRecommendation={undoPreviewRecommendation}
             onSaveAsBaseDefault={() =>
               void action(
                 "knowledge-save-chunking",

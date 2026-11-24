@@ -135,6 +135,11 @@ def _extract_choice_text(choice: dict[str, Any]) -> str:
     return ""
 
 
+thinking_extra_fields = _thinking_extra_fields
+validate_provider_url = _validate_provider_url
+extract_choice_text = _extract_choice_text
+
+
 async def _post_vision_completion(
     client: httpx.AsyncClient,
     endpoint: str,

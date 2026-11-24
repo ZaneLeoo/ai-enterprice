@@ -23,6 +23,12 @@ from eap_api.knowledge_base import (
     tenant_id,
 )
 from eap_api.knowledge_chunking import chunker_fingerprint
+from eap_api.knowledge_chunking_recommend import (
+    ChunkingRecommendationInput,
+    ChunkingRecommendationView,
+    recommend_chunking,
+    resolve_recommendation_model,
+)
 from eap_api.knowledge_config import ChunkingConfig
 from eap_api.knowledge_engine import freeze_models, providers
 from eap_api.knowledge_models import embedding_settings
@@ -758,3 +764,75 @@ async def admin_asset(
         return await asset_response(
             conn, tenant_id(), base_id, document_id, version, asset_id, published=published
         )
+
+
+@router.post("/{base_id}/documents/{document_id}/chunking-recommendation")
+async def recommend_document_chunking(
+    base_id: str,
+    document_id: str,
+    payload: ChunkingRecommendationInput,
+    db: ControlDB,
+) -> ChunkingRecommendationView:
+    settings = get_settings()
+    extracted_key: str | None = None
+    source_markdown = (payload.markdown or "").strip()
+
+    async with db.pool.connection() as conn:
+        document = await fetch_one(
+            conn,
+            "SELECT d.id, d.title, d.current_version, v.extracted_storage_key "
+            "FROM knowledge_documents d "
+            "LEFT JOIN knowledge_document_versions v "
+            "ON v.tenant_id=d.tenant_id AND v.document_id=d.id AND v.version=d.current_version "
+            "WHERE d.tenant_id=%s AND d.knowledge_base_id=%s AND d.id=%s AND d.status<>'deleted'",
+            (tenant_id(), base_id, document_id),
+        )
+        if document is None:
+            raise ControlError(404, "knowledge_document_not_found", "文档不存在。")
+
+        if not source_markdown:
+            draft = await fetch_one(
+                conn,
+                "SELECT status, parsed FROM knowledge_document_drafts "
+                "WHERE tenant_id=%s AND document_id=%s AND document_version=%s",
+                (tenant_id(), document_id, document["current_version"]),
+            )
+            if draft is not None:
+                if draft["status"] in {"queued", "processing"}:
+                    raise ControlError(
+                        409, "knowledge_draft_not_ready", "请等待文档解析完成后使用。"
+                    )
+                if draft.get("parsed"):
+                    parsed = KnowledgeParsedDocument.model_validate(draft["parsed"])
+                    source_markdown = (parsed.markdown or document_markdown(parsed)).strip()
+            if not source_markdown:
+                extracted_key = document.get("extracted_storage_key")
+                if not extracted_key:
+                    raise ControlError(
+                        409, "knowledge_draft_not_ready", "请等待文档解析完成后使用。"
+                    )
+
+        provider_config, model_name = await resolve_recommendation_model(
+            conn, settings, payload.model_id
+        )
+
+    if not source_markdown and extracted_key:
+        try:
+            source_markdown = (
+                KnowledgeStorage()
+                .path_for(extracted_key)
+                .read_text(encoding="utf-8", errors="ignore")
+            ).strip()
+        except OSError:
+            source_markdown = ""
+
+    if not source_markdown:
+        raise ControlError(409, "knowledge_draft_not_ready", "请等待文档解析完成后使用。")
+
+    return await recommend_chunking(
+        settings,
+        provider_config,
+        model_name=model_name,
+        title=str(document["title"]),
+        markdown=source_markdown,
+    )
