@@ -40,6 +40,7 @@ import {
   MEMORY_SOURCE_LABELS,
 } from "@/lib/memory-labels";
 import { useDesktopWorkspace } from "@/components/assistant-ui/elements/desktop-workspace-controls";
+import { formatShortcutDisplay, useDesktopPreferences } from "@/lib/desktop-preferences";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -53,7 +54,7 @@ import { useThemePreference, type ThemePreference } from "@/lib/theme";
 import { useToolTechDetailsPreference } from "@/lib/tool-display";
 import { cn } from "@/lib/utils";
 
-export type SettingsTab = "general" | "memory" | "project-rules";
+export type SettingsTab = "general" | "memory" | "desktop" | "project-rules";
 
 const THEME_OPTIONS: ReadonlyArray<{
   id: ThemePreference;
@@ -202,7 +203,13 @@ export function SettingsDialog({
 }: SettingsDialogProps) {
   const desktop = useDesktopWorkspace();
   const isDesktop = Boolean(desktop?.isDesktop);
-  const effectiveTab: SettingsTab = tab === "project-rules" && !isDesktop ? "general" : tab;
+  const {
+    preferences: desktopPrefs,
+    updating: updatingDesktopPrefs,
+    updatePreferences: updateDesktopPrefs,
+  } = useDesktopPreferences();
+  const effectiveTab: SettingsTab =
+    (tab === "project-rules" || tab === "desktop") && !isDesktop ? "general" : tab;
   const {
     preference: themePreference,
     resolved: resolvedTheme,
@@ -375,6 +382,11 @@ export function SettingsDialog({
     },
     ...(isDesktop
       ? [
+          {
+            id: "desktop" as const,
+            label: "桌面端",
+            icon: MonitorIcon,
+          },
           {
             id: "project-rules" as const,
             label: "项目规范",
@@ -562,81 +574,6 @@ export function SettingsDialog({
                   />
                 </div>
               </section>
-
-              {isDesktop && desktop && (
-                <section data-slot="eap_desktop-version-section" className="rounded-xl border p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-medium">桌面客户端版本</h3>
-                    {desktop.updateState.status?.hasUpdate ? (
-                      <Badge className="text-[11px]">
-                        发现新版本 v{desktop.updateState.status.latestVersion}
-                      </Badge>
-                    ) : desktop.updateState.status ? (
-                      <Badge variant="secondary" className="text-[11px]">
-                        已是最新版本
-                      </Badge>
-                    ) : null}
-                  </div>
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                    <div className="min-w-0 space-y-1">
-                      <p className="text-sm font-medium">
-                        当前版本：v{desktop.appVersion ?? "0.2.0"}
-                        {desktop.updateState.status && (
-                          <span className="text-muted-foreground ml-2 text-xs font-normal">
-                            服务端最新：v{desktop.updateState.status.latestVersion}
-                          </span>
-                        )}
-                      </p>
-                      {desktop.updateState.status?.releaseNotes && (
-                        <p className="text-muted-foreground text-xs leading-relaxed">
-                          {desktop.updateState.status.releaseNotes}
-                        </p>
-                      )}
-                      {desktop.updateState.error && (
-                        <p role="alert" className="text-destructive text-xs">
-                          检查更新失败：{desktop.updateState.error}
-                        </p>
-                      )}
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      {desktop.updateState.status?.hasUpdate &&
-                        desktop.updateState.status.downloadUrl && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            onClick={() =>
-                              void desktop.openDownloadUrl(desktop.updateState.status!.downloadUrl!)
-                            }
-                          >
-                            <DownloadIcon aria-hidden="true" className="size-3.5" />
-                            <span>下载新版安装包</span>
-                          </Button>
-                        )}
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={desktop.updateState.checking}
-                        onClick={() => void desktop.checkForUpdates()}
-                      >
-                        {desktop.updateState.checking ? (
-                          <Loader2Icon aria-hidden="true" className="size-3.5 animate-spin" />
-                        ) : (
-                          <RefreshCwIcon aria-hidden="true" className="size-3.5" />
-                        )}
-                        <span>{desktop.updateState.checking ? "检查中…" : "检查更新"}</span>
-                      </Button>
-                    </div>
-                  </div>
-                  {desktop.updateState.status?.hasUpdate &&
-                    !desktop.updateState.status.downloadUrl && (
-                      <p className="text-muted-foreground mt-2.5 text-[11px]">
-                        管理员尚未配置内网下载链接，请向 IT 管理员获取最新版 Windows
-                        安装包覆盖升级。
-                      </p>
-                    )}
-                </section>
-              )}
             </div>
           )}
 
@@ -902,6 +839,220 @@ export function SettingsDialog({
                     </Button>
                   ))}
               </div>
+            </div>
+          )}
+
+          {effectiveTab === "desktop" && isDesktop && desktop && (
+            <div
+              data-slot="eap_desktop-settings-panel"
+              className="flex flex-1 flex-col gap-5 overflow-y-auto p-6"
+            >
+              <div>
+                <h2 className="text-base font-semibold">桌面端设置</h2>
+                <p className="text-muted-foreground mt-1 text-xs">
+                  配置 Windows 系统托盘、全局快捷键、原生通知与桌面客户端版本。
+                </p>
+              </div>
+
+              {desktopPrefs && (
+                <>
+                  <section className="border-border/80 divide-y rounded-2xl border">
+                    <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-medium">关闭窗口时最小化到系统托盘</h3>
+                        <p className="text-muted-foreground mt-0.5 text-xs">
+                          保持企好AI
+                          在后台运行，定时任务与本地工作区不断线，点击右下角托盘图标秒开。
+                        </p>
+                      </div>
+                      <Switch
+                        aria-label="关闭窗口时最小化到系统托盘"
+                        disabled={updatingDesktopPrefs}
+                        checked={desktopPrefs.closeToTray}
+                        onCheckedChange={(checked) =>
+                          void updateDesktopPrefs({ closeToTray: checked })
+                        }
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-medium">窗口始终置顶</h3>
+                        <p className="text-muted-foreground mt-0.5 text-xs">
+                          方便在查看 Excel、ERP 或文档时始终对照企好AI（也可点击顶栏图钉切换）。
+                        </p>
+                      </div>
+                      <Switch
+                        aria-label="窗口始终置顶"
+                        disabled={updatingDesktopPrefs}
+                        checked={desktopPrefs.alwaysOnTop}
+                        onCheckedChange={(checked) =>
+                          void updateDesktopPrefs({ alwaysOnTop: checked })
+                        }
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-medium">任务完成桌面通知</h3>
+                        <p className="text-muted-foreground mt-0.5 text-xs">
+                          当窗口最小化或切到后台时，回复完成、文档生成或本地文件待确认会弹出系统通知。
+                        </p>
+                      </div>
+                      <Switch
+                        aria-label="任务完成桌面通知"
+                        disabled={updatingDesktopPrefs}
+                        checked={desktopPrefs.notificationsEnabled}
+                        onCheckedChange={(checked) =>
+                          void updateDesktopPrefs({ notificationsEnabled: checked })
+                        }
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-medium">开机自动启动</h3>
+                        <p className="text-muted-foreground mt-0.5 text-xs">
+                          {desktopPrefs.launchAtLoginSupported
+                            ? "登录 Windows 后自动启动企好AI 桌面客户端。"
+                            : "仅在安装版桌面客户端中支持配置开机自启。"}
+                        </p>
+                      </div>
+                      <Switch
+                        aria-label="开机自动启动"
+                        disabled={updatingDesktopPrefs || !desktopPrefs.launchAtLoginSupported}
+                        checked={desktopPrefs.launchAtLogin}
+                        onCheckedChange={(checked) =>
+                          void updateDesktopPrefs({ launchAtLogin: checked })
+                        }
+                      />
+                    </div>
+                  </section>
+
+                  <section className="border-border/80 rounded-2xl border p-4">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-sm font-medium">全局快捷呼出</h3>
+                          {desktopPrefs.globalShortcutEnabled && (
+                            <Badge
+                              variant={
+                                desktopPrefs.shortcutRegistered ? "secondary" : "destructive"
+                              }
+                              className="text-[11px]"
+                            >
+                              {desktopPrefs.shortcutRegistered ? "已生效" : "快捷键已被占用"}
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-muted-foreground mt-0.5 text-xs">
+                          在任意软件中按下快捷键，一键将企好AI 拉起至最前并自动聚焦输入框。
+                        </p>
+                      </div>
+                      <Switch
+                        aria-label="全局快捷呼出"
+                        disabled={updatingDesktopPrefs}
+                        checked={desktopPrefs.globalShortcutEnabled}
+                        onCheckedChange={(checked) =>
+                          void updateDesktopPrefs({ globalShortcutEnabled: checked })
+                        }
+                      />
+                    </div>
+                    {desktopPrefs.globalShortcutEnabled &&
+                      desktopPrefs.allowedShortcuts.length > 0 && (
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          {desktopPrefs.allowedShortcuts.map((shortcut) => {
+                            const selected = desktopPrefs.globalShortcut === shortcut;
+                            return (
+                              <button
+                                key={shortcut}
+                                type="button"
+                                disabled={updatingDesktopPrefs}
+                                onClick={() =>
+                                  void updateDesktopPrefs({ globalShortcut: shortcut })
+                                }
+                                className={cn(
+                                  "rounded-lg border px-2.5 py-1.5 font-mono text-xs transition-colors",
+                                  selected
+                                    ? "border-primary bg-primary-soft/50 text-primary-soft-foreground font-medium"
+                                    : "border-border/80 text-muted-foreground hover:bg-accent hover:text-foreground",
+                                )}
+                              >
+                                {formatShortcutDisplay(shortcut)}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                  </section>
+                </>
+              )}
+
+              <section data-slot="eap_desktop-version-section" className="rounded-xl border p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-medium">客户端版本与更新</h3>
+                  {desktop.updateState.status?.hasUpdate ? (
+                    <Badge className="text-[11px]">
+                      发现新版本 v{desktop.updateState.status.latestVersion}
+                    </Badge>
+                  ) : desktop.updateState.status ? (
+                    <Badge variant="secondary" className="text-[11px]">
+                      已是最新版本
+                    </Badge>
+                  ) : null}
+                </div>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-sm font-medium">
+                      当前版本：v{desktop.appVersion ?? "0.3.0"}
+                      {desktop.updateState.status && (
+                        <span className="text-muted-foreground ml-2 text-xs font-normal">
+                          服务端最新：v{desktop.updateState.status.latestVersion}
+                        </span>
+                      )}
+                    </p>
+                    {desktop.updateState.status?.releaseNotes && (
+                      <p className="text-muted-foreground text-xs leading-relaxed">
+                        {desktop.updateState.status.releaseNotes}
+                      </p>
+                    )}
+                    {desktop.updateState.error && (
+                      <p role="alert" className="text-destructive text-xs">
+                        检查更新失败：{desktop.updateState.error}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {desktop.updateState.status?.hasUpdate &&
+                      desktop.updateState.status.downloadUrl && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() =>
+                            void desktop.openDownloadUrl(desktop.updateState.status!.downloadUrl!)
+                          }
+                        >
+                          <DownloadIcon aria-hidden="true" className="size-3.5" />
+                          <span>下载新版安装包</span>
+                        </Button>
+                      )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={desktop.updateState.checking}
+                      onClick={() => void desktop.checkForUpdates()}
+                    >
+                      {desktop.updateState.checking ? (
+                        <Loader2Icon aria-hidden="true" className="size-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCwIcon aria-hidden="true" className="size-3.5" />
+                      )}
+                      <span>{desktop.updateState.checking ? "检查中…" : "检查更新"}</span>
+                    </Button>
+                  </div>
+                </div>
+              </section>
             </div>
           )}
 

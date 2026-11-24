@@ -48,6 +48,9 @@ export function applyThemePreference(preference: ThemePreference): ResolvedTheme
   if (meta) {
     meta.setAttribute("content", resolved === "dark" ? DARK_THEME_COLOR : LIGHT_THEME_COLOR);
   }
+  if (typeof window !== "undefined") {
+    void window.eapDesktop?.setThemeOverlay?.(resolved).catch(() => undefined);
+  }
   return resolved;
 }
 

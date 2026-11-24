@@ -6,6 +6,11 @@ from typing import Literal
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+DEFAULT_DESKTOP_RELEASE_NOTES = (
+    "升级无边框沉浸式标题栏、Windows 系统托盘常驻、Alt+Space 全局一键呼出、"
+    "窗口置顶、中文原生右键菜单与任务完成系统通知，同时保留本地文件夹工作区与跨会话记忆能力。"
+)
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="EAP_", extra="ignore")
@@ -49,13 +54,11 @@ class Settings(BaseSettings):
     run_worker_poll_seconds: float = Field(default=0.25, ge=0.05, le=5)
     run_worker_lease_seconds: int = Field(default=60, ge=15, le=300)
     schedule_poll_seconds: float = Field(default=15.0, ge=1.0, le=300.0)
-    desktop_latest_version: str = "0.2.0"
+    desktop_latest_version: str = "0.3.0"
     desktop_min_version: str = "0.1.0"
     desktop_download_url: str = ""
-    desktop_release_notes: str = (
-        "同步接入跨会话记忆与 AGENTS.md 项目规范、对话编辑重发/赞踩反馈/导出、"
-        "项目文件夹与会话置顶、深色模式及内网版本更新检测。"
-    )
+    desktop_installer_dir: str = ""
+    desktop_release_notes: str = DEFAULT_DESKTOP_RELEASE_NOTES
 
 
 @lru_cache

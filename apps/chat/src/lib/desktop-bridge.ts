@@ -130,6 +130,44 @@ export type DesktopCapabilities = {
   dropPath?: boolean | undefined;
   projectRules?: boolean | undefined;
   updateCheck?: boolean | undefined;
+  nativeTitlebar?: boolean | undefined;
+  tray?: boolean | undefined;
+  globalShortcut?: boolean | undefined;
+  nativeNotifications?: boolean | undefined;
+  alwaysOnTop?: boolean | undefined;
+  taskbarProgress?: boolean | undefined;
+};
+
+export type DesktopPreferences = {
+  closeToTray: boolean;
+  globalShortcutEnabled: boolean;
+  globalShortcut: string;
+  notificationsEnabled: boolean;
+  alwaysOnTop: boolean;
+  launchAtLogin: boolean;
+  launchAtLoginSupported: boolean;
+  shortcutRegistered: boolean;
+  allowedShortcuts: string[];
+  theme: "light" | "dark";
+};
+
+export type DesktopPreferencesPatch = Partial<
+  Pick<
+    DesktopPreferences,
+    | "closeToTray"
+    | "globalShortcutEnabled"
+    | "globalShortcut"
+    | "notificationsEnabled"
+    | "alwaysOnTop"
+    | "launchAtLogin"
+  >
+>;
+
+export type DesktopNotificationPayload = {
+  title: string;
+  body: string;
+  sessionId?: string | undefined;
+  force?: boolean | undefined;
 };
 
 export type DesktopAppInfo = {
@@ -151,6 +189,15 @@ export type DesktopBridge = {
   platform: string;
   capabilities?: DesktopCapabilities | undefined;
   getAppInfo?: () => Promise<DesktopAppInfo>;
+  getPreferences?: () => Promise<DesktopPreferences>;
+  updatePreferences?: (patch: DesktopPreferencesPatch) => Promise<DesktopPreferences>;
+  onPreferencesChanged?: (callback: (prefs: DesktopPreferences) => void) => () => void;
+  setThemeOverlay?: (theme: "light" | "dark") => Promise<{ ok: boolean }>;
+  setProgressBar?: (progress: number) => Promise<{ ok: boolean }>;
+  notify?: (payload: DesktopNotificationPayload) => Promise<{ shown: boolean }>;
+  onFocusComposer?: (callback: () => void) => () => void;
+  onNewChat?: (callback: () => void) => () => void;
+  onOpenSession?: (callback: (payload: { sessionId: string }) => void) => () => void;
   openExternalUrl?: (url: string) => Promise<{ ok: boolean }>;
   selectDirectory: () => Promise<DesktopFolder | null>;
   recentDirectories: () => Promise<DesktopRecentFolder[]>;

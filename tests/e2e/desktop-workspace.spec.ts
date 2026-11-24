@@ -1231,4 +1231,145 @@ test.describe("桌面端本地工作区控件与审批卡片", () => {
     await page.getByRole("button", { name: "保存到工作区" }).click();
     await expect(page.getByText(/请完全退出并启动新版「企好AI」客户端/)).toBeVisible();
   });
+
+  test("桌面端渲染无边框沉浸标题栏、置顶开关、桌面端设置页并隐藏Web下载入口", async ({ page }) => {
+    await page.addInitScript(() => {
+      let prefs = {
+        closeToTray: true,
+        globalShortcutEnabled: true,
+        globalShortcut: "Alt+Space",
+        notificationsEnabled: true,
+        alwaysOnTop: false,
+        launchAtLogin: false,
+        launchAtLoginSupported: true,
+        shortcutRegistered: true,
+        allowedShortcuts: [
+          "Alt+Space",
+          "CommandOrControl+Shift+Space",
+          "CommandOrControl+Alt+K",
+          "Alt+Q",
+        ],
+        theme: "light",
+      };
+      const prefListeners = new Set<(next: typeof prefs) => void>();
+
+      (window as unknown as Record<string, unknown>).eapDesktop = {
+        isDesktop: true,
+        platform: "win32",
+        capabilities: {
+          saveArtifact: true,
+          pptxRead: true,
+          undoChange: true,
+          watchDir: true,
+          dropPath: true,
+          projectRules: true,
+          updateCheck: true,
+          nativeTitlebar: true,
+          tray: true,
+          globalShortcut: true,
+          nativeNotifications: true,
+          alwaysOnTop: true,
+          taskbarProgress: true,
+        },
+        getAppInfo: async () => ({ name: "企好AI", version: "0.3.0" }),
+        getPreferences: async () => ({ ...prefs }),
+        updatePreferences: async (patch: Partial<typeof prefs>) => {
+          prefs = { ...prefs, ...patch };
+          for (const fn of prefListeners) fn({ ...prefs });
+          return { ...prefs };
+        },
+        onPreferencesChanged: (cb: (next: typeof prefs) => void) => {
+          prefListeners.add(cb);
+          return () => prefListeners.delete(cb);
+        },
+        setThemeOverlay: async () => ({ ok: true }),
+        setProgressBar: async () => ({ ok: true }),
+        notify: async () => ({ shown: true }),
+        onFocusComposer: () => () => {},
+        onNewChat: () => () => {},
+        onOpenSession: () => () => {},
+        selectDirectory: async () => ({ path: "C:\\Users\\demo\\财务报表", name: "财务报表" }),
+        recentDirectories: async () => [],
+        activateDirectory: async (p: string) => ({ path: p, name: "财务报表" }),
+        lease: async () => ({
+          workspaceId: "ws-1",
+          root: "C:\\Users\\demo\\财务报表",
+          name: "财务报表",
+          mode: "guarded",
+        }),
+        updateMode: async (_s: string, mode: string) => ({ ok: true, mode }),
+        release: async () => {},
+        clear: async () => {},
+        respondApproval: async () => ({ resolved: true }),
+        onApprovalRequest: () => () => {},
+        onApprovalDismissed: () => () => {},
+        listDir: async () => ({ relativePath: ".", entries: [], truncated: false }),
+        readPreview: async () => ({ kind: "binary", message: "unsupported" }),
+        revealInFolder: async () => ({ ok: true }),
+        openPath: async () => ({ ok: true }),
+      };
+    });
+
+    await page.route("**/api/v1/**", async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith("/auth/session")) {
+        await route.fulfill({
+          json: {
+            authenticated: true,
+            tenant_id: "t1",
+            user_id: "u1",
+            username: "dylan",
+            display_name: "林总",
+          },
+        });
+      } else if (path.endsWith("/desktop/release")) {
+        await route.fulfill({
+          json: {
+            latest_version: "0.3.0",
+            min_version: "0.1.0",
+            download_url: "/api/v1/desktop/download/windows",
+            filename: "QiHaoAI-Desktop-0.3.0-win-x64.exe",
+            file_size_bytes: 137958219,
+            release_notes: "无边框沉浸标题栏与托盘常驻",
+            platform: "win32",
+          },
+        });
+      } else if (path.endsWith("/agents")) {
+        await route.fulfill({
+          json: [
+            {
+              id: "agent-1",
+              name: "通用Agent",
+              description: "支持本地工作区与联网",
+              published_version: 1,
+              ui_components: [],
+              web_search_available: true,
+              local_workspace_available: true,
+              models: [{ id: "m1", name: "deepseek" }],
+            },
+          ],
+        });
+      } else {
+        await route.fulfill({ json: [] });
+      }
+    });
+
+    await page.goto(chatUrl);
+    await expect(page.locator('[data-slot="eap_desktop-titlebar"]')).toBeVisible();
+    await expect(page.locator('[data-slot="eap_sidebar-download-desktop"]')).toHaveCount(0);
+    await expect(page.locator('[data-slot="eap_web-use-desktop-btn"]')).toHaveCount(0);
+
+    const pinBtn = page.locator('[data-slot="eap_desktop-pin-toggle"]');
+    await expect(pinBtn).toHaveAttribute("aria-pressed", "false");
+    await pinBtn.click();
+    await expect(pinBtn).toHaveAttribute("aria-pressed", "true");
+
+    await page.locator('[data-slot="eap_account-menu-trigger"]').click();
+    await page.getByRole("button", { name: "设置" }).click();
+    await page.getByRole("tab", { name: "桌面端" }).click();
+    await expect(page.locator('[data-slot="eap_desktop-settings-panel"]')).toBeVisible();
+    await expect(page.getByText("关闭窗口时最小化到系统托盘")).toBeVisible();
+    await expect(page.getByText("Alt + Space")).toBeVisible();
+    await expect(page.getByText("已是最新版本")).toBeVisible();
+  });
 });

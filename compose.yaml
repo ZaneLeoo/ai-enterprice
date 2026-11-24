@@ -53,6 +53,7 @@ services:
     volumes:
       - knowledge-data:/var/lib/eap/knowledge
       - artifact-data:/var/lib/eap/artifacts
+      - desktop-releases:/var/lib/eap/desktop-releases:ro
     networks: [default, sandbox-control]
     tmpfs:
       - /tmp:size=32m,mode=1777
@@ -104,6 +105,11 @@ services:
       EAP_RUN_WORKER_CONCURRENCY: ${EAP_RUN_WORKER_CONCURRENCY:-1}
       EAP_RUN_WORKER_POLL_SECONDS: ${EAP_RUN_WORKER_POLL_SECONDS:-0.25}
       EAP_RUN_WORKER_LEASE_SECONDS: ${EAP_RUN_WORKER_LEASE_SECONDS:-60}
+      EAP_DESKTOP_LATEST_VERSION: ${EAP_DESKTOP_LATEST_VERSION:-0.3.0}
+      EAP_DESKTOP_MIN_VERSION: ${EAP_DESKTOP_MIN_VERSION:-0.1.0}
+      EAP_DESKTOP_DOWNLOAD_URL: ${EAP_DESKTOP_DOWNLOAD_URL:-}
+      EAP_DESKTOP_INSTALLER_DIR: ${EAP_DESKTOP_INSTALLER_DIR:-/var/lib/eap/desktop-releases}
+      EAP_DESKTOP_RELEASE_NOTES: ${EAP_DESKTOP_RELEASE_NOTES:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -131,6 +137,7 @@ services:
     volumes:
       - knowledge-data:/var/lib/eap/knowledge
       - artifact-data:/var/lib/eap/artifacts
+      - desktop-releases:/var/lib/eap/desktop-releases:ro
     networks: [default, sandbox-control]
     tmpfs:
       - /tmp:size=32m,mode=1777
@@ -294,6 +301,7 @@ services:
 volumes:
   knowledge-data:
   artifact-data:
+  desktop-releases:
   postgres-data:
   redis-data:
 

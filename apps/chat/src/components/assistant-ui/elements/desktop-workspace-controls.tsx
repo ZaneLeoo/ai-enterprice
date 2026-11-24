@@ -40,6 +40,9 @@ import {
   type DesktopRecentFolder,
   type ExecutionMode,
 } from "../../../lib/desktop-bridge";
+import { useAuiState } from "@assistant-ui/react";
+import { WebDesktopDownloadHint } from "@/components/desktop-download-popover";
+import { resolveDesktopDownloadUrl } from "@/lib/desktop-download";
 import {
   evaluateDesktopUpdate,
   fetchDesktopRelease,
@@ -480,11 +483,12 @@ export function DesktopWorkspaceProvider({
 
   const openDownloadUrl = useCallback(
     async (url: string) => {
+      const resolved = resolveDesktopDownloadUrl(url) ?? url;
       if (bridge?.openExternalUrl) {
-        await bridge.openExternalUrl(url);
+        await bridge.openExternalUrl(resolved);
         return;
       }
-      window.open(url, "_blank", "noopener,noreferrer");
+      window.open(resolved, "_blank", "noopener,noreferrer");
     },
     [bridge],
   );
@@ -662,11 +666,14 @@ export function DesktopUpdateBanner({ onOpenSettings }: { onOpenSettings: () => 
  */
 export function DesktopWorkspaceControls() {
   const ws = useDesktopWorkspace();
+  const isEmptyThread = useAuiState((s) => s.thread.messages.length === 0);
   const [modeOpen, setModeOpen] = useState(false);
   const [folderOpen, setFolderOpen] = useState(false);
   const [permOpen, setPermOpen] = useState(false);
 
-  if (!ws || !ws.isDesktop) return null;
+  if (!ws || !ws.isDesktop) {
+    return isEmptyThread ? <WebDesktopDownloadHint /> : null;
+  }
 
   const bridge = getDesktopBridge();
   const outdatedShell = Boolean(bridge && !bridge.capabilities?.saveArtifact);

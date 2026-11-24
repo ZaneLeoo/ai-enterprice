@@ -54,6 +54,7 @@ import {
 } from "./components/assistant-ui/elements/question-tool.aui";
 import { TodoToolUI } from "./components/assistant-ui/elements/todo-tool.aui";
 import { Thread } from "./components/assistant-ui/elements/thread.aui";
+import { DesktopTitleBar } from "./components/desktop-title-bar";
 import { LoginScreen } from "./components/login-screen";
 import { ProjectIconView } from "./components/project-icon-view";
 import { getProjectColorStyle } from "./components/project-visuals";
@@ -665,6 +666,65 @@ function WorkspaceBody({
   const [deletingTask, setDeletingTask] = useState<ScheduledTask | null>(null);
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [taskActionError, setTaskActionError] = useState("");
+  const prevRunRef = useRef<{ id: string; status: string } | null>(null);
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    const focusComposer = () => {
+      window.requestAnimationFrame(() => {
+        const input = document.querySelector<HTMLTextAreaElement>(".aui-composer-input");
+        input?.focus();
+      });
+    };
+    const offFocus = bridge.onFocusComposer?.(focusComposer);
+    const offNewChat = bridge.onNewChat?.(() => {
+      void create();
+      focusComposer();
+    });
+    const offOpenSession = bridge.onOpenSession?.(({ sessionId: targetId }) => {
+      if (targetId) switchSession(targetId);
+    });
+    return () => {
+      offFocus?.();
+      offNewChat?.();
+      offOpenSession?.();
+    };
+  }, [create, switchSession]);
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!bridge?.setProgressBar) return;
+    void bridge.setProgressBar(running ? 2 : -1).catch(() => undefined);
+    return () => {
+      void bridge.setProgressBar?.(-1).catch(() => undefined);
+    };
+  }, [running]);
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    const currentRun = chat.run;
+    const prev = prevRunRef.current;
+    if (
+      bridge?.notify &&
+      currentRun &&
+      prev &&
+      prev.id === currentRun.id &&
+      (prev.status === "queued" || prev.status === "running") &&
+      (currentRun.status === "succeeded" ||
+        currentRun.status === "failed" ||
+        currentRun.status === "waiting_input")
+    ) {
+      const title =
+        currentRun.status === "waiting_input"
+          ? "企好AI · 等待你的回答"
+          : currentRun.status === "succeeded"
+            ? "企好AI · 回复已完成"
+            : "企好AI · 任务执行异常";
+      const body =
+        (sessions.find((item) => item.id === sessionId)?.title ?? chat.sessionTitle ?? "").trim() ||
+        "点击查看最新结果";
+      void bridge.notify({ title, body, sessionId: sessionId ?? undefined }).catch(() => undefined);
+    }
+    prevRunRef.current = currentRun ? { id: currentRun.id, status: currentRun.status } : null;
+  }, [chat.run, chat.sessionTitle, sessionId, sessions]);
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (
@@ -1127,460 +1187,487 @@ function WorkspaceBody({
             <SandboxToolUI />
             <QuestionToolUI />
             <TodoToolUI />
-            <SidebarProvider className="h-dvh min-h-0 overflow-hidden">
-              <ThreadListSidebar
-                variant="inset"
-                user={user}
-                onLogout={onLogout}
-                onOpenSettings={(nextTab) => {
-                  setSettingsTab(nextTab);
-                  setSettingsOpen(true);
-                }}
+            <div className="flex h-dvh min-h-0 flex-col overflow-hidden">
+              <DesktopTitleBar
+                subtitle={
+                  viewingScheduledTasks
+                    ? "定时任务"
+                    : viewingProject
+                      ? viewingProject.name
+                      : sessionId || messages.length > 0
+                        ? activeSessionTitle
+                        : undefined
+                }
+                activeFolderName={
+                  desktopWorkspace?.mode === "local" ? desktopWorkspace.folder?.name : null
+                }
               />
-              {settingsOpen && (
-                <Suspense fallback={null}>
-                  <SettingsDialog
-                    open={settingsOpen}
-                    onOpenChange={setSettingsOpen}
-                    tab={settingsTab}
-                    onTabChange={setSettingsTab}
-                    user={user}
-                    onLogout={onLogout}
-                    onAuthRequired={onAuthRequired}
-                  />
-                </Suspense>
-              )}
-              {projectDialog.open && (
-                <Suspense fallback={null}>
-                  <ProjectDialog
-                    open={projectDialog.open}
-                    mode={projectDialog.mode}
-                    project={projectDialog.project}
-                    focusInstructions={projectDialog.focusInstructions}
-                    onOpenChange={(open) => setProjectDialog((prev) => ({ ...prev, open }))}
-                    onSave={(payload) =>
-                      onSaveProject(projectDialog.mode, projectDialog.project?.id ?? null, payload)
-                    }
-                  />
-                </Suspense>
-              )}
-              {deletingProject && (
-                <Suspense fallback={null}>
-                  <DeleteProjectDialog
-                    project={deletingProject}
-                    onOpenChange={(open) => {
-                      if (!open) setDeletingProject(null);
-                    }}
-                    onConfirm={onConfirmDeleteProject}
-                  />
-                </Suspense>
-              )}
-              {taskDialog.open && (
-                <Suspense fallback={null}>
-                  <ScheduledTaskDialog
-                    open={taskDialog.open}
-                    mode={taskDialog.mode}
-                    task={taskDialog.task}
-                    agents={agents}
-                    defaultAgentId={activeAgentId}
-                    onOpenChange={(open) => setTaskDialog((prev) => ({ ...prev, open }))}
-                    onSave={handleSaveTaskDialog}
-                  />
-                </Suspense>
-              )}
-              {deletingTask && (
-                <Suspense fallback={null}>
-                  <DeleteScheduledTaskDialog
-                    task={deletingTask}
-                    onOpenChange={(open) => {
-                      if (!open) setDeletingTask(null);
-                    }}
-                    onConfirm={handleConfirmDeleteTask}
-                  />
-                </Suspense>
-              )}
-              {taskToast && (
-                <div
-                  role="status"
-                  data-slot="eap_scheduled-task-toast"
-                  className="bg-[var(--action-ink)] text-[var(--action-ink-foreground)] fade-in animate-in fixed top-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium shadow-lg duration-150"
-                >
-                  <CheckIcon aria-hidden="true" className="size-3.5 shrink-0" />
-                  <span>{taskToast}</span>
-                </div>
-              )}
-              <SidebarInset className="min-h-0 min-w-0 flex-row overflow-hidden">
-                <div className="bg-background md:ring-border flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:rounded-[14px] md:shadow-[0_1px_3px_rgba(15,23,42,0.03)] md:ring-1 dark:md:shadow-none">
-                  <header className="flex h-[52px] shrink-0 items-center justify-between gap-2 px-4">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <HeaderSidebarTrigger />
-                      {viewingScheduledTasks ? (
-                        <h1 className="sr-only">定时任务</h1>
-                      ) : viewingProject && headerProjectColor ? (
-                        <div className="flex min-w-0 items-center gap-2">
-                          <ProjectIconView
-                            icon={viewingProject.icon}
-                            className={`size-4 shrink-0 ${headerProjectColor.iconClass}`}
-                          />
-                          <h1
-                            className="min-w-0 max-w-[42ch] truncate text-[13.5px] font-medium"
-                            title={viewingProject.name}
-                          >
-                            {viewingProject.name}
-                          </h1>
-                        </div>
-                      ) : sessionId || messages.length > 0 ? (
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          {activeSessionProject && headerProjectColor ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => selectProject(activeSessionProject.id)}
-                                title={`返回项目「${activeSessionProject.name}」主页`}
-                                className="hover:bg-accent flex max-w-[14rem] shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium transition-colors"
-                              >
-                                <ProjectIconView
-                                  icon={activeSessionProject.icon}
-                                  className={`size-3.5 shrink-0 ${headerProjectColor.iconClass}`}
-                                />
-                                <span className="truncate">{activeSessionProject.name}</span>
-                              </button>
-                              <span aria-hidden="true" className="text-muted-foreground/50 text-xs">
-                                /
-                              </span>
-                            </>
-                          ) : activeSessionScheduledTaskId ? (
-                            <>
-                              <button
-                                type="button"
-                                data-slot="eap_scheduled-session-breadcrumb"
-                                onClick={openScheduledTasks}
-                                title="返回定时任务"
-                                className="hover:bg-accent text-muted-foreground hover:text-foreground flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium transition-colors"
-                              >
-                                <AlarmClockCheckIcon
-                                  aria-hidden="true"
-                                  className="size-3.5 shrink-0"
-                                />
-                                <span>定时任务</span>
-                              </button>
-                              <span aria-hidden="true" className="text-muted-foreground/50 text-xs">
-                                /
-                              </span>
-                            </>
-                          ) : null}
-                          <h1
-                            className="text-foreground/90 min-w-0 max-w-[42ch] truncate text-[13.5px] font-medium"
-                            title={activeSessionTitle}
-                          >
-                            {activeSessionTitle}
-                          </h1>
-                        </div>
-                      ) : (
-                        <h1 className="sr-only">{activeSessionTitle}</h1>
-                      )}
-                    </div>
-                    {!viewingScheduledTasks && (
-                      <div className="flex shrink-0 items-center gap-2">
-                        {/* 空闲时不再重复“选择 Agent”：Agent 名由输入框里的选择器承担。 */}
-                        {(running || waitingInput || chat.run?.status === "failed") && (
-                          <AgentStatus
-                            state={running ? "working" : waitingInput ? "waiting" : "failed"}
-                            label={
-                              waitingInput
-                                ? `${activeAgentName} · 等待回答`
-                                : running
-                                  ? `${activeAgentName} · 执行中`
-                                  : `${activeAgentName} · 执行失败`
-                            }
-                          />
-                        )}
-                        {showCompactButton && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={compactButtonDisabled}
-                            aria-label="压缩上下文"
-                            title={
-                              unsummarizedSucceededCount <= 2
-                                ? "当前已是最新压缩状态，再进行几轮对话后可继续压缩"
-                                : "将较早对话压缩为滚动摘要以节省上下文（原始记录完整保留）"
-                            }
-                            onClick={() => void chat.compact()}
-                          >
-                            {chat.compacting ? (
-                              <Loader2Icon className="animate-spin" />
-                            ) : (
-                              <SparklesIcon />
-                            )}
-                            <span>{chat.compacting ? "压缩中…" : "压缩上下文"}</span>
-                          </Button>
-                        )}
-                        {messages.length > 0 && (
-                          <Popover open={exportOpen} onOpenChange={setExportOpen}>
-                            <PopoverTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                aria-label="导出对话"
-                                title="导出当前整段对话为 Markdown 或 PDF"
-                              >
-                                <DownloadIcon />
-                                <span>导出</span>
-                              </Button>
-                            </PopoverTrigger>
-                            <PopoverContent
-                              align="end"
-                              sideOffset={6}
-                              data-slot="eap_export-menu"
-                              className="w-52 rounded-xl p-1.5"
+              <SidebarProvider className="min-h-0 flex-1 overflow-hidden">
+                <ThreadListSidebar
+                  variant="inset"
+                  user={user}
+                  onLogout={onLogout}
+                  onOpenSettings={(nextTab) => {
+                    setSettingsTab(nextTab);
+                    setSettingsOpen(true);
+                  }}
+                />
+                {settingsOpen && (
+                  <Suspense fallback={null}>
+                    <SettingsDialog
+                      open={settingsOpen}
+                      onOpenChange={setSettingsOpen}
+                      tab={settingsTab}
+                      onTabChange={setSettingsTab}
+                      user={user}
+                      onLogout={onLogout}
+                      onAuthRequired={onAuthRequired}
+                    />
+                  </Suspense>
+                )}
+                {projectDialog.open && (
+                  <Suspense fallback={null}>
+                    <ProjectDialog
+                      open={projectDialog.open}
+                      mode={projectDialog.mode}
+                      project={projectDialog.project}
+                      focusInstructions={projectDialog.focusInstructions}
+                      onOpenChange={(open) => setProjectDialog((prev) => ({ ...prev, open }))}
+                      onSave={(payload) =>
+                        onSaveProject(
+                          projectDialog.mode,
+                          projectDialog.project?.id ?? null,
+                          payload,
+                        )
+                      }
+                    />
+                  </Suspense>
+                )}
+                {deletingProject && (
+                  <Suspense fallback={null}>
+                    <DeleteProjectDialog
+                      project={deletingProject}
+                      onOpenChange={(open) => {
+                        if (!open) setDeletingProject(null);
+                      }}
+                      onConfirm={onConfirmDeleteProject}
+                    />
+                  </Suspense>
+                )}
+                {taskDialog.open && (
+                  <Suspense fallback={null}>
+                    <ScheduledTaskDialog
+                      open={taskDialog.open}
+                      mode={taskDialog.mode}
+                      task={taskDialog.task}
+                      agents={agents}
+                      defaultAgentId={activeAgentId}
+                      onOpenChange={(open) => setTaskDialog((prev) => ({ ...prev, open }))}
+                      onSave={handleSaveTaskDialog}
+                    />
+                  </Suspense>
+                )}
+                {deletingTask && (
+                  <Suspense fallback={null}>
+                    <DeleteScheduledTaskDialog
+                      task={deletingTask}
+                      onOpenChange={(open) => {
+                        if (!open) setDeletingTask(null);
+                      }}
+                      onConfirm={handleConfirmDeleteTask}
+                    />
+                  </Suspense>
+                )}
+                {taskToast && (
+                  <div
+                    role="status"
+                    data-slot="eap_scheduled-task-toast"
+                    className="bg-[var(--action-ink)] text-[var(--action-ink-foreground)] fade-in animate-in fixed top-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium shadow-lg duration-150"
+                  >
+                    <CheckIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                    <span>{taskToast}</span>
+                  </div>
+                )}
+                <SidebarInset className="min-h-0 min-w-0 flex-row overflow-hidden">
+                  <div className="bg-background md:ring-border flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:rounded-[14px] md:shadow-[0_1px_3px_rgba(15,23,42,0.03)] md:ring-1 dark:md:shadow-none">
+                    <header className="flex h-[52px] shrink-0 items-center justify-between gap-2 px-4">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <HeaderSidebarTrigger />
+                        {viewingScheduledTasks ? (
+                          <h1 className="sr-only">定时任务</h1>
+                        ) : viewingProject && headerProjectColor ? (
+                          <div className="flex min-w-0 items-center gap-2">
+                            <ProjectIconView
+                              icon={viewingProject.icon}
+                              className={`size-4 shrink-0 ${headerProjectColor.iconClass}`}
+                            />
+                            <h1
+                              className="min-w-0 max-w-[42ch] truncate text-[13.5px] font-medium"
+                              title={viewingProject.name}
                             >
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setExportOpen(false);
-                                  void import("./lib/export-conversation").then(
-                                    ({ downloadConversationMarkdown }) => {
-                                      downloadConversationMarkdown({
-                                        title: activeSessionTitle,
-                                        messages: chat.messages,
-                                        runs: chat.runs,
-                                        contextSummary: chat.contextSummary,
-                                      });
-                                    },
-                                  );
-                                }}
-                                className="hover:bg-accent flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors"
-                              >
-                                <FileTextIcon
+                              {viewingProject.name}
+                            </h1>
+                          </div>
+                        ) : sessionId || messages.length > 0 ? (
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            {activeSessionProject && headerProjectColor ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => selectProject(activeSessionProject.id)}
+                                  title={`返回项目「${activeSessionProject.name}」主页`}
+                                  className="hover:bg-accent flex max-w-[14rem] shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium transition-colors"
+                                >
+                                  <ProjectIconView
+                                    icon={activeSessionProject.icon}
+                                    className={`size-3.5 shrink-0 ${headerProjectColor.iconClass}`}
+                                  />
+                                  <span className="truncate">{activeSessionProject.name}</span>
+                                </button>
+                                <span
                                   aria-hidden="true"
-                                  className="text-muted-foreground size-3.5 shrink-0"
-                                />
-                                <span>导出为 Markdown (.md)</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setExportOpen(false);
-                                  void import("./lib/export-conversation").then(
-                                    ({ exportConversationPdf }) => {
-                                      exportConversationPdf({
-                                        title: activeSessionTitle,
-                                        messages: chat.messages,
-                                        runs: chat.runs,
-                                        contextSummary: chat.contextSummary,
-                                      });
-                                    },
-                                  );
-                                }}
-                                className="hover:bg-accent flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors"
-                              >
-                                <PrinterIcon
+                                  className="text-muted-foreground/50 text-xs"
+                                >
+                                  /
+                                </span>
+                              </>
+                            ) : activeSessionScheduledTaskId ? (
+                              <>
+                                <button
+                                  type="button"
+                                  data-slot="eap_scheduled-session-breadcrumb"
+                                  onClick={openScheduledTasks}
+                                  title="返回定时任务"
+                                  className="hover:bg-accent text-muted-foreground hover:text-foreground flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium transition-colors"
+                                >
+                                  <AlarmClockCheckIcon
+                                    aria-hidden="true"
+                                    className="size-3.5 shrink-0"
+                                  />
+                                  <span>定时任务</span>
+                                </button>
+                                <span
                                   aria-hidden="true"
-                                  className="text-muted-foreground size-3.5 shrink-0"
-                                />
-                                <span>导出为 PDF（打印保存）</span>
-                              </button>
-                            </PopoverContent>
-                          </Popover>
+                                  className="text-muted-foreground/50 text-xs"
+                                >
+                                  /
+                                </span>
+                              </>
+                            ) : null}
+                            <h1
+                              className="text-foreground/90 min-w-0 max-w-[42ch] truncate text-[13.5px] font-medium"
+                              title={activeSessionTitle}
+                            >
+                              {activeSessionTitle}
+                            </h1>
+                          </div>
+                        ) : (
+                          <h1 className="sr-only">{activeSessionTitle}</h1>
                         )}
-                        {activeSessionScheduledTaskId &&
-                          scheduledTasks.some((t) => t.id === activeSessionScheduledTaskId) && (
+                      </div>
+                      {!viewingScheduledTasks && (
+                        <div className="flex shrink-0 items-center gap-2">
+                          {/* 空闲时不再重复“选择 Agent”：Agent 名由输入框里的选择器承担。 */}
+                          {(running || waitingInput || chat.run?.status === "failed") && (
+                            <AgentStatus
+                              state={running ? "working" : waitingInput ? "waiting" : "failed"}
+                              label={
+                                waitingInput
+                                  ? `${activeAgentName} · 等待回答`
+                                  : running
+                                    ? `${activeAgentName} · 执行中`
+                                    : `${activeAgentName} · 执行失败`
+                              }
+                            />
+                          )}
+                          {showCompactButton && (
                             <Button
-                              type="button"
                               variant="ghost"
-                              size="icon"
-                              data-slot="eap_scheduled-drawer-toggle"
-                              aria-label="展开或收起定时任务详情"
-                              aria-pressed={taskDrawerTaskId === activeSessionScheduledTaskId}
-                              title="定时任务与任务历史"
-                              onClick={() =>
-                                setTaskDrawerTaskId(
-                                  taskDrawerTaskId === activeSessionScheduledTaskId
-                                    ? null
-                                    : activeSessionScheduledTaskId,
-                                )
+                              size="sm"
+                              disabled={compactButtonDisabled}
+                              aria-label="压缩上下文"
+                              title={
+                                unsummarizedSucceededCount <= 2
+                                  ? "当前已是最新压缩状态，再进行几轮对话后可继续压缩"
+                                  : "将较早对话压缩为滚动摘要以节省上下文（原始记录完整保留）"
                               }
-                              className={
-                                taskDrawerTaskId === activeSessionScheduledTaskId
-                                  ? "bg-accent text-foreground size-8 rounded-full"
-                                  : "text-muted-foreground hover:text-foreground size-8 rounded-full"
-                              }
+                              onClick={() => void chat.compact()}
                             >
-                              <AlarmClockCheckIcon className="size-4" />
+                              {chat.compacting ? (
+                                <Loader2Icon className="animate-spin" />
+                              ) : (
+                                <SparklesIcon />
+                              )}
+                              <span>{chat.compacting ? "压缩中…" : "压缩上下文"}</span>
                             </Button>
                           )}
-                        <ReferenceSidebarHeaderToggle />
+                          {messages.length > 0 && (
+                            <Popover open={exportOpen} onOpenChange={setExportOpen}>
+                              <PopoverTrigger asChild>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  aria-label="导出对话"
+                                  title="导出当前整段对话为 Markdown 或 PDF"
+                                >
+                                  <DownloadIcon />
+                                  <span>导出</span>
+                                </Button>
+                              </PopoverTrigger>
+                              <PopoverContent
+                                align="end"
+                                sideOffset={6}
+                                data-slot="eap_export-menu"
+                                className="w-52 rounded-xl p-1.5"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setExportOpen(false);
+                                    void import("./lib/export-conversation").then(
+                                      ({ downloadConversationMarkdown }) => {
+                                        downloadConversationMarkdown({
+                                          title: activeSessionTitle,
+                                          messages: chat.messages,
+                                          runs: chat.runs,
+                                          contextSummary: chat.contextSummary,
+                                        });
+                                      },
+                                    );
+                                  }}
+                                  className="hover:bg-accent flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors"
+                                >
+                                  <FileTextIcon
+                                    aria-hidden="true"
+                                    className="text-muted-foreground size-3.5 shrink-0"
+                                  />
+                                  <span>导出为 Markdown (.md)</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setExportOpen(false);
+                                    void import("./lib/export-conversation").then(
+                                      ({ exportConversationPdf }) => {
+                                        exportConversationPdf({
+                                          title: activeSessionTitle,
+                                          messages: chat.messages,
+                                          runs: chat.runs,
+                                          contextSummary: chat.contextSummary,
+                                        });
+                                      },
+                                    );
+                                  }}
+                                  className="hover:bg-accent flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors"
+                                >
+                                  <PrinterIcon
+                                    aria-hidden="true"
+                                    className="text-muted-foreground size-3.5 shrink-0"
+                                  />
+                                  <span>导出为 PDF（打印保存）</span>
+                                </button>
+                              </PopoverContent>
+                            </Popover>
+                          )}
+                          {activeSessionScheduledTaskId &&
+                            scheduledTasks.some((t) => t.id === activeSessionScheduledTaskId) && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                data-slot="eap_scheduled-drawer-toggle"
+                                aria-label="展开或收起定时任务详情"
+                                aria-pressed={taskDrawerTaskId === activeSessionScheduledTaskId}
+                                title="定时任务与任务历史"
+                                onClick={() =>
+                                  setTaskDrawerTaskId(
+                                    taskDrawerTaskId === activeSessionScheduledTaskId
+                                      ? null
+                                      : activeSessionScheduledTaskId,
+                                  )
+                                }
+                                className={
+                                  taskDrawerTaskId === activeSessionScheduledTaskId
+                                    ? "bg-accent text-foreground size-8 rounded-full"
+                                    : "text-muted-foreground hover:text-foreground size-8 rounded-full"
+                                }
+                              >
+                                <AlarmClockCheckIcon className="size-4" />
+                              </Button>
+                            )}
+                          <ReferenceSidebarHeaderToggle />
+                        </div>
+                      )}
+                    </header>
+                    <DesktopUpdateBanner
+                      onOpenSettings={() => {
+                        setSettingsTab("desktop");
+                        setSettingsOpen(true);
+                      }}
+                    />
+                    {sidebarError && !viewingScheduledTasks && (
+                      <p role="alert" className="text-destructive px-5 py-2 text-sm">
+                        {sidebarError}
+                      </p>
+                    )}
+                    {viewingScheduledTasks ? (
+                      <Suspense fallback={null}>
+                        <ScheduledTasksPage
+                          tasks={scheduledTasks}
+                          loading={scheduledTasksLoading}
+                          error={taskActionError || scheduledTasksError}
+                          canCreate={agents.length > 0}
+                          selectedTaskId={taskDrawerTaskId}
+                          busyTaskId={busyTaskId}
+                          onOpenCreate={() =>
+                            setTaskDialog({ open: true, mode: "create", task: null })
+                          }
+                          onOpenEdit={(task) => setTaskDialog({ open: true, mode: "edit", task })}
+                          onRequestDelete={(task) => setDeletingTask(task)}
+                          onToggleEnabled={handleToggleTaskEnabled}
+                          onRunNow={handleRunTaskNow}
+                          onSelectTask={handleSelectTaskCard}
+                        />
+                      </Suspense>
+                    ) : (
+                      <div className="min-h-0 flex-1">
+                        <MessageFallback
+                          text={messages
+                            .map((message) =>
+                              typeof message.content === "string"
+                                ? message.content
+                                : message.content
+                                    .filter((part) => part.type === "text")
+                                    .map((part) => part.text)
+                                    .join("\n"),
+                            )
+                            .join("\n\n")}
+                        >
+                          <QuestionToolProvider
+                            activeRunId={chat.run?.id ?? null}
+                            messages={messages}
+                            waiting={waitingInput}
+                            enabled={!chat.loading && running && chat.run?.status !== "cancelling"}
+                            onAnswer={chat.respondToQuestion}
+                            onStop={chat.cancel}
+                            onReload={chat.reload}
+                          >
+                            <ComposerModel.Provider
+                              value={{
+                                models,
+                                value: modelId,
+                                disabled: chat.loading || chat.sending || running,
+                                onChange: (nextModel) => {
+                                  setAttachmentNotice("");
+                                  setSelectedModel(nextModel);
+                                },
+                              }}
+                            >
+                              <RunStopContext.Provider value={() => void chat.cancel()}>
+                                <RunNoticeContext.Provider value={runNotice}>
+                                  <ContextSummarySlotContext.Provider
+                                    value={{
+                                      summary: chat.contextSummary,
+                                      matchedInMessages: summaryMatchedInMessages,
+                                      pendingFeedbackRunId,
+                                      feedbackByRun: chat.feedbackByRun,
+                                      onSubmitFeedbackDetail: async (
+                                        targetRunId,
+                                        reason,
+                                        comment,
+                                      ) => {
+                                        await chat.submitFeedback(targetRunId, {
+                                          rating: "negative",
+                                          reason,
+                                          comment,
+                                        });
+                                      },
+                                      onCloseFeedbackDetail: () => setPendingFeedbackRunId(null),
+                                    }}
+                                  >
+                                    <ProjectOverviewSlotContext.Provider
+                                      value={{
+                                        project: viewingProject,
+                                        sessions,
+                                        onSelectSession: (id) => {
+                                          void threadList.onSwitchToThread?.(id);
+                                        },
+                                        onUpdateProject: async (projectId, payload) => {
+                                          await onSaveProject("edit", projectId, payload);
+                                        },
+                                        onDeleteProject: (project) => setDeletingProject(project),
+                                        onTogglePin: onTogglePinSession,
+                                        onRemoveFromProject: (id) =>
+                                          onMoveSessionToProject(id, null),
+                                      }}
+                                    >
+                                      {creatingProject ? (
+                                        <Suspense fallback={null}>
+                                          <ProjectCreateView
+                                            onCreate={(payload) =>
+                                              onSaveProject("create", null, payload)
+                                            }
+                                            onCancel={() => void create()}
+                                          />
+                                        </Suspense>
+                                      ) : (
+                                        <Thread
+                                          autoFocus={false}
+                                          components={{
+                                            Welcome: viewingProject
+                                              ? ProjectOverviewWelcomeSlot
+                                              : undefined,
+                                            EmptyBelow: viewingProject
+                                              ? ProjectOverviewSessionsSlot
+                                              : undefined,
+                                            dockComposerOnEmpty: Boolean(viewingProject),
+                                            composerPlaceholder: viewingProject
+                                              ? `在“${viewingProject.name}”中开始对话…`
+                                              : undefined,
+                                            ComposerExtra: ComposerOptions,
+                                            ComposerEnd: ComposerModelSelector,
+                                            ComposerBelow: DesktopWorkspaceControls,
+                                            ComposerPanel: ComposerDockPanel,
+                                            ThreadNotice: ThreadNoticeSlot,
+                                            MessageAfter: ContextSummaryAfterMessage,
+                                            ThreadTop: ContextSummaryTopFallback,
+                                          }}
+                                        />
+                                      )}
+                                    </ProjectOverviewSlotContext.Provider>
+                                  </ContextSummarySlotContext.Provider>
+                                </RunNoticeContext.Provider>
+                              </RunStopContext.Provider>
+                            </ComposerModel.Provider>
+                          </QuestionToolProvider>
+                        </MessageFallback>
                       </div>
                     )}
-                  </header>
-                  <DesktopUpdateBanner
-                    onOpenSettings={() => {
-                      setSettingsTab("general");
-                      setSettingsOpen(true);
-                    }}
-                  />
-                  {sidebarError && !viewingScheduledTasks && (
-                    <p role="alert" className="text-destructive px-5 py-2 text-sm">
-                      {sidebarError}
-                    </p>
-                  )}
-                  {viewingScheduledTasks ? (
+                  </div>
+                  {drawerTask ? (
                     <Suspense fallback={null}>
-                      <ScheduledTasksPage
-                        tasks={scheduledTasks}
-                        loading={scheduledTasksLoading}
-                        error={taskActionError || scheduledTasksError}
-                        canCreate={agents.length > 0}
-                        selectedTaskId={taskDrawerTaskId}
-                        busyTaskId={busyTaskId}
-                        onOpenCreate={() =>
-                          setTaskDialog({ open: true, mode: "create", task: null })
-                        }
-                        onOpenEdit={(task) => setTaskDialog({ open: true, mode: "edit", task })}
-                        onRequestDelete={(task) => setDeletingTask(task)}
+                      <ScheduledTaskDrawer
+                        task={drawerTask}
+                        agents={agents}
+                        activeSessionId={sessionId}
+                        busy={busyTaskId === drawerTask.id}
+                        onClose={() => setTaskDrawerTaskId(null)}
                         onToggleEnabled={handleToggleTaskEnabled}
                         onRunNow={handleRunTaskNow}
-                        onSelectTask={handleSelectTaskCard}
+                        onEdit={(task) => setTaskDialog({ open: true, mode: "edit", task })}
+                        onDelete={(task) => setDeletingTask(task)}
+                        onSelectRunSession={(targetSessionId, taskId) => {
+                          if (drawerTask.has_unread) void onMarkScheduledTaskRead(taskId);
+                          openScheduledRunSession(targetSessionId, taskId);
+                        }}
                       />
                     </Suspense>
                   ) : (
-                    <div className="min-h-0 flex-1">
-                      <MessageFallback
-                        text={messages
-                          .map((message) =>
-                            typeof message.content === "string"
-                              ? message.content
-                              : message.content
-                                  .filter((part) => part.type === "text")
-                                  .map((part) => part.text)
-                                  .join("\n"),
-                          )
-                          .join("\n\n")}
-                      >
-                        <QuestionToolProvider
-                          activeRunId={chat.run?.id ?? null}
-                          messages={messages}
-                          waiting={waitingInput}
-                          enabled={!chat.loading && running && chat.run?.status !== "cancelling"}
-                          onAnswer={chat.respondToQuestion}
-                          onStop={chat.cancel}
-                          onReload={chat.reload}
-                        >
-                          <ComposerModel.Provider
-                            value={{
-                              models,
-                              value: modelId,
-                              disabled: chat.loading || chat.sending || running,
-                              onChange: (nextModel) => {
-                                setAttachmentNotice("");
-                                setSelectedModel(nextModel);
-                              },
-                            }}
-                          >
-                            <RunStopContext.Provider value={() => void chat.cancel()}>
-                              <RunNoticeContext.Provider value={runNotice}>
-                                <ContextSummarySlotContext.Provider
-                                  value={{
-                                    summary: chat.contextSummary,
-                                    matchedInMessages: summaryMatchedInMessages,
-                                    pendingFeedbackRunId,
-                                    feedbackByRun: chat.feedbackByRun,
-                                    onSubmitFeedbackDetail: async (
-                                      targetRunId,
-                                      reason,
-                                      comment,
-                                    ) => {
-                                      await chat.submitFeedback(targetRunId, {
-                                        rating: "negative",
-                                        reason,
-                                        comment,
-                                      });
-                                    },
-                                    onCloseFeedbackDetail: () => setPendingFeedbackRunId(null),
-                                  }}
-                                >
-                                  <ProjectOverviewSlotContext.Provider
-                                    value={{
-                                      project: viewingProject,
-                                      sessions,
-                                      onSelectSession: (id) => {
-                                        void threadList.onSwitchToThread?.(id);
-                                      },
-                                      onUpdateProject: async (projectId, payload) => {
-                                        await onSaveProject("edit", projectId, payload);
-                                      },
-                                      onDeleteProject: (project) => setDeletingProject(project),
-                                      onTogglePin: onTogglePinSession,
-                                      onRemoveFromProject: (id) => onMoveSessionToProject(id, null),
-                                    }}
-                                  >
-                                    {creatingProject ? (
-                                      <Suspense fallback={null}>
-                                        <ProjectCreateView
-                                          onCreate={(payload) =>
-                                            onSaveProject("create", null, payload)
-                                          }
-                                          onCancel={() => void create()}
-                                        />
-                                      </Suspense>
-                                    ) : (
-                                      <Thread
-                                        autoFocus={false}
-                                        components={{
-                                          Welcome: viewingProject
-                                            ? ProjectOverviewWelcomeSlot
-                                            : undefined,
-                                          EmptyBelow: viewingProject
-                                            ? ProjectOverviewSessionsSlot
-                                            : undefined,
-                                          dockComposerOnEmpty: Boolean(viewingProject),
-                                          composerPlaceholder: viewingProject
-                                            ? `在“${viewingProject.name}”中开始对话…`
-                                            : undefined,
-                                          ComposerExtra: ComposerOptions,
-                                          ComposerEnd: ComposerModelSelector,
-                                          ComposerBelow: DesktopWorkspaceControls,
-                                          ComposerPanel: ComposerDockPanel,
-                                          ThreadNotice: ThreadNoticeSlot,
-                                          MessageAfter: ContextSummaryAfterMessage,
-                                          ThreadTop: ContextSummaryTopFallback,
-                                        }}
-                                      />
-                                    )}
-                                  </ProjectOverviewSlotContext.Provider>
-                                </ContextSummarySlotContext.Provider>
-                              </RunNoticeContext.Provider>
-                            </RunStopContext.Provider>
-                          </ComposerModel.Provider>
-                        </QuestionToolProvider>
-                      </MessageFallback>
-                    </div>
+                    !viewingScheduledTasks && <ReferenceInspectorSidebar />
                   )}
-                </div>
-                {drawerTask ? (
-                  <Suspense fallback={null}>
-                    <ScheduledTaskDrawer
-                      task={drawerTask}
-                      agents={agents}
-                      activeSessionId={sessionId}
-                      busy={busyTaskId === drawerTask.id}
-                      onClose={() => setTaskDrawerTaskId(null)}
-                      onToggleEnabled={handleToggleTaskEnabled}
-                      onRunNow={handleRunTaskNow}
-                      onEdit={(task) => setTaskDialog({ open: true, mode: "edit", task })}
-                      onDelete={(task) => setDeletingTask(task)}
-                      onSelectRunSession={(targetSessionId, taskId) => {
-                        if (drawerTask.has_unread) void onMarkScheduledTaskRead(taskId);
-                        openScheduledRunSession(targetSessionId, taskId);
-                      }}
-                    />
-                  </Suspense>
-                ) : (
-                  !viewingScheduledTasks && <ReferenceInspectorSidebar />
-                )}
-              </SidebarInset>
-            </SidebarProvider>
+                </SidebarInset>
+              </SidebarProvider>
+            </div>
           </ReferenceSidebarProvider>
         </AssistantRuntimeProvider>
       </SessionOrganizationProvider>
@@ -2091,7 +2178,14 @@ export function App() {
     window.history.replaceState(null, "", window.location.pathname);
   }
   if (!user) {
-    return <LoginScreen onLoggedIn={handleLoggedIn} />;
+    return (
+      <div className="flex h-dvh min-h-0 flex-col overflow-hidden">
+        <DesktopTitleBar subtitle="企业登录" />
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <LoginScreen onLoggedIn={handleLoggedIn} />
+        </div>
+      </div>
+    );
   }
   return (
     <Workspace

@@ -2,9 +2,27 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { watch as fsWatch } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from "electron";
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeImage,
+  Notification,
+  shell,
+  Tray,
+} from "electron";
 import parseChatUrl from "./chat-url.mjs";
-import { loadDesktopState, rememberFolder, saveDesktopState } from "./window-state.mjs";
+import {
+  ALLOWED_GLOBAL_SHORTCUTS,
+  loadDesktopState,
+  normalizeDesktopPreferences,
+  rememberFolder,
+  saveDesktopState,
+} from "./window-state.mjs";
 import {
   MAX_ARTIFACT_BYTES,
   PERMISSION_MODES,
@@ -26,15 +44,88 @@ import { shutdownPdfEngine } from "./workspace-parsers.mjs";
 const UUID_RE = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
 const ARTIFACT_DOWNLOAD_PATH_RE =
   /^\/api\/v1\/(?:artifacts|sandbox\/files)\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/download$/iu;
+const TITLEBAR_OVERLAY_HEIGHT = 38;
 
-function protectNavigation(contents, chatOrigin) {
+if (process.platform === "win32") {
+  app.setAppUserModelId("com.qihaoai.desktop");
+}
+
+function escapeHtml(text) {
+  return String(text)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function buildOfflineFallbackUrl(targetUrl, isDark) {
+  const bg = isDark ? "#111113" : "#f5f6f8";
+  const card = isDark ? "#1a1a1d" : "#ffffff";
+  const border = isDark ? "rgba(255,255,255,0.09)" : "rgba(15,23,42,0.08)";
+  const fg = isDark ? "#f3f4f6" : "#111827";
+  const muted = isDark ? "#9ca3af" : "#667085";
+  const btnBg = isDark ? "#f4f4f5" : "#18181b";
+  const btnFg = isDark ? "#111113" : "#ffffff";
+  const safeHref = escapeHtml(targetUrl.href);
+  const safeOrigin = escapeHtml(targetUrl.origin);
+
+  const html = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>企好AI - 连接异常</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; font-family: "Microsoft YaHei", "Segoe UI", system-ui, sans-serif; background: ${bg}; color: ${fg}; user-select: none; }
+  .bar { height: ${TITLEBAR_OVERLAY_HEIGHT}px; -webkit-app-region: drag; display: flex; align-items: center; padding: 0 14px; font-size: 12.5px; font-weight: 600; color: ${muted}; }
+  .wrap { height: calc(100% - ${TITLEBAR_OVERLAY_HEIGHT}px); display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .card { width: 100%; max-width: 420px; background: ${card}; border: 1px solid ${border}; border-radius: 16px; padding: 28px 26px; box-shadow: 0 10px 30px rgba(15,23,42,0.08); text-align: center; }
+  h1 { font-size: 17px; font-weight: 600; margin-bottom: 10px; }
+  p { font-size: 13px; line-height: 1.6; color: ${muted}; margin-bottom: 14px; }
+  .origin { display: inline-block; font-family: ui-monospace, Consolas, monospace; font-size: 12px; padding: 4px 10px; border-radius: 8px; background: ${bg}; color: ${fg}; margin-bottom: 20px; user-select: text; word-break: break-all; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; height: 38px; padding: 0 22px; border-radius: 10px; background: ${btnBg}; color: ${btnFg}; font-size: 13.5px; font-weight: 500; text-decoration: none; transition: opacity .15s; }
+  .btn:hover { opacity: 0.9; }
+</style>
+</head>
+<body>
+  <div class="bar">企好AI</div>
+  <div class="wrap">
+    <div class="card">
+      <h1>暂时无法连接到企好AI 服务</h1>
+      <p>请确认企业内网连接正常、服务端已启动后点击下方按钮重新连接。</p>
+      <div class="origin">${safeOrigin}</div>
+      <div><a class="btn" href="${safeHref}">重新连接</a></div>
+    </div>
+  </div>
+</body>
+</html>`;
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+}
+
+function titleBarOverlayOptions(theme) {
+  const isDark = theme === "dark";
+  return {
+    color: "#00000000",
+    symbolColor: isDark ? "#e4e4e7" : "#18181b",
+    height: TITLEBAR_OVERLAY_HEIGHT,
+  };
+}
+
+function formatShortcutLabel(shortcut) {
+  return String(shortcut).replace("CommandOrControl", "Ctrl");
+}
+
+function protectNavigation(contents, chatOrigin, allowFallbackCheck) {
   const isChatOrigin = (value) => {
     const url = URL.parse(value);
     return url?.origin === chatOrigin && ["http:", "https:"].includes(url.protocol);
   };
 
   contents.on("will-frame-navigate", (event) => {
-    if (event.isMainFrame && !isChatOrigin(event.url)) event.preventDefault();
+    if (event.isMainFrame && !isChatOrigin(event.url) && !allowFallbackCheck(event.url)) {
+      event.preventDefault();
+    }
   });
   contents.on("will-redirect", (event) => {
     if (event.isMainFrame && !isChatOrigin(event.url)) event.preventDefault();
@@ -48,7 +139,9 @@ function protectNavigation(contents, chatOrigin) {
     }
     return { action: "deny" };
   });
-  contents.on("did-create-window", (child) => protectNavigation(child.webContents, chatOrigin));
+  contents.on("did-create-window", (child) =>
+    protectNavigation(child.webContents, chatOrigin, () => false),
+  );
 }
 
 async function normalizeDirectory(rawPath) {
@@ -65,20 +158,52 @@ if (!gotLock) {
   app.quit();
 }
 
+let isQuitting = false;
+let tray = null;
+
+app.on("before-quit", () => {
+  isQuitting = true;
+  if (tray) {
+    tray.destroy();
+    tray = null;
+  }
+});
+
+app.on("will-quit", () => {
+  globalShortcut.unregisterAll();
+});
+
 async function start() {
   const manifest = JSON.parse(await readFile(join(app.getAppPath(), "package.json"), "utf8"));
   const chatUrl = parseChatUrl(app.isPackaged ? manifest.eapChatUrl : process.env.EAP_CHAT_URL);
   const userDataDir = app.getPath("userData");
   let desktopState = await loadDesktopState(userDataDir);
 
+  const iconPngPath = join(import.meta.dirname, "assets", "icon.png");
+  const iconTrayPath = join(
+    import.meta.dirname,
+    "assets",
+    process.platform === "win32" ? "icon.ico" : "icon.png",
+  );
+  const isWin = process.platform === "win32";
+  const initialDark = desktopState.theme === "dark";
+
   const window = new BrowserWindow({
     title: "企好AI",
-    icon: join(import.meta.dirname, "assets", "icon.png"),
+    icon: iconPngPath,
     width: desktopState.width,
     height: desktopState.height,
     minWidth: 820,
     minHeight: 600,
+    show: false,
+    backgroundColor: initialDark ? "#111113" : "#f5f6f8",
     autoHideMenuBar: true,
+    ...(isWin
+      ? {
+          titleBarStyle: "hidden",
+          titleBarOverlay: titleBarOverlayOptions(desktopState.theme),
+        }
+      : {}),
     webPreferences: {
       preload: join(import.meta.dirname, "preload.cjs"),
       partition: "persist:eap-desktop",
@@ -88,12 +213,199 @@ async function start() {
       webviewTag: false,
     },
   });
+
+  if (desktopState.alwaysOnTop) {
+    window.setAlwaysOnTop(true, "floating");
+  }
   if (desktopState.maximized) window.maximize();
 
-  app.on("second-instance", () => {
+  window.once("ready-to-show", () => {
+    if (!window.isDestroyed()) window.show();
+  });
+
+  const contents = window.webContents;
+  const webSession = contents.session;
+  const isTrusted = (address) => URL.parse(address)?.origin === chatUrl.origin;
+
+  let activeOfflineUrl = null;
+  let activeGlobalShortcut = null;
+  let shortcutRegistered = false;
+  let notifiedTrayOnce = false;
+
+  const showAndFocusWindow = ({ focusComposer = false } = {}) => {
     if (window.isDestroyed()) return;
     if (window.isMinimized()) window.restore();
+    if (!window.isVisible()) window.show();
     window.focus();
+    if (focusComposer && !contents.isDestroyed() && isTrusted(contents.getURL())) {
+      contents.send("eap:focus-composer");
+    }
+  };
+
+  const currentPreferencesPayload = () => {
+    const prefs = normalizeDesktopPreferences(desktopState);
+    const loginSettings = app.isPackaged ? app.getLoginItemSettings() : null;
+    return {
+      ...prefs,
+      launchAtLogin: loginSettings ? Boolean(loginSettings.openAtLogin) : prefs.launchAtLogin,
+      launchAtLoginSupported: app.isPackaged,
+      shortcutRegistered,
+      allowedShortcuts: [...ALLOWED_GLOBAL_SHORTCUTS],
+    };
+  };
+
+  const broadcastPreferences = () => {
+    if (!contents.isDestroyed() && isTrusted(contents.getURL())) {
+      contents.send("eap:preferences-changed", currentPreferencesPayload());
+    }
+  };
+
+  const syncGlobalShortcut = () => {
+    if (activeGlobalShortcut) {
+      globalShortcut.unregister(activeGlobalShortcut);
+      activeGlobalShortcut = null;
+    }
+    shortcutRegistered = false;
+    if (!desktopState.globalShortcutEnabled) return;
+    const candidate = desktopState.globalShortcut;
+    try {
+      const ok = globalShortcut.register(candidate, () => {
+        if (window.isDestroyed()) return;
+        if (!window.isVisible() || window.isMinimized() || !window.isFocused()) {
+          showAndFocusWindow({ focusComposer: true });
+        } else if (desktopState.closeToTray) {
+          window.hide();
+        } else {
+          window.minimize();
+        }
+      });
+      if (ok) {
+        activeGlobalShortcut = candidate;
+        shortcutRegistered = true;
+      }
+    } catch {
+      shortcutRegistered = false;
+    }
+  };
+
+  const applyPreferencesPatch = async (patch) => {
+    const nextPrefs = normalizeDesktopPreferences({ ...desktopState, ...(patch ?? {}) });
+    desktopState = { ...desktopState, ...nextPrefs };
+    if (!window.isDestroyed()) {
+      window.setAlwaysOnTop(desktopState.alwaysOnTop, "floating");
+    }
+    if (app.isPackaged && typeof patch?.launchAtLogin === "boolean") {
+      try {
+        app.setLoginItemSettings({ openAtLogin: desktopState.launchAtLogin });
+      } catch {
+        // Ignore OS policy restrictions on startup items.
+      }
+    }
+    syncGlobalShortcut();
+    rebuildTrayMenu();
+    await saveDesktopState(userDataDir, desktopState).catch(() => {});
+    const payload = currentPreferencesPayload();
+    broadcastPreferences();
+    return payload;
+  };
+
+  const rebuildTrayMenu = () => {
+    if (!tray) return;
+    const shortcutHint = desktopState.globalShortcutEnabled
+      ? `（${formatShortcutLabel(desktopState.globalShortcut)}）`
+      : "";
+    const menu = Menu.buildFromTemplate([
+      {
+        label: `打开企好AI${shortcutHint}`,
+        click: () => showAndFocusWindow({ focusComposer: true }),
+      },
+      {
+        label: "新建对话",
+        click: () => {
+          showAndFocusWindow();
+          if (!contents.isDestroyed() && isTrusted(contents.getURL())) {
+            contents.send("eap:new-chat");
+          }
+        },
+      },
+      { type: "separator" },
+      {
+        label: "窗口始终置顶",
+        type: "checkbox",
+        checked: Boolean(desktopState.alwaysOnTop),
+        click: (item) => {
+          void applyPreferencesPatch({ alwaysOnTop: item.checked });
+        },
+      },
+      {
+        label: "关闭时最小化到托盘",
+        type: "checkbox",
+        checked: Boolean(desktopState.closeToTray),
+        click: (item) => {
+          void applyPreferencesPatch({ closeToTray: item.checked });
+        },
+      },
+      {
+        label: "开机自动启动",
+        type: "checkbox",
+        enabled: app.isPackaged,
+        checked: Boolean(currentPreferencesPayload().launchAtLogin),
+        click: (item) => {
+          void applyPreferencesPatch({ launchAtLogin: item.checked });
+        },
+      },
+      { type: "separator" },
+      {
+        label: "退出企好AI",
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]);
+    tray.setContextMenu(menu);
+  };
+
+  // Initialize Windows/OS System Tray
+  try {
+    const trayIcon = nativeImage.createFromPath(iconTrayPath);
+    tray = new Tray(trayIcon);
+    tray.setToolTip("企好AI");
+    tray.on("click", () => showAndFocusWindow({ focusComposer: true }));
+    tray.on("double-click", () => showAndFocusWindow({ focusComposer: true }));
+    rebuildTrayMenu();
+  } catch {
+    tray = null;
+  }
+
+  syncGlobalShortcut();
+
+  app.on("second-instance", () => {
+    showAndFocusWindow({ focusComposer: true });
+  });
+
+  // Intercept close -> minimize to system tray when enabled.
+  window.on("close", (event) => {
+    if (isQuitting || !desktopState.closeToTray || !tray) return;
+    event.preventDefault();
+    window.hide();
+    if (!notifiedTrayOnce && desktopState.notificationsEnabled && Notification.isSupported()) {
+      notifiedTrayOnce = true;
+      const shortcutText =
+        desktopState.globalShortcutEnabled && shortcutRegistered
+          ? `按 ${formatShortcutLabel(desktopState.globalShortcut)} 或点击右下角托盘图标随时呼出。`
+          : "点击右下角托盘图标可随时恢复窗口。";
+      try {
+        new Notification({
+          title: "企好AI 已在后台运行",
+          body: shortcutText,
+          icon: iconPngPath,
+          silent: true,
+        }).show();
+      } catch {
+        // Ignore notification failures.
+      }
+    }
   });
 
   const persistState = async () => {
@@ -117,9 +429,44 @@ async function start() {
   window.on("maximize", scheduleSave);
   window.on("unmaximize", scheduleSave);
 
-  const contents = window.webContents;
-  const webSession = contents.session;
-  const isTrusted = (address) => URL.parse(address)?.origin === chatUrl.origin;
+  // Clean Chinese native right-click context menu.
+  contents.on("context-menu", (_event, params) => {
+    const template = [];
+    if (params.isEditable) {
+      template.push(
+        { label: "撤销", role: "undo", enabled: params.editFlags.canUndo },
+        { label: "重做", role: "redo", enabled: params.editFlags.canRedo },
+        { type: "separator" },
+        { label: "剪切", role: "cut", enabled: params.editFlags.canCut },
+        { label: "复制", role: "copy", enabled: params.editFlags.canCopy },
+        { label: "粘贴", role: "paste", enabled: params.editFlags.canPaste },
+        { type: "separator" },
+        { label: "全选", role: "selectAll", enabled: params.editFlags.canSelectAll },
+      );
+    } else {
+      if (params.selectionText?.trim()) {
+        template.push({ label: "复制", role: "copy" });
+      }
+      if (params.linkURL && /^https?:/iu.test(params.linkURL)) {
+        template.push({
+          label: "复制链接地址",
+          click: () => clipboard.writeText(params.linkURL),
+        });
+      }
+      if (template.length > 0) {
+        template.push({ type: "separator" });
+      }
+      template.push({
+        label: "重新加载页面",
+        click: () => {
+          if (!contents.isDestroyed()) contents.reload();
+        },
+      });
+    }
+    if (template.length > 0 && !window.isDestroyed()) {
+      Menu.buildFromTemplate(template).popup({ window });
+    }
+  });
 
   const allowPermission = (permission, address) =>
     permission === "clipboard-sanitized-write" && isTrusted(address);
@@ -129,7 +476,9 @@ async function start() {
   webSession.setPermissionRequestHandler((_contents, permission, respond, details) => {
     respond(allowPermission(permission, details.requestingUrl));
   });
-  protectNavigation(contents, chatUrl.origin);
+  protectNavigation(contents, chatUrl.origin, (candidate) =>
+    Boolean(activeOfflineUrl && candidate === activeOfflineUrl),
+  );
 
   // Authorized folders, active session leases, undo history, watcher, and pending approvals.
   const authorizedRoots = new Set();
@@ -185,6 +534,37 @@ async function start() {
       }
       return action(...args);
     });
+  }
+
+  function showNativeNotification({ title, body, sessionId, force = false }) {
+    if (!desktopState.notificationsEnabled || !Notification.isSupported()) return { shown: false };
+    if (!force && !window.isDestroyed() && window.isVisible() && window.isFocused()) {
+      return { shown: false };
+    }
+    const safeTitle = String(title || "企好AI").slice(0, 80);
+    const safeBody = String(body || "").slice(0, 180);
+    try {
+      const toast = new Notification({
+        title: safeTitle,
+        body: safeBody,
+        icon: iconPngPath,
+      });
+      toast.on("click", () => {
+        showAndFocusWindow();
+        if (
+          typeof sessionId === "string" &&
+          UUID_RE.test(sessionId) &&
+          !contents.isDestroyed() &&
+          isTrusted(contents.getURL())
+        ) {
+          contents.send("eap:open-session", { sessionId });
+        }
+      });
+      toast.show();
+      return { shown: true };
+    } catch {
+      return { shown: false };
+    }
   }
 
   async function workspaceApi(path, payload, timeoutMs = 10_000) {
@@ -266,8 +646,13 @@ async function start() {
         resolve,
       });
 
-      if (!window.isDestroyed() && !window.isFocused()) {
+      if (!window.isDestroyed() && (!window.isFocused() || !window.isVisible())) {
         window.flashFrame(true);
+        showNativeNotification({
+          title: "企好AI · 等待你的操作确认",
+          body: `即将操作本地文件：${details.path || "工作区文件"}`,
+          sessionId: lease.sessionId,
+        });
       }
       contents.send("eap:approval-request", {
         approvalId,
@@ -354,6 +739,48 @@ async function start() {
       lease.timer = setTimeout(() => void claimLoop(lease), delay);
     }
   }
+
+  handle("eap:get-preferences", async () => currentPreferencesPayload());
+
+  handle("eap:update-preferences", async (patch) => applyPreferencesPatch(patch));
+
+  handle("eap:set-theme-overlay", async (theme) => {
+    const normalized = theme === "dark" ? "dark" : "light";
+    if (!window.isDestroyed()) {
+      window.setBackgroundColor(normalized === "dark" ? "#111113" : "#f5f6f8");
+      if (isWin && typeof window.setTitleBarOverlay === "function") {
+        try {
+          window.setTitleBarOverlay(titleBarOverlayOptions(normalized));
+        } catch {
+          // Ignore on platforms without titleBarOverlay support.
+        }
+      }
+    }
+    if (desktopState.theme !== normalized) {
+      desktopState = { ...desktopState, theme: normalized };
+      await saveDesktopState(userDataDir, desktopState).catch(() => {});
+    }
+    return { ok: true, theme: normalized };
+  });
+
+  handle("eap:set-progress-bar", async (progress) => {
+    if (window.isDestroyed()) return { ok: false };
+    const value = typeof progress === "number" && Number.isFinite(progress) ? progress : -1;
+    try {
+      if (value < 0) {
+        window.setProgressBar(-1);
+      } else if (value >= 2) {
+        window.setProgressBar(2, { mode: "indeterminate" });
+      } else {
+        window.setProgressBar(Math.min(1, Math.max(0, value)));
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false };
+    }
+  });
+
+  handle("eap:notify", async (payload) => showNativeNotification(payload ?? {}));
 
   handle("eap:choose-folder", async () => {
     const choice = await dialog.showOpenDialog(window, {
@@ -498,8 +925,13 @@ async function start() {
         heartbeat: null,
         resolve,
       });
-      if (!window.isDestroyed() && !window.isFocused()) {
+      if (!window.isDestroyed() && (!window.isFocused() || !window.isVisible())) {
         window.flashFrame(true);
+        showNativeNotification({
+          title: "企好AI · 办公文档待保存",
+          body: `点击确认将文档保存至：${targetPath}`,
+          sessionId: sessionId || undefined,
+        });
       }
       contents.send("eap:approval-request", {
         approvalId,
@@ -587,7 +1019,7 @@ async function start() {
 
   handle("eap:app-info", async () => ({
     name: "企好AI",
-    version: String(manifest.version ?? "0.2.0"),
+    version: String(manifest.version ?? "0.3.0"),
   }));
 
   handle("eap:open-external", async (rawUrl) => {
@@ -716,17 +1148,15 @@ async function start() {
     await window.loadURL(chatUrl.href);
   } catch {
     if (!window.isDestroyed()) {
-      await dialog.showMessageBox(window, {
-        type: "error",
-        message: "无法打开企好AI",
-        detail: `请检查企好AI服务及网络连接。\n${chatUrl.origin}`,
-      });
-      window.close();
+      activeOfflineUrl = buildOfflineFallbackUrl(chatUrl, desktopState.theme === "dark");
+      await window.loadURL(activeOfflineUrl).catch(() => {});
+      if (!window.isVisible()) window.show();
     }
   }
 }
 
 app.on("window-all-closed", () => {
+  if (!isQuitting && tray) return;
   void shutdownPdfEngine().finally(() => app.quit());
 });
 

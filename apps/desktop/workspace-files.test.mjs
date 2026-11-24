@@ -15,6 +15,12 @@ import {
   undoWorkspaceChange,
 } from "./workspace-files.mjs";
 import { shutdownPdfEngine } from "./workspace-parsers.mjs";
+import {
+  ALLOWED_GLOBAL_SHORTCUTS,
+  loadDesktopState,
+  normalizeDesktopPreferences,
+  saveDesktopState,
+} from "./window-state.mjs";
 
 /** Build a valid minimal ZIP archive in memory (for DOCX/XLSX test fixtures). */
 function buildZip(entries) {
@@ -428,6 +434,47 @@ describe("桌面本地工作区文件执行器与本地解析", () => {
       assert.ok(trimmed);
       assert.equal(trimmed.truncated, true);
       assert.ok(trimmed.content.length <= 8000);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("持久化桌面端原生偏好并校验快捷键白名单", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "eap-state-"));
+    try {
+      const defaults = await loadDesktopState(dir);
+      assert.equal(defaults.closeToTray, true);
+      assert.equal(defaults.globalShortcutEnabled, true);
+      assert.equal(defaults.globalShortcut, "Alt+Space");
+      assert.equal(defaults.notificationsEnabled, true);
+      assert.equal(defaults.alwaysOnTop, false);
+      assert.equal(defaults.theme, "light");
+
+      const sanitized = normalizeDesktopPreferences({
+        closeToTray: false,
+        globalShortcut: "Invalid+Key",
+        alwaysOnTop: true,
+        theme: "dark",
+      });
+      assert.equal(sanitized.closeToTray, false);
+      assert.equal(sanitized.globalShortcut, "Alt+Space");
+      assert.equal(sanitized.alwaysOnTop, true);
+      assert.equal(sanitized.theme, "dark");
+
+      await saveDesktopState(dir, {
+        ...defaults,
+        closeToTray: false,
+        globalShortcut: ALLOWED_GLOBAL_SHORTCUTS[1],
+        alwaysOnTop: true,
+        notificationsEnabled: false,
+        theme: "dark",
+      });
+      const reloaded = await loadDesktopState(dir);
+      assert.equal(reloaded.closeToTray, false);
+      assert.equal(reloaded.globalShortcut, ALLOWED_GLOBAL_SHORTCUTS[1]);
+      assert.equal(reloaded.alwaysOnTop, true);
+      assert.equal(reloaded.notificationsEnabled, false);
+      assert.equal(reloaded.theme, "dark");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

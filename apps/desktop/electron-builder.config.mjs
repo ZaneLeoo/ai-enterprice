@@ -27,6 +27,7 @@ export default {
     "workspace-files.mjs",
     "workspace-parsers.mjs",
     "assets/icon.png",
+    "assets/icon.ico",
     "package.json",
   ],
   extraMetadata: { eapChatUrl: parseChatUrl(process.env.EAP_CHAT_URL).href },

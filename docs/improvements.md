@@ -1364,4 +1364,25 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 
 - **验证**：
   - **离线门禁**：重新生成 `@eap/contracts`；新增 `apps/api/tests/test_knowledge_chunking_recommend.py`（6 项）并在 `apps/admin/src/KnowledgeWorkbenchParts.test.tsx` 补齐 `AI切片推荐`、`lucide-pencil-sparkles` 图标、禁用态与推荐结果卡断言；全量 `pnpm check` 退出码 `0`（契约、ESLint 0 警告、Prettier、TypeScript strict、Vitest 25 文件 / **145 项**、桌面 6 项、Ruff、Pyright strict 0 错、API pytest **556 项**）。
-  - **容器与真实浏览器多文档验收**：重建 `api`/`worker`/`mcp-knowledge`/`admin` 并通过 `scripts/verify-compose.ps1`；首轮实测捕获并即时修复 `knowledge_workflow.py` 中 `extracted_storage_key` 误查 `knowledge_documents` 导致的 500（改为 `LEFT JOIN knowledge_document_versions`）；修复重建后在 `http://127.0.0.1:8080/` 对 2 篇真实企业文档完成全闭环实测并补测 15 页 AC37 长手册：① `QH-CNC-850运维手册_src.pdf`（`4.62s`）识别为「设备运维手册」推荐 `1000 / 120 / \n\n`，应用后预览由 9 块刷新为 **7 块**，撤销后无损还原 `800 / 100` 与 9 块；② `员工差旅与费用报销制度_2026.docx`（`1.89s`）差异化识别为「差旅报销制度」推荐 `800 / 100 / \n\n`，应用后刷新预览并展示「撤销恢复原参数」；③ 15 页 `AC37-maintenance-manual.pdf`（`10,437` 字符、13 表、表格占比 `40.6%`，`1.72s`）经前/中/后三段抽样识别为「设备维修手册」推荐 `1200 / 120 / \n\n`；全程 0 控制台报错、0 HTTP 4xx/5xx。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/knowledge_chunking_recommend.py` 查询。
+  - **容器与真实浏览器多文档验收**：重建 `api`/`worker`/`mcp-knowledge`/`admin` 并通过 `scripts/verify-compose.ps1`；首轮实测捕获并即时修复 `knowledge_workflow.py` 中 `extracted_storage_key` 误查 `knowledge_documents` 导致的 500（改为 `LEFT JOIN knowledge_document_versions`）；修复重建后在 `http://127.0.0.1:8080/` 对 2 篇真实企业文档完成全闭环实测并补测 15 页 AC37 长手册：① `QH-CNC-850运维手册_src.pdf`（`4.62s`）识别为「设备运维手册」推荐 `1000 / 120 / \n\n`，应用后预览由 9 块刷新为 **7 块**，撤销后无损还原 `800 / 100` 与 9 块；② `员工差旅与费用报销制度_2026.docx`（`1.89s`）差异化识别为「差旅报销制度」推荐 `800 / 100 / \n\n`，应用后刷新预览并展示「撤销恢复原参数」；③ 15 页 `AC37-maintenance-manual.pdf`（`10,437` 字符、13 表、表格占比 `40.6%`，`1.72s`）经前/中/后三段抽样识别为「设备维修手册」推荐 `1200 / 120 / \n\n`；全程 0 控制台报错、0 HTTP 4xx/5xx。提交为 `1fbfbb6`。
+
+## IMP-129 桌面端原生窗口/托盘/快捷键体验升级（v0.3.0）与 Web 端 1:1 Kimi Windows 客户端下载入口及安装包托管
+
+2026-11-25，按负责人要求将 `@eap/desktop` 从“Web 套壳感”升级为具备原生 Windows 桌面质感的客户端，并在 Web 端 1:1 复刻 Kimi 风格的 Windows 桌面客户端下载入口（严格按企业 B 端克制风格去除 C 端优惠、升级、邀请与空手机页签）：
+
+1. **后端 Windows 安装包托管与流式下载（`apps/api/src/eap_api/config.py` / `desktop_routes.py` / `compose.yaml` / `.env.example`）**：
+   - `desktop_latest_version` 升至 `0.3.0`，新增 `EAP_DESKTOP_INSTALLER_DIR` 配置与 Compose 只读卷 `desktop-releases:/var/lib/eap/desktop-releases:ro`；
+   - `_discover_windows_installer()` 对托管目录做安全路径校验并按语义化版本自动发现最新 `QiHaoAI-Desktop-*-win-*.exe`；`GET /api/v1/desktop/release` 扩展返回 `filename`、`file_size_bytes` 及托管相对地址 `/api/v1/desktop/download/windows`（亦保留显式外链配置与默认更新说明兜底）；
+   - 新增 `GET` / `HEAD /api/v1/desktop/download/windows`，托管包存在时以 `FileResponse` 流式返回 `application/octet-stream`（`Content-Disposition: attachment`、`Accept-Ranges: bytes`、`Cache-Control: no-store`、`X-Content-Type-Options: nosniff`），外链模式返回 302，未发布返回 404；重新生成 `@eap/contracts`。
+2. **Web 端 1:1 复刻 Kimi Windows 下载入口（`apps/chat/src/lib/desktop-download.ts` / `components/desktop-download-popover.tsx` / `threadlist-sidebar.aui.tsx` / `desktop-workspace-controls.tsx`）**：
+   - 仅在 Web 浏览器显示、Electron 桌面壳内自动隐藏；
+   - 左侧栏底部个人账号旁新增 `40×40` 圆角下载图标按钮，支持悬停 180ms 对角宽容延迟展开与点击锁定 `228px` 悬浮卡片：单栏 `桌面应用` + `Win · v0.3.0` 顶栏、1:1 Kimi 银色笔记本与蓝青渐变壁纸/磨砂 Dock/居中企好 AI 图标插画、深色通栏「下载 Windows 应用」直链按钮与文件大小标注（零 C 端营销文案）；
+   - 空白欢迎页输入栏右下方增加克制的 `[Monitor] 使用桌面端` 快捷按钮，同步修复 `openDownloadUrl` 对同源相对下载路径的解析。
+3. **Electron v0.3.0 原生桌面体验升级（`apps/desktop/*` / `apps/chat/src/components/desktop-title-bar.tsx` / `lib/desktop-preferences.ts` / `components/settings-dialog.tsx` / `App.tsx` / `sidebar.tsx` / `theme.ts` / `styles.css`）**：
+   - **无边框集成顶栏与无白屏启动**：`titleBarStyle: "hidden"` + `titleBarOverlay`（`height: 38`）随浅/深色主题通过 `eap:set-theme-overlay` 实时联动，`show: false` + `ready-to-show` 消除启动白屏；Chat 顶部在桌面模式下渲染 `38px` 可拖拽 `DesktopTitleBar`（品牌标识、本地工作区徽标、窗口置顶 Pin 按钮、右侧预留 `144px` Windows 系统按钮区），通过 `--desktop-titlebar-height` 与 `sidebar.tsx` 协调不侵入 Web 布局；
+   - **系统托盘、全局快捷键与原生反馈**：实现常驻 Windows 系统托盘（中文右键菜单、关闭最小化到托盘与首次气泡提示）、全局快捷键 `Alt+Space`（A 方案：一键前置主窗并聚焦对话框输入框，已聚焦时隐藏/最小化；支持白名单快捷键切换及占用冲突状态展示）、后台回答完成/本地审批原生 Windows 通知（点击直达对应会话）、任务栏进度指示（`setProgressBar`）、中文右键编辑菜单、开机自启与断网重连内置品牌页；
+   - **专属「设置 → 桌面端」页签**：收敛托盘、窗口置顶、全局快捷键、后台通知、开机自启与版本更新检查至独立桌面端页签。
+
+- **验证**：
+  - **离线门禁**：新增/扩充 `apps/api/tests/test_desktop_release.py`（9 项含 `HEAD`/`GET`、Range、外链 302 与未发布 404）、`desktop-download-popover.test.tsx`、`desktop-title-bar.test.tsx`、`apps/desktop/workspace-files.test.mjs`（偏好持久化与快捷键白名单）与 `tests/e2e/desktop-workspace.spec.ts`；全量 `pnpm check` 退出码 `0`（契约、ESLint 0 警告、Prettier、TypeScript strict、Vitest 27 文件 / **151 项**、桌面 7 项、Ruff、Pyright strict 0 错、API pytest **560 项**）。
+  - **本地打包、容器与实时浏览器实测**：本地执行 `pnpm --filter @eap/desktop run package:win` 生成 `QiHaoAI-Desktop-0.3.0-win-x64.exe`（`137,958,219` 字节 / `131.6 MB`）并注入 `eap-dev_desktop-releases` 卷；重建 `api`/`worker`/`chat` 并通过 `scripts/verify-compose.ps1`；验证 `GET /api/v1/desktop/release`（200）、`HEAD /api/v1/desktop/download/windows`（200 + `Content-Length` + `Accept-Ranges: bytes`）与 `Range: bytes=0-1`（`MZ`）；Playwright 桌面端回归 `tests/e2e/desktop-workspace.spec.ts` **6/6 通过**；实时浏览器（`http://127.0.0.1:8081/`）实测浅色与深色模式下的 Kimi 1:1 悬浮下载卡、零 C 端文案与一键下载，全程 0 控制台报错、0 HTTP 4xx/5xx。提交可通过 `git log -1 --oneline -- apps/chat/src/components/desktop-download-popover.tsx` 查询。

@@ -104,6 +104,7 @@
 }
 
 :root {
+  --desktop-titlebar-height: 0px;
   color-scheme: light;
   --background: #ffffff;
   --foreground: #111827;
@@ -195,6 +196,27 @@
   --sidebar-accent-foreground: #f9fafb;
   --sidebar-border: rgba(255, 255, 255, 0.08);
   --sidebar-ring: var(--ring);
+}
+
+/* Native desktop frameless titlebar & non-web chrome polish (active only in Electron) */
+.eap-desktop {
+  --desktop-titlebar-height: 38px;
+}
+
+.eap-desktop-drag {
+  -webkit-app-region: drag;
+}
+
+.eap-desktop-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.eap-desktop header,
+.eap-desktop nav,
+.eap-desktop button,
+.eap-desktop .aui-sidebar-header,
+.eap-desktop .aui-sidebar-footer {
+  user-select: none;
 }
 
 /* Official @assistant-ui/generative-ui vocabulary styles */
