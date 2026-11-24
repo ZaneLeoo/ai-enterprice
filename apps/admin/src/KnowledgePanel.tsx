@@ -1709,7 +1709,7 @@ export function KnowledgePanel({
               style={{ marginBottom: 0 }}
             >
               <Upload.Dragger
-                accept=".pdf,.docx,.txt,.md,.markdown"
+                accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.markdown"
                 beforeUpload={() => false}
                 maxCount={1}
               >
@@ -1720,7 +1720,7 @@ export function KnowledgePanel({
                   拖拽文件至此，或者点击选择文件
                 </Typography.Text>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  支持 PDF（含文本）、DOCX、TXT、Markdown，单文件上限 20 MiB
+                  支持 PDF、DOCX、XLSX、PPTX、TXT、Markdown，单文件上限 20 MiB
                 </Typography.Text>
               </Upload.Dragger>
             </Form.Item>

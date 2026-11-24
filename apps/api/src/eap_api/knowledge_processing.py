@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import shutil
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -9,6 +10,7 @@ from psycopg.types.json import Jsonb
 from eap_api.config import Settings
 from eap_api.control_db import fetch_one
 from eap_api.control_errors import ControlError
+from eap_api.document_parsing import describe_document_images, run_parse_subprocess
 from eap_api.knowledge_config import ChunkingConfig
 from eap_api.knowledge_engine import call_engine, providers
 from eap_api.knowledge_keyword import extract_keywords
@@ -132,22 +134,56 @@ class KnowledgeProcessingWorker:
                 "WHERE tenant_id=%s AND document_id=%s AND document_version=%s",
                 (job["tenant_id"], job["document_id"], job["document_version"]),
             )
-        result = await call_engine(
-            self.settings,
-            "/prepare",
-            {
-                "source_key": source_key,
-                "output_key": output_key,
-                "progress_key": image_progress_key(
-                    source_key, job["id"], str(job["started_at"].timestamp())
-                ),
-                "filename": document["original_filename"],
-                "media_type": document["media_type"],
-                "max_chars": job["payload"]["max_chunk_chars"],
-                "providers": document["providers"],
-            },
+        storage = KnowledgeStorage()
+        source_path = storage.path_for(source_key)
+        destination_path = storage.path_for(output_key)
+        progress_key = image_progress_key(source_key, job["id"], str(job["started_at"].timestamp()))
+        progress_path = storage.path_for(progress_key)
+
+        result = await run_parse_subprocess(
+            source_path,
+            destination_path,
+            document["media_type"],
         )
+        low_coverage_pages = list(result.get("low_coverage_pages") or [])
+        if low_coverage_pages and document["media_type"] == "application/pdf":
+            # Stage 2 transition: scanned/hybrid PDFs fall back to the existing apps/rag Docling
+            # baseline until Stage 3 replaces this branch with VLM + RapidOCR ONNX transcription.
+            page_coverage = result.get("page_coverage", [])
+            await asyncio.to_thread(shutil.rmtree, destination_path, True)
+            result = await call_engine(
+                self.settings,
+                "/prepare",
+                {
+                    "source_key": source_key,
+                    "output_key": output_key,
+                    "progress_key": progress_key,
+                    "filename": document["original_filename"],
+                    "media_type": document["media_type"],
+                    "max_chars": job["payload"]["max_chunk_chars"],
+                    "providers": document["providers"],
+                },
+            )
+            if page_coverage:
+                result.setdefault("page_coverage", page_coverage)
+                result.setdefault("low_coverage_pages", low_coverage_pages)
+        else:
+            vision_config = document["providers"].get("vision")
+            result["warnings"] = await describe_document_images(
+                self.settings,
+                vision_config,
+                destination_path,
+                result.get("elements", []),
+                result.get("assets", []),
+                progress_path=progress_path,
+            )
         await self.context(job)
+        if not result.get("elements"):
+            raise ControlError(
+                422,
+                "document_no_text",
+                "文档未解析出可检索内容，请确认原文件非空白页后重试。",
+            )
         for asset in result["assets"]:
             asset["storage_key"] = output_key + "/" + asset.pop("filename")
         parsed = KnowledgeParsedDocument.model_validate(result)

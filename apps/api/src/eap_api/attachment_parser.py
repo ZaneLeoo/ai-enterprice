@@ -2,7 +2,7 @@
 
 Supports direct Vision images, text-layer PDFs with embedded images, pure/hybrid scanned PDFs
 rendered via PDFium, DOCX with in-place embedded image anchors, XLSX, PPTX, CSV/TSV, JSON and
-plain text. No external Docling dependency is required.
+plain text. Shared Office/media/text parsing is provided by ``eap_doc_parser``.
 """
 
 from __future__ import annotations
@@ -11,35 +11,41 @@ import csv
 import hashlib
 import io
 import re
-import stat
-import struct
-import zipfile
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, Literal
-from xml.etree import ElementTree
 
 import pypdfium2 as pdfium  # pyright: ignore[reportMissingTypeStubs]
-from docx import Document
-from docx.oxml.table import CT_Tbl
-from docx.oxml.text.paragraph import CT_P
-from docx.table import Table
-from docx.text.paragraph import Paragraph
-from PIL import Image, ImageOps
+from PIL import Image
 from pypdf import PdfReader
 
 from eap_api.control_errors import ControlError
+from eap_api.document_parsing import (
+    MAX_DECOMPRESSED_IMAGE_PIXELS,
+    MAX_DOCUMENT_BYTES,
+    MAX_IMAGE_BYTES,
+    MAX_TEXT_BYTES,
+    MAX_VISUAL_RENDER_SIDE,
+    MAX_ZIP_ENTRIES,
+    MAX_ZIP_UNCOMPRESSED_BYTES,
+    MIN_EMBEDDED_IMAGE_SIDE,
+    DocumentParseError,
+    decode_text_bytes,
+    extract_docx_structured,
+    extract_pptx_structured,
+    extract_xlsx_structured,
+    markdown_table,
+    normalize_pil_image,
+    normalize_visual_bytes,
+    parse_image_dimensions,
+    render_pdf_page_pil,
+)
 
 AttachmentKind = Literal["image", "document", "data", "text"]
 VisualItemKind = Literal["embedded_image", "scanned_page"]
 
-MAX_IMAGE_BYTES = 10_000_000
-MAX_DOCUMENT_BYTES = 20_000_000
-MAX_TEXT_BYTES = 10_000_000
 MAX_EXTRACTED_CHARS = 80_000
-MAX_ZIP_ENTRIES = 3_000
-MAX_ZIP_UNCOMPRESSED_BYTES = 80_000_000
 MAX_SHEETS_PREVIEW = 6
 MAX_ROWS_PER_SHEET = 60
 MAX_COLS_PER_SHEET = 20
@@ -48,15 +54,10 @@ SCANNED_PDF_MIN_CHARS = 10
 SCANNED_PAGE_MIN_CHARS = 20
 
 # Visual extraction thresholds (V2-23): no 4-image hard cap; filter tiny icons & watermarks.
-MIN_EMBEDDED_IMAGE_SIDE = 64
-MAX_VISUAL_RENDER_SIDE = 1600
 MAX_DOCUMENT_VISUAL_ITEMS = 50
 PDF_SCAN_RENDER_SCALE = 2.0
-MAX_DECOMPRESSED_IMAGE_PIXELS = 40_000_000
 
 _UNSAFE_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-_REL_EMBED_ATTR = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed"
-_REL_ID_ATTR = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 
 # extension -> (canonical mime, kind, max_bytes)
 ATTACHMENT_SPECS: dict[str, tuple[str, AttachmentKind, int]] = {
@@ -167,99 +168,17 @@ def clip_extracted_text(text: str, limit: int = MAX_EXTRACTED_CHARS) -> tuple[st
 
 
 def _decode_text_bytes(data: bytes) -> str:
-    if b"\x00" in data:
-        raise ControlError(
-            422, "attachment_invalid_file", "文本文件包含异常二进制空字节，无法读取。"
-        )
-    for encoding in ("utf-8-sig", "utf-8", "gb18030"):
-        try:
-            return data.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    raise ControlError(
-        422, "attachment_invalid_file", "无法识别该文本文件的字符编码（支持 UTF-8 / GBK）。"
-    )
+    try:
+        return decode_text_bytes(data)
+    except DocumentParseError as err:
+        raise ControlError(err.status_code, err.code, err.message) from None
 
 
 def _parse_image_dimensions(extension: str, data: bytes) -> tuple[int | None, int | None]:
-    if extension == "png":
-        if len(data) < 24 or not data.startswith(b"\x89PNG\r\n\x1a\n"):
-            raise ControlError(422, "attachment_invalid_file", "PNG 图片格式无效或已损坏。")
-        w, h = struct.unpack(">II", data[16:24])
-        return w, h
-    if extension in {"jpg", "jpeg"}:
-        if len(data) < 4 or not data.startswith(b"\xff\xd8"):
-            raise ControlError(422, "attachment_invalid_file", "JPEG 图片格式无效或已损坏。")
-        idx = 2
-        while idx + 4 <= len(data):
-            if data[idx] != 0xFF:
-                idx += 1
-                continue
-            while idx < len(data) and data[idx] == 0xFF:
-                idx += 1
-            if idx >= len(data):
-                break
-            marker = data[idx]
-            idx += 1
-            if marker in {0xD8, 0xD9, 0x01} or 0xD0 <= marker <= 0xD7:
-                continue
-            if idx + 2 > len(data):
-                break
-            seg_len = struct.unpack(">H", data[idx : idx + 2])[0]
-            if seg_len < 2 or idx + seg_len > len(data):
-                break
-            if marker in {
-                0xC0,
-                0xC1,
-                0xC2,
-                0xC3,
-                0xC5,
-                0xC6,
-                0xC7,
-                0xC9,
-                0xCA,
-                0xCB,
-                0xCD,
-                0xCE,
-                0xCF,
-            }:
-                if idx + 7 <= len(data):
-                    h, w = struct.unpack(">HH", data[idx + 3 : idx + 7])
-                    return w, h
-                break
-            idx += seg_len
-        return None, None
-    if extension == "gif":
-        if len(data) < 10 or data[:6] not in {b"GIF87a", b"GIF89a"}:
-            raise ControlError(422, "attachment_invalid_file", "GIF 图片格式无效或已损坏。")
-        w, h = struct.unpack("<HH", data[6:10])
-        return w, h
-    if extension == "webp":
-        if len(data) < 30 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
-            raise ControlError(422, "attachment_invalid_file", "WebP 图片格式无效或已损坏。")
-        chunk = data[12:16]
-        if chunk == b"VP8X" and len(data) >= 30:
-            w = 1 + int.from_bytes(data[24:27], "little")
-            h = 1 + int.from_bytes(data[27:30], "little")
-            return w, h
-        if chunk == b"VP8 " and len(data) >= 30:
-            w, h = struct.unpack("<HH", data[26:30])
-            return w & 0x3FFF, h & 0x3FFF
-        if chunk == b"VP8L" and len(data) >= 25:
-            bits = struct.unpack("<I", data[21:25])[0]
-            return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
-        return None, None
-    return None, None
-
-
-def _is_blank_pil_image(img: Image.Image) -> bool:
-    """Detect solid white/uniform pages so blank PDF sheets do not trigger Vision calls."""
-    gray = img.convert("L")
-    extrema = gray.getextrema()
-    low, high = extrema[0], extrema[1]
-    if not isinstance(low, (int, float)) or not isinstance(high, (int, float)):
-        return False
-    return (float(high) - float(low)) < 8.0
+    try:
+        return parse_image_dimensions(extension, data)
+    except DocumentParseError as err:
+        raise ControlError(err.status_code, err.code, err.message) from None
 
 
 def _normalize_pil_image(
@@ -269,34 +188,13 @@ def _normalize_pil_image(
     max_side: int = MAX_VISUAL_RENDER_SIDE,
     reject_blank: bool = False,
 ) -> tuple[bytes, str, str, int, int] | None:
-    try:
-        img = ImageOps.exif_transpose(img)
-    except Exception:  # noqa: BLE001, S110 -- tolerate malformed EXIF tags.
-        pass
-    width, height = img.size
-    if width < min_side or height < min_side:
-        return None
-    if width * height > MAX_DECOMPRESSED_IMAGE_PIXELS:
-        return None
-    if reject_blank and _is_blank_pil_image(img):
-        return None
-    if max(width, height) > max_side:
-        ratio = max_side / float(max(width, height))
-        new_size = (max(1, round(width * ratio)), max(1, round(height * ratio)))
-        img = img.resize(new_size, Image.Resampling.LANCZOS)  # pyright: ignore[reportUnknownMemberType]
-        width, height = img.size
-    if img.mode in {"RGBA", "LA"} or (img.mode == "P" and "transparency" in img.info):
-        rgba = img.convert("RGBA")
-        background = Image.new("RGB", rgba.size, (255, 255, 255))
-        background.paste(rgba, mask=rgba.getchannel("A"))
-        rgb = background
-    elif img.mode != "RGB":
-        rgb = img.convert("RGB")
-    else:
-        rgb = img
-    out = io.BytesIO()
-    rgb.save(out, format="JPEG", quality=86, optimize=True)
-    return out.getvalue(), "image/jpeg", "jpg", width, height
+    return normalize_pil_image(
+        img,
+        min_side=min_side,
+        max_side=max_side,
+        reject_blank=reject_blank,
+        output_format="JPEG",
+    )
 
 
 def _normalize_visual_bytes(
@@ -306,57 +204,13 @@ def _normalize_visual_bytes(
     max_side: int = MAX_VISUAL_RENDER_SIDE,
     reject_blank: bool = False,
 ) -> tuple[bytes, str, str, int, int] | None:
-    if not raw or len(raw) > MAX_DOCUMENT_BYTES:
-        return None
-    prev_max = Image.MAX_IMAGE_PIXELS
-    Image.MAX_IMAGE_PIXELS = MAX_DECOMPRESSED_IMAGE_PIXELS
-    try:
-        with Image.open(io.BytesIO(raw)) as opened:
-            opened.load()
-            return _normalize_pil_image(
-                opened,
-                min_side=min_side,
-                max_side=max_side,
-                reject_blank=reject_blank,
-            )
-    except Exception:  # noqa: BLE001 -- skip unsupported vector/corrupt embedded objects.
-        return None
-    finally:
-        Image.MAX_IMAGE_PIXELS = prev_max
-
-
-def _open_safe_ooxml(data: bytes, expected_member: str) -> zipfile.ZipFile:
-    try:
-        archive = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile:
-        raise ControlError(
-            422, "attachment_invalid_file", "Office 文件已损坏或不是有效的 OOXML 格式。"
-        ) from None
-    entries = archive.infolist()
-    names = [item.filename for item in entries]
-    if (
-        not 1 <= len(entries) <= MAX_ZIP_ENTRIES
-        or len(set(names)) != len(names)
-        or sum(item.file_size for item in entries) > MAX_ZIP_UNCOMPRESSED_BYTES
-        or expected_member not in names
-    ):
-        archive.close()
-        raise ControlError(
-            422, "attachment_invalid_file", "Office 文件结构异常或体积超出安全上限。"
-        )
-    for item in entries:
-        path = PurePosixPath(item.filename)
-        if path.is_absolute() or ".." in path.parts or stat.S_ISLNK(item.external_attr >> 16):
-            archive.close()
-            raise ControlError(422, "attachment_invalid_file", "Office 文件包含不安全的路径项。")
-    return archive
-
-
-def _safe_xml_root(raw: bytes) -> ElementTree.Element:
-    upper = raw[:2048].upper()
-    if b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
-        raise ControlError(422, "attachment_invalid_file", "文档 XML 包含不受支持的实体声明。")
-    return ElementTree.fromstring(raw)
+    return normalize_visual_bytes(
+        raw,
+        min_side=min_side,
+        max_side=max_side,
+        reject_blank=reject_blank,
+        output_format="JPEG",
+    )
 
 
 def _extract_pdf_page_images(page: Any) -> list[bytes]:
@@ -382,26 +236,7 @@ def _extract_pdf_page_images(page: Any) -> list[bytes]:
 
 
 def _render_pdf_page_pil(pdf_doc: Any, page_index: int) -> Image.Image | None:
-    page = None
-    bitmap = None
-    try:
-        page = pdf_doc[page_index]
-        bitmap = page.render(scale=PDF_SCAN_RENDER_SCALE)
-        pil_img = bitmap.to_pil()
-        return pil_img.copy()
-    except Exception:  # noqa: BLE001
-        return None
-    finally:
-        if bitmap is not None:
-            try:
-                bitmap.close()
-            except Exception:  # noqa: BLE001, S110
-                pass
-        if page is not None:
-            try:
-                page.close()
-            except Exception:  # noqa: BLE001, S110
-                pass
+    return render_pdf_page_pil(pdf_doc, page_index, PDF_SCAN_RENDER_SCALE)
 
 
 def _extract_pdf(
@@ -614,268 +449,121 @@ def _extract_pdf(
     return clipped, truncated, page_count, (), scanned_page_count, is_scanned_pdf
 
 
-def _extract_xml_image_rids(element: Any) -> list[str]:
-    rids: list[str] = []
-    for node in element.iter():
-        tag = str(getattr(node, "tag", ""))
-        if tag.endswith("}blip") or tag == "blip":
-            rid = node.get(_REL_EMBED_ATTR)
-            if isinstance(rid, str) and rid:
-                rids.append(rid)
-        elif tag.endswith("}imagedata") or tag == "imagedata":
-            rid = node.get(_REL_ID_ATTR)
-            if isinstance(rid, str) and rid:
-                rids.append(rid)
-    return rids
-
-
 def _extract_docx(data: bytes) -> tuple[str, bool, tuple[ExtractedVisualItem, ...]]:
-    with _open_safe_ooxml(data, "word/document.xml"):
-        pass
     try:
-        doc = Document(io.BytesIO(data))
-    except Exception:  # noqa: BLE001
-        raise ControlError(
-            422, "attachment_invalid_file", "Word 文档无法解析，可能已损坏。"
-        ) from None
+        structured = extract_docx_structured(
+            data,
+            max_images=MAX_DOCUMENT_VISUAL_ITEMS,
+            image_format="JPEG",
+            deduplicate_merged_table_cells=False,
+            flat_headings=True,
+            inline_table_image_anchors=True,
+        )
+    except DocumentParseError as err:
+        raise ControlError(err.status_code, err.code, err.message) from None
 
     blocks: list[str] = []
-    visuals: list[ExtractedVisualItem] = []
-    seen_hashes: set[str] = set()
-    skipped_cap = 0
-    rels = doc.part.rels
+    emitted_anchors: set[str] = set()
+    for block in structured.blocks:
+        if block.kind in {"text", "table"}:
+            blocks.append(block.content)
+            if block.kind == "table":
+                for found in re.findall(r"\[图片 #\d+\]", block.content):
+                    emitted_anchors.add(found)
+        elif block.kind == "image" and block.image_index is not None:
+            anchor = f"[图片 #{block.image_index}]"
+            if block.in_table_cell and anchor in emitted_anchors:
+                continue
+            emitted_anchors.add(anchor)
+            blocks.append(anchor)
 
-    def collect_anchors(xml_node: Any) -> list[str]:
-        nonlocal skipped_cap
-        anchors: list[str] = []
-        for rid in _extract_xml_image_rids(xml_node):
-            rel = rels.get(rid)
-            if rel is None or rel.is_external:
-                continue
-            try:
-                blob = rel.target_part.blob
-            except Exception:  # noqa: BLE001, S112
-                continue
-            raw_bytes = bytes(blob)
-            if not raw_bytes:
-                continue
-            digest = hashlib.sha256(raw_bytes).hexdigest()
-            if digest in seen_hashes:
-                continue
-            normalized = _normalize_visual_bytes(
-                raw_bytes,
-                min_side=MIN_EMBEDDED_IMAGE_SIDE,
-                max_side=MAX_VISUAL_RENDER_SIDE,
-                reject_blank=False,
-            )
-            if normalized is None:
-                continue
-            seen_hashes.add(digest)
-            if len(visuals) < MAX_DOCUMENT_VISUAL_ITEMS:
-                idx = len(visuals) + 1
-                anchor = f"[图片 #{idx}]"
-                img_bytes, mime, ext, width, height = normalized
-                visuals.append(
-                    ExtractedVisualItem(
-                        index=idx,
-                        anchor=anchor,
-                        kind="embedded_image",
-                        mime_type=mime,
-                        extension=ext,
-                        data=img_bytes,
-                        width=width,
-                        height=height,
-                    )
-                )
-                anchors.append(anchor)
-            else:
-                skipped_cap += 1
-        return anchors
-
-    element: Any = doc.element
-    for child in list(element.body.iterchildren()):
-        if isinstance(child, CT_P):
-            para = Paragraph(child, doc)
-            text = para.text.strip()
-            anchors = collect_anchors(child)
-            parts: list[str] = []
-            if text:
-                style_name = (para.style.name if para.style else "") or ""
-                if style_name.startswith("Heading"):
-                    parts.append(f"## {text}")
-                else:
-                    parts.append(text)
-            if anchors:
-                parts.extend(anchors)
-            if parts:
-                blocks.append("\n".join(parts))
-        elif isinstance(child, CT_Tbl):
-            table = Table(child, doc)
-            rows_md: list[str] = []
-            seen_tc_ids: set[int] = set()
-            table_anchors: list[str] = []
-            for row_idx, row in enumerate(table.rows):
-                cells: list[str] = []
-                for cell in row.cells:
-                    cell_text = cell.text.replace("\n", " ").strip()
-                    tc_id = id(cell._tc)  # pyright: ignore[reportPrivateUsage]
-                    if tc_id not in seen_tc_ids:
-                        seen_tc_ids.add(tc_id)
-                        cell_anchors = collect_anchors(cell._tc)  # pyright: ignore[reportPrivateUsage]
-                        if cell_anchors:
-                            table_anchors.extend(cell_anchors)
-                            joined = " ".join(cell_anchors)
-                            cell_text = f"{cell_text} {joined}".strip()
-                    cells.append(cell_text)
-                if not any(cells):
-                    continue
-                rows_md.append("| " + " | ".join(cells) + " |")
-                if row_idx == 0:
-                    rows_md.append("| " + " | ".join("---" for _ in cells) + " |")
-            if rows_md:
-                blocks.append("\n".join(rows_md))
-            elif table_anchors:
-                blocks.append("\n".join(table_anchors))
-
+    visuals = tuple(
+        ExtractedVisualItem(
+            index=img.index,
+            anchor=f"[图片 #{img.index}]",
+            kind="embedded_image",
+            mime_type=img.mime_type,
+            extension=img.extension,
+            data=img.data,
+            width=img.width,
+            height=img.height,
+            page=img.page,
+        )
+        for img in structured.images
+    )
     combined = "\n\n".join(blocks)
-    if skipped_cap > 0:
+    if structured.skipped_images > 0:
         combined += (
-            f"\n\n（注：该文档另含 {skipped_cap} 张内嵌图片超出单次临时附件上限 "
+            f"\n\n（注：该文档另含 {structured.skipped_images} 张内嵌图片超出单次临时附件上限 "
             f"{MAX_DOCUMENT_VISUAL_ITEMS} 张，未全部展开；超长图文资料建议导入企业知识库。）"
         )
     if visuals:
-        return combined.strip(), False, tuple(visuals)
+        return combined.strip(), False, visuals
     clipped, truncated = clip_extracted_text(combined)
     return clipped, truncated, ()
 
 
-def _col_ref_to_index(cell_ref: str) -> int:
-    col = 0
-    for ch in cell_ref:
-        if "A" <= ch <= "Z":
-            col = col * 26 + (ord(ch) - ord("A") + 1)
-        elif "a" <= ch <= "z":
-            col = col * 26 + (ord(ch) - ord("a") + 1)
-        else:
-            break
-    return max(0, col - 1)
-
-
 def _extract_xlsx(data: bytes) -> tuple[str, bool]:
-    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
-    rel_ns = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
-    with _open_safe_ooxml(data, "xl/workbook.xml") as archive:
-        names = set(archive.namelist())
-        shared_strings: list[str] = []
-        if "xl/sharedStrings.xml" in names:
-            ss_root = _safe_xml_root(archive.read("xl/sharedStrings.xml"))
-            for si in ss_root.findall(f"{ns}si"):
-                shared_strings.append("".join(t.text or "" for t in si.iter(f"{ns}t")))
+    try:
+        structured = extract_xlsx_structured(
+            data,
+            max_sheets=MAX_SHEETS_PREVIEW,
+            max_rows_per_sheet=MAX_ROWS_PER_SHEET,
+            max_cols_per_sheet=MAX_COLS_PER_SHEET,
+        )
+    except DocumentParseError as err:
+        raise ControlError(err.status_code, err.code, err.message) from None
 
-        rel_targets: dict[str, str] = {}
-        if "xl/_rels/workbook.xml.rels" in names:
-            rels_root = _safe_xml_root(archive.read("xl/_rels/workbook.xml.rels"))
-            for rel in rels_root:
-                rid = rel.get("Id")
-                target = rel.get("Target")
-                if rid and target:
-                    normalized = target.lstrip("/")
-                    if not normalized.startswith("xl/"):
-                        normalized = "xl/" + normalized
-                    rel_targets[rid] = normalized
+    sheet_meta_list: list[dict[str, Any]] = structured.metadata.get("sheets", [])
+    by_sheet: dict[int, list[str]] = {}
+    for block in structured.blocks:
+        sheet_idx = block.pages[0] if block.pages else 0
+        if block.kind == "text" and block.content.startswith("## 工作表："):
+            continue
+        by_sheet.setdefault(sheet_idx, []).append(block.content)
 
-        wb_root = _safe_xml_root(archive.read("xl/workbook.xml"))
-        sheet_entries: list[tuple[str, str]] = []
-        for idx, sheet in enumerate(wb_root.findall(f".//{ns}sheet"), start=1):
-            title = sheet.get("name") or f"Sheet{idx}"
-            rid = sheet.get(f"{rel_ns}id")
-            target = rel_targets.get(rid or "", f"xl/worksheets/sheet{idx}.xml")
-            if target in names:
-                sheet_entries.append((title, target))
-
-        sections: list[str] = []
-        truncated = len(sheet_entries) > MAX_SHEETS_PREVIEW
-        for sheet_name, target in sheet_entries[:MAX_SHEETS_PREVIEW]:
-            sheet_root = _safe_xml_root(archive.read(target))
-            rows: list[list[str]] = []
-            total_rows = 0
-            for row_el in sheet_root.findall(f".//{ns}sheetData/{ns}row"):
-                total_rows += 1
-                if len(rows) >= MAX_ROWS_PER_SHEET:
-                    continue
-                values: list[str] = []
-                for cell in row_el.findall(f"{ns}c"):
-                    ref = cell.get("r", "")
-                    col_idx = _col_ref_to_index(ref) if ref else len(values)
-                    if col_idx >= MAX_COLS_PER_SHEET:
-                        truncated = True
-                        continue
-                    while len(values) < col_idx:
-                        values.append("")
-                    ctype = cell.get("t", "")
-                    val = ""
-                    if ctype == "s":
-                        idx_text = cell.findtext(f"{ns}v", "")
-                        if idx_text.isdigit() and int(idx_text) < len(shared_strings):
-                            val = shared_strings[int(idx_text)]
-                    elif ctype == "inlineStr":
-                        val = "".join(t.text or "" for t in cell.iter(f"{ns}t"))
-                    elif ctype == "b":
-                        val = "TRUE" if cell.findtext(f"{ns}v", "") == "1" else "FALSE"
-                    else:
-                        val = cell.findtext(f"{ns}v", "")
-                    values.append(val.replace("\n", " ").strip())
-                if any(values):
-                    rows.append(values)
-            if total_rows > MAX_ROWS_PER_SHEET:
-                truncated = True
-            header = f"## 工作表：{sheet_name}（共 {total_rows} 行，预览前 {len(rows)} 行）"
-            if not rows:
-                sections.append(f"{header}\n（空表）")
-                continue
-            max_cols = min(MAX_COLS_PER_SHEET, max(len(r) for r in rows))
-            table_lines: list[str] = []
-            for r_idx, r in enumerate(rows):
-                padded = [r[i] if i < len(r) else "" for i in range(max_cols)]
-                table_lines.append("| " + " | ".join(padded) + " |")
-                if r_idx == 0:
-                    table_lines.append("| " + " | ".join("---" for _ in range(max_cols)) + " |")
-            sections.append(header + "\n" + "\n".join(table_lines))
+    sections: list[str] = []
+    for meta in sheet_meta_list:
+        sheet_idx = int(meta["sheet_index"])
+        header = (
+            f"## 工作表：{meta['name']}（共 {meta['total_rows']} 行，"
+            f"预览前 {meta['extracted_rows']} 行）"
+        )
+        body_parts = by_sheet.get(sheet_idx, [])
+        body = "\n".join(body_parts) if body_parts else "（空表）"
+        sections.append(f"{header}\n{body}")
 
     clipped, was_clipped = clip_extracted_text("\n\n".join(sections))
-    return clipped, truncated or was_clipped
+    return clipped, structured.truncated or was_clipped
 
 
 def _extract_pptx(data: bytes) -> tuple[str, bool, int]:
-    a_ns = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
-    with _open_safe_ooxml(data, "ppt/presentation.xml") as archive:
-        names = set(archive.namelist())
-        slides = sorted(
-            (name for name in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", name)),
-            key=lambda p: int(re.findall(r"\d+", p)[-1]),
-        )
-        page_count = len(slides)
-        sections: list[str] = []
-        for idx, slide_path in enumerate(slides, start=1):
-            root = _safe_xml_root(archive.read(slide_path))
-            lines: list[str] = []
-            for para in root.iter(f"{a_ns}p"):
-                text = "".join(t.text or "" for t in para.iter(f"{a_ns}t")).strip()
-                if text:
-                    lines.append(text)
-            notes_path = f"ppt/notesSlides/notesSlide{idx}.xml"
-            notes_text = ""
-            if notes_path in names:
-                notes_root = _safe_xml_root(archive.read(notes_path))
-                notes_parts = [
-                    "".join(t.text or "" for t in para.iter(f"{a_ns}t")).strip()
-                    for para in notes_root.iter(f"{a_ns}p")
-                ]
-                notes_text = " ".join(part for part in notes_parts if part and not part.isdigit())
-            block = f"## 第 {idx} 页\n" + ("\n".join(lines) if lines else "（无文字）")
-            if notes_text:
-                block += f"\n备注：{notes_text}"
-            sections.append(block)
+    try:
+        structured = extract_pptx_structured(data, extract_images=False)
+    except DocumentParseError as err:
+        raise ControlError(err.status_code, err.code, err.message) from None
+
+    page_count = structured.page_count or 0
+    slide_bodies: dict[int, list[str]] = {}
+    slide_notes: dict[int, list[str]] = {}
+    for block in structured.blocks:
+        slide_idx = block.pages[0] if block.pages else 1
+        if block.kind == "text" and block.content.startswith("## 第 "):
+            continue
+        if block.kind == "text" and block.content.startswith("备注："):
+            slide_notes.setdefault(slide_idx, []).append(block.content)
+        else:
+            slide_bodies.setdefault(slide_idx, []).append(block.content)
+
+    sections: list[str] = []
+    for idx in range(1, page_count + 1):
+        bodies = slide_bodies.get(idx, [])
+        notes = slide_notes.get(idx, [])
+        block_text = f"## 第 {idx} 页\n" + ("\n".join(bodies) if bodies else "（无文字）")
+        if notes:
+            block_text += "\n" + "\n".join(notes)
+        sections.append(block_text)
+
     clipped, truncated = clip_extracted_text("\n\n".join(sections))
     return clipped, truncated, page_count
 
@@ -897,13 +585,10 @@ def _extract_delimited(data: bytes, delimiter: str) -> tuple[str, bool]:
     if not rows:
         return "", False
     max_cols = max(len(r) for r in rows)
-    lines = [f"共 {total_rows} 行，预览前 {len(rows)} 行："]
-    for idx, r in enumerate(rows):
-        padded = [r[i] if i < len(r) else "" for i in range(max_cols)]
-        lines.append("| " + " | ".join(padded) + " |")
-        if idx == 0:
-            lines.append("| " + " | ".join("---" for _ in range(max_cols)) + " |")
-    clipped, was_clipped = clip_extracted_text("\n".join(lines))
+    padded_rows = [[r[i] if i < len(r) else "" for i in range(max_cols)] for r in rows]
+    table_md = markdown_table(padded_rows)
+    header_line = f"共 {total_rows} 行，预览前 {len(rows)} 行："
+    clipped, was_clipped = clip_extracted_text(f"{header_line}\n{table_md}")
     return clipped, truncated or was_clipped
 
 
@@ -1012,3 +697,33 @@ def parse_attachment(raw_filename: str, data: bytes) -> ParsedAttachment:
         extracted_chars=len(text),
         truncated=truncated,
     )
+
+
+__all__ = [
+    "ATTACHMENT_SPECS",
+    "INLINE_ATTACHMENT_MIMES",
+    "MAX_COLS_PER_SHEET",
+    "MAX_CSV_ROWS_PREVIEW",
+    "MAX_DECOMPRESSED_IMAGE_PIXELS",
+    "MAX_DOCUMENT_BYTES",
+    "MAX_DOCUMENT_VISUAL_ITEMS",
+    "MAX_EXTRACTED_CHARS",
+    "MAX_IMAGE_BYTES",
+    "MAX_ROWS_PER_SHEET",
+    "MAX_SHEETS_PREVIEW",
+    "MAX_TEXT_BYTES",
+    "MAX_VISUAL_RENDER_SIDE",
+    "MAX_ZIP_ENTRIES",
+    "MAX_ZIP_UNCOMPRESSED_BYTES",
+    "MIN_EMBEDDED_IMAGE_SIDE",
+    "PDF_SCAN_RENDER_SCALE",
+    "SCANNED_PAGE_MIN_CHARS",
+    "SCANNED_PDF_MIN_CHARS",
+    "AttachmentKind",
+    "ExtractedVisualItem",
+    "ParsedAttachment",
+    "VisualItemKind",
+    "clip_extracted_text",
+    "parse_attachment",
+    "sanitize_attachment_filename",
+]

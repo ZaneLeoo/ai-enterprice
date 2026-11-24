@@ -139,7 +139,18 @@ def test_legacy_jobs_keep_previous_algorithm_and_fingerprint_distinguishes_new_w
     processed = preprocess(text, config, media_type="text/markdown", legacy=True)
     assert all(c.text == processed[c.start : c.end] for c in legacy)
     assert all(b.start == a.end - 30 for a, b in pairwise(legacy))
-    assert ":v5:" in chunker_fingerprint(config)
+    assert ":v6:" in chunker_fingerprint(config)
+
+
+def test_bodyless_markdown_heading_merges_forward_into_next_section() -> None:
+    text = "## 附件：随机备件清单（第 2 页）\n\n## 一、随箱交付易损备件\n内容正文"
+    for separator in ("\n\n", "##"):
+        config = ChunkingConfig(separator=separator, max_chunk_chars=800)
+        chunks = chunk_text(text, config, media_type="text/markdown")
+        assert len(chunks) == 1
+        assert "## 附件：随机备件清单（第 2 页）" in chunks[0].text
+        assert "## 一、随箱交付易损备件" in chunks[0].text
+        assert "内容正文" in chunks[0].text
 
 
 def test_adjacent_short_whitespace_paragraphs_merge_up_to_max_chunk_chars() -> None:

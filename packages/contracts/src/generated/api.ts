@@ -4040,6 +4040,8 @@ export interface components {
     KnowledgeParsedElement: {
       /** Asset Id */
       asset_id?: string | null;
+      /** Caption */
+      caption?: string | null;
       /** Content */
       content: string;
       /** Heading */

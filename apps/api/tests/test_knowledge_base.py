@@ -1,4 +1,5 @@
 import asyncio
+import zipfile
 from io import BytesIO
 from pathlib import Path
 
@@ -13,7 +14,13 @@ from eap_api.knowledge_base import (
     extracted_storage_key,
     validate_document_type,
 )
-from eap_api.knowledge_parser import MAX_DOCUMENT_BYTES, MAX_EXTRACTED_CHARS, parse_document
+from eap_api.knowledge_parser import (
+    MAX_DOCUMENT_BYTES,
+    MAX_EXTRACTED_CHARS,
+    PPTX_MEDIA_TYPE,
+    XLSX_MEDIA_TYPE,
+    parse_document,
+)
 from eap_api.knowledge_storage import KnowledgeStorage
 
 
@@ -39,8 +46,77 @@ def test_document_metadata_and_supported_types() -> None:
     )
     assert metadata.current_version == 1
     assert validate_document_type("application/pdf") == "application/pdf"
+    assert validate_document_type(XLSX_MEDIA_TYPE) == XLSX_MEDIA_TYPE
+    assert validate_document_type(PPTX_MEDIA_TYPE) == PPTX_MEDIA_TYPE
     with pytest.raises(ControlError, match="unsupported_document_type"):
         validate_document_type("application/zip")
+
+
+def _minimal_xlsx_bytes() -> bytes:
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
+        zf.writestr(
+            "xl/workbook.xml",
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            '<sheets><sheet name="库存清单" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        )
+        zf.writestr(
+            "xl/_rels/workbook.xml.rels",
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+        )
+        zf.writestr(
+            "xl/sharedStrings.xml",
+            '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            "<si><t>备件</t></si><si><t>数量</t></si><si><t>轴承</t></si></sst>",
+        )
+        zf.writestr(
+            "xl/worksheets/sheet1.xml",
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            "<sheetData>"
+            '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>'
+            '<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>12</v></c></row>'
+            "</sheetData></worksheet>",
+        )
+    return buf.getvalue()
+
+
+def _minimal_pptx_bytes() -> bytes:
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
+        zf.writestr("ppt/presentation.xml", "<presentation/>")
+        zf.writestr(
+            "ppt/slides/slide1.xml",
+            '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+            'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            "<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>设备点检规范</a:t></a:r></a:p>"
+            "</p:txBody></p:sp></p:spTree></p:cSld></p:sld>",
+        )
+        zf.writestr(
+            "ppt/notesSlides/notesSlide1.xml",
+            '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+            'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            "<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>重点关注主轴温升</a:t></a:r></a:p>"
+            "</p:txBody></p:sp></p:spTree></p:cSld></p:notes>",
+        )
+    return buf.getvalue()
+
+
+def test_parse_xlsx_and_pptx_documents() -> None:
+    xlsx_parsed = parse_document("parts.xlsx", XLSX_MEDIA_TYPE, _minimal_xlsx_bytes())
+    assert xlsx_parsed.media_type == XLSX_MEDIA_TYPE
+    assert xlsx_parsed.page_count == 1
+    assert "## 工作表：库存清单" in xlsx_parsed.text
+    assert "| 轴承 | 12 |" in xlsx_parsed.text
+
+    pptx_parsed = parse_document("deck.pptx", PPTX_MEDIA_TYPE, _minimal_pptx_bytes())
+    assert pptx_parsed.media_type == PPTX_MEDIA_TYPE
+    assert pptx_parsed.page_count == 1
+    assert "设备点检规范" in pptx_parsed.text
+    assert "备注：重点关注主轴温升" in pptx_parsed.text
 
 
 def test_parse_text_and_docx_documents() -> None:

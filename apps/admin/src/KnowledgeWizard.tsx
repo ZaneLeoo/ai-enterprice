@@ -431,7 +431,7 @@ export function DifyKnowledgeWizard({
               上传文本文件
             </Typography.Text>
             <Upload.Dragger
-              accept=".pdf,.docx,.txt,.md,.markdown"
+              accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.markdown"
               beforeUpload={() => false}
               maxCount={1}
               fileList={fileList}
@@ -444,7 +444,7 @@ export function DifyKnowledgeWizard({
                 拖拽文件至此，或者 <span style={{ color: "#155eef" }}>选择文件</span>
               </Typography.Text>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                已支持 TXT、MARKDOWN、PDF、DOCX，每个文件不超过 20MB。
+                已支持 PDF、DOCX、XLSX、PPTX、TXT、Markdown，每个文件不超过 20MB。
               </Typography.Text>
             </Upload.Dragger>
           </div>

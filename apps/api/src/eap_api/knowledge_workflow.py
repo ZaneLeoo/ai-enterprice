@@ -14,6 +14,7 @@ from eap_api.admin_auth import ADMIN_PATH, require_admin
 from eap_api.config import get_settings
 from eap_api.control_db import Conn, ControlDB, fetch_one
 from eap_api.control_errors import ControlError
+from eap_api.document_parsing import describe_image_file
 from eap_api.embedding import profile_id
 from eap_api.knowledge_base import (
     KnowledgeName,
@@ -23,7 +24,7 @@ from eap_api.knowledge_base import (
 )
 from eap_api.knowledge_chunking import chunker_fingerprint
 from eap_api.knowledge_config import ChunkingConfig
-from eap_api.knowledge_engine import call_engine, freeze_models, providers
+from eap_api.knowledge_engine import freeze_models, providers
 from eap_api.knowledge_models import embedding_settings
 from eap_api.knowledge_storage import KnowledgeStorage
 from eap_api.knowledge_structure import (
@@ -59,6 +60,7 @@ class KnowledgeParsedElement(BaseModel):
     heading: str
     pages: list[int]
     asset_id: str | None = None
+    caption: str | None = None
     rows: list[list[str]] | None = None
     positions: list[dict[str, Any]] = Field(default_factory=lambda: list[dict[str, Any]]())
     source_ref: str | None = None
@@ -485,23 +487,16 @@ async def describe_draft_image(
             )
         asset_key = asset.storage_key
         heading = element.heading
-        caption = element.content
+        caption = element.caption or "文档图片"
 
-    response = await call_engine(
+    asset_path = KnowledgeStorage().path_for(asset_key)
+    description = await describe_image_file(
         settings,
-        "/describe-image",
-        {
-            "asset_key": asset_key,
-            "heading": heading,
-            "caption": caption,
-            "providers": provider_cfg,
-        },
+        provider_cfg["vision"],
+        asset_path,
+        heading=heading,
+        caption=caption,
     )
-    description = str(response.get("description") or "").strip()
-    if not description:
-        raise ControlError(
-            502, "knowledge_model_output_empty", "图片描述模型返回了空内容，请稍后重试。"
-        )
 
     async with db.pool.connection() as conn, conn.transaction():
         document = await require_document(conn, base_id, document_id)

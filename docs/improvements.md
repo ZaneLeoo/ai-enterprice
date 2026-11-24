@@ -1243,4 +1243,29 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 6. **向导检索模式对齐与 AC37 `naive` vs `mix` 客观对照（`KnowledgeWizard.tsx` + [rag-graph-comparison-2026-11-23.md](rag-graph-comparison-2026-11-23.md)）**：移除 `KnowledgeWizard.tsx` 硬编码 `search_method: "semantic"`，使 Step 2 与 Step 3 检索设置一致；在真实线上 `AC37-maintenance-manual` Release 上完成 32 题对照（`top_k=8` 与 `top_k=5` 两档）：`naive` 与 `mix` 核心答案均为 **32/32**，Top-1 分段一致率 **32/32**，`naive` 均耗 **0.23s**（0 次额外检索 LLM），`mix` 均耗 **1.25–1.27s**（每题 +1 次 LLM，慢 5.3–5.6 倍），报告已提交负责人决策。
 7. **Chat 失败工具详情与多页签常驻 `#分段序号`（`tool-fallback.aui.tsx` / `workspace-context.tsx` / `workspace-panel-content.tsx`）**：修复关闭「显示工具技术详情」时展开失败工具变空白的问题，始终展示可读中文「失败原因」；右侧工作区多页签为知识库引用固定展示 `shrink-0` 等宽 `#分段序号` 徽标，长文档名截断时不遮挡分段编号。
 
-- **验证**：全量 `pnpm check`（契约、ESLint、Prettier、TypeScript、Vitest、桌面单测、API pytest、RAG pytest、Ruff 与 Pyright）通过；重建 `eap-dev` 服务并通过 `scripts/verify-compose.ps1`；真实浏览器复测三文档基线（`QH-CNC-850运维手册_v2.pdf` 13→9 段且单图重试恢复、`员工差旅与费用报销制度_2026.docx` 14→7 段且 0 重复表头、`设备验收单_纯扫描件.pdf` 22→7 段）、召回测试引擎排序/Rerank 切换，以及 `通用Agent` v11 同时绑定 3 知识库执行 Chat Q1–Q4 零报错与多页签常驻 `#N` 验收。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/mcp_knowledge.py` 查询。
+- **验证**：全量 `pnpm check`（契约、ESLint、Prettier、TypeScript、Vitest、桌面单测、API pytest、RAG pytest、Ruff 与 Pyright）通过；重建 `eap-dev` 服务并通过 `scripts/verify-compose.ps1`；真实浏览器复测三文档基线（`QH-CNC-850运维手册_v2.pdf` 13→9 段且单图重试恢复、`员工差旅与费用报销制度_2026.docx` 14→7 段且 0 重复表头、`设备验收单_纯扫描件.pdf` 22→7 段）、召回测试引擎排序/Rerank 切换，以及 `通用Agent` v11 同时绑定 3 知识库执行 Chat Q1–Q4 零报错与多页签常驻 `#N` 验收。提交为 `1cb8095`。
+
+## IMP-123 知识库重构阶段 2：`apps/api` 可插拔解析架构、子进程隔离、原生 Office/电子 PDF 直解与阶段 1 评审微调
+
+2026-11-24，依据负责人最新决策（彻底去掉 Docling 与 LightRAG、知识库检索统一到 PostgreSQL 并在阶段 6 删除 `apps/rag`），将阶段 2 可插拔解析体系直接落位 `apps/api/src/eap_api/document_parsing/`，不向 `apps/rag` 新增解析代码或依赖，并同步消化阶段 1 评审遗留的 3 项非阻断微调：
+
+1. **可插拔解析协议与共用 Office/媒体层（`apps/api/src/eap_api/document_parsing/{base,errors,media,office,registry}.py` + `attachment_parser.py` + `knowledge_parser.py` + `knowledge_base.py` + `KnowledgeWizard.tsx` + `KnowledgePanel.tsx`）**：
+   - 定义 `DocumentParser` Protocol、`ParserRegistry`、`ParsedElement`（保留物理 1-based `pages`、`positions=[]`、新增 `caption`）、`PageTextCoverage` 与 `ParsedDocumentResult`；
+   - 抽取共用 DOCX / XLSX / PPTX / TXT / Markdown 结构化解析、图片尺寸/空白/RGB 归一化、安全 OOXML/XXE 防护与 PDF 页面渲染逻辑，由临时聊天附件（`attachment_parser.py`）、同步预览（`knowledge_parser.py`）与知识库后台 `NativeOfficeTextParser` 三方共用，并修复 DOCX 表格单元格以 `id(cell._tc)` 去重在 lxml 临时对象复用时可能漏图的问题；
+   - 扩展知识库上传校验与 Admin 向导/抽屉支持 `.xlsx`、`.pptx`（多工作表/幻灯片保留物理页号，PPTX 同步提取表格、演讲者备注与内嵌图）。
+2. **电子型 PDF 原生直解与逐页文本覆盖率诊断（`apps/api/src/eap_api/document_parsing/pdf_native.py`）**：
+   - 引入 `pdfplumber==0.11.11`（MIT，仅带 `pdfminer.six`，禁用 `PyMuPDF`）配合既有 `pypdfium2`；
+   - 实现 `inspect_pdf_coverage()` 逐页统计非空白字符数与图片面积占比，输出 `page_coverage` 与 `low_coverage_pages`（为阶段 3 扫描页 VLM/RapidOCR 路由提供依据）；
+   - 实现字号/粗体/编号多行折行标题合并、基于 `table.cells` 几何校验的纵向合并单元格恢复（区分纵向合并与横向跨列）、跨页续表合并（表头重复续表 + 首列为空折行续行）、跨页重复水印过滤与按页内嵌栅格图裁剪（避免跨页复用同一照片被误去重）及邻近图注自动关联。
+3. **子进程内存/超时隔离与 API 内置 Vision（`parse_cli.py` / `runner.py` / `vision.py` / `knowledge_processing.py` / `knowledge_workflow.py`）**：
+   - `KnowledgeProcessingWorker.prepare()` 改为先在独立子进程执行 `run_parse_subprocess()`（默认超时 `180s`、POSIX `RLIMIT_AS` 内存上限 `1536 MiB`，损坏文件/超时/OOM 均隔离于子进程并映射为受控 `ControlError`，绝不拖垮 Worker）；
+   - 电子 PDF、DOCX、XLSX、PPTX、TXT、Markdown 全程不调用 `apps/rag`，由 `document_parsing/vision.py` 直接执行 SSRF 校验、有界 3 并发图片描述、进度落盘及 `describe_draft_image` 单图重试；仅低覆盖扫描 PDF 在阶段 2 过渡期自动回退 `apps/rag /prepare`（阶段 3 替换）。
+4. **阶段 1 评审 3 项微调**：
+   - `vision.py` 收窄 HTTP 400 回退范围：`is_thinking_extra_error()` 仅对思考参数导致的 400 去掉思考字段重试一次，图片过大/超上下文 400 直接失败不重复请求，并将视觉请求超时下限提升至 `90s`；
+   - `KnowledgeParsedElement` 新增 `caption: str | None = None`，单图重试与批量描述均传原始 `caption or "文档图片"`，避免上次 AI 描述污染重生成提示词；
+   - `knowledge_chunking.py` 在通用 Markdown 分段中将无正文纯标题小节向前合并至下一节，保留双标题且消除极短孤立标题碎片，指纹升至 `:v6:`（`KnowledgeWorkbenchParts.tsx` 同步）。
+
+- **验证**：
+  - **离线门禁**：重新生成 `@eap/contracts`；新增 `apps/api/tests/test_document_parsing.py` 并更新 `test_knowledge_chunking.py`、`test_knowledge_base.py`、`test_knowledge_drafts.py`；全量 `pnpm check` 退出码 `0`（契约一致、ESLint/Prettier/TypeScript 通过、Vitest 140 项、桌面 6 项、API pytest **534 项**、RAG pytest 26 项、Ruff 与 Pyright strict 0 错）。
+  - **本地与 Linux 容器实测**：4 份真实样本本地子进程实测 `QH-CNC-850` 1.10s（2 图 + 跨页故障表合并 `pages=[2, 3]`）、差旅 DOCX 0.93s、扫描件 `low_coverage_pages=[1, 2]`、`AC37` 15 页 2.95s（5/5 图含准确图注、12/12 原生表且 p06/p07/p08 纵向合并单元格 100% 还原、`low_coverage_pages=[12]`）；Linux `eap-dev-worker-1` 容器实测 AC37 4.76s 零警告通过，收紧至 `64 MiB` 限制时安全返回 `document_parse_memory_limit` 不影响主进程。
+  - **真实浏览器端到端复测**：重建 `api` / `worker` / `mcp-knowledge` / `admin` 容器，在 `http://127.0.0.1:8080/` 新建 `阶段2原生直解复测` 知识库完成 5 文档上传、解析、单图重试、发布及 3 组混合检索召回测试（均 #1 精准命中，PostgreSQL 实核 `parser` / 资产数 / 分段数与 `v6` 指纹一致，扫描件最短分段由 27 字提升至 126 字，0 控制台报错）。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/document_parsing/pdf_native.py` 查询。

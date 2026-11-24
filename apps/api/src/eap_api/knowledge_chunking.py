@@ -22,7 +22,57 @@ class Chunk:
 
 def chunker_fingerprint(config: ChunkingConfig) -> str:
     digest = hashlib.sha256(config.model_dump_json().encode()).hexdigest()[:16]
-    return f"{config.mode}:{config.max_chunk_chars}:{config.chunk_overlap}:v5:{digest}"
+    return f"{config.mode}:{config.max_chunk_chars}:{config.chunk_overlap}:v6:{digest}"
+
+
+_ATX_HEADING_LINE = re.compile(r"^ {0,3}#{1,6}[ \t]+\S")
+_ATX_HEADING_PREFIX = re.compile(r"^ {0,3}#{1,6}[ \t]+")
+
+
+def _is_heading_only(section: str) -> bool:
+    """Return True when a Markdown section contains only ATX heading line(s) and no body."""
+    non_empty = [line for line in section.splitlines() if line.strip()]
+    return bool(non_empty) and all(_ATX_HEADING_LINE.match(line) for line in non_empty)
+
+
+def _leading_headings_prefix(section: str) -> int:
+    """Protect leading ATX heading markers from literal custom separators (e.g. '##')."""
+    offset = 0
+    protected = 0
+    lines = section.splitlines(keepends=True)
+    for idx, line in enumerate(lines):
+        if _ATX_HEADING_LINE.match(line):
+            next_is_heading = idx + 1 < len(lines) and bool(_ATX_HEADING_LINE.match(lines[idx + 1]))
+            if next_is_heading:
+                protected = offset + len(line)
+            else:
+                marker = _ATX_HEADING_PREFIX.match(line)
+                protected = offset + (marker.end() if marker else 0)
+                break
+        else:
+            break
+        offset += len(line)
+    return protected
+
+
+def _markdown_section_ranges(text: str, max_chunk_chars: int) -> list[tuple[int, int]]:
+    """Split on ATX headings and merge bodyless heading-only sections forward to stay traceable."""
+    starts = sorted({0, *(start for start, _ in _markdown_headings(text)), len(text)})
+    raw_ranges = [(s, e) for s, e in pairwise(starts) if text[s:e].strip()]
+    merged: list[tuple[int, int]] = []
+    idx = 0
+    while idx < len(raw_ranges):
+        sec_start, sec_end = raw_ranges[idx]
+        while (
+            idx + 1 < len(raw_ranges)
+            and _is_heading_only(text[sec_start:sec_end])
+            and raw_ranges[idx + 1][1] - sec_start <= max_chunk_chars
+        ):
+            idx += 1
+            sec_end = raw_ranges[idx][1]
+        merged.append((sec_start, sec_end))
+        idx += 1
+    return merged
 
 
 _TABLE_ROW = re.compile(r"^ {0,3}\|.*\|[ \t]*$")
@@ -222,26 +272,25 @@ def chunk_text(
                 text, config.max_chunk_chars, config.chunk_overlap, config.separator
             )
         else:
-            starts = (
-                sorted({0, *(start for start, _ in _markdown_headings(text)), len(text)})
+            ranges = (
+                _markdown_section_ranges(text, config.max_chunk_chars)
                 if media_type == "text/markdown"
-                else [0, len(text)]
+                else [(0, len(text))]
             )
             chunks = []
-            for start, end in pairwise(starts):
-                if not text[start:end].strip():
+            for start, end in ranges:
+                section = text[start:end]
+                if not section.strip():
                     continue
-                heading_marker = (
-                    re.match(r"^ {0,3}#{1,6}[ \t]+", text[start:end])
-                    if media_type == "text/markdown"
-                    else None
+                protected = (
+                    _leading_headings_prefix(section) if media_type == "text/markdown" else 0
                 )
                 for chunk in _split(
-                    text[start:end],
+                    section,
                     config.max_chunk_chars,
                     config.chunk_overlap,
                     config.separator,
-                    protected_prefix=heading_marker.end() if heading_marker else 0,
+                    protected_prefix=protected,
                     isolate_tables=media_type == "text/markdown",
                 ):
                     chunks.append(

@@ -241,3 +241,30 @@ def test_image_description_escapes_markdown_and_retains_assets_in_every_split() 
             media_type="text/markdown",
         )
     ]
+
+
+def test_knowledge_parsed_element_caption_default_and_serialization() -> None:
+    default_el = KnowledgeParsedElement(
+        id="img-default",
+        kind="image",
+        content="图片描述",
+        heading="第一章",
+        pages=[1],
+        asset_id="image-1",
+    )
+    assert default_el.caption is None
+    assert default_el.model_dump()["caption"] is None
+
+    captioned_el = KnowledgeParsedElement(
+        id="img-captioned",
+        kind="image",
+        content="图注说明",
+        heading="第二章",
+        pages=[2],
+        asset_id="image-2",
+        caption="图 2-1 主轴结构示意图",
+    )
+    dumped = captioned_el.model_dump()
+    assert dumped["caption"] == "图 2-1 主轴结构示意图"
+    roundtrip = KnowledgeParsedDocument.model_validate({"elements": [dumped]})
+    assert roundtrip.elements[0].caption == "图 2-1 主轴结构示意图"

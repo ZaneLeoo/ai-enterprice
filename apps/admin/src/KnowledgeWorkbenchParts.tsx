@@ -1248,7 +1248,7 @@ export function DocumentChunkInspectorBody({
       style={!showMetaSider ? { gridTemplateColumns: "1fr" } : undefined}
     >
       <Flex vertical gap={12}>
-        {page?.chunker && !page.chunker.includes(":v5:") && (
+        {page?.chunker && !page.chunker.includes(":v6:") && (
           <Alert
             type="info"
             showIcon

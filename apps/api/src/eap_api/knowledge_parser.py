@@ -1,4 +1,4 @@
-"""Bounded text extraction for the four V1 knowledge document formats."""
+"""Bounded text extraction and type validation for knowledge document formats."""
 
 import re
 from dataclasses import dataclass
@@ -6,16 +6,26 @@ from io import BytesIO
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
-from docx import Document
-from docx.table import Table
 from pypdf import PdfReader
 
 from eap_api.control_errors import ControlError
+from eap_api.document_parsing import (
+    DocumentParseError,
+    extract_docx_structured,
+    extract_pptx_structured,
+    extract_xlsx_structured,
+)
+
+DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+PPTX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
 SUPPORTED_DOCUMENT_TYPES = frozenset(
     {
         "application/pdf",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        DOCX_MEDIA_TYPE,
+        XLSX_MEDIA_TYPE,
+        PPTX_MEDIA_TYPE,
         "text/plain",
         "text/markdown",
     }
@@ -25,7 +35,9 @@ SUPPORTED_DOCUMENT_TYPES = frozenset(
 def validate_document_type(media_type: str) -> str:
     if media_type not in SUPPORTED_DOCUMENT_TYPES:
         raise ControlError(
-            422, "unsupported_document_type", "仅支持 PDF、DOCX、TXT 和 Markdown 文档。"
+            422,
+            "unsupported_document_type",
+            "仅支持 PDF、DOCX、XLSX、PPTX、TXT 和 Markdown 文档。",
         )
     return media_type
 
@@ -35,7 +47,9 @@ MAX_EXTRACTED_CHARS = 2_000_000
 MAX_DOCX_EXPANDED_BYTES = 64 * 1024 * 1024
 EXTENSION_TYPES = {
     ".pdf": "application/pdf",
-    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".docx": DOCX_MEDIA_TYPE,
+    ".xlsx": XLSX_MEDIA_TYPE,
+    ".pptx": PPTX_MEDIA_TYPE,
     ".txt": "text/plain",
     ".md": "text/markdown",
     ".markdown": "text/markdown",
@@ -75,27 +89,58 @@ def _parse_text(data: bytes) -> str:
     return _clean_text(text)
 
 
-def _parse_docx(data: bytes) -> str:
+def _check_ooxml_expanded_limit(data: bytes, label: str) -> None:
     try:
         with ZipFile(BytesIO(data)) as archive:
             if sum(item.file_size for item in archive.infolist()) > MAX_DOCX_EXPANDED_BYTES:
-                raise ControlError(413, "document_expanded_too_large", "DOCX 解压后超过大小限制。")
+                raise ControlError(
+                    413, "document_expanded_too_large", f"{label} 解压后超过大小限制。"
+                )
     except BadZipFile:
-        raise ControlError(422, "document_parse_failed", "DOCX 文档解析失败。") from None
+        raise ControlError(422, "document_parse_failed", f"{label} 文档解析失败。") from None
+
+
+def _parse_docx(data: bytes) -> str:
+    _check_ooxml_expanded_limit(data, "DOCX")
     try:
-        document = Document(BytesIO(data))
-        blocks: list[str] = []
-        for block in document.iter_inner_content():
-            if isinstance(block, Table):
-                for row in block.rows:
-                    values = [cell.text.strip() for cell in row.cells]
-                    if any(values):
-                        blocks.append(" | ".join(values))
-            elif block.text.strip():
-                blocks.append(block.text.strip())
+        structured = extract_docx_structured(data, max_images=0)
+    except DocumentParseError:
+        raise ControlError(422, "document_parse_failed", "DOCX 文档解析失败。") from None
     except Exception:  # noqa: BLE001 -- parser errors are converted to a safe API error.
         raise ControlError(422, "document_parse_failed", "DOCX 文档解析失败。") from None
+    blocks: list[str] = []
+    for block in structured.blocks:
+        if block.kind == "table" and block.rows:
+            for row in block.rows:
+                if any(row):
+                    blocks.append(" | ".join(row))
+        elif block.kind == "text" and block.content.strip():
+            blocks.append(block.content.strip())
     return _clean_text("\n\n".join(blocks))
+
+
+def _parse_xlsx(data: bytes) -> tuple[str, int | None]:
+    _check_ooxml_expanded_limit(data, "XLSX")
+    try:
+        structured = extract_xlsx_structured(data)
+    except DocumentParseError:
+        raise ControlError(422, "document_parse_failed", "XLSX 文档解析失败。") from None
+    except Exception:  # noqa: BLE001
+        raise ControlError(422, "document_parse_failed", "XLSX 文档解析失败。") from None
+    parts = [block.content.strip() for block in structured.blocks if block.content.strip()]
+    return _clean_text("\n\n".join(parts)), structured.page_count
+
+
+def _parse_pptx(data: bytes) -> tuple[str, int | None]:
+    _check_ooxml_expanded_limit(data, "PPTX")
+    try:
+        structured = extract_pptx_structured(data, extract_images=False)
+    except DocumentParseError:
+        raise ControlError(422, "document_parse_failed", "PPTX 文档解析失败。") from None
+    except Exception:  # noqa: BLE001
+        raise ControlError(422, "document_parse_failed", "PPTX 文档解析失败。") from None
+    parts = [block.content.strip() for block in structured.blocks if block.content.strip()]
+    return _clean_text("\n\n".join(parts)), structured.page_count
 
 
 def _parse_pdf(data: bytes) -> tuple[str, int]:
@@ -130,10 +175,27 @@ def parse_document(filename: str, media_type: str, data: bytes) -> ParsedDocumen
         raise ControlError(422, "document_extension_mismatch", "文件扩展名与文档类型不匹配。")
     if media_type in {"text/plain", "text/markdown"}:
         return ParsedDocument(_parse_text(data), media_type, None)
-    if media_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+    if media_type == DOCX_MEDIA_TYPE:
         return ParsedDocument(_parse_docx(data), media_type, None)
+    if media_type == XLSX_MEDIA_TYPE:
+        text, pages = _parse_xlsx(data)
+        return ParsedDocument(text, media_type, pages)
+    if media_type == PPTX_MEDIA_TYPE:
+        text, pages = _parse_pptx(data)
+        return ParsedDocument(text, media_type, pages)
     text, pages = _parse_pdf(data)
     return ParsedDocument(text, media_type, pages)
 
 
-__all__ = ["MAX_DOCUMENT_BYTES", "MAX_EXTRACTED_CHARS", "ParsedDocument", "parse_document"]
+__all__ = [
+    "DOCX_MEDIA_TYPE",
+    "EXTENSION_TYPES",
+    "MAX_DOCUMENT_BYTES",
+    "MAX_EXTRACTED_CHARS",
+    "PPTX_MEDIA_TYPE",
+    "SUPPORTED_DOCUMENT_TYPES",
+    "XLSX_MEDIA_TYPE",
+    "ParsedDocument",
+    "parse_document",
+    "validate_document_type",
+]

@@ -741,7 +741,9 @@ async def read_document_upload(file: UploadFile) -> tuple[str, str, bytes]:
     content_type = (file.content_type or "").split(";", 1)[0].strip().lower()
     if expected_type is None:
         raise ControlError(
-            422, "unsupported_document_type", "仅支持 PDF、DOCX、TXT 和 Markdown 文档。"
+            422,
+            "unsupported_document_type",
+            "仅支持 PDF、DOCX、XLSX、PPTX、TXT 和 Markdown 文档。",
         )
     media_type = expected_type if content_type in {"", "application/octet-stream"} else content_type
     if media_type != expected_type:

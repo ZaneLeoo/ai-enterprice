@@ -28,6 +28,7 @@ dependencies = [
     "redis>=7,<8",
     "pillow>=13.0.0",
     "pypdfium2>=5.15.2",
+    "pdfplumber==0.11.11",
 ]
 
 [build-system]
