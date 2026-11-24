@@ -657,6 +657,11 @@ async def publish_draft(
             ),
         )
         await conn.execute(
+            "UPDATE knowledge_documents SET last_error=NULL,updated_at=now() "
+            "WHERE tenant_id=%s AND id=%s",
+            (tenant_id(), document_id),
+        )
+        await conn.execute(
             "UPDATE knowledge_document_drafts SET status='publishing',error_message=NULL,updated_at=now() "
             "WHERE tenant_id=%s AND document_id=%s AND document_version=%s",
             (tenant_id(), document_id, document["current_version"]),

@@ -3833,6 +3833,11 @@ export interface components {
        * @default
        */
       description?: string;
+      /**
+       * Document Count
+       * @default 0
+       */
+      document_count?: number;
       /** Embedding Model Id */
       embedding_model_id?: string | null;
       /**
@@ -3842,6 +3847,11 @@ export interface components {
       enabled?: boolean;
       /** Id */
       id: string;
+      /**
+       * Indexed Document Count
+       * @default 0
+       */
+      indexed_document_count?: number;
       /**
        * Indexing Technique
        * @default high_quality
@@ -3855,6 +3865,11 @@ export interface components {
       keyword_number?: number;
       /** Name */
       name: string;
+      /**
+       * Needs Republish Count
+       * @default 0
+       */
+      needs_republish_count?: number;
       retrieval_config?: components["schemas"]["RetrievalConfig"];
       /** Tenant Id */
       tenant_id: string;
@@ -3928,6 +3943,11 @@ export interface components {
       last_error: string | null;
       /** Media Type */
       media_type: string;
+      /**
+       * Needs Republish
+       * @default false
+       */
+      needs_republish?: boolean;
       /** Original Filename */
       original_filename: string;
       /** Owner User Id */

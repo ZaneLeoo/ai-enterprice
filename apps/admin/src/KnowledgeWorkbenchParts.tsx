@@ -65,6 +65,72 @@ import { useState } from "react";
 import { KnowledgeMarkdown } from "./KnowledgeMarkdownView";
 import { imageDescriptionText } from "./knowledgeMarkdown";
 
+export function KnowledgeEngineUpgradeBanner({
+  republishCount,
+  republishableDraftCount,
+  totalDocuments,
+  indexedDocuments,
+  loading = false,
+  disabled = false,
+  onRepublishAll,
+  compact = false,
+}: {
+  republishCount: number;
+  republishableDraftCount: number;
+  totalDocuments: number;
+  indexedDocuments: number;
+  loading?: boolean;
+  disabled?: boolean;
+  onRepublishAll?: () => void;
+  compact?: boolean;
+}) {
+  if (republishCount > 0) {
+    const description = compact
+      ? undefined
+      : republishableDraftCount === republishCount
+        ? "历史解析草稿与图片描述已完整保留，点击「一键重新发布全部」即可直接生成 PostgreSQL 向量与全文索引，无需重新上传原文件。"
+        : republishableDraftCount > 0
+          ? `其中 ${republishableDraftCount} 篇保留完整草稿可直接一键重新发布；其余无草稿文档请点击对应行的「更新文档」重新上传解析。`
+          : "相关文档缺少结构化草稿，请点击对应行的「更新文档」重新上传并解析后发布。";
+    return (
+      <Alert
+        type="warning"
+        showIcon
+        title={`检索引擎已升级至 PostgreSQL，当前知识库有 ${republishCount} 篇文档待重新发布或重新上传`}
+        description={description}
+        action={
+          republishableDraftCount > 0 && onRepublishAll ? (
+            <Button
+              size="small"
+              type="primary"
+              loading={loading}
+              disabled={disabled}
+              onClick={onRepublishAll}
+            >
+              一键重新发布全部
+            </Button>
+          ) : undefined
+        }
+      />
+    );
+  }
+  if (totalDocuments > 0 && indexedDocuments === 0) {
+    return (
+      <Alert
+        type="info"
+        showIcon
+        title="当前知识库尚无有效已发布索引，暂不可用于检索问答"
+        description={
+          compact
+            ? undefined
+            : "请点击对应文档的「重新发布 / 编辑文档」完成 PostgreSQL 索引入库，或上传新文档后发布。"
+        }
+      />
+    );
+  }
+  return null;
+}
+
 export function KnowledgeProcessingModels({
   models,
   vision,

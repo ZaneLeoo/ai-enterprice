@@ -8,6 +8,8 @@ SearchMethod = Literal["semantic", "full_text", "hybrid", "inverted_index"]
 RerankingMode = Literal["weighted_score", "reranking_model"]
 IndexingTechnique = Literal["high_quality", "economical"]
 
+ENGINE_UPGRADE_NOTICE = "检索引擎已升级至 PostgreSQL，请重新发布或重新上传文档。"
+
 
 class ChunkingConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)

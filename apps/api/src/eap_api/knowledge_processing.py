@@ -49,7 +49,7 @@ class KnowledgeProcessingWorker:
             )
             await conn.execute(
                 "UPDATE knowledge_index_jobs SET status='queued',started_at=NULL "
-                "WHERE engine IN ('postgres','lightrag') AND status='running'"
+                "WHERE engine='postgres' AND status='running'"
             )
 
     async def run_next(self) -> bool:
@@ -412,7 +412,7 @@ class KnowledgeProcessingWorker:
             )
             await conn.execute(
                 "UPDATE knowledge_documents SET active_index_job_id=%s,published_version=%s,"
-                "status='ready',updated_at=now() WHERE tenant_id=%s AND id=%s",
+                "status='ready',last_error=NULL,updated_at=now() WHERE tenant_id=%s AND id=%s",
                 (job["id"], job["document_version"], job["tenant_id"], document["id"]),
             )
             await conn.execute(
@@ -420,7 +420,7 @@ class KnowledgeProcessingWorker:
                 (job["tenant_id"], document["id"], job["id"]),
             )
             await conn.execute(
-                "UPDATE knowledge_document_drafts SET status='published',updated_at=now() "
+                "UPDATE knowledge_document_drafts SET status='published',error_message=NULL,updated_at=now() "
                 "WHERE tenant_id=%s AND document_id=%s AND document_version=%s",
                 (job["tenant_id"], document["id"], job["document_version"]),
             )

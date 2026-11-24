@@ -647,6 +647,9 @@ export function DifyKnowledgeWizard({
           <div className="eap-dify-wizard-right" style={{ flex: 1, minWidth: 0 }}>
             {previewError && <Alert type="error" title={previewError} showIcon />}
             {activePublication}
+            {draft?.status === "ready" && draft.error_message && (
+              <Alert type="warning" title={draft.error_message} showIcon />
+            )}
             {publishFailed && (
               <Alert type="error" title={draft.error_message ?? "发布入库失败"} showIcon />
             )}

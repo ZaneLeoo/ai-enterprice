@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import io
 import json
 import zipfile
@@ -1161,9 +1162,11 @@ def test_knowledge_worker_publish_indexes_postgresql_in_batches_without_rag_or_a
             self.completed_progress: list[int] = []
             self.in_transaction = False
             self.transactional_ops: list[str] = []
+            self.executed_sql: list[str] = []
 
         async def execute(self, query: str, params: tuple[Any, ...] = ()) -> _FakeKnowledgeCursor:
             norm = " ".join(query.split())
+            self.executed_sql.append(norm)
             if self.in_transaction:
                 self.transactional_ops.append(norm.split()[0])
             if norm.startswith("SELECT d.*,k.enabled AS base_enabled"):
@@ -1292,3 +1295,32 @@ def test_knowledge_worker_publish_indexes_postgresql_in_batches_without_rag_or_a
     assert "err-409" in first[13]  # intact_codes
     assert conn.activated_doc == ("job-pub-1", 2, "t-1", "doc-1")
     assert "INSERT" in conn.transactional_ops and "UPDATE" in conn.transactional_ops
+    assert any(
+        sql.startswith("UPDATE knowledge_documents SET active_index_job_id=%s")
+        and "last_error=NULL" in sql
+        for sql in conn.executed_sql
+    )
+    assert any(
+        sql.startswith("UPDATE knowledge_document_drafts SET status='published'")
+        and "error_message=NULL" in sql
+        for sql in conn.executed_sql
+    )
+
+
+def test_migration_0049_cleanup_lightrag_indexes_metadata() -> None:
+    from eap_api.knowledge_config import ENGINE_UPGRADE_NOTICE
+
+    migration_path = (
+        Path(__file__).resolve().parents[1]
+        / "migrations"
+        / "versions"
+        / "0049_cleanup_lightrag_indexes.py"
+    )
+    spec = importlib.util.spec_from_file_location("migration_0049", migration_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    assert module.revision == "0049_cleanup_lightrag_indexes"
+    assert module.down_revision == "0048_knowledge_pg_unified_search"
+    assert module.ENGINE_UPGRADE_NOTICE == ENGINE_UPGRADE_NOTICE

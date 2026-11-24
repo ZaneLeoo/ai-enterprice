@@ -411,7 +411,8 @@ class IndexWorker:
                 (job["tenant_id"], job["id"]),
             )
             await conn.execute(
-                "UPDATE knowledge_documents SET active_index_job_id=%s,published_version=current_version,updated_at=now() "
+                "UPDATE knowledge_documents SET active_index_job_id=%s,published_version=current_version,"
+                "last_error=NULL,updated_at=now() "
                 "WHERE tenant_id=%s AND id=%s",
                 (job["id"], job["tenant_id"], job["document_id"]),
             )

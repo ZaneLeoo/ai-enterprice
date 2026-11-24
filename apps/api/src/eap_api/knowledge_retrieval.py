@@ -18,7 +18,13 @@ from eap_api.config import Settings, get_settings
 from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.embedding import QUERY_INSTRUCTION, embed, profile_id, vector_literal
-from eap_api.knowledge_config import IndexingTechnique, RerankingMode, RetrievalConfig, SearchMethod
+from eap_api.knowledge_config import (
+    ENGINE_UPGRADE_NOTICE,
+    IndexingTechnique,
+    RerankingMode,
+    RetrievalConfig,
+    SearchMethod,
+)
 from eap_api.knowledge_keyword import STOP_TERMS, build_tsquery, keyword_terms
 from eap_api.knowledge_models import embedding_settings, rerank_settings
 from eap_api.knowledge_rerank import rerank
@@ -476,6 +482,27 @@ async def search(
         for base, config in configs.items()
     ]
     if not any(before.values()):
+        if configs:
+            async with store.pool.connection() as conn:
+                upgrade_row = await fetch_one(
+                    conn,
+                    "SELECT count(*) AS cnt FROM knowledge_documents "
+                    "WHERE tenant_id=%s AND knowledge_base_id=ANY(%s) "
+                    "AND status<>'deleted' AND active_index_job_id IS NULL "
+                    "AND last_error=%s",
+                    (scope.tenant_id, list(configs.keys()), ENGINE_UPGRADE_NOTICE),
+                )
+            if upgrade_row and int(upgrade_row["cnt"]) > 0:
+                return SearchResult(
+                    sources=[],
+                    no_answer=True,
+                    diagnostics=diagnostics,
+                    message=(
+                        "当前绑定的知识库检索引擎已升级至 PostgreSQL，历史文档尚未重新发布，"
+                        "暂无可检索的有效分段。请联系管理员在知识库管理中重新发布或重新上传文档，"
+                        "不要编造答案或来源。"
+                    ),
+                )
         return search_result([], diagnostics)
 
     vectors: dict[str, list[float]] = {}

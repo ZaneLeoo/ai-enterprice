@@ -302,3 +302,86 @@ def test_effective_config_enables_reranking_model_mode_and_preserves_model_id() 
     assert merged.reranking_enable is True
     assert merged.reranking_mode == "reranking_model"
     assert merged.reranking_model_id == "rerank-qwen"
+
+
+def _setup_no_versions_search(
+    monkeypatch: pytest.MonkeyPatch, upgrade_count: int
+) -> tuple[Any, Settings, Any]:
+    from eap_api import knowledge_retrieval
+
+    class DummyConn:
+        async def __aenter__(self) -> Self:
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+    class DummyPool:
+        def connection(self) -> DummyConn:
+            return DummyConn()
+
+    class DummyStore:
+        pool = DummyPool()
+
+    base_row = {
+        "id": "kb-1",
+        "retrieval_config": RetrievalConfig().model_dump(),
+        "indexing_technique": "high_quality",
+        "embedding_model_id": None,
+    }
+
+    async def fake_fetch_all(_conn: Any, sql: str, _params: Any) -> list[dict[str, Any]]:
+        if "FROM knowledge_bases" in sql:
+            return [base_row]
+        return []
+
+    async def fake_fetch_one(_conn: Any, sql: str, _params: Any) -> dict[str, Any] | None:
+        if "FROM knowledge_documents" in sql:
+            return {"cnt": upgrade_count}
+        return None
+
+    async def fake_embedding_settings(
+        _conn: Any, settings: Settings, *_args: Any
+    ) -> tuple[Settings, None]:
+        return settings, None
+
+    async def fake_visible_versions(*_args: Any, **_kwargs: Any) -> list[tuple[str, str, int]]:
+        return []
+
+    monkeypatch.setattr(knowledge_retrieval, "fetch_all", fake_fetch_all)
+    monkeypatch.setattr(knowledge_retrieval, "fetch_one", fake_fetch_one)
+    monkeypatch.setattr(knowledge_retrieval, "embedding_settings", fake_embedding_settings)
+    monkeypatch.setattr(knowledge_retrieval, "visible_versions", fake_visible_versions)
+
+    async def load_scope() -> KnowledgeScope:
+        return KnowledgeScope("tenant-a", ("kb-1",))
+
+    return DummyStore(), Settings(), load_scope
+
+
+def test_search_returns_clear_upgrade_no_answer_when_only_upgraded_docs_exist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from eap_api.mcp_knowledge import compact_search_payload
+
+    store, settings, load_scope = _setup_no_versions_search(monkeypatch, upgrade_count=2)
+    result = asyncio.run(search(store, settings, SearchInput(query="主轴报警"), load_scope))
+    assert result.no_answer is True
+    assert result.sources == []
+    assert "检索引擎已升级至 PostgreSQL" in result.message
+    assert "重新发布" in result.message
+
+    compact = compact_search_payload(result)
+    assert compact["no_answer"] is True
+    assert compact["sources"] == []
+    assert compact["message"] == result.message
+
+
+def test_search_returns_standard_no_answer_when_no_upgraded_docs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, settings, load_scope = _setup_no_versions_search(monkeypatch, upgrade_count=0)
+    result = asyncio.run(search(store, settings, SearchInput(query="主轴报警"), load_scope))
+    assert result.no_answer is True
+    assert result.sources == []
+    assert result.message == search_result([]).message

@@ -9,6 +9,7 @@ import {
 import {
   ChunkingFieldsEditor,
   DifyHitTestResultsList,
+  KnowledgeEngineUpgradeBanner,
   KnowledgeProcessingModels,
   RetrievalStrategyEditor,
 } from "./KnowledgeWorkbenchParts";
@@ -169,5 +170,52 @@ describe("KnowledgeWorkbenchParts", () => {
     expect(withoutRerank.reranking_mode).toBe("weighted_score");
     expect(withoutRerank.reranking_enable).toBe(false);
     expect(withoutRerank.reranking_model_id).toBeNull();
+  });
+
+  it("KnowledgeEngineUpgradeBanner 正确展示引擎升级提示与一键重新发布按钮", () => {
+    const withRepublishAll = renderToStaticMarkup(
+      <KnowledgeEngineUpgradeBanner
+        republishCount={2}
+        republishableDraftCount={2}
+        totalDocuments={2}
+        indexedDocuments={0}
+        onRepublishAll={() => {}}
+      />,
+    );
+    expect(withRepublishAll).toContain(
+      "检索引擎已升级至 PostgreSQL，当前知识库有 2 篇文档待重新发布或重新上传",
+    );
+    expect(withRepublishAll).toContain("一键重新发布全部");
+
+    const withoutDraft = renderToStaticMarkup(
+      <KnowledgeEngineUpgradeBanner
+        republishCount={1}
+        republishableDraftCount={0}
+        totalDocuments={1}
+        indexedDocuments={0}
+      />,
+    );
+    expect(withoutDraft).toContain("更新文档");
+    expect(withoutDraft).not.toContain("一键重新发布全部");
+
+    const noIndexedDocs = renderToStaticMarkup(
+      <KnowledgeEngineUpgradeBanner
+        republishCount={0}
+        republishableDraftCount={0}
+        totalDocuments={2}
+        indexedDocuments={0}
+      />,
+    );
+    expect(noIndexedDocs).toContain("当前知识库尚无有效已发布索引，暂不可用于检索问答");
+
+    const allIndexed = renderToStaticMarkup(
+      <KnowledgeEngineUpgradeBanner
+        republishCount={0}
+        republishableDraftCount={0}
+        totalDocuments={2}
+        indexedDocuments={2}
+      />,
+    );
+    expect(allIndexed).toBe("");
   });
 });

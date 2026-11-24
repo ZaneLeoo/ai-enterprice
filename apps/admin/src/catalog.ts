@@ -203,6 +203,9 @@ export type KnowledgeBase = {
   embedding_model_id?: string | null;
   analysis_model_id?: string | null;
   vision_model_id?: string | null;
+  document_count?: number;
+  indexed_document_count?: number;
+  needs_republish_count?: number;
 };
 export type UiComponent = {
   id: string;

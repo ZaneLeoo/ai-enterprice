@@ -26,7 +26,12 @@ from eap_api.config import get_settings
 from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.knowledge_chunking import Chunk, chunk_text, chunker_fingerprint
-from eap_api.knowledge_config import ChunkingConfig, IndexingTechnique, RetrievalConfig
+from eap_api.knowledge_config import (
+    ENGINE_UPGRADE_NOTICE,
+    ChunkingConfig,
+    IndexingTechnique,
+    RetrievalConfig,
+)
 from eap_api.knowledge_index import enqueue_index
 from eap_api.knowledge_models import (
     default_rerank_model_id,
@@ -81,6 +86,9 @@ class KnowledgeBaseView(KnowledgeBaseInput):
     id: str
     tenant_id: str
     active_release_id: str | None = None
+    document_count: int = 0
+    indexed_document_count: int = 0
+    needs_republish_count: int = 0
     created_by_user_id: str | None
     created_at: datetime
     updated_at: datetime
@@ -120,6 +128,7 @@ class KnowledgeDocumentView(DocumentMetadata):
     published_version: int | None = None
     draft_status: str | None = None
     draft_revision: int | None = None
+    needs_republish: bool = False
 
 
 def document_storage_key(
@@ -186,12 +195,25 @@ async def list_knowledge_bases(
             KnowledgeBaseView,
             query,
             select=sql.SQL(
-                "SELECT * FROM knowledge_bases WHERE tenant_id=%s "
-                "AND (%s::text IS NULL OR concat_ws(' ',name,description,id) ILIKE '%%'||%s::text||'%%') "
-                "AND (%s::boolean IS NULL OR enabled=%s::boolean) "
-                "AND (%s::text IS NULL OR indexing_technique=%s::text)"
+                "SELECT k.*,COALESCE(s.document_count,0)::int AS document_count,"
+                "COALESCE(s.indexed_document_count,0)::int AS indexed_document_count,"
+                "COALESCE(s.needs_republish_count,0)::int AS needs_republish_count "
+                "FROM knowledge_bases k "
+                "LEFT JOIN LATERAL ("
+                "SELECT count(*) FILTER (WHERE d.status<>'deleted') AS document_count,"
+                "count(*) FILTER (WHERE d.status='ready' AND d.active_index_job_id IS NOT NULL) AS indexed_document_count,"
+                "count(*) FILTER (WHERE d.status<>'deleted' AND d.active_index_job_id IS NULL "
+                "AND d.last_error=%s) AS needs_republish_count "
+                "FROM knowledge_documents d "
+                "WHERE d.tenant_id=k.tenant_id AND d.knowledge_base_id=k.id"
+                ") s ON true "
+                "WHERE k.tenant_id=%s "
+                "AND (%s::text IS NULL OR concat_ws(' ',k.name,k.description,k.id) ILIKE '%%'||%s::text||'%%') "
+                "AND (%s::boolean IS NULL OR k.enabled=%s::boolean) "
+                "AND (%s::text IS NULL OR k.indexing_technique=%s::text)"
             ),
             params=(
+                ENGINE_UPGRADE_NOTICE,
                 tenant_id(),
                 query.keyword,
                 query.keyword,
@@ -200,7 +222,7 @@ async def list_knowledge_bases(
                 indexing_technique,
                 indexing_technique,
             ),
-            order=sql.SQL(" ORDER BY updated_at DESC,id"),
+            order=sql.SQL(" ORDER BY k.updated_at DESC,k.id"),
         )
 
 
@@ -255,8 +277,20 @@ async def get_knowledge_base(knowledge_base_id: str, db: ControlDB) -> Knowledge
     async with db.pool.connection() as conn:
         row = await fetch_one(
             conn,
-            "SELECT * FROM knowledge_bases WHERE tenant_id=%s AND id=%s",
-            (tenant_id(), knowledge_base_id),
+            "SELECT k.*,COALESCE(s.document_count,0)::int AS document_count,"
+            "COALESCE(s.indexed_document_count,0)::int AS indexed_document_count,"
+            "COALESCE(s.needs_republish_count,0)::int AS needs_republish_count "
+            "FROM knowledge_bases k "
+            "LEFT JOIN LATERAL ("
+            "SELECT count(*) FILTER (WHERE d.status<>'deleted') AS document_count,"
+            "count(*) FILTER (WHERE d.status='ready' AND d.active_index_job_id IS NOT NULL) AS indexed_document_count,"
+            "count(*) FILTER (WHERE d.status<>'deleted' AND d.active_index_job_id IS NULL "
+            "AND d.last_error=%s) AS needs_republish_count "
+            "FROM knowledge_documents d "
+            "WHERE d.tenant_id=k.tenant_id AND d.knowledge_base_id=k.id"
+            ") s ON true "
+            "WHERE k.tenant_id=%s AND k.id=%s",
+            (ENGINE_UPGRADE_NOTICE, tenant_id(), knowledge_base_id),
         )
     if row is None:
         raise unknown_knowledge_base()
@@ -620,7 +654,7 @@ async def list_document_chunks(
         if job and job["chunking_config"]
         else None,
         offset_basis="published_chunks"
-        if job and job["engine"] in {"postgres", "lightrag"}
+        if job and job["engine"] == "postgres"
         else "preprocessed_text"
         if job and job["chunking_config"]
         else "extracted_text",
@@ -639,7 +673,9 @@ async def list_documents(knowledge_base_id: str, db: ControlDB) -> list[Knowledg
             "SELECT d.*,v.extracted_storage_key,v.extracted_char_count,v.page_count,"
             "j.id AS index_job_id,j.status AS index_status,j.completed_chunks AS index_completed_chunks,"
             "j.chunk_count AS index_chunk_count,j.error_message AS index_error,"
-            "q.status AS draft_status,q.revision AS draft_revision "
+            "q.status AS draft_status,q.revision AS draft_revision,"
+            "COALESCE(d.status<>'deleted' AND d.active_index_job_id IS NULL "
+            "AND d.last_error=%s,false) AS needs_republish "
             "FROM knowledge_documents d JOIN knowledge_document_versions v "
             "ON v.tenant_id=d.tenant_id AND v.document_id=d.id AND v.version=d.current_version "
             "LEFT JOIN knowledge_document_drafts q ON q.tenant_id=d.tenant_id "
@@ -647,7 +683,7 @@ async def list_documents(knowledge_base_id: str, db: ControlDB) -> list[Knowledg
             "LEFT JOIN LATERAL (SELECT * FROM knowledge_index_jobs j WHERE j.tenant_id=d.tenant_id "
             "AND j.document_id=d.id ORDER BY j.created_at DESC,j.id DESC LIMIT 1) j ON true "
             "WHERE d.tenant_id=%s AND d.knowledge_base_id=%s ORDER BY d.created_at DESC,d.id",
-            (tenant_id(), knowledge_base_id),
+            (ENGINE_UPGRADE_NOTICE, tenant_id(), knowledge_base_id),
         )
     return [KnowledgeDocumentView.model_validate(row) for row in rows]
 
@@ -662,7 +698,9 @@ async def get_document(
             "SELECT d.*,v.extracted_storage_key,v.extracted_char_count,v.page_count,"
             "q.status AS draft_status,q.revision AS draft_revision,"
             "j.id AS index_job_id,j.status AS index_status,j.completed_chunks AS index_completed_chunks,"
-            "j.chunk_count AS index_chunk_count,j.error_message AS index_error "
+            "j.chunk_count AS index_chunk_count,j.error_message AS index_error,"
+            "COALESCE(d.status<>'deleted' AND d.active_index_job_id IS NULL "
+            "AND d.last_error=%s,false) AS needs_republish "
             "FROM knowledge_documents d JOIN knowledge_document_versions v "
             "ON v.tenant_id=d.tenant_id AND v.document_id=d.id AND v.version=d.current_version "
             "LEFT JOIN knowledge_document_drafts q ON q.tenant_id=d.tenant_id "
@@ -670,7 +708,7 @@ async def get_document(
             "LEFT JOIN LATERAL (SELECT * FROM knowledge_index_jobs j WHERE j.tenant_id=d.tenant_id "
             "AND j.document_id=d.id ORDER BY j.created_at DESC,j.id DESC LIMIT 1) j ON true "
             "WHERE d.tenant_id=%s AND d.knowledge_base_id=%s AND d.id=%s",
-            (tenant_id(), knowledge_base_id, document_id),
+            (ENGINE_UPGRADE_NOTICE, tenant_id(), knowledge_base_id, document_id),
         )
     if row is None:
         raise ControlError(404, "knowledge_document_not_found", "文档不存在。")

@@ -19,6 +19,7 @@ import {
   Space,
   Switch,
   Table,
+  Tag,
   Typography,
   Upload,
 } from "antd";
@@ -58,6 +59,7 @@ import {
   DifyHitTestResultsList,
   DocumentChunkInspectorBody,
   IndexingTechniqueEditor,
+  KnowledgeEngineUpgradeBanner,
   KnowledgeProcessingModels,
   RetrievalStrategyEditor,
 } from "./KnowledgeWorkbenchParts";
@@ -82,13 +84,17 @@ type DocumentRow = {
   status: string;
   current_version: number;
   last_error: string | null;
+  active_index_job_id?: string | null;
   index_job_id: string | null;
   index_status: string | null;
   index_completed_chunks: number | null;
   index_chunk_count: number | null;
   index_error: string | null;
   cleanup_pending: boolean;
+  published_version?: number | null;
   draft_status: string | null;
+  draft_revision?: number | null;
+  needs_republish?: boolean;
 };
 
 type IndexJob = {
@@ -251,12 +257,18 @@ export function KnowledgePanel({
     if (
       !selected ||
       !documents.some(
-        (doc) => doc.cleanup_pending || ["queued", "running"].includes(doc.index_status ?? ""),
+        (doc) =>
+          doc.cleanup_pending ||
+          ["queued", "running"].includes(doc.index_status ?? "") ||
+          ["queued", "processing", "publishing"].includes(doc.draft_status ?? ""),
       )
     )
       return;
     const timer = window.setInterval(() => {
-      if (!busy) void loadDocuments();
+      if (!busy) {
+        void loadDocuments();
+        onRefreshCatalog?.();
+      }
     }, 2500);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -266,6 +278,34 @@ export function KnowledgePanel({
     const ok = await action(key, job, success);
     if (ok) await loadDocuments();
     return ok;
+  }
+  async function republishDocument(doc: DocumentRow) {
+    if (doc.draft_revision == null) return;
+    await perform(
+      `knowledge-republish-${doc.id}`,
+      () =>
+        adminApi(`${path}/documents/${doc.id}/publish`, {
+          method: "POST",
+          body: JSON.stringify({ expected_revision: doc.draft_revision }),
+        }),
+      "已提交 PostgreSQL 重新发布任务",
+    );
+  }
+  async function republishAllDocuments(targets: DocumentRow[]) {
+    const valid = targets.filter((doc) => doc.draft_revision != null);
+    if (!valid.length) return;
+    await perform(
+      "knowledge-republish-all",
+      async () => {
+        for (const doc of valid) {
+          await adminApi(`${path}/documents/${doc.id}/publish`, {
+            method: "POST",
+            body: JSON.stringify({ expected_revision: doc.draft_revision }),
+          });
+        }
+      },
+      `已排队重新发布 ${valid.length} 篇文档`,
+    );
   }
   function openCreateBase() {
     baseForm.resetFields();
@@ -392,6 +432,24 @@ export function KnowledgePanel({
       setPreviewPage(res);
     });
   }
+  const activeDocuments = documents.filter((doc) => doc.status !== "deleted");
+  const republishDocs = activeDocuments.filter((doc) => Boolean(doc.needs_republish));
+  const republishableDraftDocs = republishDocs.filter(
+    (doc) =>
+      Boolean(doc.draft_status) &&
+      ["ready", "failed"].includes(doc.draft_status ?? "") &&
+      doc.draft_revision != null,
+  );
+  const indexedDocumentsCount = activeDocuments.filter(
+    (doc) => doc.index_status === "succeeded" && Boolean(doc.active_index_job_id),
+  ).length;
+  const basesNeedingRepublish = data.knowledge.filter(
+    (item) => (item.needs_republish_count ?? 0) > 0,
+  );
+  const totalDocsNeedingRepublish = basesNeedingRepublish.reduce(
+    (sum, item) => sum + (item.needs_republish_count ?? 0),
+    0,
+  );
   const filteredDocuments = documents.filter((doc) => {
     if (docStatusFilter !== "all") {
       if (docStatusFilter === "indexed" && doc.index_status !== "succeeded") return false;
@@ -842,6 +900,16 @@ export function KnowledgePanel({
                   </Space>
                 </Flex>
 
+                <KnowledgeEngineUpgradeBanner
+                  republishCount={republishDocs.length}
+                  republishableDraftCount={republishableDraftDocs.length}
+                  totalDocuments={activeDocuments.length}
+                  indexedDocuments={indexedDocumentsCount}
+                  loading={busy === "knowledge-republish-all"}
+                  disabled={!base.enabled || (!!busy && busy !== "knowledge-republish-all")}
+                  onRepublishAll={() => void republishAllDocuments(republishableDraftDocs)}
+                />
+
                 <Flex justify="space-between" align="center" wrap="wrap" gap={10}>
                   <Space wrap size={8}>
                     <Select
@@ -948,160 +1016,199 @@ export function KnowledgePanel({
                       {
                         title: "状态",
                         width: 116,
-                        render: (_, doc) => (
-                          <Space orientation="vertical" size={2}>
-                            <span
-                              className={`eap-corner-badge ${doc.index_status === "succeeded" && doc.status !== "deleted" ? "is-published" : ""}`}
-                            >
+                        render: (_, doc) => {
+                          const isPublishing = doc.draft_status === "publishing";
+                          const needsRepublish = Boolean(doc.needs_republish) && !isPublishing;
+                          return (
+                            <Space orientation="vertical" size={2}>
                               <span
-                                className={`eap-status-dot ${
-                                  doc.status === "deleted"
-                                    ? "is-gray"
-                                    : doc.index_status === "succeeded"
-                                      ? "is-green"
-                                      : doc.index_status === "failed" || doc.status === "failed"
+                                className={`eap-corner-badge ${doc.index_status === "succeeded" && doc.status !== "deleted" && !needsRepublish ? "is-published" : ""}`}
+                              >
+                                <span
+                                  className={`eap-status-dot ${
+                                    doc.status === "deleted"
+                                      ? "is-gray"
+                                      : isPublishing
                                         ? "is-amber"
-                                        : "is-gray"
-                                }`}
-                              />
-                              {doc.status === "deleted"
-                                ? "已删除"
-                                : (statusLabels[doc.index_status ?? ""] ??
-                                  statusLabels[doc.status] ??
-                                  doc.status)}
-                            </span>
-                            {doc.index_status === "running" && (
-                              <Progress
-                                size="small"
-                                percent={
-                                  doc.index_chunk_count
-                                    ? Math.round(
-                                        (100 * (doc.index_completed_chunks ?? 0)) /
-                                          doc.index_chunk_count,
-                                      )
-                                    : 0
-                                }
-                              />
-                            )}
-                            {(doc.last_error || doc.index_error) && (
-                              <Typography.Text type="danger" style={{ fontSize: 11.5 }}>
-                                {doc.last_error || doc.index_error}
-                              </Typography.Text>
-                            )}
-                          </Space>
-                        ),
+                                        : needsRepublish
+                                          ? "is-amber"
+                                          : doc.index_status === "succeeded"
+                                            ? "is-green"
+                                            : doc.index_status === "failed" ||
+                                                doc.status === "failed"
+                                              ? "is-amber"
+                                              : "is-gray"
+                                  }`}
+                                />
+                                {doc.status === "deleted"
+                                  ? "已删除"
+                                  : isPublishing
+                                    ? "发布中"
+                                    : needsRepublish
+                                      ? "待重新发布"
+                                      : (statusLabels[doc.index_status ?? ""] ??
+                                        statusLabels[doc.status] ??
+                                        doc.status)}
+                              </span>
+                              {doc.index_status === "running" && (
+                                <Progress
+                                  size="small"
+                                  percent={
+                                    doc.index_chunk_count
+                                      ? Math.round(
+                                          (100 * (doc.index_completed_chunks ?? 0)) /
+                                            doc.index_chunk_count,
+                                        )
+                                      : 0
+                                  }
+                                />
+                              )}
+                              {(doc.last_error || doc.index_error) && (
+                                <Typography.Text
+                                  type={needsRepublish ? "warning" : "danger"}
+                                  style={{ fontSize: 11.5 }}
+                                >
+                                  {doc.last_error || doc.index_error}
+                                </Typography.Text>
+                              )}
+                            </Space>
+                          );
+                        },
                       },
                       {
                         title: "操作",
-                        render: (_, doc) => (
-                          <Space wrap size={4}>
-                            {doc.draft_status && (
+                        render: (_, doc) => {
+                          const canQuickPublish =
+                            Boolean(doc.draft_status) &&
+                            ["ready", "failed"].includes(doc.draft_status ?? "") &&
+                            doc.draft_revision != null &&
+                            (Boolean(doc.needs_republish) || doc.index_status !== "succeeded");
+                          return (
+                            <Space wrap size={4}>
+                              {canQuickPublish && (
+                                <Button
+                                  size="small"
+                                  type="link"
+                                  style={{ padding: "0 4px", fontWeight: 600 }}
+                                  loading={busy === `knowledge-republish-${doc.id}`}
+                                  disabled={!base.enabled || !!busy || doc.status === "deleted"}
+                                  onClick={() => void republishDocument(doc)}
+                                >
+                                  {doc.needs_republish ? "重新发布" : "发布"}
+                                </Button>
+                              )}
+                              {doc.draft_status && (
+                                <Button
+                                  size="small"
+                                  type="text"
+                                  icon={<FileText size={13} />}
+                                  disabled={
+                                    !!busy ||
+                                    doc.status === "deleted" ||
+                                    ["queued", "processing", "publishing"].includes(
+                                      doc.draft_status ?? "",
+                                    )
+                                  }
+                                  onClick={() => {
+                                    setWizardDocument(doc);
+                                    setWizardMode("edit_doc");
+                                  }}
+                                >
+                                  编辑文档
+                                </Button>
+                              )}
                               <Button
                                 size="small"
                                 type="text"
-                                icon={<FileText size={13} />}
+                                disabled={!!busy || doc.status === "deleted"}
+                                onClick={() => void loadDocumentChunks(doc, "", 0)}
+                              >
+                                查看切片
+                              </Button>
+                              <Button
+                                size="small"
+                                type="text"
                                 disabled={
                                   !!busy ||
-                                  doc.status === "deleted" ||
-                                  ["queued", "processing", "publishing"].includes(
-                                    doc.draft_status ?? "",
-                                  )
+                                  !base.enabled ||
+                                  ["deleted", "processing"].includes(doc.status)
                                 }
                                 onClick={() => {
-                                  setWizardDocument(doc);
-                                  setWizardMode("edit_doc");
+                                  uploadForm.resetFields();
+                                  uploadForm.setFieldsValue({ title: doc.title });
+                                  setReplacing(doc);
+                                  setUploading(true);
                                 }}
                               >
-                                编辑文档
+                                更新文档
                               </Button>
-                            )}
-                            <Button
-                              size="small"
-                              type="text"
-                              disabled={!!busy || doc.status === "deleted"}
-                              onClick={() => void loadDocumentChunks(doc, "", 0)}
-                            >
-                              查看切片
-                            </Button>
-                            <Button
-                              size="small"
-                              type="text"
-                              disabled={
-                                !!busy ||
-                                !base.enabled ||
-                                ["deleted", "processing"].includes(doc.status)
-                              }
-                              onClick={() => {
-                                uploadForm.resetFields();
-                                uploadForm.setFieldsValue({ title: doc.title });
-                                setReplacing(doc);
-                                setUploading(true);
-                              }}
-                            >
-                              更新文档
-                            </Button>
-                            <Button
-                              size="small"
-                              type="text"
-                              disabled={!!busy}
-                              onClick={() =>
-                                void read("knowledge-history", async () => {
-                                  setHistory({
-                                    document: doc,
-                                    jobs: await adminApi<IndexJob[]>(
-                                      `${path}/documents/${doc.id}/index-jobs`,
-                                    ),
-                                  });
-                                })
-                              }
-                            >
-                              索引记录
-                            </Button>
-                            <Button
-                              size="small"
-                              type="text"
-                              disabled={
-                                !!busy ||
-                                doc.status !== "ready" ||
-                                ["queued", "running"].includes(doc.index_status ?? "")
-                              }
-                              onClick={() =>
-                                void perform(
-                                  "knowledge-index",
-                                  () =>
-                                    adminApi(
-                                      `${path}/documents/${doc.id}/index-jobs${doc.index_status === "failed" && doc.index_job_id ? `/${doc.index_job_id}/retry` : ""}`,
-                                      { method: "POST" },
-                                    ),
-                                  "索引任务已排队",
-                                )
-                              }
-                            >
-                              {doc.index_status === "failed" ? "重试索引" : "重建索引"}
-                            </Button>
-                            <Popconfirm
-                              title="删除此文档及所有版本文件？"
-                              description="立即停止检索并取消索引任务；文件随后自动清理。"
-                              onConfirm={() =>
-                                perform(
-                                  "knowledge-delete",
-                                  () =>
-                                    adminApi(`${path}/documents/${doc.id}`, { method: "DELETE" }),
-                                  "文档已删除",
-                                )
-                              }
-                            >
                               <Button
                                 size="small"
                                 type="text"
-                                danger
-                                disabled={!!busy || ["deleted", "processing"].includes(doc.status)}
+                                disabled={!!busy}
+                                onClick={() =>
+                                  void read("knowledge-history", async () => {
+                                    setHistory({
+                                      document: doc,
+                                      jobs: await adminApi<IndexJob[]>(
+                                        `${path}/documents/${doc.id}/index-jobs`,
+                                      ),
+                                    });
+                                  })
+                                }
                               >
-                                删除文档
+                                索引记录
                               </Button>
-                            </Popconfirm>
-                          </Space>
-                        ),
+                              {!doc.draft_status && (
+                                <Button
+                                  size="small"
+                                  type="text"
+                                  disabled={
+                                    !!busy ||
+                                    doc.status !== "ready" ||
+                                    ["queued", "running"].includes(doc.index_status ?? "")
+                                  }
+                                  onClick={() =>
+                                    void perform(
+                                      "knowledge-index",
+                                      () =>
+                                        adminApi(
+                                          `${path}/documents/${doc.id}/index-jobs${doc.index_status === "failed" && doc.index_job_id ? `/${doc.index_job_id}/retry` : ""}`,
+                                          { method: "POST" },
+                                        ),
+                                      "索引任务已排队",
+                                    )
+                                  }
+                                >
+                                  {doc.index_status === "failed" ? "重试索引" : "重建索引"}
+                                </Button>
+                              )}
+                              <Popconfirm
+                                title="删除此文档及所有版本文件？"
+                                description="立即停止检索并取消索引任务；文件随后自动清理。"
+                                onConfirm={() =>
+                                  perform(
+                                    "knowledge-delete",
+                                    () =>
+                                      adminApi(`${path}/documents/${doc.id}`, { method: "DELETE" }),
+                                    "文档已删除",
+                                  )
+                                }
+                              >
+                                <Button
+                                  size="small"
+                                  type="text"
+                                  danger
+                                  disabled={
+                                    !!busy || ["deleted", "processing"].includes(doc.status)
+                                  }
+                                >
+                                  删除文档
+                                </Button>
+                              </Popconfirm>
+                            </Space>
+                          );
+                        },
                       },
                     ]}
                   />
@@ -1155,6 +1262,17 @@ export function KnowledgePanel({
                       Rerank。
                     </Typography.Text>
                   </div>
+
+                  <KnowledgeEngineUpgradeBanner
+                    compact
+                    republishCount={republishDocs.length}
+                    republishableDraftCount={republishableDraftDocs.length}
+                    totalDocuments={activeDocuments.length}
+                    indexedDocuments={indexedDocumentsCount}
+                    loading={busy === "knowledge-republish-all"}
+                    disabled={!base.enabled || (!!busy && busy !== "knowledge-republish-all")}
+                    onRepublishAll={() => void republishAllDocuments(republishableDraftDocs)}
+                  />
 
                   <DifyHitTestPromptBox
                     retrieval={testRetrieval}
@@ -1366,6 +1484,15 @@ export function KnowledgePanel({
         </div>
       ) : (
         <div className="eap-resource-list">
+          {basesNeedingRepublish.length > 0 && (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 14 }}
+              title={`检索引擎已升级至 PostgreSQL，共 ${basesNeedingRepublish.length} 个知识库（${totalDocsNeedingRepublish} 篇历史文档）待重新发布`}
+              description="原 LightRAG 索引已清理，进入带有警告标记的知识库即可一键重新发布（保留原解析草稿）或重新上传文档。"
+            />
+          )}
           {basesError && <Alert type="error" showIcon title={basesError} />}
           <Spin spinning={basesLoading}>
             <Row gutter={[16, 16]}>
@@ -1418,12 +1545,22 @@ export function KnowledgePanel({
                       />
                     </div>
                     <div className="eap-resource-meta">
-                      <Typography.Text type="secondary">
-                        {item.indexing_technique === "economical" ? "经济索引" : "高质量"} ·{" "}
-                        {normalizeChunking(item.chunking_config).mode === "parent_child"
-                          ? "父子分段"
-                          : "通用分段"}
-                      </Typography.Text>
+                      <Flex justify="space-between" align="center" wrap="wrap" gap={6}>
+                        <Typography.Text type="secondary">
+                          {item.indexing_technique === "economical" ? "经济索引" : "高质量"} ·{" "}
+                          {normalizeChunking(item.chunking_config).mode === "parent_child"
+                            ? "父子分段"
+                            : "通用分段"}
+                        </Typography.Text>
+                        {(item.needs_republish_count ?? 0) > 0 ? (
+                          <Tag color="warning" style={{ margin: 0 }}>
+                            待重新发布 {item.needs_republish_count} 篇（引擎已升级）
+                          </Tag>
+                        ) : (item.document_count ?? 0) > 0 &&
+                          (item.indexed_document_count ?? 0) === 0 ? (
+                          <Tag style={{ margin: 0 }}>暂无有效索引</Tag>
+                        ) : null}
+                      </Flex>
                     </div>
                   </Card>
                 </Col>
