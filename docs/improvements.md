@@ -1401,4 +1401,5 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 
 - **验证**：
   - **离线门禁**：验证 `pnpm brand:sync` 与 `pnpm brand:check` 字节级幂等；全量 `pnpm check` 通过。
-  - **本地容器与实时浏览器实测**：重建 `chat` 与 `admin` 容器，在 `http://127.0.0.1:8081/`（登录页、浅色与深色主界面侧栏、左下角下载悬浮卡笔记本 Dock）和 `http://127.0.0.1:8080/`（管理后台登录页）完成全页面截图验收，无旧图标残留、0 控制台报错、0 异常资源请求。提交可通过 `git log -1 --oneline -- assets/brand/logo.png` 查询。
+  - **本地容器与实时浏览器实测**：重建 `chat` 与 `admin` 容器，在 `http://127.0.0.1:8081/`（登录页、浅色与深色主界面侧栏、左下角下载悬浮卡笔记本 Dock）和 `http://127.0.0.1:8080/`（管理后台登录页）完成全页面截图验收，无旧图标残留、0 控制台报错、0 异常资源请求。单源基建与首版莫比乌斯图标提交为 `1aa4cf0`。
+  - **第二轮单源切换蓝底 `QH` Logo 验证**：按负责人要求将 `assets/brand/logo.png` 替换为去暗纹无损适配的蓝底绿 `Q` + 白色 `QH` 圆角方标并执行 `pnpm brand:sync` / `pnpm brand:check`（仅修改 1 个主图文件即同步全部 6 端图标），重建本地 `chat` 与 `admin` 容器后校验 HTTP 静态文件 SHA-256 一致并在 `http://127.0.0.1:8080/` 与 `http://127.0.0.1:8081/`（浅色/深色与下载悬浮卡）完成实时浏览器验收。切换提交可通过 `git log -1 --oneline -- assets/brand/logo.png` 查询。
