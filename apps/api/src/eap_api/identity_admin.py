@@ -74,6 +74,7 @@ class UserProfileInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     display_name: Label
     department_id: str | None = Field(default=None, min_length=1, max_length=80)
+    external_username: str | None = Field(default=None, max_length=80)
 
 
 class OrganizationView(BaseModel):
@@ -98,6 +99,7 @@ class UserSaveInput(BaseModel):
     display_name: Label
     password: SecretStr | None = Field(default=None, min_length=12, max_length=512)
     department_id: str | None = Field(default=None, min_length=1, max_length=80)
+    external_username: str | None = Field(default=None, max_length=80)
     role_ids: list[str] = Field(default_factory=list, max_length=50)
     enabled: bool = True
 
@@ -170,7 +172,7 @@ async def list_users(
             filters = [
                 sql.SQL("u.tenant_id=%s"),
                 sql.SQL(
-                    "(%s::text IS NULL OR u.username ILIKE '%%'||%s::text||'%%' OR u.display_name ILIKE '%%'||%s::text||'%%')"
+                    "(%s::text IS NULL OR u.username ILIKE '%%'||%s::text||'%%' OR u.display_name ILIKE '%%'||%s::text||'%%' OR COALESCE(u.external_username,'') ILIKE '%%'||%s::text||'%%')"
                 ),
                 sql.SQL("(%s::text IS NULL OR u.department_id=%s::text)"),
                 sql.SQL("(%s::boolean IS NULL OR u.enabled=%s::boolean)"),
@@ -184,6 +186,7 @@ async def list_users(
                 keyword,
                 keyword,
                 keyword,
+                keyword,
                 department_id,
                 department_id,
                 enabled,
@@ -194,7 +197,7 @@ async def list_users(
             )
             statement = (
                 sql.SQL(
-                    "SELECT u.id,u.tenant_id,u.username,u.display_name,u.enabled,u.department_id,u.created_at,u.updated_at,"
+                    "SELECT u.id,u.tenant_id,u.username,u.display_name,u.external_username,u.enabled,u.department_id,u.created_at,u.updated_at,"
                     "d.code AS department_code,d.name AS department_name,"
                     "COALESCE(array_agg(ur.role_id ORDER BY ur.role_id) FILTER (WHERE ur.role_id IS NOT NULL), '{}') AS role_ids "
                     "FROM identity_users u "
@@ -220,7 +223,7 @@ async def list_users(
             )
         rows = await fetch_all(
             conn,
-            "SELECT u.id,u.tenant_id,u.username,u.display_name,u.enabled,u.department_id,u.created_at,u.updated_at,"
+            "SELECT u.id,u.tenant_id,u.username,u.display_name,u.external_username,u.enabled,u.department_id,u.created_at,u.updated_at,"
             "d.code AS department_code,d.name AS department_name,"
             "COALESCE(array_agg(ur.role_id ORDER BY ur.role_id) FILTER (WHERE ur.role_id IS NOT NULL), '{}') AS role_ids "
             "FROM identity_users u "
@@ -251,6 +254,7 @@ async def create_managed_user(
             "display_name": payload.display_name,
             "password": payload.password,
             "department_id": payload.department_id,
+            "external_username": payload.external_username,
         }
     )
     async with db.pool.connection() as conn:
@@ -273,6 +277,8 @@ async def update_managed_user(
                 identity,
                 display_name=payload.display_name,
                 department_id=payload.department_id,
+                external_username=payload.external_username,
+                update_external_username=True,
             )
             await replace_user_roles(conn, identity, payload.role_ids)
             await set_user_access(conn, identity, enabled=payload.enabled)
@@ -284,7 +290,7 @@ async def get_user(user_id: str, db: ControlDB, tenant_id: str | None = None) ->
     async with db.pool.connection() as conn:
         row = await fetch_one(
             conn,
-            "SELECT u.id,u.tenant_id,u.username,u.display_name,u.enabled,u.department_id,u.created_at,u.updated_at,"
+            "SELECT u.id,u.tenant_id,u.username,u.display_name,u.external_username,u.enabled,u.department_id,u.created_at,u.updated_at,"
             "d.code AS department_code,d.name AS department_name,"
             "COALESCE(array_agg(ur.role_id ORDER BY ur.role_id) FILTER (WHERE ur.role_id IS NOT NULL), '{}') AS role_ids "
             "FROM identity_users u "
@@ -314,6 +320,8 @@ async def update_user_profile(
             Identity(scoped_tenant(tenant_id), user_id),
             display_name=payload.display_name.strip(),
             department_id=payload.department_id,
+            external_username=payload.external_username,
+            update_external_username="external_username" in payload.model_fields_set,
         )
 
 

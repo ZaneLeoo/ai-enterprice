@@ -12,6 +12,13 @@ from mcp.types import TextContent
 
 from eap_api.artifact_contract import SubmitArtifact
 from eap_api.config import Settings
+from eap_api.confirmation_contract import (
+    TOOL_ID as CONFIRMATION_TOOL_ID,
+)
+from eap_api.confirmation_contract import (
+    RequestConfirmation,
+    has_confirmation_component,
+)
 from eap_api.control_db import fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_tools import VersionRef, active_tool, builtin_spec
@@ -21,6 +28,7 @@ from eap_api.interaction_contract import AskQuestion, interaction_tools
 from eap_api.knowledge_contract import KNOWLEDGE_MCP_URL, KNOWLEDGE_TOOL_ID
 from eap_api.mcp_catalog import (
     McpConnection,
+    McpUserContext,
     connection,
     mcp_session,
     remote_tools,
@@ -40,8 +48,13 @@ from eap_api.workspace import (
 def tool_refs_for_ui(
     refs: list[VersionRef], ui_components: Sequence[dict[str, Any]]
 ) -> list[VersionRef]:
-    """Expose present only when this Agent version binds its renderer."""
-    return [ref for ref in refs if ref.id != PRESENT_TOOL_ID or has_component(ui_components)]
+    """Expose UI-bound tools only when this Agent version binds their governed renderer."""
+    return [
+        ref
+        for ref in refs
+        if (ref.id != PRESENT_TOOL_ID or has_component(ui_components))
+        and (ref.id != CONFIRMATION_TOOL_ID or has_confirmation_component(ui_components))
+    ]
 
 
 async def bound_tools(
@@ -57,15 +70,18 @@ async def bound_tools(
     model_settings: ModelSettings | None = None,
     artifact_submit: SubmitArtifact | None = None,
     ask_question: AskQuestion | None = None,
+    confirm_action: RequestConfirmation | None = None,
     sandbox_execute: ExecutePythonSandbox | None = None,
     workspace_execute: ExecuteWorkspace | None = None,
     on_workspace_image: Callable[[str, str], None] | None = None,
+    mcp_user_context: McpUserContext | None = None,
 ) -> list[BaseTool]:
     builtins = {
         f"builtin:{tool.name}": tool
         for tool in builtin_tools(
             model_settings=model_settings,
             artifact_submit=artifact_submit,
+            confirm_action=confirm_action,
             sandbox_execute=sandbox_execute,
         )
     }
@@ -121,6 +137,7 @@ async def bound_tools(
                 guard,
                 scope_guard,
                 knowledge_ticket,
+                user_context=mcp_user_context,
             )
             implementation.metadata = {
                 **(implementation.metadata or {}),
@@ -142,11 +159,19 @@ def remote_tool(
     guard: Callable[[], Awaitable[None]],
     scope_guard: Callable[[str, str, dict[str, Any]], Awaitable[None]] | None = None,
     knowledge_ticket: str | None = None,
+    *,
+    user_context: McpUserContext | None = None,
 ) -> BaseTool:
     schema = deepcopy(spec["input_schema"])
     scoped_fields = {
         field for field in ("tenant_id", "user_id") if field in schema.get("properties", {})
     }
+    if (
+        target.forward_user_context
+        and "agent_context_id" in schema.get("properties", {})
+        and "agent_context_id" not in schema.get("required", [])
+    ):
+        scoped_fields.add("agent_context_id")
     if ref.id == KNOWLEDGE_TOOL_ID and target.url == KNOWLEDGE_MCP_URL:
         if not knowledge_ticket:
             raise ControlError(403, "knowledge_context_denied", "知识检索缺少运行凭证。")
@@ -170,7 +195,7 @@ def remote_tool(
             arguments["user_id"] = identity.user_id
         if "context_token" in scoped_fields:
             arguments["context_token"] = knowledge_ticket
-        async with mcp_session(target) as client:
+        async with mcp_session(target, user_context=user_context) as client:
             observed = (await remote_tools(client, target)).get(name)
             if observed is None or observed.model_dump() != spec:
                 raise ControlError(

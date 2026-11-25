@@ -108,12 +108,15 @@ type ServerFields = {
   enabled: boolean;
   token?: string;
   clear_token: boolean;
+  clear_headers: boolean;
   server_identifier?: string;
-  timeout?: number;
-  sse_read_timeout?: number;
+  timeout_seconds?: number;
+  forward_user_context?: boolean;
+  default_mapped_username?: string;
 };
 
 type HeaderRow = { key: string; value: string };
+type UserMappingRow = { eap: string; target: string };
 
 export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
   const [editing, setEditing] = useState<McpServer | "new" | null>(null);
@@ -140,9 +143,10 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
     data,
   );
   const [modalTab, setModalTab] = useState<"auth" | "headers" | "config">("auth");
-  const [dynamicReg, setDynamicReg] = useState(false);
   const [customHeaders, setCustomHeaders] = useState<HeaderRow[]>([{ key: "", value: "" }]);
+  const [userMappings, setUserMappings] = useState<UserMappingRow[]>([{ eap: "", target: "" }]);
   const [form] = Form.useForm<ServerFields>();
+  const forwardUserContext = Form.useWatch("forward_user_context", form);
 
   const selectedServer = useMemo(
     () => data.mcp.find((item) => item.id === selectedServerId) ?? null,
@@ -175,8 +179,14 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
   function open(server: McpServer | "new") {
     form.resetFields();
     setModalTab("auth");
-    setDynamicReg(false);
     setCustomHeaders([{ key: "", value: "" }]);
+    if (server !== "new" && server.user_mappings && Object.keys(server.user_mappings).length > 0) {
+      setUserMappings(
+        Object.entries(server.user_mappings).map(([eap, target]) => ({ eap, target })),
+      );
+    } else {
+      setUserMappings([{ eap: "", target: "" }]);
+    }
     setEditing(server);
   }
   function close() {
@@ -191,6 +201,19 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
     const resolvedToken =
       values.token?.trim() ||
       (headerAuth ? headerAuth.value.trim().replace(/^Bearer\s+/i, "") : undefined);
+    const extraHeaders: Record<string, string> = {};
+    for (const row of customHeaders) {
+      const k = row.key.trim();
+      const v = row.value.trim();
+      if (!k || !v || k.toLowerCase() === "authorization") continue;
+      extraHeaders[k] = v;
+    }
+    const mappingsObj: Record<string, string> = {};
+    for (const row of userMappings) {
+      const eap = row.eap.trim();
+      const target = row.target.trim();
+      if (eap && target) mappingsObj[eap] = target;
+    }
     if (
       await action(
         "mcp-save",
@@ -203,6 +226,12 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
               enabled: values.enabled ?? true,
               token: resolvedToken || undefined,
               clear_token: values.clear_token ?? false,
+              headers: Object.keys(extraHeaders).length > 0 ? extraHeaders : undefined,
+              clear_headers: values.clear_headers ?? false,
+              timeout_seconds: values.timeout_seconds ?? 30,
+              forward_user_context: values.forward_user_context ?? false,
+              default_mapped_username: values.default_mapped_username?.trim() || null,
+              user_mappings: mappingsObj,
             }),
           }),
         "连接配置已保存；连接变更后请刷新工具并确认版本",
@@ -764,15 +793,19 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
               ? {
                   ...editing,
                   server_identifier: editing.id,
-                  timeout: 30,
-                  sse_read_timeout: 300,
+                  timeout_seconds: editing.timeout_seconds ?? 30,
+                  forward_user_context: editing.forward_user_context ?? false,
+                  default_mapped_username: editing.default_mapped_username ?? "",
                   clear_token: false,
+                  clear_headers: false,
                 }
               : {
                   enabled: true,
                   clear_token: false,
-                  timeout: 30,
-                  sse_read_timeout: 300,
+                  clear_headers: false,
+                  timeout_seconds: 30,
+                  forward_user_context: false,
+                  default_mapped_username: "",
                 }
           }
           onFinish={(values) => void save(values)}
@@ -835,10 +868,6 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
           />
 
           <div style={{ display: modalTab === "auth" ? "block" : "none" }}>
-            <Flex align="center" gap={8} style={{ marginBottom: 12 }}>
-              <Switch size="small" checked={dynamicReg} onChange={setDynamicReg} />
-              <Typography.Text style={{ fontSize: 13 }}>使用动态客户端注册</Typography.Text>
-            </Flex>
             <Form.Item name="token" label="Bearer Token" style={{ marginBottom: 12 }}>
               <Input.Password
                 className="eap-dify-input"
@@ -865,18 +894,27 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
 
           <div style={{ display: modalTab === "headers" ? "block" : "none" }}>
             <Typography.Text strong style={{ fontSize: 13, display: "block" }}>
-              请求头
+              自定义认证 / 业务请求头
             </Typography.Text>
             <Typography.Text
               type="secondary"
               style={{ fontSize: 12, display: "block", marginBottom: 8 }}
             >
-              发送到 MCP 服务器的额外 HTTP 请求头（如 Authorization 将自动同步为加密凭据）
+              加密保存并随每次 MCP 请求发送（如
+              X-Agent-Tool-Key）。编辑时留空将保留已存请求头；填写新值将整体覆盖。
             </Typography.Text>
+            {editing && editing !== "new" && (editing.header_names?.length ?? 0) > 0 && (
+              <Alert
+                type="info"
+                showIcon
+                style={{ marginBottom: 10 }}
+                title={`已加密保存请求头：${editing.header_names?.join("、")}`}
+              />
+            )}
             <div className="eap-mcp-headers-grid">
               <div className="eap-mcp-headers-head">
                 <div>请求头名称</div>
-                <div>请求头值</div>
+                <div>请求头值（加密保存）</div>
                 <div />
               </div>
               {customHeaders.map((row, idx) => (
@@ -884,7 +922,8 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
                   <div style={{ padding: 6 }}>
                     <Input
                       variant="borderless"
-                      placeholder="例如: Authorization"
+                      disabled={mock}
+                      placeholder="例如: X-Agent-Tool-Key"
                       value={row.key}
                       onChange={(e) => {
                         const next = [...customHeaders];
@@ -894,9 +933,11 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
                     />
                   </div>
                   <div style={{ padding: 6, borderLeft: "1px solid #f2f4f7" }}>
-                    <Input
+                    <Input.Password
                       variant="borderless"
-                      placeholder="例如: Bearer token123"
+                      disabled={mock}
+                      autoComplete="new-password"
+                      placeholder="输入请求头密钥或值"
                       value={row.value}
                       onChange={(e) => {
                         const next = [...customHeaders];
@@ -910,6 +951,7 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
                       type="text"
                       size="small"
                       danger
+                      disabled={mock}
                       icon={<Trash2 size={13} />}
                       onClick={() =>
                         setCustomHeaders(
@@ -925,37 +967,136 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
             </div>
             <Button
               block
+              disabled={mock}
               icon={<Plus size={13} />}
               style={{ marginTop: 10, borderRadius: 8 }}
               onClick={() => setCustomHeaders([...customHeaders, { key: "", value: "" }])}
             >
               添加请求头
             </Button>
+            {editing !== "new" && editing?.has_headers && (
+              <Form.Item
+                name="clear_headers"
+                label="清除已有自定义请求头"
+                valuePropName="checked"
+                style={{ marginTop: 12, marginBottom: 0 }}
+              >
+                <Switch size="small" disabled={mock} />
+              </Form.Item>
+            )}
           </div>
 
           <div style={{ display: modalTab === "config" ? "block" : "none" }}>
-            <Form.Item name="timeout" label="超时时间" style={{ marginBottom: 12 }}>
-              <InputNumber min={1} max={600} style={{ width: "100%" }} placeholder="30" />
-            </Form.Item>
-            <Form.Item
-              name="sse_read_timeout"
-              label="SSE 读取超时时间"
-              style={{ marginBottom: 12 }}
-            >
-              <InputNumber min={1} max={3600} style={{ width: "100%" }} placeholder="300" />
-            </Form.Item>
             <Row gutter={12}>
               <Col span={12}>
                 <Form.Item
+                  name="timeout_seconds"
+                  label="调用超时时间（秒）"
+                  style={{ marginBottom: 12 }}
+                >
+                  <InputNumber min={5} max={120} style={{ width: "100%" }} placeholder="30" />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item
                   name="enabled"
-                  label="启用"
+                  label="启用服务"
                   valuePropName="checked"
-                  style={{ marginBottom: 0 }}
+                  style={{ marginBottom: 12 }}
                 >
                   <Switch />
                 </Form.Item>
               </Col>
             </Row>
+
+            <Form.Item
+              name="forward_user_context"
+              label="透传 EAP 用户身份头"
+              extra="开启后，后端自动注入 X-EAP-Username / X-EAP-User-Id / X-EAP-Tenant-Id（优先级：下方专属映射 > 人员外部映射用户名 > 默认映射用户名 > 登录账号）。"
+              valuePropName="checked"
+              style={{ marginBottom: 12 }}
+            >
+              <Switch />
+            </Form.Item>
+
+            {forwardUserContext && (
+              <>
+                <Form.Item
+                  name="default_mapped_username"
+                  label="默认映射用户名（兜底）"
+                  extra="当用户未配置专属映射和人员外部映射用户名时使用的外部业务账号。"
+                  style={{ marginBottom: 12 }}
+                >
+                  <Input
+                    className="eap-dify-input"
+                    maxLength={80}
+                    allowClear
+                    placeholder="留空则直接透传 EAP 登录账号"
+                  />
+                </Form.Item>
+                <Typography.Text strong style={{ fontSize: 13, display: "block", marginBottom: 6 }}>
+                  MCP 专属用户名映射（覆盖人员默认映射）
+                </Typography.Text>
+                <div className="eap-mcp-headers-grid">
+                  <div className="eap-mcp-headers-head">
+                    <div>EAP 登录账号</div>
+                    <div>目标业务用户名</div>
+                    <div />
+                  </div>
+                  {userMappings.map((row, idx) => (
+                    <div key={idx} className="eap-mcp-headers-row">
+                      <div style={{ padding: 6 }}>
+                        <Input
+                          variant="borderless"
+                          placeholder="例如: dylan"
+                          value={row.eap}
+                          onChange={(e) => {
+                            const next = [...userMappings];
+                            next[idx] = { ...row, eap: e.target.value };
+                            setUserMappings(next);
+                          }}
+                        />
+                      </div>
+                      <div style={{ padding: 6, borderLeft: "1px solid #f2f4f7" }}>
+                        <Input
+                          variant="borderless"
+                          placeholder="例如: admin"
+                          value={row.target}
+                          onChange={(e) => {
+                            const next = [...userMappings];
+                            next[idx] = { ...row, target: e.target.value };
+                            setUserMappings(next);
+                          }}
+                        />
+                      </div>
+                      <Flex justify="center">
+                        <Button
+                          type="text"
+                          size="small"
+                          danger
+                          icon={<Trash2 size={13} />}
+                          onClick={() =>
+                            setUserMappings(
+                              userMappings.length > 1
+                                ? userMappings.filter((_, i) => i !== idx)
+                                : [{ eap: "", target: "" }],
+                            )
+                          }
+                        />
+                      </Flex>
+                    </div>
+                  ))}
+                </div>
+                <Button
+                  block
+                  icon={<Plus size={13} />}
+                  style={{ marginTop: 8, borderRadius: 8 }}
+                  onClick={() => setUserMappings([...userMappings, { eap: "", target: "" }])}
+                >
+                  添加用户名映射
+                </Button>
+              </>
+            )}
           </div>
         </Form>
       </Modal>

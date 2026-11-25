@@ -143,6 +143,9 @@
   --chart-3: oklch(0.68 0.16 70);
   --chart-4: oklch(0.58 0.2 305);
   --chart-5: oklch(0.62 0.2 25);
+  --chart-6: oklch(0.56 0.15 210);
+  --chart-7: oklch(0.64 0.16 125);
+  --chart-8: oklch(0.58 0.14 345);
   --sidebar: #f5f6f8;
   --sidebar-foreground: #374151;
   --sidebar-primary: var(--primary);
@@ -187,6 +190,9 @@
   --chart-3: oklch(0.78 0.17 75);
   --chart-4: oklch(0.7 0.2 305);
   --chart-5: oklch(0.7 0.2 25);
+  --chart-6: oklch(0.68 0.15 210);
+  --chart-7: oklch(0.74 0.16 125);
+  --chart-8: oklch(0.7 0.15 345);
   --sidebar: #111113;
   --sidebar-foreground: #d1d5db;
   --sidebar-primary: var(--primary);
@@ -667,6 +673,142 @@
 }
 [data-aui="chart-series"][data-aui-series="4"] {
   color: var(--chart-5);
+}
+[data-aui="chart-pie-frame"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1.25rem;
+  padding-block: 0.25rem;
+}
+[data-aui="chart-pie-canvas"] {
+  width: 9.5rem;
+  height: 9.5rem;
+  flex: none;
+}
+[data-aui="chart-pie-canvas"] > svg[data-aui="chart"][data-aui-variant="pie"] {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+[data-aui="chart-pie-slice"] {
+  cursor: pointer;
+  outline: none;
+  transform-box: view-box;
+  transform-origin: 60px 60px;
+  transition:
+    transform 150ms ease,
+    opacity 150ms ease;
+}
+[data-aui="chart-pie-slice"][data-active="true"] {
+  transform: scale(1.035);
+}
+[data-aui="chart-pie-slice"][data-dimmed="true"] {
+  opacity: 0.45;
+}
+[data-aui="chart-pie-center-value"] {
+  fill: var(--foreground);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+[data-aui="chart-pie-center-label"] {
+  fill: var(--muted-foreground);
+  font-size: 8.5px;
+}
+[data-aui="chart-pie-legend"] {
+  display: flex;
+  flex: 1 1 12rem;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+[data-aui="chart-pie-legend-row"] {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: calc(var(--radius) - 6px);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+[data-aui="chart-pie-legend-row"]:hover,
+[data-aui="chart-pie-legend-row"][data-active="true"] {
+  background-color: color-mix(in oklab, var(--foreground) 5%, transparent);
+}
+[data-aui="chart-pie-legend-label"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--foreground);
+}
+[data-aui="chart-pie-legend-value"] {
+  color: var(--foreground);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+[data-aui="chart-pie-legend-pct"] {
+  min-width: 3rem;
+  text-align: right;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+[data-aui="chart-pie-slice"][data-aui-series="0"] {
+  color: var(--chart-1);
+}
+[data-aui="chart-pie-slice"][data-aui-series="1"] {
+  color: var(--chart-2);
+}
+[data-aui="chart-pie-slice"][data-aui-series="2"] {
+  color: var(--chart-3);
+}
+[data-aui="chart-pie-slice"][data-aui-series="3"] {
+  color: var(--chart-4);
+}
+[data-aui="chart-pie-slice"][data-aui-series="4"] {
+  color: var(--chart-5);
+}
+[data-aui="chart-pie-slice"][data-aui-series="5"] {
+  color: var(--chart-6);
+}
+[data-aui="chart-pie-slice"][data-aui-series="6"] {
+  color: var(--chart-7);
+}
+[data-aui="chart-pie-slice"][data-aui-series="7"] {
+  color: var(--chart-8);
+}
+[data-aui="chart-pie-legend-row"][data-aui-series="0"] {
+  --aui-series-color: var(--chart-1);
+}
+[data-aui="chart-pie-legend-row"][data-aui-series="1"] {
+  --aui-series-color: var(--chart-2);
+}
+[data-aui="chart-pie-legend-row"][data-aui-series="2"] {
+  --aui-series-color: var(--chart-3);
+}
+[data-aui="chart-pie-legend-row"][data-aui-series="3"] {
+  --aui-series-color: var(--chart-4);
+}
+[data-aui="chart-pie-legend-row"][data-aui-series="4"] {
+  --aui-series-color: var(--chart-5);
+}
+[data-aui="chart-pie-legend-row"][data-aui-series="5"] {
+  --aui-series-color: var(--chart-6);
+}
+[data-aui="chart-pie-legend-row"][data-aui-series="6"] {
+  --aui-series-color: var(--chart-7);
+}
+[data-aui="chart-pie-legend-row"][data-aui-series="7"] {
+  --aui-series-color: var(--chart-8);
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-aui="chart-pie-slice"],
+  [data-aui="chart-pie-legend-row"] {
+    transition: none;
+  }
 }
 [data-aui="chart-legend-item"][data-aui-series="0"] {
   --aui-series-color: var(--chart-1);

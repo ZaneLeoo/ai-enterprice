@@ -5,6 +5,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
+from eap_api.confirmation_contract import ConfirmActionInput
 from eap_api.control_tools import VersionRef
 from eap_api.feedback_service import MessageFeedbackView
 from eap_api.interaction_contract import Question
@@ -146,6 +147,12 @@ class QuestionAnswerResponse(BaseModel):
     status: Literal["answered", "cancelled"]
 
 
+class ConfirmationDecisionResponse(BaseModel):
+    confirmation_id: str
+    run_id: str
+    status: Literal["confirmed", "cancelled"]
+
+
 class KnowledgeCitation(BaseModel):
     citation_id: str
     url: str
@@ -269,6 +276,30 @@ class QuestionCancelledData(QuestionResolutionData):
     reason: str | None = None
 
 
+class ConfirmationData(EventData):
+    confirmation_id: str
+
+
+class ConfirmationResolutionData(ConfirmationData):
+    run_id: str | None = None
+    tool_call_id: str | None = None
+
+
+class ConfirmationRequiredData(ConfirmationData):
+    run_id: str
+    tool_call_id: str
+    payload: ConfirmActionInput
+
+
+class ConfirmationCompletedData(ConfirmationResolutionData):
+    comment: str | None = None
+
+
+class ConfirmationCancelledData(ConfirmationResolutionData):
+    reason: str | None = None
+    comment: str | None = None
+
+
 class EventEnvelope[KindT, DataT](BaseModel):
     run_id: str
     seq: int = Field(ge=1, strict=True)
@@ -289,7 +320,10 @@ type RunEvent = Annotated[
     | EventEnvelope[Literal["tool.completed", "tool.failed", "tool.cancelled"], ToolData]
     | EventEnvelope[Literal["question.required"], QuestionRequiredData]
     | EventEnvelope[Literal["question.completed"], QuestionCompletedData]
-    | EventEnvelope[Literal["question.cancelled"], QuestionCancelledData],
+    | EventEnvelope[Literal["question.cancelled"], QuestionCancelledData]
+    | EventEnvelope[Literal["confirmation.required"], ConfirmationRequiredData]
+    | EventEnvelope[Literal["confirmation.completed"], ConfirmationCompletedData]
+    | EventEnvelope[Literal["confirmation.cancelled"], ConfirmationCancelledData],
     Field(discriminator="kind"),
 ]
 run_event_adapter = TypeAdapter(RunEvent)

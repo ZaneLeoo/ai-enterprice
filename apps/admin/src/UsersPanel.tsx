@@ -33,6 +33,7 @@ import { useAdminPage, useIdentityFilters } from "./pagination";
 type UserFields = {
   username: string;
   display_name: string;
+  external_username?: string;
   password?: string;
   department_id?: string;
   role_ids: string[];
@@ -57,10 +58,18 @@ export function UsersPanel({ data, busy, action, selectedTenant, onTenantChange 
     form.resetFields();
     form.setFieldsValue(
       user === "new"
-        ? { username: "", display_name: "", password: "", role_ids: [], enabled: true }
+        ? {
+            username: "",
+            display_name: "",
+            external_username: "",
+            password: "",
+            role_ids: [],
+            enabled: true,
+          }
         : {
             username: user.username,
             display_name: user.display_name,
+            external_username: user.external_username ?? "",
             ...(user.department_id ? { department_id: user.department_id } : {}),
             role_ids: user.role_ids ?? [],
             enabled: user.enabled,
@@ -71,6 +80,10 @@ export function UsersPanel({ data, busy, action, selectedTenant, onTenantChange 
 
   async function save(values: UserFields) {
     const id = editing === "new" ? null : editing?.id;
+    const payload = {
+      ...values,
+      external_username: values.external_username?.trim() || null,
+    };
     const ok = await action(
       `user-${id ?? "create"}`,
       async () => {
@@ -78,7 +91,7 @@ export function UsersPanel({ data, busy, action, selectedTenant, onTenantChange 
           id
             ? `/identity/users/${id}/managed?tenant_id=${selectedTenant ?? ""}`
             : `/identity/users/managed?tenant_id=${selectedTenant ?? ""}`,
-          { method: id ? "PUT" : "POST", body: JSON.stringify(values) },
+          { method: id ? "PUT" : "POST", body: JSON.stringify(payload) },
         );
         await reload();
       },
@@ -181,7 +194,19 @@ export function UsersPanel({ data, busy, action, selectedTenant, onTenantChange 
                   </Space>
                 ),
               },
-              { title: "登录账号", dataIndex: "username", width: 170, ellipsis: true },
+              { title: "登录账号", dataIndex: "username", width: 150, ellipsis: true },
+              {
+                title: "映射用户名",
+                dataIndex: "external_username",
+                width: 150,
+                ellipsis: true,
+                render: (value: string | null | undefined) =>
+                  value ? (
+                    <Tag color="blue">{value}</Tag>
+                  ) : (
+                    <Typography.Text type="secondary">同登录账号</Typography.Text>
+                  ),
+              },
               { title: "部门", dataIndex: "department_name", render: (name) => name || "未分配" },
               { title: "角色", render: (_, user) => roleTags(user) },
               {
@@ -285,6 +310,11 @@ export function UsersPanel({ data, busy, action, selectedTenant, onTenantChange 
                 { key: "name", label: "姓名", children: viewing.display_name },
                 { key: "username", label: "登录账号", children: viewing.username },
                 {
+                  key: "external_username",
+                  label: "外部映射用户名",
+                  children: viewing.external_username || "同登录账号",
+                },
+                {
                   key: "department",
                   label: "所属部门",
                   children: viewing.department_name || "未分配",
@@ -335,6 +365,24 @@ export function UsersPanel({ data, busy, action, selectedTenant, onTenantChange 
             ]}
           >
             <Input maxLength={80} disabled={editing !== "new"} autoComplete="off" />
+          </Form.Item>
+          <Form.Item
+            name="external_username"
+            label="外部映射用户名"
+            extra="调用开启身份透传的 MCP/ERP 服务时作为 X-EAP-Username 传入；留空则默认沿用登录账号。"
+            rules={[
+              {
+                pattern: /^$|^[A-Za-z0-9][A-Za-z0-9._@-]{0,79}$/,
+                message: "仅支持字母、数字及 . _ @ -",
+              },
+            ]}
+          >
+            <Input
+              maxLength={80}
+              allowClear
+              placeholder="例如：admin 或业务系统登录名（留空同登录账号）"
+              autoComplete="off"
+            />
           </Form.Item>
           {editing === "new" && (
             <Form.Item

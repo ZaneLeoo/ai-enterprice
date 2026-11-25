@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from time import perf_counter
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from psycopg import AsyncConnection
 from redis.asyncio import Redis
@@ -24,6 +24,13 @@ from eap_api.compaction_service import (
     format_summary_for_system_prompt,
 )
 from eap_api.config import Settings
+from eap_api.confirmation_contract import (
+    TOOL_ID as CONFIRMATION_TOOL_ID,
+)
+from eap_api.confirmation_contract import (
+    ConfirmationDecision,
+)
+from eap_api.confirmations import ConfirmationService, decide_confirmation
 from eap_api.control_db import fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_models import ModelConfig, resolve_system_default_model_settings
@@ -34,6 +41,7 @@ from eap_api.identity import Principal, resolve_principal
 from eap_api.interaction_contract import QuestionAnswer
 from eap_api.knowledge_context import runtime_ticket
 from eap_api.knowledge_contract import KNOWLEDGE_GUIDANCE, KNOWLEDGE_TOOL_ID
+from eap_api.mcp_catalog import McpUserContext
 from eap_api.mcp_policy import check_mcp_scope
 from eap_api.memory_service import MemoryService
 from eap_api.model_config import ModelSettings
@@ -150,7 +158,8 @@ class RunManager:
                 refs = [
                     ref
                     for ref in refs
-                    if ref.id not in {WORKSPACE_TOOL_ID, "builtin:ask_user_question"}
+                    if ref.id
+                    not in {WORKSPACE_TOOL_ID, "builtin:ask_user_question", CONFIRMATION_TOOL_ID}
                 ]
             elif workspace_id is not None:
                 if not any(ref.id == WORKSPACE_TOOL_ID for ref in refs):
@@ -179,6 +188,7 @@ class RunManager:
                     "tenant_id": principal.identity.tenant_id,
                     "user_id": principal.identity.user_id,
                     "username": principal.username,
+                    "external_username": principal.external_username,
                 },
             }
             if scheduled_task_id:
@@ -292,6 +302,7 @@ class RunManager:
                     snapshot["identity"]["tenant_id"], snapshot["identity"]["user_id"]
                 )
                 questions = QuestionService(self.store, run["id"], identity)
+                confirmations = ConfirmationService(self.store, run["id"], identity)
                 pending_images: list[tuple[str, str]] = []
 
                 def record_workspace_image(path: str, data_url: str) -> None:
@@ -348,6 +359,22 @@ class RunManager:
 
                 await guard()
                 documents: dict[str, str] = {}
+                raw_snap_identity = snapshot.get("identity")
+                snap_identity = (
+                    cast(dict[str, Any], raw_snap_identity)
+                    if isinstance(raw_snap_identity, dict)
+                    else {}
+                )
+                mcp_user_context: McpUserContext | None = None
+                if snap_identity.get("username"):
+                    mcp_user_context = McpUserContext(
+                        tenant_id=identity.tenant_id,
+                        user_id=identity.user_id,
+                        username=str(snap_identity["username"]),
+                        external_username=str(snap_identity["external_username"])
+                        if snap_identity.get("external_username")
+                        else None,
+                    )
                 if snapshot.get("agent_id"):
                     async with self.store.pool.connection() as conn:
                         current = await resolve_principal(conn, identity)
@@ -357,6 +384,12 @@ class RunManager:
                             snapshot["agent_version"],
                             current,
                         )
+                    mcp_user_context = McpUserContext(
+                        tenant_id=identity.tenant_id,
+                        user_id=identity.user_id,
+                        username=current.username,
+                        external_username=current.external_username,
+                    )
                     for skill in selected["skills"]:
                         for path, content in skill.documents.items():
                             documents[f"/skills/{skill.name}/{path}"] = content
@@ -376,11 +409,13 @@ class RunManager:
                         run["id"], name, payload, call_id
                     ),
                     ask_question=questions.ask,
+                    confirm_action=confirmations.request,
                     sandbox_execute=lambda payload, call_id: self.sandbox.execute_python(
                         run["id"], payload, call_id
                     ),
                     workspace_execute=workspace_execute if workspace_id else None,
                     on_workspace_image=record_workspace_image if workspace_id else None,
+                    mcp_user_context=mcp_user_context,
                 )
                 prompt = snapshot.get("prompt")
                 turn_attachment_ids = [
@@ -565,6 +600,13 @@ class RunManager:
         await self.resume_decision(identity, result["run_id"])
         return result
 
+    async def decide(
+        self, identity: Identity, confirmation_id: str, payload: ConfirmationDecision, key: str
+    ) -> dict[str, Any]:
+        result = await decide_confirmation(self.store, identity, confirmation_id, payload, key)
+        await self.resume_decision(identity, result["run_id"])
+        return result
+
     async def resume_decision(self, identity: Identity, run_id: str) -> None:
         task = self.tasks.get(run_id)
         if task:
@@ -589,13 +631,22 @@ class RunManager:
                 "AND (q.status='pending' OR (q.status IN ('answered','cancelled') AND q.consumed_at IS NULL))"
             )
             question_runs = [row["run_id"] for row in await cur.fetchall()]
-        for run_id in question_runs:
-            await self.runs.finish(run_id, "failed", "question_expired", expire_question=True)
+            confirm_cur = await conn.execute(
+                "SELECT DISTINCT c.run_id FROM action_confirmations c JOIN chat_runs r ON r.id=c.run_id "
+                "WHERE r.status IN ('running','waiting_input') AND c.expires_at<=now() "
+                "AND (c.status='pending' OR (c.status IN ('confirmed','cancelled') AND c.consumed_at IS NULL))"
+            )
+            confirmation_runs = [row["run_id"] for row in await confirm_cur.fetchall()]
+        for run_id, error_code in [
+            *((run_id, "question_expired") for run_id in question_runs),
+            *((run_id, "confirmation_expired") for run_id in confirmation_runs),
+        ]:
+            await self.runs.finish(run_id, "failed", error_code, expire_question=True)
             async with self.store.pool.connection() as conn:
                 expired = await fetch_one(
                     conn,
-                    "SELECT 1 FROM chat_runs WHERE id=%s AND status='failed' AND error_code='question_expired'",
-                    (run_id,),
+                    "SELECT 1 FROM chat_runs WHERE id=%s AND status='failed' AND error_code=%s",
+                    (run_id, error_code),
                 )
             task = self.tasks.get(run_id)
             if expired and task is not None:

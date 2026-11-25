@@ -13,6 +13,12 @@ from psycopg.types.json import Jsonb
 
 from eap_api.artifact_contract import FORMATS, job_receipt
 from eap_api.chat_contract import run_event_adapter
+from eap_api.confirmation_contract import (
+    TOOL_NAME as CONFIRMATION_TOOL_NAME,
+)
+from eap_api.confirmation_contract import (
+    confirmation_result,
+)
 from eap_api.generative_ui import has_component, presentation_result
 from eap_api.interaction_contract import INTERACTION_NAMES, TodoListInput, interaction_result
 from eap_api.knowledge_contract import KNOWLEDGE_TOOL_NAME, source_cards
@@ -84,6 +90,23 @@ async def cancel_questions(
                 "reason": resolution,
             },
         )
+    confirm_cursor = await conn.execute(
+        "UPDATE action_confirmations SET status=%s,decided_at=COALESCE(decided_at,now()) "
+        "WHERE run_id=%s AND (status='pending' OR (status='confirmed' AND consumed_at IS NULL)) RETURNING id,tool_call_id",
+        (resolution, run_id),
+    )
+    for item in await confirm_cursor.fetchall():
+        await record(
+            conn,
+            run_id,
+            "confirmation.cancelled",
+            {
+                "confirmation_id": item["id"],
+                "run_id": run_id,
+                "tool_call_id": item["tool_call_id"],
+                "reason": resolution,
+            },
+        )
 
 
 def tool_event_data(kind: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -101,6 +124,11 @@ def tool_event_data(kind: str, data: dict[str, Any]) -> dict[str, Any]:
     if kind == "tool.completed" and data.get("name") in INTERACTION_NAMES:
         try:
             cleaned_data["result"] = interaction_result(str(data["name"]), result)
+        except ValueError:
+            pass
+    if kind == "tool.completed" and data.get("name") == CONFIRMATION_TOOL_NAME:
+        try:
+            cleaned_data["result"] = confirmation_result(result)
         except ValueError:
             pass
     if kind == "tool.completed" and data.get("name") in FORMATS:
@@ -370,10 +398,12 @@ class RunStore:
         async with self.store.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
                 "UPDATE chat_runs SET status='running' WHERE id=%s AND status=ANY(%s) "
-                "AND NOT EXISTS(SELECT 1 FROM user_questions WHERE run_id=%s AND status='pending') RETURNING id",
+                "AND NOT EXISTS(SELECT 1 FROM user_questions WHERE run_id=%s AND status='pending') "
+                "AND NOT EXISTS(SELECT 1 FROM action_confirmations WHERE run_id=%s AND status='pending') RETURNING id",
                 (
                     run_id,
                     ["waiting_input"] if resume else ["queued"],
+                    run_id,
                     run_id,
                 ),
             )
@@ -501,8 +531,12 @@ class RunStore:
             if expire_question:
                 pending = await conn.execute(
                     "SELECT 1 FROM user_questions WHERE run_id=%s AND expires_at<=now() "
-                    "AND (status='pending' OR (status IN ('answered','cancelled') AND consumed_at IS NULL)) LIMIT 1",
-                    (run_id,),
+                    "AND (status='pending' OR (status IN ('answered','cancelled') AND consumed_at IS NULL)) "
+                    "UNION ALL "
+                    "SELECT 1 FROM action_confirmations WHERE run_id=%s AND expires_at<=now() "
+                    "AND (status='pending' OR (status IN ('confirmed','cancelled') AND consumed_at IS NULL)) "
+                    "LIMIT 1",
+                    (run_id, run_id),
                 )
                 if not await pending.fetchone():
                     return
@@ -579,6 +613,7 @@ class RunStore:
                 """SELECT e.* FROM chat_run_events e JOIN chat_runs r ON r.id=e.run_id
                 WHERE r.session_id=%s AND r.superseded_at IS NULL AND (e.kind LIKE 'tool.%%'
                 OR e.kind LIKE 'question.%%'
+                OR e.kind LIKE 'confirmation.%%'
                 OR e.kind IN ('message.delta','message.segment.completed','message.completed'))
                 ORDER BY r.created_at,e.seq""",
                 (session_id,),

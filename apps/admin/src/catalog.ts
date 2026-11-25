@@ -81,6 +81,12 @@ export type McpServer = {
   url: string;
   enabled: boolean;
   has_token: boolean;
+  has_headers?: boolean;
+  header_names?: string[];
+  timeout_seconds?: number;
+  forward_user_context?: boolean;
+  default_mapped_username?: string | null;
+  user_mappings?: Record<string, string>;
   connection_version: number;
   last_sync_at: string | null;
   updated_at?: string;
@@ -103,6 +109,7 @@ export type IdentityUser = {
   tenant_id: string;
   username: string;
   display_name: string;
+  external_username?: string | null;
   enabled: boolean;
   role_ids?: string[];
   department_id?: string | null;

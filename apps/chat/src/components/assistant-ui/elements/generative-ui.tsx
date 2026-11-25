@@ -2,11 +2,18 @@
 
 import type { GenerativeUILibrary } from "@assistant-ui/generative-ui/react";
 import { defaultGenerativeUILibrary } from "@assistant-ui/generative-ui/react";
+import { z } from "zod";
 import { GenerativeChart } from "./generative-chart";
 import { GenerativeMarkdown } from "./generative-markdown";
 
 const markdownBase = defaultGenerativeUILibrary.Markdown!;
 const chartBase = defaultGenerativeUILibrary.Chart!;
+const extendedChartProperties =
+  chartBase.properties instanceof z.ZodObject
+    ? chartBase.properties.extend({
+        variant: z.enum(["bar", "line", "sparkline", "area", "pie"]).describe("Chart variant."),
+      })
+    : chartBase.properties;
 
 /**
  * Read-only subset of `@assistant-ui/generative-ui` vocabulary approved for
@@ -20,7 +27,7 @@ export const styledGenerativeUILibrary: GenerativeUILibrary = {
   Col: defaultGenerativeUILibrary.Col!,
   Fact: defaultGenerativeUILibrary.Fact!,
   Chart: {
-    properties: chartBase.properties,
+    properties: extendedChartProperties,
     description: chartBase.description,
     render: GenerativeChart,
   },

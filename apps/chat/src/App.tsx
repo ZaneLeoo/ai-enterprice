@@ -48,6 +48,10 @@ import { PresentToolUI } from "./components/assistant-ui/elements/present-tool.a
 import { OfficeToolUIs } from "./components/assistant-ui/elements/office-tool.aui";
 import { SandboxToolUI } from "./components/assistant-ui/elements/sandbox-tool.aui";
 import {
+  ConfirmActionToolUI,
+  ConfirmationToolProvider,
+} from "./components/assistant-ui/elements/confirmation-tool.aui";
+import {
   QuestionComposer,
   QuestionToolProvider,
   QuestionToolUI,
@@ -1186,6 +1190,7 @@ function WorkspaceBody({
             <OfficeToolUIs />
             <SandboxToolUI />
             <QuestionToolUI />
+            <ConfirmActionToolUI />
             <TodoToolUI />
             <div className="flex h-dvh min-h-0 flex-col overflow-hidden">
               <DesktopTitleBar
@@ -1543,103 +1548,114 @@ function WorkspaceBody({
                             )
                             .join("\n\n")}
                         >
-                          <QuestionToolProvider
+                          <ConfirmationToolProvider
                             activeRunId={chat.run?.id ?? null}
                             messages={messages}
                             waiting={waitingInput}
                             enabled={!chat.loading && running && chat.run?.status !== "cancelling"}
-                            onAnswer={chat.respondToQuestion}
+                            onDecide={chat.respondToConfirmation}
                             onStop={chat.cancel}
-                            onReload={chat.reload}
                           >
-                            <ComposerModel.Provider
-                              value={{
-                                models,
-                                value: modelId,
-                                disabled: chat.loading || chat.sending || running,
-                                onChange: (nextModel) => {
-                                  setAttachmentNotice("");
-                                  setSelectedModel(nextModel);
-                                },
-                              }}
+                            <QuestionToolProvider
+                              activeRunId={chat.run?.id ?? null}
+                              messages={messages}
+                              waiting={waitingInput}
+                              enabled={
+                                !chat.loading && running && chat.run?.status !== "cancelling"
+                              }
+                              onAnswer={chat.respondToQuestion}
+                              onStop={chat.cancel}
+                              onReload={chat.reload}
                             >
-                              <RunStopContext.Provider value={() => void chat.cancel()}>
-                                <RunNoticeContext.Provider value={runNotice}>
-                                  <ContextSummarySlotContext.Provider
-                                    value={{
-                                      summary: chat.contextSummary,
-                                      matchedInMessages: summaryMatchedInMessages,
-                                      pendingFeedbackRunId,
-                                      feedbackByRun: chat.feedbackByRun,
-                                      onSubmitFeedbackDetail: async (
-                                        targetRunId,
-                                        reason,
-                                        comment,
-                                      ) => {
-                                        await chat.submitFeedback(targetRunId, {
-                                          rating: "negative",
+                              <ComposerModel.Provider
+                                value={{
+                                  models,
+                                  value: modelId,
+                                  disabled: chat.loading || chat.sending || running,
+                                  onChange: (nextModel) => {
+                                    setAttachmentNotice("");
+                                    setSelectedModel(nextModel);
+                                  },
+                                }}
+                              >
+                                <RunStopContext.Provider value={() => void chat.cancel()}>
+                                  <RunNoticeContext.Provider value={runNotice}>
+                                    <ContextSummarySlotContext.Provider
+                                      value={{
+                                        summary: chat.contextSummary,
+                                        matchedInMessages: summaryMatchedInMessages,
+                                        pendingFeedbackRunId,
+                                        feedbackByRun: chat.feedbackByRun,
+                                        onSubmitFeedbackDetail: async (
+                                          targetRunId,
                                           reason,
                                           comment,
-                                        });
-                                      },
-                                      onCloseFeedbackDetail: () => setPendingFeedbackRunId(null),
-                                    }}
-                                  >
-                                    <ProjectOverviewSlotContext.Provider
-                                      value={{
-                                        project: viewingProject,
-                                        sessions,
-                                        onSelectSession: (id) => {
-                                          void threadList.onSwitchToThread?.(id);
+                                        ) => {
+                                          await chat.submitFeedback(targetRunId, {
+                                            rating: "negative",
+                                            reason,
+                                            comment,
+                                          });
                                         },
-                                        onUpdateProject: async (projectId, payload) => {
-                                          await onSaveProject("edit", projectId, payload);
-                                        },
-                                        onDeleteProject: (project) => setDeletingProject(project),
-                                        onTogglePin: onTogglePinSession,
-                                        onRemoveFromProject: (id) =>
-                                          onMoveSessionToProject(id, null),
+                                        onCloseFeedbackDetail: () => setPendingFeedbackRunId(null),
                                       }}
                                     >
-                                      {creatingProject ? (
-                                        <Suspense fallback={null}>
-                                          <ProjectCreateView
-                                            onCreate={(payload) =>
-                                              onSaveProject("create", null, payload)
-                                            }
-                                            onCancel={() => void create()}
+                                      <ProjectOverviewSlotContext.Provider
+                                        value={{
+                                          project: viewingProject,
+                                          sessions,
+                                          onSelectSession: (id) => {
+                                            void threadList.onSwitchToThread?.(id);
+                                          },
+                                          onUpdateProject: async (projectId, payload) => {
+                                            await onSaveProject("edit", projectId, payload);
+                                          },
+                                          onDeleteProject: (project) => setDeletingProject(project),
+                                          onTogglePin: onTogglePinSession,
+                                          onRemoveFromProject: (id) =>
+                                            onMoveSessionToProject(id, null),
+                                        }}
+                                      >
+                                        {creatingProject ? (
+                                          <Suspense fallback={null}>
+                                            <ProjectCreateView
+                                              onCreate={(payload) =>
+                                                onSaveProject("create", null, payload)
+                                              }
+                                              onCancel={() => void create()}
+                                            />
+                                          </Suspense>
+                                        ) : (
+                                          <Thread
+                                            autoFocus={false}
+                                            components={{
+                                              Welcome: viewingProject
+                                                ? ProjectOverviewWelcomeSlot
+                                                : undefined,
+                                              EmptyBelow: viewingProject
+                                                ? ProjectOverviewSessionsSlot
+                                                : undefined,
+                                              dockComposerOnEmpty: Boolean(viewingProject),
+                                              composerPlaceholder: viewingProject
+                                                ? `在“${viewingProject.name}”中开始对话…`
+                                                : undefined,
+                                              ComposerExtra: ComposerOptions,
+                                              ComposerEnd: ComposerModelSelector,
+                                              ComposerBelow: DesktopWorkspaceControls,
+                                              ComposerPanel: ComposerDockPanel,
+                                              ThreadNotice: ThreadNoticeSlot,
+                                              MessageAfter: ContextSummaryAfterMessage,
+                                              ThreadTop: ContextSummaryTopFallback,
+                                            }}
                                           />
-                                        </Suspense>
-                                      ) : (
-                                        <Thread
-                                          autoFocus={false}
-                                          components={{
-                                            Welcome: viewingProject
-                                              ? ProjectOverviewWelcomeSlot
-                                              : undefined,
-                                            EmptyBelow: viewingProject
-                                              ? ProjectOverviewSessionsSlot
-                                              : undefined,
-                                            dockComposerOnEmpty: Boolean(viewingProject),
-                                            composerPlaceholder: viewingProject
-                                              ? `在“${viewingProject.name}”中开始对话…`
-                                              : undefined,
-                                            ComposerExtra: ComposerOptions,
-                                            ComposerEnd: ComposerModelSelector,
-                                            ComposerBelow: DesktopWorkspaceControls,
-                                            ComposerPanel: ComposerDockPanel,
-                                            ThreadNotice: ThreadNoticeSlot,
-                                            MessageAfter: ContextSummaryAfterMessage,
-                                            ThreadTop: ContextSummaryTopFallback,
-                                          }}
-                                        />
-                                      )}
-                                    </ProjectOverviewSlotContext.Provider>
-                                  </ContextSummarySlotContext.Provider>
-                                </RunNoticeContext.Provider>
-                              </RunStopContext.Provider>
-                            </ComposerModel.Provider>
-                          </QuestionToolProvider>
+                                        )}
+                                      </ProjectOverviewSlotContext.Provider>
+                                    </ContextSummarySlotContext.Provider>
+                                  </RunNoticeContext.Provider>
+                                </RunStopContext.Provider>
+                              </ComposerModel.Provider>
+                            </QuestionToolProvider>
+                          </ConfirmationToolProvider>
                         </MessageFallback>
                       </div>
                     )}

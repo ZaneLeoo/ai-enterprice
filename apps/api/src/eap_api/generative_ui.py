@@ -26,10 +26,11 @@ QUOTED_SECRET = re.compile(
 )
 
 PRESENT_GUIDANCE = (
-    "当用户要求折线图、柱状图、面积图、趋势图、指标卡、数据看板、时间线或结构化表格时，"
+    "当用户要求折线图、柱状图、面积图、饼图、占比图、趋势图、指标卡、数据看板、时间线或结构化表格时，"
     "优先调用已提供的 present 工具，用其组件词表输出界面，正文仅作简短总结，不重复绘制 ASCII 图。"
     "present 入参直接是 {_type, ...属性, children} 根节点，不要包裹 node 或 props；"
-    "Chart 必须提供 variant 及 data 或 series，折线图通常设置 showAxis=true；"
+    "Chart 必须提供 variant (line/bar/area/sparkline/pie) 及 data 或 series，折线图通常设置 showAxis=true，"
+    "饼图(variant='pie')使用非负 data=[{label, value}] 且通常设置 showLegend=true；"
     "严格使用所选组件的属性；图表标题放在外层 Card.title，不要给 Chart 添加 title。"
     "组件沿用官方默认主题，通常无需设置 background。"
     "只展示已获授权取得的数据，不要编造业务数据；用户明确要求随机/示例数据时，"
@@ -117,10 +118,10 @@ COMPONENTS: dict[str, tuple[str, dict[str, Any]]] = {
         ),
     ),
     "Chart": (
-        "图表；必填 variant (line/bar/area/sparkline) 及 data 或 series；可选 showAxis/showLegend/stacked/color。",
+        "图表；必填 variant (line/bar/area/sparkline/pie) 及 data 或 series；可选 showAxis/showLegend/stacked/color。",
         obj(
             {
-                "variant": enum("line", "bar", "area", "sparkline"),
+                "variant": enum("line", "bar", "area", "sparkline", "pie"),
                 "data": array(POINT, 200, minimum=1),
                 "series": array(SERIES, 8, minimum=1),
                 "showAxis": BOOL,
@@ -277,6 +278,17 @@ def normalize_node(value: Any) -> dict[str, Any]:
             raise ValueError(f"{kind} 不接受 children。")
         if kind == "Chart" and not (props.get("data") or props.get("series")):
             raise ValueError("Chart 必须提供非空 data 或 series。")
+        if kind == "Chart" and props.get("variant") == "pie":
+            raw_series = cast(list[dict[str, Any]], props.get("series") or [])
+            pie_points = cast(
+                list[dict[str, Any]],
+                props.get("data") or (raw_series[0]["data"] if raw_series else []),
+            )
+            if (
+                any(float(point["value"]) < 0 for point in pie_points)
+                or sum(float(point["value"]) for point in pie_points) <= 0
+            ):
+                raise ValueError("饼图数据须为非负数，且总和大于 0。")
         if kind == "Markdown" and re.search(r"!\s*\[", props["value"]):
             raise ValueError("只读 Markdown 不加载外部图片，请使用文字说明。")
         if kind == "Table" and any(len(row) != len(props["columns"]) for row in props["rows"]):

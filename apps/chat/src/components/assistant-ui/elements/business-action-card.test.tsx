@@ -1,0 +1,157 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { BusinessActionCard, type BusinessActionPayload } from "./business-action-card";
+import { GenerativeChart } from "./generative-chart";
+
+const SAMPLE_PO: BusinessActionPayload = {
+  action_type: "create",
+  document_type: "采购订单",
+  title: "确认创建采购订单",
+  summary: "请核对供应商及物料明细后确认提交。",
+  reference_id: "val-20261125-001",
+  header_fields: [
+    { label: "供应商", value: "深圳华强电子有限公司", emphasis: true },
+    { label: "业务日期", value: "2026-11-25" },
+    { label: "币种", value: "CNY" },
+  ],
+  items_title: "采购明细",
+  columns: [
+    { key: "code", label: "物料编码", align: "start" },
+    { key: "name", label: "物料名称", align: "start" },
+    { key: "qty", label: "数量", align: "end" },
+    { key: "amount", label: "含税金额", align: "end" },
+  ],
+  rows: [
+    { code: "MAT-01", name: "工业传感器", qty: 100, amount: "4,500.00" },
+    { code: "MAT-02", name: "屏蔽线缆", qty: 50, amount: "925.00" },
+  ],
+  footer_totals: [
+    { label: "合计数量", value: "150" },
+    { label: "含税总额", value: "¥5,425.00", emphasis: true },
+  ],
+  warnings: ["物料 MAT-02 当前库存充足，请确认采购数量。"],
+  confirm_label: "确认创建采购订单",
+  cancel_label: "取消",
+};
+
+describe("BusinessActionCard", () => {
+  it("renders structured header fields, line-items table, totals, warnings and interactive confirm/cancel controls when pending", () => {
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    const html = renderToStaticMarkup(
+      <BusinessActionCard
+        confirmationId="11111111-1111-4111-8111-111111111111"
+        payload={SAMPLE_PO}
+        status="pending"
+        onConfirm={onConfirm}
+        onCancel={onCancel}
+      />,
+    );
+
+    expect(html).toContain('data-slot="business-action-card"');
+    expect(html).toContain('data-status="pending"');
+    expect(html).toContain("采购订单");
+    expect(html).toContain("深圳华强电子有限公司");
+    expect(html).toContain("工业传感器");
+    expect(html).toContain("¥5,425.00");
+    expect(html).toContain("MAT-02 当前库存充足");
+    expect(html).toContain('aria-label="确认备注"');
+    expect(html).toContain("确认创建采购订单");
+    expect(html).toContain("取消");
+  });
+
+  it("renders an immutable audit receipt without interactive buttons when settled", () => {
+    const html = renderToStaticMarkup(
+      <BusinessActionCard
+        confirmationId="11111111-1111-4111-8111-111111111111"
+        payload={SAMPLE_PO}
+        status="confirmed"
+        comment="价格已核对"
+      />,
+    );
+
+    expect(html).toContain('data-status="confirmed"');
+    expect(html).toContain("已确认");
+    expect(html).toContain("已确认并继续执行");
+    expect(html).toContain("备注：价格已核对");
+    expect(html).not.toContain('aria-label="确认备注"');
+    expect(html).not.toContain("<button");
+  });
+
+  it("supports header-only single table and multi-subtable tabbed documents", () => {
+    const singleHtml = renderToStaticMarkup(
+      <BusinessActionCard
+        confirmationId="22222222-2222-4222-8222-222222222222"
+        payload={{
+          action_type: "review",
+          document_type: "采购入库单",
+          title: "确认审核入库单",
+          header_fields: [{ label: "单号", value: "PORK20261125034", emphasis: true }],
+        }}
+        status="pending"
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(singleHtml).toContain("审核单据");
+    expect(singleHtml).toContain("PORK20261125034");
+    expect(singleHtml).not.toContain("<table");
+
+    const multiHtml = renderToStaticMarkup(
+      <BusinessActionCard
+        confirmationId="33333333-3333-4333-8333-333333333333"
+        payload={{
+          action_type: "create",
+          document_type: "BOM 导入",
+          title: "确认导入产品 BOM",
+          header_fields: [{ label: "母件编码", value: "FG-900", emphasis: true }],
+          tables: [
+            {
+              title: "子件明细",
+              columns: [
+                { key: "code", label: "子件编码" },
+                { key: "qty", label: "用量", align: "end" },
+              ],
+              rows: [{ code: "MAT-1", qty: 4 }],
+              totals: [{ label: "子件行数", value: "1 行" }],
+            },
+            {
+              title: "工艺路线",
+              columns: [{ key: "op", label: "工序" }],
+              rows: [{ op: "总装" }, { op: "质检" }],
+            },
+          ],
+        }}
+        status="pending"
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(multiHtml).toContain('role="tablist"');
+    expect(multiHtml).toContain("子件明细");
+    expect(multiHtml).toContain("工艺路线");
+    expect(multiHtml).toContain("MAT-1");
+    expect(multiHtml).toContain("子件行数");
+  });
+});
+
+describe("GenerativeChart pie variant", () => {
+  it("renders donut slices, total readout and percentage legend", () => {
+    const html = renderToStaticMarkup(
+      <GenerativeChart
+        variant="pie"
+        showLegend
+        data={[
+          { label: "原材料", value: 750 },
+          { label: "包装材料", value: 250 },
+        ]}
+      />,
+    );
+
+    expect(html).toContain('data-aui-variant="pie"');
+    expect(html).toContain('aria-label="pie chart with 2 slices"');
+    expect(html).toContain("原材料");
+    expect(html).toContain("75%");
+    expect(html).toContain("25%");
+  });
+});

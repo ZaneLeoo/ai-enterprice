@@ -18,6 +18,7 @@ import type { QuestionAnswerResponse, QuestionRequest } from "../../../api";
 import { Button } from "../../ui/button";
 import { useIsomorphicLayoutEffect } from "../utils/useIsomorphicLayoutEffect";
 import { ElicitationForm } from "./question-elicitation";
+import { useConfirmationController } from "./confirmation-tool.aui";
 import { InteractionDockNotice } from "./interaction-dock";
 import { QuestionFlow } from "./question-flow";
 import { ToolFallback } from "./tool-fallback.aui";
@@ -165,11 +166,15 @@ export function QuestionToolProvider({ children, ...runtime }: PropsWithChildren
 // EAP's full-composer slot, inside the official measured ViewportFooter.
 export function QuestionComposer({ children }: PropsWithChildren) {
   const runtime = useContext(QuestionContext);
+  const confirmation = useConfirmationController();
   const container = useRef<HTMLDivElement>(null);
   const wasGated = useRef(false);
   const ownedFocus = useRef(false);
   const pending = runtime?.pending;
-  const gated = Boolean(pending || runtime?.recovering);
+  const pendingConfirmation = confirmation?.pending;
+  const recovering =
+    Boolean(runtime?.recovering) && !pendingConfirmation && !confirmation?.hasSettledReceipt;
+  const gated = Boolean(pending || pendingConfirmation || recovering);
   useIsomorphicLayoutEffect(() => {
     if (
       wasGated.current &&
@@ -218,9 +223,23 @@ export function QuestionComposer({ children }: PropsWithChildren) {
           onCancel={() => runtime.submit(pending, {}, true)}
           onStop={() => void runtime.onStop()}
         />
-      ) : runtime?.recovering ? (
+      ) : pendingConfirmation && confirmation ? (
         <InteractionDockNotice
-          label="正在恢复提问…"
+          label={`请核对上方「${pendingConfirmation.payload.document_type}」确认卡片并选择确认或取消`}
+          actions={
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => void confirmation.onStop()}
+            >
+              停止生成
+            </Button>
+          }
+        />
+      ) : recovering && runtime ? (
+        <InteractionDockNotice
+          label="正在恢复交互状态…"
           actions={
             <>
               <Button

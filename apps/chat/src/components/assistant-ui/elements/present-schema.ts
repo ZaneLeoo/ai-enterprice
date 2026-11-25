@@ -2,10 +2,10 @@ export const GENERATIVE_UI_COMPONENT_ID = "assistant-ui:generative-ui";
 
 /**
  * Fresh databases seed `assistant-ui:generative-ui` at v1; the local dev database
- * evolved through v1 -> v2 -> v3 under the immutable manifest rule. Only explicit
+ * evolved through v1 -> v2 -> v3 -> v4 under the immutable manifest rule. Only explicit
  * supported versions are accepted.
  */
-export const SUPPORTED_GENERATIVE_UI_VERSIONS: ReadonlySet<number> = new Set([1, 2, 3]);
+export const SUPPORTED_GENERATIVE_UI_VERSIONS: ReadonlySet<number> = new Set([1, 2, 3, 4]);
 
 export const ALLOWED_PRESENT_NODE_TYPES = [
   "Card",
@@ -39,7 +39,7 @@ const CONTAINER_TYPE_SET: ReadonlySet<string> = new Set([
   "ListView",
   "ListViewItem",
 ]);
-const CHART_VARIANTS: ReadonlySet<string> = new Set(["line", "bar", "area", "sparkline"]);
+const CHART_VARIANTS: ReadonlySet<string> = new Set(["line", "bar", "area", "sparkline", "pie"]);
 
 const MAX_DEPTH = 6;
 const MAX_NODES = 100;
@@ -137,6 +137,17 @@ function validateNodeTree(raw: unknown): PresentNode | null {
       }
       if (current.data !== undefined && !hasData) return null;
       if (current.series !== undefined && !hasSeries) return null;
+      if (current.variant === "pie") {
+        const piePoints = hasData
+          ? (current.data as Array<{ value: number }>)
+          : ((current.series as Array<{ data: Array<{ value: number }> }>)[0]?.data ?? []);
+        let total = 0;
+        for (const point of piePoints) {
+          if (point.value < 0) return null;
+          total += point.value;
+        }
+        if (total <= 0) return null;
+      }
     } else if (kind === "Fact") {
       if (typeof current.label !== "string" || typeof current.value !== "string") {
         return null;

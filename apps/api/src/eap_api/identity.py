@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime
@@ -19,6 +20,20 @@ from eap_api.store import Identity
 Username = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9._-]{0,79}$")]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 TenantCode = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9._-]{0,79}$")]
+EXTERNAL_USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,79}\Z")
+
+
+def normalize_external_username(value: str | None) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    if not stripped:
+        return None
+    if not EXTERNAL_USERNAME_PATTERN.fullmatch(stripped):
+        raise ControlError(
+            422, "invalid_external_username", "外部映射用户名仅支持字母、数字及 . _ @ -。"
+        )
+    return stripped
 
 
 class DirectoryInput(BaseModel):
@@ -49,6 +64,7 @@ class UserInput(BaseModel):
     display_name: Label
     password: SecretStr = Field(min_length=12, max_length=512)
     department_id: str | None = Field(default=None, min_length=1, max_length=80)
+    external_username: str | None = Field(default=None, max_length=80)
 
 
 class UserView(BaseModel):
@@ -57,6 +73,7 @@ class UserView(BaseModel):
     tenant_id: str
     username: str
     display_name: str
+    external_username: str | None = None
     enabled: bool
     role_ids: list[str] = Field(default_factory=list)
     department_id: str | None = None
@@ -102,6 +119,7 @@ class Principal:
     username: str
     display_name: str
     role_ids: frozenset[str]
+    external_username: str | None = None
 
 
 def hash_password(password: str) -> str:
@@ -114,6 +132,7 @@ def hash_password(password: str) -> str:
 
 async def create_user(conn: Conn, tenant_id: str, payload: UserInput) -> UserView:
     password_hash = await asyncio.to_thread(hash_password, payload.password.get_secret_value())
+    external_username = normalize_external_username(payload.external_username)
     try:
         async with conn.transaction():
             if payload.department_id:
@@ -127,7 +146,7 @@ async def create_user(conn: Conn, tenant_id: str, payload: UserInput) -> UserVie
             row = await fetch_one(
                 conn,
                 "INSERT INTO identity_users(tenant_id,id,username,display_name,password_hash,"
-                "department_id,enabled) VALUES(%s,%s,%s,%s,%s,%s,true) RETURNING *",
+                "department_id,external_username,enabled) VALUES(%s,%s,%s,%s,%s,%s,%s,true) RETURNING *",
                 (
                     tenant_id,
                     str(uuid4()),
@@ -135,6 +154,7 @@ async def create_user(conn: Conn, tenant_id: str, payload: UserInput) -> UserVie
                     payload.display_name,
                     password_hash,
                     payload.department_id,
+                    external_username,
                 ),
             )
     except UniqueViolation:
@@ -144,8 +164,17 @@ async def create_user(conn: Conn, tenant_id: str, payload: UserInput) -> UserVie
 
 
 async def save_user_profile(
-    conn: Conn, identity: Identity, *, display_name: str, department_id: str | None
+    conn: Conn,
+    identity: Identity,
+    *,
+    display_name: str,
+    department_id: str | None,
+    external_username: str | None = None,
+    update_external_username: bool = False,
 ) -> None:
+    normalized_external = (
+        normalize_external_username(external_username) if update_external_username else None
+    )
     async with conn.transaction():
         if department_id:
             department = await fetch_one(
@@ -155,12 +184,26 @@ async def save_user_profile(
             )
             if department is None:
                 raise ControlError(422, "department_not_found", "只能选择本组织内的部门。")
-        row = await fetch_one(
-            conn,
-            "UPDATE identity_users SET display_name=%s,department_id=%s,updated_at=now() "
-            "WHERE tenant_id=%s AND id=%s RETURNING id",
-            (display_name, department_id, identity.tenant_id, identity.user_id),
-        )
+        if update_external_username:
+            row = await fetch_one(
+                conn,
+                "UPDATE identity_users SET display_name=%s,department_id=%s,external_username=%s,"
+                "updated_at=now() WHERE tenant_id=%s AND id=%s RETURNING id",
+                (
+                    display_name,
+                    department_id,
+                    normalized_external,
+                    identity.tenant_id,
+                    identity.user_id,
+                ),
+            )
+        else:
+            row = await fetch_one(
+                conn,
+                "UPDATE identity_users SET display_name=%s,department_id=%s,updated_at=now() "
+                "WHERE tenant_id=%s AND id=%s RETURNING id",
+                (display_name, department_id, identity.tenant_id, identity.user_id),
+            )
         if row is None:
             raise ControlError(404, "user_not_found", "账号不存在。")
 
@@ -358,6 +401,7 @@ async def resolve_principal(conn: Conn, identity: Identity) -> Principal:
         username=user["username"],
         display_name=user["display_name"],
         role_ids=frozenset(role_ids),
+        external_username=user.get("external_username"),
     )
 
 

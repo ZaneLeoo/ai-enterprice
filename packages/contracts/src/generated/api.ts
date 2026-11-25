@@ -1607,6 +1607,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/confirmations/{confirmation_id}/decide": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Confirmation Decide */
+    post: operations["confirmation_decide_api_v1_confirmations__confirmation_id__decide_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/desktop-workspaces": {
     parameters: {
       query?: never;
@@ -3305,6 +3322,114 @@ export interface components {
        */
       updated_at: string;
     };
+    /** ConfirmActionInput */
+    ConfirmActionInput: {
+      /**
+       * Action Type
+       * @default create
+       * @enum {string}
+       */
+      action_type?: "create" | "review" | "unreview" | "update" | "delete" | "submit";
+      /**
+       * Cancel Label
+       * @default 取消
+       */
+      cancel_label?: string;
+      /** Columns */
+      columns?: components["schemas"]["DocumentColumn"][];
+      /**
+       * Confirm Label
+       * @default 确认提交
+       */
+      confirm_label?: string;
+      /** Document Type */
+      document_type: string;
+      /** Footer Totals */
+      footer_totals?: components["schemas"]["DocumentField"][];
+      /** Header Fields */
+      header_fields: components["schemas"]["DocumentField"][];
+      /** Items Title */
+      items_title?: string | null;
+      /** Reference Id */
+      reference_id?: string | null;
+      /** Rows */
+      rows?: {
+        [key: string]: string | number;
+      }[];
+      /** Summary */
+      summary?: string | null;
+      /** Tables */
+      tables?: components["schemas"]["DocumentTable"][];
+      /** Title */
+      title: string;
+      /** Warnings */
+      warnings?: string[];
+    };
+    /** ConfirmationCancelledData */
+    ConfirmationCancelledData: {
+      /** Comment */
+      comment?: string | null;
+      /** Confirmation Id */
+      confirmation_id: string;
+      /** Reason */
+      reason?: string | null;
+      /** Run Id */
+      run_id?: string | null;
+      /** Tool Call Id */
+      tool_call_id?: string | null;
+    } & {
+      [key: string]: unknown;
+    };
+    /** ConfirmationCompletedData */
+    ConfirmationCompletedData: {
+      /** Comment */
+      comment?: string | null;
+      /** Confirmation Id */
+      confirmation_id: string;
+      /** Run Id */
+      run_id?: string | null;
+      /** Tool Call Id */
+      tool_call_id?: string | null;
+    } & {
+      [key: string]: unknown;
+    };
+    /** ConfirmationDecision */
+    ConfirmationDecision: {
+      /**
+       * Comment
+       * @default
+       */
+      comment?: string;
+      /**
+       * Decision
+       * @enum {string}
+       */
+      decision: "confirmed" | "cancelled";
+    };
+    /** ConfirmationDecisionResponse */
+    ConfirmationDecisionResponse: {
+      /** Confirmation Id */
+      confirmation_id: string;
+      /** Run Id */
+      run_id: string;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "confirmed" | "cancelled";
+    };
+    /** ConfirmationRequiredData */
+    ConfirmationRequiredData: {
+      /** Confirmation Id */
+      confirmation_id: string;
+      payload: components["schemas"]["ConfirmActionInput"];
+      /** Run Id */
+      run_id: string;
+      /** Tool Call Id */
+      tool_call_id: string;
+    } & {
+      [key: string]: unknown;
+    };
     /** ContextSummaryView */
     ContextSummaryView: {
       /**
@@ -3472,6 +3597,44 @@ export interface components {
       /** Vision */
       vision?: boolean | null;
     };
+    /** DocumentColumn */
+    DocumentColumn: {
+      /**
+       * Align
+       * @default start
+       * @enum {string}
+       */
+      align?: "start" | "end";
+      /** Key */
+      key: string;
+      /** Label */
+      label: string;
+    };
+    /** DocumentField */
+    DocumentField: {
+      /**
+       * Emphasis
+       * @default false
+       */
+      emphasis?: boolean;
+      /** Label */
+      label: string;
+      /** Value */
+      value: string;
+    };
+    /** DocumentTable */
+    DocumentTable: {
+      /** Columns */
+      columns: components["schemas"]["DocumentColumn"][];
+      /** Rows */
+      rows?: {
+        [key: string]: string | number;
+      }[];
+      /** Title */
+      title: string;
+      /** Totals */
+      totals?: components["schemas"]["DocumentField"][];
+    };
     /** DraftChunk */
     DraftChunk: {
       /** Asset Ids */
@@ -3574,6 +3737,24 @@ export interface components {
     ErrorResponse: {
       error: components["schemas"]["ErrorDetail"];
     };
+    /** EventEnvelope[Literal['confirmation.cancelled'], ConfirmationCancelledData] */
+    EventEnvelope_Literal_cancelled___ConfirmationCancelledData_: {
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      data: components["schemas"]["ConfirmationCancelledData"];
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: "confirmation.cancelled";
+      /** Run Id */
+      run_id: string;
+      /** Seq */
+      seq: number;
+    };
     /** EventEnvelope[Literal['question.cancelled'], QuestionCancelledData] */
     EventEnvelope_Literal_cancelled___QuestionCancelledData_: {
       /**
@@ -3605,6 +3786,24 @@ export interface components {
        * @enum {string}
        */
       kind: "run.cancelling";
+      /** Run Id */
+      run_id: string;
+      /** Seq */
+      seq: number;
+    };
+    /** EventEnvelope[Literal['confirmation.completed'], ConfirmationCompletedData] */
+    EventEnvelope_Literal_completed___ConfirmationCompletedData_: {
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      data: components["schemas"]["ConfirmationCompletedData"];
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: "confirmation.completed";
       /** Run Id */
       run_id: string;
       /** Seq */
@@ -3713,6 +3912,24 @@ export interface components {
        * @enum {string}
        */
       kind: "run.queued";
+      /** Run Id */
+      run_id: string;
+      /** Seq */
+      seq: number;
+    };
+    /** EventEnvelope[Literal['confirmation.required'], ConfirmationRequiredData] */
+    EventEnvelope_Literal_required___ConfirmationRequiredData_: {
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      data: components["schemas"]["ConfirmationRequiredData"];
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: "confirmation.required";
       /** Run Id */
       run_id: string;
       /** Seq */
@@ -5096,7 +5313,10 @@ export interface components {
       | components["schemas"]["EventEnvelope_Literal_completed__failed__cancelled___ToolData_"]
       | components["schemas"]["EventEnvelope_Literal_required___QuestionRequiredData_"]
       | components["schemas"]["EventEnvelope_Literal_completed___QuestionCompletedData_"]
-      | components["schemas"]["EventEnvelope_Literal_cancelled___QuestionCancelledData_"];
+      | components["schemas"]["EventEnvelope_Literal_cancelled___QuestionCancelledData_"]
+      | components["schemas"]["EventEnvelope_Literal_required___ConfirmationRequiredData_"]
+      | components["schemas"]["EventEnvelope_Literal_completed___ConfirmationCompletedData_"]
+      | components["schemas"]["EventEnvelope_Literal_cancelled___ConfirmationCancelledData_"];
     /** RunInput */
     RunInput: {
       /** Attachment Ids */
@@ -5538,16 +5758,35 @@ export interface components {
     ServerView: {
       /** Connection Version */
       connection_version: number;
+      /** Default Mapped Username */
+      default_mapped_username?: string | null;
       /** Display Name */
       display_name: string;
       /** Enabled */
       enabled: boolean;
+      /**
+       * Forward User Context
+       * @default false
+       */
+      forward_user_context?: boolean;
+      /**
+       * Has Headers
+       * @default false
+       */
+      has_headers?: boolean;
       /** Has Token */
       has_token: boolean;
+      /** Header Names */
+      header_names?: string[];
       /** Id */
       id: string;
       /** Last Sync At */
       last_sync_at: string | null;
+      /**
+       * Timeout Seconds
+       * @default 30
+       */
+      timeout_seconds?: number;
       /**
        * Updated At
        * Format: date-time
@@ -5555,14 +5794,25 @@ export interface components {
       updated_at: string;
       /** Url */
       url: string;
+      /** User Mappings */
+      user_mappings?: {
+        [key: string]: string;
+      };
     };
     /** ServerWrite */
     ServerWrite: {
+      /**
+       * Clear Headers
+       * @default false
+       */
+      clear_headers?: boolean;
       /**
        * Clear Token
        * @default false
        */
       clear_token?: boolean;
+      /** Default Mapped Username */
+      default_mapped_username?: string | null;
       /** Display Name */
       display_name: string;
       /**
@@ -5570,10 +5820,28 @@ export interface components {
        * @default true
        */
       enabled?: boolean;
+      /**
+       * Forward User Context
+       * @default false
+       */
+      forward_user_context?: boolean;
+      /** Headers */
+      headers?: {
+        [key: string]: string;
+      } | null;
+      /**
+       * Timeout Seconds
+       * @default 30
+       */
+      timeout_seconds?: number;
       /** Token */
       token?: string | null;
       /** Url */
       url: string;
+      /** User Mappings */
+      user_mappings?: {
+        [key: string]: string;
+      };
     };
     /** SessionDetail */
     SessionDetail: {
@@ -6013,6 +6281,8 @@ export interface components {
       department_id?: string | null;
       /** Display Name */
       display_name: string;
+      /** External Username */
+      external_username?: string | null;
       /**
        * Password
        * Format: password
@@ -6122,6 +6392,8 @@ export interface components {
       department_id?: string | null;
       /** Display Name */
       display_name: string;
+      /** External Username */
+      external_username?: string | null;
     };
     /** UserSaveInput */
     UserSaveInput: {
@@ -6134,6 +6406,8 @@ export interface components {
        * @default true
        */
       enabled?: boolean;
+      /** External Username */
+      external_username?: string | null;
       /** Password */
       password?: string | null;
       /** Role Ids */
@@ -6170,6 +6444,8 @@ export interface components {
       display_name: string;
       /** Enabled */
       enabled: boolean;
+      /** External Username */
+      external_username?: string | null;
       /** Id */
       id: string;
       /** Role Ids */
@@ -19645,6 +19921,115 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["TenantChoices"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  confirmation_decide_api_v1_confirmations__confirmation_id__decide_post: {
+    parameters: {
+      query?: never;
+      header: {
+        "idempotency-key": string;
+      };
+      path: {
+        confirmation_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ConfirmationDecision"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ConfirmationDecisionResponse"];
         };
       };
       /** @description Bad Request */

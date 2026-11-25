@@ -34,6 +34,14 @@ from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from eap_api.artifact_contract import ARTIFACT_GUIDANCE, FORMATS, artifact_call_id, job_receipt
+from eap_api.confirmation_contract import (
+    CONFIRMATION_GUIDANCE,
+    confirmation_result,
+    has_confirmation_component,
+)
+from eap_api.confirmation_contract import (
+    TOOL_NAME as CONFIRMATION_TOOL_NAME,
+)
 from eap_api.control_errors import ControlError
 from eap_api.control_tools import BUILTIN_ICONS, BUILTIN_LABELS
 from eap_api.events import emit_event
@@ -117,7 +125,12 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         tool_timeout: float = 15,
         pending_images: list[tuple[str, str]] | None = None,
     ) -> None:
-        tools = [tool for tool in tools if tool.name != "present" or has_component(ui_components)]
+        tools = [
+            tool
+            for tool in tools
+            if (tool.name != "present" or has_component(ui_components))
+            and (tool.name != CONFIRMATION_TOOL_NAME or has_confirmation_component(ui_components))
+        ]
         self.documents = documents or {}
         self.allowed = frozenset(
             [*(tool.name for tool in tools), *(["read_file"] if documents else [])]
@@ -320,6 +333,8 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         }
         if not failed and info["name"] in INTERACTION_NAMES and isinstance(summary, str):
             terminal["result"] = interaction_result(str(info["name"]), json.loads(summary))
+        if not failed and info["name"] == CONFIRMATION_TOOL_NAME and isinstance(summary, str):
+            terminal["result"] = confirmation_result(json.loads(summary))
         sources = (
             (
                 knowledge_sources(str(info["name"]), summary)
@@ -374,26 +389,41 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         return result
 
     async def aafter_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
-        """A question suspends an entire tool turn, so reject mixed parallel batches."""
+        """A question or confirmation suspends an entire tool turn, so reject mixed parallel batches."""
         messages = state.get("messages", [])
         last = next((item for item in reversed(messages) if isinstance(item, AIMessage)), None)
-        if (
-            last is None
-            or len(last.tool_calls) < 2
-            or not any(item["name"] == "ask_user_question" for item in last.tool_calls)
-        ):
+        if last is None or len(last.tool_calls) < 2:
             return None
+        has_question = any(item["name"] == "ask_user_question" for item in last.tool_calls)
+        has_confirmation = any(item["name"] == CONFIRMATION_TOOL_NAME for item in last.tool_calls)
+        if not has_question and not has_confirmation:
+            return None
+        error_code = (
+            "confirmation_requires_single_call"
+            if has_confirmation and not has_question
+            else "question_requires_single_call"
+        )
+        failure_text = (
+            "单据确认必须单独调用，请先展示确认卡片并等待用户确认。"
+            if has_confirmation and not has_question
+            else "提问必须单独调用，请先向用户提问并等待回答。"
+        )
+        short_reply = (
+            "单据确认必须单独调用。"
+            if has_confirmation and not has_question
+            else "提问必须单独调用。"
+        )
         replies: list[ToolMessage] = []
         for call in last.tool_calls:
             info = {"tool_call_id": call["id"], "name": call["name"], **self._tool_info(call)}
             await emit_event("tool.started", {**info, "args": call["args"]})
             await emit_tool_failure(
                 self.failure_state,
-                {**info, "error_code": "question_requires_single_call", "duration_ms": 0},
-                "提问必须单独调用，请先向用户提问并等待回答。",
+                {**info, "error_code": error_code, "duration_ms": 0},
+                failure_text,
             )
             replies.append(
-                ToolMessage(content="提问必须单独调用。", tool_call_id=call["id"], status="error")
+                ToolMessage(content=short_reply, tool_call_id=call["id"], status="error")
             )
         return {"messages": replies}
 
@@ -414,7 +444,12 @@ class AgentRuntime:
         todos: list[Todo] | None = None,
         pending_images: list[tuple[str, str]] | None = None,
     ) -> None:
-        tools = [tool for tool in tools if tool.name != "present" or has_component(ui_components)]
+        tools = [
+            tool
+            for tool in tools
+            if (tool.name != "present" or has_component(ui_components))
+            and (tool.name != CONFIRMATION_TOOL_NAME or has_confirmation_component(ui_components))
+        ]
         self.settings = settings or AgentSettings()
         self.model_settings = model_settings
         self.skill_documents = skill_documents or {}
@@ -480,6 +515,11 @@ class AgentRuntime:
             system_prompt_text = f"{system_prompt_text}\n{routing_guidance}"
         if any(tool.name == "ask_user_question" for tool in tools):
             system_prompt_text = f"{system_prompt_text}\n{QUESTION_GUIDANCE}"
+        if (
+            any(tool.name == CONFIRMATION_TOOL_NAME for tool in tools)
+            and CONFIRMATION_GUIDANCE not in system_prompt_text
+        ):
+            system_prompt_text = f"{system_prompt_text}\n{CONFIRMATION_GUIDANCE}"
         if (
             any(tool.name in WORKSPACE_TOOL_NAMES for tool in tools)
             and WORKSPACE_GUIDANCE not in system_prompt_text

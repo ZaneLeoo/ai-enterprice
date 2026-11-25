@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   parseRunEvent,
   parseTranscriptEvents,
+  type ConfirmationDecision,
   type SessionDetail,
   type SessionInput,
   type RunView,
@@ -18,6 +19,7 @@ import {
   submitRunFeedback,
   type ChatAttachment,
   type ChatMessage,
+  type ConfirmationDecisionResponse,
   type ContextSummary,
   type MessageFeedback,
   type MessageFeedbackInput,
@@ -69,6 +71,8 @@ export function useConversation(
   } | null>(null);
   const questionKeys = useRef(new Map<string, string>());
   const questionSubmissions = useRef(new Set<string>());
+  const confirmationKeys = useRef(new Map<string, string>());
+  const confirmationSubmissions = useRef(new Set<string>());
   const mounted = useRef(true);
   const sendLock = useRef(false);
   const cancelRequested = useRef(false);
@@ -463,6 +467,96 @@ export function useConversation(
       questionSubmissions.current.delete(questionId);
     }
   }
+  async function respondToConfirmation(
+    confirmationId: string,
+    decision: "confirmed" | "cancelled",
+    comment = "",
+  ): Promise<ConfirmationDecisionResponse> {
+    const required = events.find(
+      (event) =>
+        event.run_id === run?.id &&
+        event.kind === "confirmation.required" &&
+        event.data.confirmation_id === confirmationId,
+    );
+    const resolved = events.some(
+      (event) =>
+        event.run_id === run?.id &&
+        (event.kind === "confirmation.completed" || event.kind === "confirmation.cancelled") &&
+        event.data.confirmation_id === confirmationId,
+    );
+    if (
+      !mounted.current ||
+      authBlocked ||
+      !run ||
+      run.session_id !== sessionId ||
+      !isActive(run) ||
+      run.status === "cancelling" ||
+      !required ||
+      required.kind !== "confirmation.required" ||
+      resolved
+    )
+      throw new Error("此单据确认已处理或运行已结束，请刷新查看结果。");
+    if (confirmationSubmissions.current.has(confirmationId))
+      throw new Error("确认操作正在提交，请稍候。");
+    const cleanComment = comment.trim().slice(0, 500);
+    const body = {
+      decision,
+      comment: cleanComment,
+    } satisfies ConfirmationDecision;
+    const signature = JSON.stringify([confirmationId, decision, cleanComment]);
+    let key = confirmationKeys.current.get(signature);
+    if (!key) {
+      key = crypto.randomUUID();
+      confirmationKeys.current.set(signature, key);
+    }
+    confirmationSubmissions.current.add(confirmationId);
+    try {
+      const response = await api<ConfirmationDecisionResponse>(
+        `/confirmations/${encodeURIComponent(confirmationId)}/decide`,
+        {
+          method: "POST",
+          headers: { "Idempotency-Key": key },
+          body: JSON.stringify(body),
+        },
+      );
+      if (
+        response.confirmation_id !== confirmationId ||
+        response.run_id !== run.id ||
+        response.status !== decision
+      )
+        throw new Error("尚未确认操作结果，请重试。");
+      if (mounted.current) {
+        await load();
+        onChangedRef.current();
+      }
+      return response;
+    } catch (failure) {
+      if (mounted.current) {
+        if (failure instanceof ApiError && failure.code === "user_auth_required")
+          onAuthRequiredRef.current?.();
+        else if (
+          failure instanceof ApiError &&
+          [
+            "confirmation_already_resolved",
+            "confirmation_not_found",
+            "confirmation_cancelled",
+            "confirmation_expired",
+          ].includes(failure.code)
+        )
+          void load();
+      }
+      throw new Error(
+        failure instanceof ApiError || failure instanceof TypeError
+          ? errorText(failure)
+          : failure instanceof Error
+            ? failure.message
+            : errorText(failure),
+        { cause: failure },
+      );
+    } finally {
+      confirmationSubmissions.current.delete(confirmationId);
+    }
+  }
   async function compact() {
     if (!sessionId || authBlocked || compacting || isActive(run)) return;
     if (compactRefreshTimer.current !== null) {
@@ -557,6 +651,7 @@ export function useConversation(
     submitFeedback,
     clearFeedback,
     respondToQuestion,
+    respondToConfirmation,
     reload: load,
     resend: () =>
       pending.current

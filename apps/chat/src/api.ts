@@ -1,7 +1,17 @@
 import { ContractError, isErrorResponse } from "@eap/contracts";
-import type { ChatMessageView, Question, RunView, SessionView, components } from "@eap/contracts";
+import type {
+  ChatMessageView,
+  ConfirmActionInput,
+  Question,
+  RunView,
+  SessionView,
+  components,
+} from "@eap/contracts";
 
 export type {
+  ConfirmActionInput,
+  ConfirmationDecision,
+  ConfirmationDecisionResponse,
   KnowledgeSource,
   PublicAgentView as Agent,
   Question as UserQuestion,
@@ -75,6 +85,14 @@ export type QuestionRequest = {
   questions: Question[];
   status: "pending" | "answered" | "cancelled" | "inactive";
   answers?: Record<string, string> | undefined;
+};
+export type ConfirmationRequest = {
+  confirmation_id: string;
+  run_id: string;
+  tool_call_id: string;
+  payload: ConfirmActionInput;
+  status: "pending" | "confirmed" | "cancelled" | "inactive";
+  comment?: string | undefined;
 };
 export type GeneratedArtifact = {
   id: string;
@@ -349,6 +367,11 @@ export const controlErrors: Record<string, string> = {
   question_expired: "此次提问已失效，请重新发起请求。",
   question_parameters_changed: "问题内容已改变，请重新发起请求。",
   invalid_question_answers: "请为每个问题选择一个选项或填写自定义回答。",
+  confirmation_not_found: "未找到此单据确认请求，或当前账号没有访问权限。",
+  confirmation_already_resolved: "此单据确认已处理或运行已结束，请刷新查看结果。",
+  confirmation_cancelled: "此次单据确认已取消。",
+  confirmation_expired: "此次单据确认已失效，请重新发起请求。",
+  confirmation_parameters_changed: "单据确认内容已改变，请重新发起请求。",
   tool_timeout: "工具执行超时；若涉及写操作，请先核实业务结果后再决定是否重试。",
   workspace_offline: "本地工作区连接已失效，请重新选择本地文件夹后再试。",
   workspace_not_bound: "当前 Agent 未在后台绑定「本地工作区」工具，请切回云端模式或更换 Agent。",

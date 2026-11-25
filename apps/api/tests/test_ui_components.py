@@ -8,6 +8,7 @@ def test_code_published_component_manifests_have_stable_renderer_and_schema() ->
     ids = {item[0] for item in COMPONENT_SEEDS}
     assert ids == {
         "assistant-ui:generative-ui",
+        "eap:business-action-card",
         "eap:work-order-card",
     }
     assert all(item[5].fingerprint for item in COMPONENT_SEEDS)

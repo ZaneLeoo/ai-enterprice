@@ -48,7 +48,7 @@ def chart(variant: str = "line", count: int = 30) -> dict[str, Any]:
     }
 
 
-@pytest.mark.parametrize("variant", ["line", "bar", "area", "sparkline"])
+@pytest.mark.parametrize("variant", ["line", "bar", "area", "sparkline", "pie"])
 def test_chart_variants_normalize_to_official_tree(variant: str) -> None:
     result = json.loads(present.invoke(chart(variant)))
     assert result["ui_component"] == COMPONENT_ID
@@ -56,6 +56,30 @@ def test_chart_variants_normalize_to_official_tree(variant: str) -> None:
     assert node["variant"] == variant
     assert len(node["series"][0]["data"]) == 30
     assert "key" not in node["series"][0]  # Official series use label, not key.
+
+
+def test_pie_chart_accepts_positive_data_and_rejects_negative_or_zero_total() -> None:
+    valid = json.loads(
+        present.invoke(
+            {
+                "_type": "Chart",
+                "variant": "pie",
+                "showLegend": True,
+                "data": [
+                    {"label": "原材料", "value": 450},
+                    {"label": "包装材料", "value": 150},
+                    {"label": "零占比项", "value": 0},
+                ],
+            }
+        )
+    )
+    assert valid["ui_component"] == COMPONENT_ID
+    assert valid["node"]["variant"] == "pie"
+    for invalid in (
+        {"_type": "Chart", "variant": "pie", "data": [{"label": "负值", "value": -5}]},
+        {"_type": "Chart", "variant": "pie", "data": [{"label": "零", "value": 0}]},
+    ):
+        assert json.loads(present.invoke(invalid))["error"] == "invalid_ui_node"
 
 
 def test_composed_dashboard_and_component_vocabulary() -> None:
@@ -133,7 +157,7 @@ def test_composed_dashboard_and_component_vocabulary() -> None:
         {"_type": "Button", "_action": {"type": "execute"}},
         {"_type": "Text", "value": "text", "$action": {"type": "execute"}},
         {"_type": "Card", "background": "url(https://untrusted.test)"},
-        {"_type": "Chart", "variant": "pie", "data": [{"label": "x", "value": 1}]},
+        {"_type": "Chart", "variant": "radar", "data": [{"label": "x", "value": 1}]},
         {"_type": "Chart", "variant": "line"},
         {"_type": "Chart", "variant": "line", "data": [{"label": "x", "value": float("nan")}]},
         {"_type": "Chart", "variant": "line", "data": [{"label": "x", "value": float("inf")}]},

@@ -7,8 +7,8 @@ import {
 } from "./present-schema";
 
 describe("present Generative UI renderer contract", () => {
-  it("accepts v1/v2/v3 component bindings and validated read-only Chart/Card trees", () => {
-    for (const version of [1, 2, 3]) {
+  it("accepts v1/v2/v3/v4 component bindings and validated read-only Chart/Card trees", () => {
+    for (const version of [1, 2, 3, 4]) {
       expect(
         hasGenerativeUIComponent({
           uiComponents: [{ id: GENERATIVE_UI_COMPONENT_ID, version }],
@@ -59,10 +59,52 @@ describe("present Generative UI renderer contract", () => {
     ).toBe(true);
   });
 
+  it("accepts valid pie chart nodes and rejects negative or zero-sum pie data", () => {
+    const validPie = parsePresentResult({
+      ui_component: GENERATIVE_UI_COMPONENT_ID,
+      node: {
+        _type: "Card",
+        title: "采购品类占比",
+        children: [
+          {
+            _type: "Chart",
+            variant: "pie",
+            showLegend: true,
+            data: [
+              { label: "原材料", value: 65 },
+              { label: "辅料", value: 35 },
+            ],
+          },
+        ],
+      },
+    });
+    expect(validPie?.node._type).toBe("Card");
+    expect(
+      parsePresentResult({
+        ui_component: GENERATIVE_UI_COMPONENT_ID,
+        node: {
+          _type: "Chart",
+          variant: "pie",
+          data: [{ label: "异常", value: -10 }],
+        },
+      }),
+    ).toBeNull();
+    expect(
+      parsePresentResult({
+        ui_component: GENERATIVE_UI_COMPONENT_ID,
+        node: {
+          _type: "Chart",
+          variant: "pie",
+          data: [{ label: "零", value: 0 }],
+        },
+      }),
+    ).toBeNull();
+  });
+
   it("rejects unsupported versions, string summaries, executable/unknown nodes, and markdown images", () => {
     expect(
       hasGenerativeUIComponent({
-        uiComponents: [{ id: GENERATIVE_UI_COMPONENT_ID, version: 4 }],
+        uiComponents: [{ id: GENERATIVE_UI_COMPONENT_ID, version: 5 }],
       }),
     ).toBe(false);
     expect(

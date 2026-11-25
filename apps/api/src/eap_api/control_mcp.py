@@ -1,5 +1,7 @@
 """MCP connections, staged discovery, impact review and explicit approval."""
 
+import json
+import re
 from datetime import datetime
 from typing import Any, Literal
 from uuid import uuid4
@@ -41,6 +43,27 @@ router = APIRouter(
 )
 
 
+HEADER_NAME_PATTERN = re.compile(r"^[A-Za-z0-9-]{1,64}\Z")
+MAPPED_USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,79}\Z")
+FORBIDDEN_HEADERS = frozenset(
+    {
+        "authorization",
+        "host",
+        "content-length",
+        "transfer-encoding",
+        "connection",
+        "upgrade",
+        "cookie",
+        "origin",
+        "referer",
+        "accept",
+        "content-type",
+        "mcp-protocol-version",
+        "mcp-session-id",
+    }
+)
+
+
 class ServerWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
     display_name: Label
@@ -48,6 +71,12 @@ class ServerWrite(BaseModel):
     enabled: bool = True
     token: SecretStr | None = Field(default=None, max_length=4096)
     clear_token: bool = False
+    headers: dict[str, SecretStr] | None = None
+    clear_headers: bool = False
+    timeout_seconds: int = Field(default=30, ge=5, le=120)
+    forward_user_context: bool = False
+    default_mapped_username: str | None = Field(default=None, max_length=80)
+    user_mappings: dict[str, str] = Field(default_factory=dict)
 
 
 class ServerView(BaseModel):
@@ -56,6 +85,12 @@ class ServerView(BaseModel):
     url: str
     enabled: bool
     has_token: bool
+    has_headers: bool = False
+    header_names: list[str] = Field(default_factory=list)
+    timeout_seconds: int = 30
+    forward_user_context: bool = False
+    default_mapped_username: str | None = None
+    user_mappings: dict[str, str] = Field(default_factory=dict)
     connection_version: int
     last_sync_at: datetime | None
     updated_at: datetime
@@ -96,7 +131,18 @@ async def server_row(conn: Conn, server_id: str, *, lock: bool = False) -> dict[
 
 
 def public_server(row: dict[str, Any]) -> ServerView:
-    return ServerView.model_validate({**row, "has_token": row["encrypted_token"] is not None})
+    return ServerView.model_validate(
+        {
+            **row,
+            "has_token": row["encrypted_token"] is not None,
+            "has_headers": row.get("encrypted_headers") is not None,
+            "header_names": list(row.get("header_names") or []),
+            "timeout_seconds": int(row.get("timeout_seconds") or 30),
+            "forward_user_context": bool(row.get("forward_user_context", False)),
+            "default_mapped_username": row.get("default_mapped_username"),
+            "user_mappings": dict(row.get("user_mappings") or {}),
+        }
+    )
 
 
 def token_value(payload: ServerWrite, settings: Settings) -> bytes | None:
@@ -106,6 +152,75 @@ def token_value(payload: ServerWrite, settings: Settings) -> bytes | None:
     if payload.clear_token or not value or any(not 33 <= ord(ch) <= 126 for ch in value):
         raise ControlError(422, "invalid_mcp_token", "Bearer Token 无效。")
     return seal(settings, payload.token)
+
+
+def headers_value(payload: ServerWrite, settings: Settings) -> tuple[bytes | None, list[str]]:
+    if payload.clear_headers:
+        if payload.headers:
+            raise ControlError(422, "invalid_mcp_headers", "清除请求头时不能同时提交新请求头。")
+        return None, []
+    if payload.headers is None:
+        return None, []
+    if len(payload.headers) > 16:
+        raise ControlError(422, "invalid_mcp_headers", "自定义请求头最多配置 16 项。")
+    cleaned: dict[str, str] = {}
+    seen_lower: set[str] = set()
+    for raw_key, raw_secret in payload.headers.items():
+        key = raw_key.strip()
+        lower = key.lower()
+        if (
+            not HEADER_NAME_PATTERN.fullmatch(key)
+            or lower in FORBIDDEN_HEADERS
+            or lower.startswith(("x-eap-", "x-forwarded-"))
+        ):
+            raise ControlError(
+                422,
+                "invalid_mcp_headers",
+                f"请求头名称 {key or '(空)'} 不被允许；Bearer 鉴权请填写在 Bearer Token 字段。",
+            )
+        if lower in seen_lower:
+            raise ControlError(422, "invalid_mcp_headers", f"请求头 {key} 重复。")
+        seen_lower.add(lower)
+        value = raw_secret.get_secret_value().strip()
+        if not value or len(value) > 4096 or any(not 32 <= ord(ch) <= 126 for ch in value):
+            raise ControlError(422, "invalid_mcp_headers", f"请求头 {key} 的值无效。")
+        cleaned[key] = value
+    if not cleaned:
+        return None, []
+    encoded = json.dumps(cleaned, ensure_ascii=True, sort_keys=True)
+    return seal(settings, SecretStr(encoded)), sorted(cleaned.keys())
+
+
+def normalized_default_mapped_username(value: str | None) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    if not stripped:
+        return None
+    if not MAPPED_USERNAME_PATTERN.fullmatch(stripped):
+        raise ControlError(
+            422, "invalid_mapped_username", "默认映射用户名仅支持字母、数字及 . _ @ -。"
+        )
+    return stripped
+
+
+def normalized_user_mappings(raw: dict[str, str]) -> dict[str, str]:
+    if len(raw) > 200:
+        raise ControlError(422, "invalid_user_mappings", "单个 MCP 最多配置 200 条用户映射。")
+    cleaned: dict[str, str] = {}
+    for src, dst in raw.items():
+        s = src.strip()
+        d = dst.strip()
+        if not s and not d:
+            continue
+        if not MAPPED_USERNAME_PATTERN.fullmatch(s) or not MAPPED_USERNAME_PATTERN.fullmatch(d):
+            raise ControlError(
+                422,
+                "invalid_user_mappings",
+                f"用户映射 {s or '(空)'} -> {d or '(空)'} 格式无效。",
+            )
+        cleaned[s] = d
+    return cleaned
 
 
 def duplicate() -> ControlError:
@@ -122,7 +237,8 @@ async def list_servers(
             ServerView,
             query,
             select=sql.SQL(
-                "SELECT *,encrypted_token IS NOT NULL AS has_token FROM control_mcp_servers WHERE "
+                "SELECT *,encrypted_token IS NOT NULL AS has_token,"
+                "encrypted_headers IS NOT NULL AS has_headers FROM control_mcp_servers WHERE "
                 "(%s::text IS NULL OR concat_ws(' ',display_name,id,url) ILIKE '%%'||%s::text||'%%') "
                 "AND (%s::boolean IS NULL OR enabled=%s::boolean)"
             ),
@@ -142,18 +258,29 @@ async def register_server(payload: ServerWrite, db: ControlDB, settings: Setting
     url = approved_url(payload.url, settings)
     if url in {MOCK_URL, KNOWLEDGE_MCP_URL}:
         raise duplicate()
+    encrypted_headers, header_names = headers_value(payload, settings)
+    default_mapped = normalized_default_mapped_username(payload.default_mapped_username)
+    mappings = normalized_user_mappings(payload.user_mappings)
     try:
         async with db.pool.connection() as conn:
             row = await fetch_one(
                 conn,
-                "INSERT INTO control_mcp_servers(id,display_name,url,enabled,encrypted_token) "
-                "VALUES(%s,%s,%s,%s,%s) RETURNING *",
+                "INSERT INTO control_mcp_servers(id,display_name,url,enabled,encrypted_token,"
+                "encrypted_headers,header_names,timeout_seconds,forward_user_context,"
+                "default_mapped_username,user_mappings) "
+                "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
                 (
                     str(uuid4()),
                     payload.display_name,
                     url,
                     payload.enabled,
                     token_value(payload, settings),
+                    encrypted_headers,
+                    header_names,
+                    payload.timeout_seconds,
+                    payload.forward_user_context,
+                    default_mapped,
+                    Jsonb(mappings),
                 ),
             )
     except UniqueViolation:
@@ -167,10 +294,14 @@ async def update_server(
     server_id: str, payload: ServerWrite, db: ControlDB, settings: SettingsDep
 ) -> ServerView:
     url = approved_url(payload.url, settings)
+    default_mapped = normalized_default_mapped_username(payload.default_mapped_username)
+    mappings = normalized_user_mappings(payload.user_mappings)
     try:
         async with db.pool.connection() as conn, conn.transaction():
             old = await server_row(conn, server_id, lock=True)
-            changed = url != old["url"] or payload.token is not None or payload.clear_token
+            token_changed = payload.token is not None or payload.clear_token
+            headers_changed = payload.headers is not None or payload.clear_headers
+            changed = url != old["url"] or token_changed or headers_changed
             if server_id == MOCK_ID and changed:
                 raise ControlError(
                     409, "mock_mcp_locked", "内置 Mock MCP 的地址和凭据由部署配置固定。"
@@ -184,12 +315,43 @@ async def update_server(
                 raise ControlError(
                     422, "mcp_token_required", "地址变更时请提供新凭据，或明确清除旧凭据。"
                 )
-            encrypted = token_value(payload, settings) if changed else old["encrypted_token"]
+            if (
+                url != old["url"]
+                and old.get("encrypted_headers")
+                and payload.headers is None
+                and not payload.clear_headers
+            ):
+                raise ControlError(
+                    422,
+                    "mcp_headers_required",
+                    "地址变更时请重新提供自定义请求头凭据，或明确清除旧请求头。",
+                )
+            encrypted = token_value(payload, settings) if token_changed else old["encrypted_token"]
+            if headers_changed:
+                encrypted_headers, header_names = headers_value(payload, settings)
+            else:
+                encrypted_headers = old.get("encrypted_headers")
+                header_names = list(old.get("header_names") or [])
             row = await fetch_one(
                 conn,
                 "UPDATE control_mcp_servers SET display_name=%s,url=%s,enabled=%s,encrypted_token=%s,"
+                "encrypted_headers=%s,header_names=%s,timeout_seconds=%s,forward_user_context=%s,"
+                "default_mapped_username=%s,user_mappings=%s,"
                 "connection_version=connection_version+%s,updated_at=now() WHERE id=%s RETURNING *",
-                (payload.display_name, url, payload.enabled, encrypted, int(changed), server_id),
+                (
+                    payload.display_name,
+                    url,
+                    payload.enabled,
+                    encrypted,
+                    encrypted_headers,
+                    header_names,
+                    payload.timeout_seconds,
+                    payload.forward_user_context,
+                    default_mapped,
+                    Jsonb(mappings),
+                    int(changed),
+                    server_id,
+                ),
             )
             if changed:
                 await conn.execute(

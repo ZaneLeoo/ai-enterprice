@@ -48,9 +48,12 @@ export function applyRunEvents(run: Run | null, runId: string, events: RunEvent[
           ? (event.data.text ?? current.output)
           : current.output + (event.kind === "message.delta" ? (event.data.text ?? "") : ""),
       status:
-        event.kind === "question.required"
+        event.kind === "question.required" || event.kind === "confirmation.required"
           ? "waiting_input"
-          : (event.kind === "question.completed" || event.kind === "question.cancelled") &&
+          : (event.kind === "question.completed" ||
+                event.kind === "question.cancelled" ||
+                event.kind === "confirmation.completed" ||
+                event.kind === "confirmation.cancelled") &&
               current.status === "waiting_input"
             ? "running"
             : event.kind === "run.queued" ||

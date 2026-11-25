@@ -12,7 +12,7 @@ from mcp.types import CallToolResult, TextContent
 from eap_api.control_errors import ControlError
 from eap_api.control_tools import ToolSpec, VersionRef
 from eap_api.knowledge_contract import KNOWLEDGE_MCP_URL, KNOWLEDGE_TOOL_ID
-from eap_api.mcp_catalog import McpConnection
+from eap_api.mcp_catalog import McpConnection, McpUserContext
 from eap_api.runtime_bindings import remote_tool
 from eap_api.store import Identity
 
@@ -39,7 +39,9 @@ def test_registered_mcp_target_schema_and_last_moment_disable(
             return CallToolResult(content=[TextContent(type="text", text='{"record":"ok"}')])
 
     @asynccontextmanager
-    async def session(actual: McpConnection) -> AsyncGenerator[Any]:
+    async def session(
+        actual: McpConnection, *, user_context: McpUserContext | None = None
+    ) -> AsyncGenerator[Any]:
         assert actual == target
         yield Client()
 
@@ -98,7 +100,9 @@ def test_remote_mcp_scope_fields_are_server_owned(monkeypatch: pytest.MonkeyPatc
             return CallToolResult(content=[TextContent(type="text", text="ok")])
 
     @asynccontextmanager
-    async def session(actual: McpConnection) -> AsyncGenerator[Any]:
+    async def session(
+        actual: McpConnection, *, user_context: McpUserContext | None = None
+    ) -> AsyncGenerator[Any]:
         assert actual == target
         yield Client()
 
@@ -149,7 +153,9 @@ def test_knowledge_runtime_ticket_is_hidden_and_injected(monkeypatch: pytest.Mon
             return CallToolResult(content=[TextContent(type="text", text="ok")])
 
     @asynccontextmanager
-    async def session(_target: McpConnection) -> AsyncGenerator[Any]:
+    async def session(
+        _target: McpConnection, *, user_context: McpUserContext | None = None
+    ) -> AsyncGenerator[Any]:
         yield Client()
 
     async def remote(_client: Any, _target: McpConnection) -> dict[str, ToolSpec]:
@@ -310,7 +316,9 @@ def test_multi_kb_knowledge_search_respects_mcp_budget_and_cites_all_kbs(
     captured_texts: list[str] = []
 
     @asynccontextmanager
-    async def in_memory_session(actual: McpConnection) -> AsyncGenerator[Any]:
+    async def in_memory_session(
+        actual: McpConnection, *, user_context: McpUserContext | None = None
+    ) -> AsyncGenerator[Any]:
         assert actual == target
         async with Client(mcp_knowledge.server) as client:
             original_call_tool = client.call_tool

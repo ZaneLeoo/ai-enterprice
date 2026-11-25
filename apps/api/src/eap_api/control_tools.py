@@ -13,6 +13,12 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from eap_api.admin_auth import ADMIN_PATH, require_admin
+from eap_api.confirmation_contract import (
+    TOOL_NAME as CONFIRMATION_TOOL_NAME,
+)
+from eap_api.confirmation_contract import (
+    ConfirmActionResult,
+)
 from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_models import Label
@@ -150,6 +156,7 @@ BUILTIN_LABELS = {
     "create_presentation": "生成 PowerPoint 幻灯片",
     "run_python": "Python 数据分析沙箱",
     "ask_user_question": "向用户提问",
+    "confirm_action": "业务单据确认",
     "write_todos": "更新任务清单",
     **WORKSPACE_TOOL_LABELS,
 }
@@ -164,6 +171,7 @@ BUILTIN_ICONS: dict[str, str] = {
     "create_presentation": "Presentation",
     "run_python": "CodeXml",
     "ask_user_question": "MessageCircleQuestion",
+    "confirm_action": "FileCheck2",
     "write_todos": "ListTodo",
     "local_workspace": "FolderOpen",
     "workspace_list": "FolderOpen",
@@ -184,6 +192,7 @@ BUILTIN_CONTRACTS = {
     "create_presentation": "artifact:1",
     "run_python": "sandbox:1",
     "ask_user_question": "code:user_input:1",
+    "confirm_action": "code:user_confirmation:1",
     "write_todos": "code:session_state:1",
     "local_workspace": "workspace:1",
 }
@@ -206,6 +215,8 @@ def builtin_spec(tool: BaseTool) -> ToolSpec:
         output_schema=(
             (TodoListInput if tool.name == "write_todos" else QuestionResult).model_json_schema()
             if tool.name in INTERACTION_NAMES
+            else ConfirmActionResult.model_json_schema()
+            if tool.name == CONFIRMATION_TOOL_NAME
             else None
         ),
         contract=BUILTIN_CONTRACTS[tool.name],

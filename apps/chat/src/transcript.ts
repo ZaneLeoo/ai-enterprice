@@ -3,6 +3,7 @@ import type { ToolEventData } from "@eap/contracts";
 import {
   isActive,
   type ChatMessage,
+  type ConfirmationRequest,
   type FeedbackRating,
   type MessageFeedback,
   type QuestionRequest,
@@ -66,6 +67,7 @@ function assistantParts(
   let hasTool = false;
   const sourceParts = new Map<string, Part>();
   const questionTools = new Map<string, string>();
+  const confirmationTools = new Map<string, string>();
   function componentRefs(value: unknown): UiComponentRef[] | undefined {
     if (!Array.isArray(value)) return undefined;
     const refs = value.filter(
@@ -161,6 +163,7 @@ function assistantParts(
           webPreviews?: ReturnType<typeof webPreviews>;
           meta?: Record<string, unknown>;
           question?: QuestionRequest;
+          confirmation?: ConfirmationRequest;
           workspaceChange?: WorkspaceFileChange;
           sandboxExecution?: SandboxExecutionReceipt;
         };
@@ -210,6 +213,10 @@ function assistantParts(
             priorArtifact.question?.status === "pending"
               ? { question: { ...priorArtifact.question, status: "inactive" } }
               : {}),
+            ...((failed || kind === "tool.cancelled") &&
+            priorArtifact.confirmation?.status === "pending"
+              ? { confirmation: { ...priorArtifact.confirmation, status: "inactive" } }
+              : {}),
             ...(matchedSources.length
               ? { sources: matchedSources }
               : priorArtifact.sources
@@ -240,7 +247,8 @@ function assistantParts(
       const tool = parts[indexes.get(`tool:${id}`)!];
       entries[`tool-call:${id}`] = {
         kind:
-          tool?.type === "tool-call" && tool.toolName === "ask_user_question"
+          tool?.type === "tool-call" &&
+          (tool.toolName === "ask_user_question" || tool.toolName === "confirm_action")
             ? "attention"
             : "tool",
         label: entries[`tool-call:${id}`]?.label ?? toolActivityLabel(data),
@@ -294,19 +302,89 @@ function assistantParts(
         };
       });
       entries[`tool-call:${id}`] = { kind: "attention", label: "补充信息", subkind: "tool" };
+    } else if (
+      (kind === "confirmation.required" ||
+        kind === "confirmation.completed" ||
+        kind === "confirmation.cancelled") &&
+      data.confirmation_id
+    ) {
+      if (data.run_id && data.run_id !== run.id) continue;
+      const id = data.tool_call_id ?? confirmationTools.get(data.confirmation_id);
+      if (!id) continue;
+      confirmationTools.set(data.confirmation_id, id);
+      hasTool = true;
+      update(`tool:${id}`, (previous) => {
+        const prior = previous?.type === "tool-call" ? previous : undefined;
+        const priorArtifact = (prior?.artifact ?? {}) as { confirmation?: ConfirmationRequest };
+        const previousConfirmation = priorArtifact.confirmation;
+        const payload =
+          kind === "confirmation.required" ? data.payload : previousConfirmation?.payload;
+        if (!payload) {
+          return (
+            prior ?? {
+              type: "tool-call",
+              toolCallId: id,
+              toolName: "confirm_action",
+              args: {},
+              argsText: "{}",
+              artifact: priorArtifact,
+            }
+          );
+        }
+        const comment =
+          kind === "confirmation.completed" || kind === "confirmation.cancelled"
+            ? (data.comment ?? previousConfirmation?.comment)
+            : previousConfirmation?.comment;
+        const confirmation: ConfirmationRequest = {
+          confirmation_id: data.confirmation_id!,
+          run_id: run.id,
+          tool_call_id: id,
+          payload,
+          status:
+            kind === "confirmation.required"
+              ? "pending"
+              : kind === "confirmation.completed"
+                ? "confirmed"
+                : data.reason === "expired"
+                  ? "inactive"
+                  : "cancelled",
+          ...(comment ? { comment } : {}),
+        };
+        return {
+          type: "tool-call",
+          toolCallId: id,
+          toolName: "confirm_action",
+          args:
+            prior?.args ?? (payload as NonNullable<Extract<Part, { type: "tool-call" }>["args"]>),
+          argsText: prior?.argsText ?? JSON.stringify(payload),
+          artifact: { ...priorArtifact, confirmation },
+          ...(prior?.result !== undefined ? { result: prior.result } : {}),
+          ...(prior?.isError !== undefined ? { isError: prior.isError } : {}),
+        };
+      });
+      entries[`tool-call:${id}`] = { kind: "attention", label: "单据确认", subkind: "tool" };
     }
   }
   if (!isActive(run) || run.status === "cancelling" || run.id !== currentRunId) {
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
       if (part?.type === "tool-call") {
-        const artifact = part.artifact as { question?: QuestionRequest } | undefined;
-        if (artifact?.question?.status === "pending") {
+        const artifact = part.artifact as
+          { question?: QuestionRequest; confirmation?: ConfirmationRequest } | undefined;
+        if (
+          artifact?.question?.status === "pending" ||
+          artifact?.confirmation?.status === "pending"
+        ) {
           parts[i] = {
             ...part,
             artifact: {
               ...artifact,
-              question: { ...artifact.question, status: "inactive" },
+              ...(artifact.question?.status === "pending"
+                ? { question: { ...artifact.question, status: "inactive" } }
+                : {}),
+              ...(artifact.confirmation?.status === "pending"
+                ? { confirmation: { ...artifact.confirmation, status: "inactive" } }
+                : {}),
             },
           };
         }
@@ -410,19 +488,21 @@ export function createThreadMessageConverter() {
         const source = previousSources.get(part.id);
         return source && JSON.stringify(source) === JSON.stringify(part) ? source : part;
       });
-      const hasPendingQuestion = parts.some(
-        (part) =>
-          part.type === "tool-call" &&
-          (part.artifact as { question?: QuestionRequest } | undefined)?.question?.status ===
-            "pending",
-      );
+      const hasPendingInteraction = parts.some((part) => {
+        if (part.type !== "tool-call") return false;
+        const artifact = part.artifact as
+          { question?: QuestionRequest; confirmation?: ConfirmationRequest } | undefined;
+        return (
+          artifact?.question?.status === "pending" || artifact?.confirmation?.status === "pending"
+        );
+      });
       const message: ThreadMessageLike = {
         id: `run-${run.id}`,
         role: "assistant",
         createdAt: new Date(run.created_at),
         content,
         status: isActive(run)
-          ? run.status === "waiting_input" || hasPendingQuestion
+          ? run.status === "waiting_input" || hasPendingInteraction
             ? { type: "requires-action", reason: "interrupt" }
             : { type: "running" }
           : run.status === "succeeded"

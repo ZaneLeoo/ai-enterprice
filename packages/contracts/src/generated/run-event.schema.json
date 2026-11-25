@@ -16,6 +16,235 @@
       "title": "CancellingData",
       "type": "object"
     },
+    "ConfirmActionInput": {
+      "additionalProperties": false,
+      "properties": {
+        "action_type": {
+          "default": "create",
+          "enum": ["create", "review", "unreview", "update", "delete", "submit"],
+          "title": "Action Type",
+          "type": "string"
+        },
+        "cancel_label": {
+          "default": "取消",
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Cancel Label",
+          "type": "string"
+        },
+        "columns": {
+          "items": { "$ref": "#/$defs/DocumentColumn" },
+          "maxItems": 12,
+          "title": "Columns",
+          "type": "array"
+        },
+        "confirm_label": {
+          "default": "确认提交",
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Confirm Label",
+          "type": "string"
+        },
+        "document_type": {
+          "maxLength": 60,
+          "minLength": 1,
+          "title": "Document Type",
+          "type": "string"
+        },
+        "footer_totals": {
+          "items": { "$ref": "#/$defs/DocumentField" },
+          "maxItems": 6,
+          "title": "Footer Totals",
+          "type": "array"
+        },
+        "header_fields": {
+          "items": { "$ref": "#/$defs/DocumentField" },
+          "maxItems": 16,
+          "minItems": 1,
+          "title": "Header Fields",
+          "type": "array"
+        },
+        "items_title": {
+          "anyOf": [{ "maxLength": 80, "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Items Title"
+        },
+        "reference_id": {
+          "anyOf": [{ "maxLength": 120, "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Reference Id"
+        },
+        "rows": {
+          "items": {
+            "additionalProperties": {
+              "anyOf": [{ "type": "string" }, { "type": "integer" }, { "type": "number" }]
+            },
+            "type": "object"
+          },
+          "maxItems": 50,
+          "title": "Rows",
+          "type": "array"
+        },
+        "summary": {
+          "anyOf": [{ "maxLength": 500, "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Summary"
+        },
+        "tables": {
+          "items": { "$ref": "#/$defs/DocumentTable" },
+          "maxItems": 5,
+          "title": "Tables",
+          "type": "array"
+        },
+        "title": { "maxLength": 120, "minLength": 1, "title": "Title", "type": "string" },
+        "warnings": {
+          "items": { "type": "string" },
+          "maxItems": 10,
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": ["document_type", "title", "header_fields"],
+      "title": "ConfirmActionInput",
+      "type": "object"
+    },
+    "ConfirmationCancelledData": {
+      "additionalProperties": true,
+      "properties": {
+        "comment": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Comment"
+        },
+        "confirmation_id": { "title": "Confirmation Id", "type": "string" },
+        "reason": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Reason"
+        },
+        "run_id": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Run Id"
+        },
+        "tool_call_id": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Tool Call Id"
+        }
+      },
+      "required": ["confirmation_id"],
+      "title": "ConfirmationCancelledData",
+      "type": "object"
+    },
+    "ConfirmationCompletedData": {
+      "additionalProperties": true,
+      "properties": {
+        "comment": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Comment"
+        },
+        "confirmation_id": { "title": "Confirmation Id", "type": "string" },
+        "run_id": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Run Id"
+        },
+        "tool_call_id": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Tool Call Id"
+        }
+      },
+      "required": ["confirmation_id"],
+      "title": "ConfirmationCompletedData",
+      "type": "object"
+    },
+    "ConfirmationRequiredData": {
+      "additionalProperties": true,
+      "properties": {
+        "confirmation_id": { "title": "Confirmation Id", "type": "string" },
+        "payload": { "$ref": "#/$defs/ConfirmActionInput" },
+        "run_id": { "title": "Run Id", "type": "string" },
+        "tool_call_id": { "title": "Tool Call Id", "type": "string" }
+      },
+      "required": ["confirmation_id", "run_id", "tool_call_id", "payload"],
+      "title": "ConfirmationRequiredData",
+      "type": "object"
+    },
+    "DocumentColumn": {
+      "additionalProperties": false,
+      "properties": {
+        "align": {
+          "default": "start",
+          "enum": ["start", "end"],
+          "title": "Align",
+          "type": "string"
+        },
+        "key": { "pattern": "^[A-Za-z0-9_.-]{1,48}$", "title": "Key", "type": "string" },
+        "label": { "maxLength": 60, "minLength": 1, "title": "Label", "type": "string" }
+      },
+      "required": ["key", "label"],
+      "title": "DocumentColumn",
+      "type": "object"
+    },
+    "DocumentField": {
+      "additionalProperties": false,
+      "properties": {
+        "emphasis": { "default": false, "title": "Emphasis", "type": "boolean" },
+        "label": { "maxLength": 60, "minLength": 1, "title": "Label", "type": "string" },
+        "value": { "maxLength": 300, "minLength": 1, "title": "Value", "type": "string" }
+      },
+      "required": ["label", "value"],
+      "title": "DocumentField",
+      "type": "object"
+    },
+    "DocumentTable": {
+      "additionalProperties": false,
+      "properties": {
+        "columns": {
+          "items": { "$ref": "#/$defs/DocumentColumn" },
+          "maxItems": 12,
+          "minItems": 1,
+          "title": "Columns",
+          "type": "array"
+        },
+        "rows": {
+          "items": {
+            "additionalProperties": {
+              "anyOf": [{ "type": "string" }, { "type": "integer" }, { "type": "number" }]
+            },
+            "type": "object"
+          },
+          "maxItems": 50,
+          "title": "Rows",
+          "type": "array"
+        },
+        "title": { "maxLength": 80, "minLength": 1, "title": "Title", "type": "string" },
+        "totals": {
+          "items": { "$ref": "#/$defs/DocumentField" },
+          "maxItems": 6,
+          "title": "Totals",
+          "type": "array"
+        }
+      },
+      "required": ["title", "columns"],
+      "title": "DocumentTable",
+      "type": "object"
+    },
+    "EventEnvelope_Literal_cancelled___ConfirmationCancelledData_": {
+      "properties": {
+        "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
+        "data": { "$ref": "#/$defs/ConfirmationCancelledData" },
+        "kind": { "const": "confirmation.cancelled", "title": "Kind", "type": "string" },
+        "run_id": { "title": "Run Id", "type": "string" },
+        "seq": { "minimum": 1, "title": "Seq", "type": "integer" }
+      },
+      "required": ["run_id", "seq", "kind", "data", "created_at"],
+      "title": "EventEnvelope[Literal['confirmation.cancelled'], ConfirmationCancelledData]",
+      "type": "object"
+    },
     "EventEnvelope_Literal_cancelled___QuestionCancelledData_": {
       "properties": {
         "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
@@ -38,6 +267,18 @@
       },
       "required": ["run_id", "seq", "kind", "data", "created_at"],
       "title": "EventEnvelope[Literal['run.cancelling'], CancellingData]",
+      "type": "object"
+    },
+    "EventEnvelope_Literal_completed___ConfirmationCompletedData_": {
+      "properties": {
+        "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
+        "data": { "$ref": "#/$defs/ConfirmationCompletedData" },
+        "kind": { "const": "confirmation.completed", "title": "Kind", "type": "string" },
+        "run_id": { "title": "Run Id", "type": "string" },
+        "seq": { "minimum": 1, "title": "Seq", "type": "integer" }
+      },
+      "required": ["run_id", "seq", "kind", "data", "created_at"],
+      "title": "EventEnvelope[Literal['confirmation.completed'], ConfirmationCompletedData]",
       "type": "object"
     },
     "EventEnvelope_Literal_completed___MessageSegmentData_": {
@@ -118,6 +359,18 @@
       },
       "required": ["run_id", "seq", "kind", "data", "created_at"],
       "title": "EventEnvelope[Literal['run.queued'], QueuedData]",
+      "type": "object"
+    },
+    "EventEnvelope_Literal_required___ConfirmationRequiredData_": {
+      "properties": {
+        "created_at": { "format": "date-time", "title": "Created At", "type": "string" },
+        "data": { "$ref": "#/$defs/ConfirmationRequiredData" },
+        "kind": { "const": "confirmation.required", "title": "Kind", "type": "string" },
+        "run_id": { "title": "Run Id", "type": "string" },
+        "seq": { "minimum": 1, "title": "Seq", "type": "integer" }
+      },
+      "required": ["run_id", "seq", "kind", "data", "created_at"],
+      "title": "EventEnvelope[Literal['confirmation.required'], ConfirmationRequiredData]",
       "type": "object"
     },
     "EventEnvelope_Literal_required___QuestionRequiredData_": {
@@ -703,6 +956,9 @@
   },
   "discriminator": {
     "mapping": {
+      "confirmation.cancelled": "#/$defs/EventEnvelope_Literal_cancelled___ConfirmationCancelledData_",
+      "confirmation.completed": "#/$defs/EventEnvelope_Literal_completed___ConfirmationCompletedData_",
+      "confirmation.required": "#/$defs/EventEnvelope_Literal_required___ConfirmationRequiredData_",
       "message.completed": "#/$defs/EventEnvelope_Literal_delta__completed___MessageData_",
       "message.delta": "#/$defs/EventEnvelope_Literal_delta__completed___MessageData_",
       "message.segment.completed": "#/$defs/EventEnvelope_Literal_completed___MessageSegmentData_",
@@ -734,6 +990,9 @@
     { "$ref": "#/$defs/EventEnvelope_Literal_completed__failed__cancelled___ToolData_" },
     { "$ref": "#/$defs/EventEnvelope_Literal_required___QuestionRequiredData_" },
     { "$ref": "#/$defs/EventEnvelope_Literal_completed___QuestionCompletedData_" },
-    { "$ref": "#/$defs/EventEnvelope_Literal_cancelled___QuestionCancelledData_" }
+    { "$ref": "#/$defs/EventEnvelope_Literal_cancelled___QuestionCancelledData_" },
+    { "$ref": "#/$defs/EventEnvelope_Literal_required___ConfirmationRequiredData_" },
+    { "$ref": "#/$defs/EventEnvelope_Literal_completed___ConfirmationCompletedData_" },
+    { "$ref": "#/$defs/EventEnvelope_Literal_cancelled___ConfirmationCancelledData_" }
   ]
 }

@@ -15,7 +15,7 @@ type ChartSeriesInput = {
 };
 
 export type GenerativeChartProps = {
-  variant: "area" | "line" | "bar" | "sparkline";
+  variant: "area" | "line" | "bar" | "sparkline" | "pie";
   data?: ChartDataPoint[] | undefined;
   series?: ChartSeriesInput[] | undefined;
   stacked?: boolean | undefined;
@@ -382,6 +382,182 @@ function prefersReducedMotion(): boolean {
   );
 }
 
+const PIE_CENTER = 60;
+const PIE_OUTER_R = 48;
+const PIE_INNER_R = 29;
+
+function donutArcPath(startAngle: number, endAngle: number): string {
+  const x1 = PIE_CENTER + PIE_OUTER_R * Math.cos(startAngle);
+  const y1 = PIE_CENTER + PIE_OUTER_R * Math.sin(startAngle);
+  const x2 = PIE_CENTER + PIE_OUTER_R * Math.cos(endAngle);
+  const y2 = PIE_CENTER + PIE_OUTER_R * Math.sin(endAngle);
+  const x3 = PIE_CENTER + PIE_INNER_R * Math.cos(endAngle);
+  const y3 = PIE_CENTER + PIE_INNER_R * Math.sin(endAngle);
+  const x4 = PIE_CENTER + PIE_INNER_R * Math.cos(startAngle);
+  const y4 = PIE_CENTER + PIE_INNER_R * Math.sin(startAngle);
+  const largeArc = endAngle - startAngle > Math.PI ? 1 : 0;
+  return [
+    `M ${x1.toFixed(3)} ${y1.toFixed(3)}`,
+    `A ${PIE_OUTER_R} ${PIE_OUTER_R} 0 ${largeArc} 1 ${x2.toFixed(3)} ${y2.toFixed(3)}`,
+    `L ${x3.toFixed(3)} ${y3.toFixed(3)}`,
+    `A ${PIE_INNER_R} ${PIE_INNER_R} 0 ${largeArc} 0 ${x4.toFixed(3)} ${y4.toFixed(3)}`,
+    "Z",
+  ].join(" ");
+}
+
+function formatPercent(value: number, total: number): string {
+  if (total <= 0) return "0%";
+  const pct = (value / total) * 100;
+  return `${pct >= 10 || Number.isInteger(pct) ? pct.toFixed(1).replace(/\.0$/, "") : pct.toFixed(1)}%`;
+}
+
+function buildPieGeometries(
+  positiveSlices: Array<{ index: number; label: string; value: number }>,
+  total: number,
+) {
+  let cursor = -Math.PI / 2;
+  return positiveSlices.map((slice) => {
+    const angle = total > 0 ? (slice.value / total) * Math.PI * 2 : 0;
+    const startAngle = cursor;
+    const endAngle = cursor + angle;
+    cursor = endAngle;
+    return {
+      ...slice,
+      startAngle,
+      endAngle,
+      isFullCircle: positiveSlices.length === 1 || angle >= Math.PI * 2 - 1e-4,
+    };
+  });
+}
+
+function PieChartView({
+  points,
+  showLegend,
+}: {
+  points: ChartDataPoint[];
+  showLegend: boolean | undefined;
+}) {
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const slices = points.map((point, index) => ({
+    index,
+    label:
+      typeof point.label === "string" && point.label.trim() ? point.label : `项目 ${index + 1}`,
+    value: Math.max(0, clampValue(point.value)),
+  }));
+  const total = slices.reduce((sum, item) => sum + item.value, 0);
+  const positiveSlices = slices.filter((item) => item.value > 0);
+  const geometries = buildPieGeometries(positiveSlices, total);
+
+  const activeSlice =
+    activeIndex !== null ? (slices.find((item) => item.index === activeIndex) ?? null) : null;
+  const centerValue = activeSlice ? formatPercent(activeSlice.value, total) : formatTick(total);
+  const centerCaption = activeSlice
+    ? activeSlice.label.length > 7
+      ? `${activeSlice.label.slice(0, 6)}…`
+      : activeSlice.label
+    : "总计";
+
+  return (
+    <div data-aui="chart-pie-frame">
+      <div data-aui="chart-pie-canvas">
+        <svg
+          data-aui="chart"
+          data-aui-variant="pie"
+          role="img"
+          aria-label={`pie chart with ${slices.length} slices`}
+          viewBox="0 0 120 120"
+        >
+          {geometries.map((slice) => {
+            const isActive = activeIndex === slice.index;
+            const isDimmed = activeIndex !== null && !isActive;
+            const pct = formatPercent(slice.value, total);
+            return (
+              <g
+                key={slice.index}
+                data-aui="chart-pie-slice"
+                data-aui-series={slice.index % 8}
+                data-active={isActive ? "true" : undefined}
+                data-dimmed={isDimmed ? "true" : undefined}
+                tabIndex={0}
+                role="graphics-symbol"
+                aria-label={`${slice.label}: ${formatTick(slice.value)} (${pct})`}
+                onMouseEnter={() => setActiveIndex(slice.index)}
+                onMouseLeave={() => setActiveIndex((prev) => (prev === slice.index ? null : prev))}
+                onFocus={() => setActiveIndex(slice.index)}
+                onBlur={() => setActiveIndex((prev) => (prev === slice.index ? null : prev))}
+              >
+                {slice.isFullCircle ? (
+                  <circle
+                    cx={PIE_CENTER}
+                    cy={PIE_CENTER}
+                    r={(PIE_OUTER_R + PIE_INNER_R) / 2}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={PIE_OUTER_R - PIE_INNER_R}
+                  />
+                ) : (
+                  <path
+                    d={donutArcPath(slice.startAngle, slice.endAngle)}
+                    fill="currentColor"
+                    stroke="var(--card)"
+                    strokeWidth={1.5}
+                    strokeLinejoin="round"
+                  />
+                )}
+                <title>{`${slice.label}: ${formatTick(slice.value)} (${pct})`}</title>
+              </g>
+            );
+          })}
+          <text
+            x={PIE_CENTER}
+            y={PIE_CENTER - 2}
+            textAnchor="middle"
+            dominantBaseline="central"
+            data-aui="chart-pie-center-value"
+          >
+            {centerValue}
+          </text>
+          <text
+            x={PIE_CENTER}
+            y={PIE_CENTER + 12}
+            textAnchor="middle"
+            dominantBaseline="central"
+            data-aui="chart-pie-center-label"
+          >
+            {centerCaption}
+          </text>
+        </svg>
+      </div>
+      {showLegend !== false ? (
+        <div data-aui="chart-pie-legend" role="list">
+          {slices.map((slice) => {
+            const isActive = activeIndex === slice.index;
+            const pct = formatPercent(slice.value, total);
+            return (
+              <div
+                key={slice.index}
+                role="listitem"
+                data-aui="chart-pie-legend-row"
+                data-aui-series={slice.index % 8}
+                data-active={isActive ? "true" : undefined}
+                onMouseEnter={() => setActiveIndex(slice.index)}
+                onMouseLeave={() => setActiveIndex((prev) => (prev === slice.index ? null : prev))}
+              >
+                <span data-aui="chart-legend-swatch" />
+                <span data-aui="chart-pie-legend-label" title={slice.label}>
+                  {slice.label}
+                </span>
+                <span data-aui="chart-pie-legend-value">{formatTick(slice.value)}</span>
+                <span data-aui="chart-pie-legend-pct">{pct}</span>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function GenerativeChart({
   variant,
   data,
@@ -398,7 +574,7 @@ export function GenerativeChart({
   const [replaySeed, setReplaySeed] = useState(0);
 
   useEffect(() => {
-    if (count <= 1 || prefersReducedMotion()) {
+    if (variant === "pie" || count <= 1 || prefersReducedMotion()) {
       return;
     }
     const stepMs = Math.max(22, Math.min(48, Math.round(520 / count)));
@@ -412,7 +588,17 @@ export function GenerativeChart({
       });
     }, stepMs);
     return () => window.clearInterval(timer);
-  }, [count, replaySeed]);
+  }, [variant, count, replaySeed]);
+
+  if (variant === "pie") {
+    const piePoints =
+      Array.isArray(data) && data.length > 0
+        ? data
+        : Array.isArray(series?.[0]?.data)
+          ? series[0].data
+          : [];
+    return <PieChartView points={piePoints} showLegend={showLegend} />;
+  }
 
   const effectiveVisible = Math.min(Math.max(visibleCount, count > 0 ? 1 : 0), count);
   const stackedScale = Boolean(stacked) && (variant === "bar" || variant === "area");

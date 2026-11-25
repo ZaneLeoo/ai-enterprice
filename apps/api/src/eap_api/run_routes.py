@@ -13,11 +13,13 @@ from starlette.responses import StreamingResponse
 
 from eap_api.admin_auth import check_origin
 from eap_api.chat_contract import (
+    ConfirmationDecisionResponse,
     QuestionAnswerResponse,
     RunEvent,
     RunView,
     run_event_adapter,
 )
+from eap_api.confirmation_contract import ConfirmationDecision
 from eap_api.control_errors import ControlError
 from eap_api.identity_auth import PrincipalDep, get_principal
 from eap_api.interaction_contract import QuestionAnswer
@@ -87,6 +89,33 @@ async def question_answer(
     run = await manager.runs.get(row["run_id"], principal.identity)
     await ensure_session_access(manager.store, principal, run["session_id"])
     return await manager.answer(principal.identity, str(question_id), payload, idempotency_key)
+
+
+@router.post("/confirmations/{confirmation_id}/decide", response_model=ConfirmationDecisionResponse)
+async def confirmation_decide(
+    confirmation_id: UUID,
+    payload: ConfirmationDecision,
+    request: Request,
+    manager: ManagerDep,
+    principal: PrincipalDep,
+    idempotency_key: Annotated[
+        str, Header(min_length=8, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    ],
+) -> dict[str, Any]:
+    check_origin(request)
+    from eap_api.control_db import fetch_one
+
+    async with manager.store.pool.connection() as conn:
+        row = await fetch_one(
+            conn,
+            "SELECT run_id FROM action_confirmations WHERE id=%s AND tenant_id=%s AND user_id=%s",
+            (str(confirmation_id), principal.identity.tenant_id, principal.identity.user_id),
+        )
+    if row is None:
+        raise StoreError("confirmation_not_found", 404)
+    run = await manager.runs.get(row["run_id"], principal.identity)
+    await ensure_session_access(manager.store, principal, run["session_id"])
+    return await manager.decide(principal.identity, str(confirmation_id), payload, idempotency_key)
 
 
 @router.post("/sessions/{session_id}/runs", status_code=202, response_model=RunView)

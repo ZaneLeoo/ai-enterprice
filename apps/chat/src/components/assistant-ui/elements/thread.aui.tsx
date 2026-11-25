@@ -118,6 +118,7 @@ function needsAttention(part: PartState) {
   return (
     part.type === "tool-call" &&
     (part.toolName === "ask_user_question" ||
+      part.toolName === "confirm_action" ||
       part.status.type === "requires-action" ||
       (part.approval && !part.approval.isAutomatic) ||
       part.interrupt)

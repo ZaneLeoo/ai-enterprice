@@ -10,6 +10,12 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from eap_api.admin_auth import ADMIN_PATH, require_admin
+from eap_api.confirmation_contract import (
+    COMPONENT_ID as CONFIRMATION_COMPONENT_ID,
+)
+from eap_api.confirmation_contract import (
+    ConfirmActionInput,
+)
 from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_models import Label
@@ -146,12 +152,25 @@ COMPONENT_SEEDS: tuple[tuple[str, str, str, str, str, ComponentManifest], ...] =
         "generative_ui",
         "Generative UI Vocabulary",
         "assistant-ui",
-        "assistant-ui 官方 Generative UI 组件词表（支持 Chart 折线/柱状/面积图、Table、Fact、Card、Timeline、Steps、Tabs 等组合展示）。",
+        "assistant-ui 官方 Generative UI 组件词表（支持 Chart 折线/柱状/面积/饼图、Table、Fact、Card、Timeline、Steps、Tabs 等组合展示）。",
         ComponentManifest(
             renderer_key="assistant-ui.generative-ui",
             source_package="@assistant-ui/generative-ui",
             interactive=False,
             data_schema=present_parameters(),
+        ),
+    ),
+    (
+        CONFIRMATION_COMPONENT_ID,
+        "business_action_card",
+        "业务单据确认卡片",
+        "eap",
+        "EAP 业务单据确认卡片组件，用于创建、审核、弃审、变更或删除单据前展示表头、明细列表、汇总与校验提醒并等待用户确认。",
+        ComponentManifest(
+            renderer_key="eap.business-action-card",
+            source_package="@eap/ui-components",
+            interactive=True,
+            data_schema=ConfirmActionInput.model_json_schema(),
         ),
     ),
     (

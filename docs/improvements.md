@@ -1402,4 +1402,23 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 - **验证**：
   - **离线门禁**：验证 `pnpm brand:sync` 与 `pnpm brand:check` 字节级幂等；全量 `pnpm check` 通过。
   - **本地容器与实时浏览器实测**：重建 `chat` 与 `admin` 容器，在 `http://127.0.0.1:8081/`（登录页、浅色与深色主界面侧栏、左下角下载悬浮卡笔记本 Dock）和 `http://127.0.0.1:8080/`（管理后台登录页）完成全页面截图验收，无旧图标残留、0 控制台报错、0 异常资源请求。单源基建与首版莫比乌斯图标提交为 `1aa4cf0`。
-  - **第二轮单源切换蓝底 `QH` Logo 验证**：按负责人要求将 `assets/brand/logo.png` 替换为去暗纹无损适配的蓝底绿 `Q` + 白色 `QH` 圆角方标并执行 `pnpm brand:sync` / `pnpm brand:check`（仅修改 1 个主图文件即同步全部 6 端图标），重建本地 `chat` 与 `admin` 容器后校验 HTTP 静态文件 SHA-256 一致并在 `http://127.0.0.1:8080/` 与 `http://127.0.0.1:8081/`（浅色/深色与下载悬浮卡）完成实时浏览器验收。切换提交可通过 `git log -1 --oneline -- assets/brand/logo.png` 查询。
+  - **第二轮单源切换蓝底 `QH` Logo 验证**：按负责人要求将 `assets/brand/logo.png` 替换为去暗纹无损适配的蓝底绿 `Q` + 白色 `QH` 圆角方标并执行 `pnpm brand:sync` / `pnpm brand:check`（仅修改 1 个主图文件即同步全部 6 端图标），重建本地 `chat` 与 `admin` 容器后校验 HTTP 静态文件 SHA-256 一致并在 `http://127.0.0.1:8080/` 与 `http://127.0.0.1:8081/`（浅色/深色与下载悬浮卡）完成实时浏览器验收。切换提交为 `22bdc43`。
+
+## IMP-131 MCP 自定义请求头/用户映射、Generative UI 饼图变体、通用业务单据确认卡片与首批业务智能体迁移
+
+2026-11-25，围绕 Dify 业务智能体向 EAP 迁移的首批目标（`myAgent` 对接 `dev-mcp`、`ys-agent` 对接 `ys-mcp`，舍弃旧 OpenAPI / SQL 查询 / 自动化按钮 / 旧知识库），补齐三项平台级通用能力并在本地 `eap-dev` 完成注册与实时验收：
+
+1. **MCP 加密自定义请求头、超时控制与管理后台用户映射（`0051_mcp_headers_user_mapping` + `mcp_catalog.py` / `control_mcp.py` / `identity.py` / `identity_admin.py` / `runtime_bindings.py` / `run_manager.py` / `UsersPanel.tsx` / `McpPanel.tsx` / `catalog.ts`）**：
+   - `control_mcp_servers` 新增 `encrypted_headers`、`header_names`、`timeout_seconds`（5–120s，默认 30s）、`forward_user_context`、`default_mapped_username` 与 `user_mappings`；严格拒绝保留头、`Authorization` 与伪造 `X-EAP-*`/`X-Forwarded-*` 头，并在开启 `forward_user_context` 时自动透传 `X-EAP-Username` / `X-EAP-User-Id` / `X-EAP-Tenant-Id`、同时从模型可见 Schema 中剥离非必填 `agent_context_id`；
+   - `identity_users` 新增 `external_username`，映射用户名解析遵循 `MCP user_mappings > 用户 external_username > MCP default_mapped_username > EAP username` 四级优先级；Admin 人员管理页与 MCP「请求头 / 配置」页签同步提供配置界面。
+2. **官方 Generative UI 扩展 `pie` 饼图/环形图变体（`generative_ui.py` / `tools.py` / `control_ui_components.py` / `present-schema.ts` / `generative-chart.tsx` / `generative-ui.tsx` / `styles.css`）**：
+   - 在 `assistant-ui:generative-ui`（自动发布 v4，前端允许集合升至 `[1, 2, 3, 4]`）与 `builtin:present` 中增加 `Chart.variant="pie"`（严格要求非负数值且总和 > 0）；
+   - 前端扩展 `styledGenerativeUILibrary` 的 Chart Zod 枚举并在 `generative-chart.tsx` 内以纯 SVG 环形图 + 8 色主题色板 + 悬浮高亮/中心总计与百分比读数 + 对齐图例实现（处理单切片 100% 整环，适配浅/深色与减弱动效）。
+3. **通用受管业务单据确认卡片（`0052_action_confirmations` + `confirmation_contract.py` / `confirmations.py` / `control_ui_components.py` / `control_tools.py` / `agent_runtime.py` / `chat_contract.py` / `run_store.py` / `run_routes.py` / `run_manager.py` / `business-action-card.tsx` / `confirmation-tool.aui.tsx` / `question-tool.aui.tsx` / `thread.aui.tsx` / `transcript.ts` / `useConversation.ts` / `App.tsx`）**：
+   - 明确交互边界：`builtin:ask_user_question` 专注向用户追问缺失参数与消歧；新增受管组件 `eap:business-action-card`（v1）与内置工具 `builtin:confirm_action`（由 UI 组件门控、禁止并行混合调用、定时任务自动过滤）专责创建/审核/弃审/变更/删除/提交业务单据的展示与确认；
+   - 新增持久化表 `action_confirmations`、SSE 事件 `confirmation.required / completed / cancelled` 与幂等决策接口 `POST /api/v1/confirmations/{confirmation_id}/decide`，复用 LangGraph `interrupt` 暂停与恢复闭环、600s 过期清理与脱敏过滤；
+   - 通用 Schema 覆盖**单表**（仅 `header_fields`）、**主子表**（`header_fields` + `columns`/`rows`）与**一主多子表**（`tables` 多页签，2–5 个子表各自带行数徽标与可选小计），并配齐总合计栏、校验警告条、备注输入框、底部确认等待提示及提交后的不可变审计回执。
+
+- **验证**：
+  - **离线门禁**：重新生成 `@eap/contracts`；新增 `test_mcp_headers_and_mapping.py`、`test_confirmations.py`、`business-action-card.test.tsx` 并扩展 `test_present.py`、`present-schema.test.ts` 与 `test_ui_components.py`；全量 `pnpm check` 退出码 `0`（契约、品牌图标、ESLint 0 警告、Prettier、TypeScript strict、Vitest 28 文件 / **156 项**、桌面 **7 项**、Ruff、Pyright strict 0 错、API pytest **571 项**）。
+  - **本地 `eap-dev` 部署、真实 MCP 注册与实时浏览器验收**：重建 `api`/`worker`/`admin`/`chat` 并自动迁移至 `0052_action_confirmations`（联调中同步修正了迁移 `0051` 版本号超出 Alembic 32 字符上限的问题）；配置本地 `.env` `EAP_MCP_ALLOWED_URLS` 并实测发现/确认 **`dev-mcp`**（`qihao-mcp2` 14 工具）与 **`ys-mcp`**（`ys-mcp-server` 22 工具），创建发布默认模型为 `硅基流动 · DeepSeek-V4.1-Flash` 的 **`myAgent` v1** 与 **`ys-agent` v1**（并刷新 `通用Agent` 至 v14）；在实时浏览器（`http://127.0.0.1:8081/` 与 `http://127.0.0.1:8080/`）通过真实模型完成 `pie` 饼图交互渲染与多页签采购订单确认卡片（`物料明细 2` / `付款计划 2` 切换 → 填备注确认 → 转为不可变「已确认」回执并恢复完成）端到端验收，0 控制台报错、0 HTTP 4xx/5xx。注：远端业务 MCP 服务（`C:\Work\Code` 下 Java 仓库）接受 `X-EAP-Username` 透传的兼容分支尚未改动，真实 ERP 业务工具调用待后续按负责人安排联动完成；本轮提交可通过 `git log -1 --oneline -- apps/api/migrations/versions/0052_action_confirmations.py` 查询。

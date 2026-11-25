@@ -5,7 +5,7 @@ import json
 import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import urlsplit
 
@@ -43,11 +43,24 @@ RESERVED = {
 
 
 @dataclass(frozen=True)
+class McpUserContext:
+    tenant_id: str
+    user_id: str
+    username: str
+    external_username: str | None = None
+
+
+@dataclass(frozen=True)
 class McpConnection:
     id: str
     url: str
     version: int
     token: SecretStr | None = None
+    headers: dict[str, str] = field(default_factory=lambda: dict[str, str]())
+    timeout_seconds: int = 30
+    forward_user_context: bool = False
+    default_mapped_username: str | None = None
+    user_mappings: dict[str, str] = field(default_factory=lambda: dict[str, str]())
 
 
 @dataclass(frozen=True)
@@ -82,25 +95,86 @@ def approved_url(url: str, settings: Settings) -> str:
     return url
 
 
+def _decrypt_headers(raw: bytes | None, settings: Settings) -> dict[str, str]:
+    if not raw:
+        return {}
+    decoded = json.loads(unseal(settings, raw).get_secret_value())
+    if not isinstance(decoded, dict):
+        raise ControlError(503, "credential_unavailable", "自定义请求头凭据损坏，请重新保存。")
+    result: dict[str, str] = {}
+    for key, value in cast(dict[Any, Any], decoded).items():
+        if isinstance(key, str) and isinstance(value, str):
+            result[key] = value
+    return result
+
+
+def resolve_mapped_username(target: McpConnection, user_context: McpUserContext) -> str:
+    mapped = target.user_mappings.get(user_context.username)
+    if mapped and mapped.strip():
+        return mapped.strip()
+    if user_context.external_username and user_context.external_username.strip():
+        return user_context.external_username.strip()
+    if target.default_mapped_username and target.default_mapped_username.strip():
+        return target.default_mapped_username.strip()
+    return user_context.username
+
+
 def connection(row: dict[str, Any], settings: Settings) -> McpConnection:
+    raw_mappings = row.get("user_mappings")
+    mappings: dict[str, str] = {}
+    if isinstance(raw_mappings, dict):
+        for k, v in cast(dict[Any, Any], raw_mappings).items():
+            if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip():
+                mappings[k.strip()] = v.strip()
+    timeout_raw = row.get("timeout_seconds")
+    timeout_seconds = (
+        int(timeout_raw) if isinstance(timeout_raw, int) and 5 <= timeout_raw <= 120 else 30
+    )
+    default_mapped = row.get("default_mapped_username")
     return McpConnection(
         id=row["id"],
         url=approved_url(row["url"], settings),
         version=row["connection_version"],
         token=unseal(settings, row["encrypted_token"]) if row["encrypted_token"] else None,
+        headers=_decrypt_headers(row.get("encrypted_headers"), settings),
+        timeout_seconds=timeout_seconds,
+        forward_user_context=bool(row.get("forward_user_context", False)),
+        default_mapped_username=str(default_mapped).strip()
+        if isinstance(default_mapped, str) and default_mapped.strip()
+        else None,
+        user_mappings=mappings,
     )
 
 
+def build_mcp_headers(
+    target: McpConnection, user_context: McpUserContext | None = None
+) -> dict[str, str]:
+    headers = dict(target.headers)
+    if target.token:
+        headers["Authorization"] = f"Bearer {target.token.get_secret_value()}"
+    if target.forward_user_context and user_context is not None:
+        headers["X-EAP-Username"] = resolve_mapped_username(target, user_context)
+        headers["X-EAP-User-Id"] = user_context.user_id
+        headers["X-EAP-Tenant-Id"] = user_context.tenant_id
+    return headers
+
+
 @asynccontextmanager
-async def mcp_session(target: McpConnection) -> AsyncGenerator[Client]:
+async def mcp_session(
+    target: McpConnection, *, user_context: McpUserContext | None = None
+) -> AsyncGenerator[Client]:
     url = httpx2.URL(target.url)
 
     async def keep_endpoint(request: httpx2.Request) -> None:
         if request.url != url:
             raise ValueError("MCP endpoint redirects are not allowed")
 
-    headers = {"Authorization": f"Bearer {target.token.get_secret_value()}"} if target.token else {}
-    timeout = 55 if target.url == KNOWLEDGE_MCP_URL else 12
+    headers = build_mcp_headers(target, user_context)
+    timeout = (
+        max(55, target.timeout_seconds)
+        if target.url == KNOWLEDGE_MCP_URL
+        else target.timeout_seconds
+    )
     try:
         async with (
             asyncio.timeout(timeout),

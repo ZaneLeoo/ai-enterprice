@@ -8,6 +8,7 @@ from decimal import Decimal, DecimalException, localcontext
 from langchain_core.tools import BaseTool, tool
 
 from eap_api.artifact_contract import SubmitArtifact, office_tools
+from eap_api.confirmation_contract import RequestConfirmation, confirm_action_tool
 from eap_api.generative_ui import COMPONENT_ID, normalize_node, present_parameters
 from eap_api.interaction_contract import AskQuestion, interaction_tools
 from eap_api.model_config import ModelSettings
@@ -89,7 +90,7 @@ def present(**node: object) -> str:
     """使用 assistant-ui 官方只读词表展示图表、表格、指标、看板或时间线。
 
     参数直接为包含 _type 的根节点；组合布局使用 children 数组。Chart 使用
-    variant=line/bar/area/sparkline，及 data=[{label,value}] 或 series。
+    variant=line/bar/area/sparkline/pie，及 data=[{label,value}] 或 series。
     不执行代码或外部请求；示例数据须显式标注，业务数据须来自授权查询。
     """
     try:
@@ -107,6 +108,7 @@ def builtin_tools(
     model_settings: ModelSettings | None = None,
     artifact_submit: SubmitArtifact | None = None,
     ask_question: AskQuestion | None = None,
+    confirm_action: RequestConfirmation | None = None,
     sandbox_execute: ExecutePythonSandbox | None = None,
 ) -> list[BaseTool]:
     return [
@@ -117,5 +119,6 @@ def builtin_tools(
         *office_tools(artifact_submit),
         *sandbox_tools(sandbox_execute),
         *interaction_tools(ask_question),
+        confirm_action_tool(confirm_action),
         local_workspace_catalog_tool(),
     ]
