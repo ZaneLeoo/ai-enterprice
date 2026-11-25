@@ -13,7 +13,14 @@ function run(command, args, cwd = root) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-for (const script of ["contracts:check", "lint", "format:check", "typecheck", "test"]) {
+for (const script of [
+  "brand:check",
+  "contracts:check",
+  "lint",
+  "format:check",
+  "typecheck",
+  "test",
+]) {
   run(process.execPath, [pnpm, script]);
 }
 run(process.execPath, [pnpm, "--filter", "@eap/desktop", "test"]);

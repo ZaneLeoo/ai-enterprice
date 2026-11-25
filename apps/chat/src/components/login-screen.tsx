@@ -195,7 +195,7 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: (session: UserSession)
       <div className="h-4 shrink-0" />
 
       <main className="relative z-10 flex w-full max-w-[22.5rem] flex-col items-center py-6">
-        <BrandMark className="size-11 rounded-[12px] shadow-[0_10px_24px_-10px_rgba(25,82,230,0.55)]" />
+        <BrandMark className="size-11 rounded-[12px] shadow-[0_10px_24px_-10px_rgba(15,23,42,0.22)] dark:shadow-[0_10px_28px_-10px_rgba(0,0,0,0.55)]" />
         <h1 className="mt-4 text-[23px] leading-tight font-semibold tracking-[-0.02em]">
           登录 企好AI
         </h1>

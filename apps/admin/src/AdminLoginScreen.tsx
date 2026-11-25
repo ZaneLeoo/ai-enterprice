@@ -34,7 +34,12 @@ export function AdminLoginScreen({
         <main className="eap-login-main">
           <div className="eap-login-card">
             <div className="eap-login-head">
-              <img src="/brand-mark.png" alt="" aria-hidden="true" className="eap-login-mark" />
+              <img
+                src={`${import.meta.env.BASE_URL}brand-mark.png`}
+                alt=""
+                aria-hidden="true"
+                className="eap-login-mark"
+              />
               <Title level={1} className="eap-login-card-title">
                 企好AI 管理平台
               </Title>

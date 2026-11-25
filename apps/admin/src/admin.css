@@ -1721,7 +1721,7 @@ body {
   height: 44px;
   border-radius: 12px;
   object-fit: contain;
-  box-shadow: 0 10px 24px -10px rgba(25, 82, 230, 0.55);
+  box-shadow: 0 10px 24px -10px rgba(15, 23, 42, 0.22);
 }
 
 .eap-login-card-title {

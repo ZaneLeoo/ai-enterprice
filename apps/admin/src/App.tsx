@@ -760,7 +760,7 @@ function Console() {
               <Flex align="center" justify="space-between" style={{ paddingInline: 6 }}>
                 <Space size={10}>
                   <img
-                    src="/brand-mark.png"
+                    src={`${import.meta.env.BASE_URL}brand-mark.png`}
                     alt=""
                     aria-hidden="true"
                     style={{ width: 30, height: 30, borderRadius: 7, objectFit: "contain" }}
