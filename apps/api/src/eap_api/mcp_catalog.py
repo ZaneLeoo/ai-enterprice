@@ -186,7 +186,9 @@ async def mcp_session(
                 timeout=timeout - 2,
             ) as http,
             Client(
-                streamable_http_client(target.url, http_client=http, max_sse_event_size=128 * 1024),
+                streamable_http_client(
+                    target.url, http_client=http, max_sse_event_size=1024 * 1024
+                ),
                 read_timeout_seconds=timeout - 2,
             ) as client,
         ):
@@ -249,7 +251,7 @@ async def remote_tools(client: Client, target: McpConnection) -> dict[str, ToolS
     for _ in range(8):
         page = await client.list_tools(cursor=cursor, cache_mode="bypass")
         for tool in page.tools:
-            if tool.name in tools or len(tools) >= 100:
+            if tool.name in tools or len(tools) >= 500:
                 raise ValueError("Duplicate name or too many tools")
             tools[tool.name] = tool_spec(target, tool)
         cursor = page.next_cursor

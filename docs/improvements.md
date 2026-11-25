@@ -1421,4 +1421,16 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 
 - **验证**：
   - **离线门禁**：重新生成 `@eap/contracts`；新增 `test_mcp_headers_and_mapping.py`、`test_confirmations.py`、`business-action-card.test.tsx` 并扩展 `test_present.py`、`present-schema.test.ts` 与 `test_ui_components.py`；全量 `pnpm check` 退出码 `0`（契约、品牌图标、ESLint 0 警告、Prettier、TypeScript strict、Vitest 28 文件 / **156 项**、桌面 **7 项**、Ruff、Pyright strict 0 错、API pytest **571 项**）。
-  - **本地 `eap-dev` 部署、真实 MCP 注册与实时浏览器验收**：重建 `api`/`worker`/`admin`/`chat` 并自动迁移至 `0052_action_confirmations`（联调中同步修正了迁移 `0051` 版本号超出 Alembic 32 字符上限的问题）；配置本地 `.env` `EAP_MCP_ALLOWED_URLS` 并实测发现/确认 **`dev-mcp`**（`qihao-mcp2` 14 工具）与 **`ys-mcp`**（`ys-mcp-server` 22 工具），创建发布默认模型为 `硅基流动 · DeepSeek-V4.1-Flash` 的 **`myAgent` v1** 与 **`ys-agent` v1**（并刷新 `通用Agent` 至 v14）；在实时浏览器（`http://127.0.0.1:8081/` 与 `http://127.0.0.1:8080/`）通过真实模型完成 `pie` 饼图交互渲染与多页签采购订单确认卡片（`物料明细 2` / `付款计划 2` 切换 → 填备注确认 → 转为不可变「已确认」回执并恢复完成）端到端验收，0 控制台报错、0 HTTP 4xx/5xx。注：远端业务 MCP 服务（`C:\Work\Code` 下 Java 仓库）接受 `X-EAP-Username` 透传的兼容分支尚未改动，真实 ERP 业务工具调用待后续按负责人安排联动完成；本轮提交可通过 `git log -1 --oneline -- apps/api/migrations/versions/0052_action_confirmations.py` 查询。
+  - **本地 `eap-dev` 部署、真实 MCP 注册与实时浏览器验收**：重建 `api`/`worker`/`admin`/`chat` 并自动迁移至 `0052_action_confirmations`（联调中同步修正了迁移 `0051` 版本号超出 Alembic 32 字符上限的问题）；配置本地 `.env` `EAP_MCP_ALLOWED_URLS` 并实测发现/确认 **`dev-mcp`**（`qihao-mcp2` 14 工具）与 **`ys-mcp`**（`ys-mcp-server` 22 工具），创建发布默认模型为 `硅基流动 · DeepSeek-V4.1-Flash` 的 **`myAgent` v1** 与 **`ys-agent` v1**（并刷新 `通用Agent` 至 v14）；在实时浏览器（`http://127.0.0.1:8081/` 与 `http://127.0.0.1:8080/`）通过真实模型完成 `pie` 饼图交互渲染与多页签采购订单确认卡片（`物料明细 2` / `付款计划 2` 切换 → 填备注确认 → 转为不可变「已确认」回执并恢复完成）端到端验收，0 控制台报错、0 HTTP 4xx/5xx。提交为 `500e177`。
+
+## IMP-132 大规模企业 MCP 同步扩容、必填 `agent_context_id` 自动透传与 `myAgent`/`ys-agent` 真实线上 ERP 联调验收
+
+2026-11-25，在线上 `Dev/Backend`（`mcp2` 提交 `9ecef1eb8`）与 `ys-mcp`（提交 `f3b1670`）完成 `X-EAP-Username` 兼容回退部署后，开展本地 EAP 对接真实线上 ERP 联调时发现并即时解决两项企业级 MCP 适配问题，同时完成双业务 Agent 全链路浏览器验收：
+
+1. **放宽大型企业 MCP 目录同步边界（`apps/api/src/eap_api/mcp_catalog.py`）**：
+   - 线上 `ys-mcp` 实测已扩展至 **126 个工具**（`tools/list` SSE 事件达 **256 KB**），触发原 `max_sse_event_size=128 KiB` 与单服务 `100` 工具上限报错；将 SSE 事件上限调至 `1 MiB`、单服务工具发现上限调至 `500`，仍保持严格有界防护。
+2. **必填 `agent_context_id` 自动兼容空串透传（`apps/api/src/eap_api/runtime_bindings.py`）**：
+   - 当 MCP 开启 `forward_user_context=true` 时，无论远端工具 Schema 将 `agent_context_id` 标为可选还是必填，均从模型可见入参中剥离以防模型幻觉或追问；若远端标为必填，调用时由 EAP 自动补传 `agent_context_id=""` 通过远端 JSON Schema 校验并触发 `X-EAP-Username` 回退，使线上新增的 104 个 YS 工具及后续 `u8`/`u9` MCP 均可开箱即用。
+3. **验证与真实浏览器端到端验收**：
+   - 补充 `apps/api/tests/test_mcp_headers_and_mapping.py` 单测覆盖必填 `agent_context_id` 自动隐藏/空串注入及 `130` 工具目录发现；重建本地 `api`/`worker` 并完成 `local-user -> dylan` 映射、全量同步确认 `ys-mcp` **126 个工具**与 `ys-agent` v2 发布；
+   - 实时浏览器（`http://127.0.0.1:8081/`）逐项验收：① `myAgent`（`dev-mcp`）调通真实 `query_vendor_master_v2`（900 条）与 `query_inventory_classification_v2`（131 条）并由 `present` 表格呈现；② `ys-agent`（`ys-mcp`）全程未索要 `agent_context_id`，调通真实 `ys_purchase_order_query_list`（231 单，含 `CGDD261118000004`）与 `ys_vendor_query_list`（2,039 条）；③ 基于查得的真实供应商/物料触发 `confirm_action` 采购订单确认卡片，输入备注点击「取消」转为不可变 `已取消` 审计回执并恢复回复，未向生产 ERP 写入测试单；全程 0 控制台报错、0 HTTP 4xx/5xx。本轮提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/mcp_catalog.py` 查询。

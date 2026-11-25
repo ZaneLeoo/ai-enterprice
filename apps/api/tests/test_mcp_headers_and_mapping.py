@@ -138,3 +138,104 @@ def test_external_username_and_mapping_validation() -> None:
         normalize_external_username("bad user!")
     with pytest.raises(ControlError):
         normalized_user_mappings({"ok": "bad\nheader"})
+
+
+def test_remote_tool_hides_required_agent_context_id_and_injects_empty_string(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    from collections.abc import AsyncGenerator
+    from contextlib import asynccontextmanager
+    from typing import Any
+
+    from mcp.types import CallToolResult, TextContent
+
+    from eap_api.control_tools import ToolSpec, VersionRef
+    from eap_api.runtime_bindings import remote_tool
+    from eap_api.store import Identity
+
+    captured: list[tuple[str, dict[str, Any]]] = []
+    remote_schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "agent_context_id": {"type": "string"},
+            "page_index": {"type": "integer"},
+        },
+        "required": ["agent_context_id"],
+    }
+    spec_obj = ToolSpec(
+        description="YS query",
+        input_schema=remote_schema,
+        output_schema=None,
+        contract="connection:1",
+    )
+
+    class FakeClient:
+        async def call_tool(self, name: str, arguments: dict[str, Any]) -> CallToolResult:
+            captured.append((name, dict(arguments)))
+            return CallToolResult(
+                is_error=False,
+                structured_content={"ok": True},
+                content=[TextContent(type="text", text='{"ok": true}')],
+            )
+
+    @asynccontextmanager
+    async def fake_session(*_args: Any, **_kwargs: Any) -> AsyncGenerator[FakeClient]:
+        yield FakeClient()
+
+    async def fake_remote_tools(*_args: Any, **_kwargs: Any) -> dict[str, ToolSpec]:
+        return {"ys_asset_card_query_list": spec_obj}
+
+    async def noop_guard() -> None:
+        return None
+
+    monkeypatch.setattr("eap_api.runtime_bindings.mcp_session", fake_session)
+    monkeypatch.setattr("eap_api.runtime_bindings.remote_tools", fake_remote_tools)
+
+    target = McpConnection(
+        id="ys-1",
+        url="https://mcp.example.com/ys-mcp",
+        version=1,
+        forward_user_context=True,
+    )
+    tool = remote_tool(
+        target,
+        "ys_asset_card_query_list",
+        VersionRef(id="mcp:ys-1:ys_asset_card_query_list", version=1),
+        spec_obj.model_dump(),
+        Identity("t1", "u1"),
+        noop_guard,
+        user_context=McpUserContext("t1", "u1", "dylan", external_username="dylan"),
+    )
+    assert isinstance(tool.args_schema, dict)
+    assert "agent_context_id" not in tool.args_schema.get("properties", {})
+    assert "agent_context_id" not in tool.args_schema.get("required", [])
+
+    asyncio.run(tool.ainvoke({"page_index": 1}))
+    assert captured == [("ys_asset_card_query_list", {"page_index": 1, "agent_context_id": ""})]
+
+
+def test_remote_tools_supports_over_100_tools() -> None:
+    import asyncio
+    from types import SimpleNamespace
+    from typing import Any
+
+    from eap_api.mcp_catalog import remote_tools
+
+    fake_tools = [
+        SimpleNamespace(
+            name=f"ys_tool_{i}",
+            description=f"tool {i}",
+            input_schema={"type": "object", "properties": {}},
+            output_schema=None,
+        )
+        for i in range(130)
+    ]
+
+    class FakeClient:
+        async def list_tools(self, **_kwargs: Any) -> Any:
+            return SimpleNamespace(tools=fake_tools, next_cursor=None)
+
+    target = McpConnection(id="ys-1", url="https://mcp.example.com/ys-mcp", version=1)
+    result = asyncio.run(remote_tools(FakeClient(), target))  # type: ignore[arg-type]
+    assert len(result) == 130

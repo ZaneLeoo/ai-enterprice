@@ -163,15 +163,14 @@ def remote_tool(
     user_context: McpUserContext | None = None,
 ) -> BaseTool:
     schema = deepcopy(spec["input_schema"])
+    remote_required = set(schema.get("required", []))
     scoped_fields = {
         field for field in ("tenant_id", "user_id") if field in schema.get("properties", {})
     }
-    if (
-        target.forward_user_context
-        and "agent_context_id" in schema.get("properties", {})
-        and "agent_context_id" not in schema.get("required", [])
-    ):
+    inject_empty_agent_context_id = False
+    if target.forward_user_context and "agent_context_id" in schema.get("properties", {}):
         scoped_fields.add("agent_context_id")
+        inject_empty_agent_context_id = "agent_context_id" in remote_required
     if ref.id == KNOWLEDGE_TOOL_ID and target.url == KNOWLEDGE_MCP_URL:
         if not knowledge_ticket:
             raise ControlError(403, "knowledge_context_denied", "知识检索缺少运行凭证。")
@@ -193,6 +192,8 @@ def remote_tool(
             arguments["tenant_id"] = identity.tenant_id
         if "user_id" in scoped_fields:
             arguments["user_id"] = identity.user_id
+        if inject_empty_agent_context_id:
+            arguments["agent_context_id"] = ""
         if "context_token" in scoped_fields:
             arguments["context_token"] = knowledge_ticket
         async with mcp_session(target, user_context=user_context) as client:
