@@ -411,3 +411,127 @@ def test_remote_mcp_tool_result_limit_allows_24k_and_rejects_over_limit(
         asyncio.run(tool.ainvoke({"q": "all"}))
     assert exc_info.value.status == 502
     assert exc_info.value.code == "mcp_result_too_large"
+
+
+def test_remote_mcp_error_detail_and_schema_validation_feedback_for_llm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from typing import cast
+
+    from langchain_core.messages import ToolMessage
+    from langgraph.prebuilt.tool_node import ToolCallRequest
+
+    from eap_api.agent_runtime import AllowedToolsMiddleware
+    from eap_api.events import event_sink
+
+    target = McpConnection(
+        "external-server", "https://tools.example.test/mcp", 1, forward_user_context=True
+    )
+    spec = ToolSpec(
+        description="Validate delivery",
+        input_schema={
+            "type": "object",
+            "required": ["requestId", "lines"],
+            "properties": {
+                "agent_context_id": {"type": "string"},
+                "tenant_id": {"type": "string"},
+                "requestId": {"type": "string"},
+                "lines": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "sourceLineId": {"type": "string"},
+                            "quantity": {"type": "number"},
+                        },
+                        "additionalProperties": False,
+                    },
+                },
+            },
+            "additionalProperties": False,
+        },
+        contract="connection:1",
+    )
+
+    class ErrorClient:
+        async def call_tool(self, name: str, arguments: dict[str, Any]) -> CallToolResult:
+            return CallToolResult(
+                is_error=True,
+                content=[TextContent(type="text", text="来源仓库与目标仓库不一致，请核对仓库编码")],
+            )
+
+    @asynccontextmanager
+    async def session(
+        actual: McpConnection, *, user_context: McpUserContext | None = None
+    ) -> AsyncGenerator[Any]:
+        yield ErrorClient()
+
+    async def remote(client: Any, actual: McpConnection) -> dict[str, ToolSpec]:
+        return {"validate_delivery": spec}
+
+    monkeypatch.setattr("eap_api.runtime_bindings.mcp_session", session)
+    monkeypatch.setattr("eap_api.runtime_bindings.remote_tools", remote)
+
+    tool = remote_tool(
+        target,
+        "validate_delivery",
+        VersionRef(id="mcp:external-server:validate_delivery", version=1),
+        spec.model_dump(),
+        Identity("tenant-a", "user-a"),
+        lambda: asyncio.sleep(0),
+    )
+
+    # 1. MCP isError=True forwards structured error detail to the model instead of blank failure
+    with pytest.raises(ControlError) as err_info:
+        asyncio.run(
+            tool.ainvoke({"requestId": "req-1", "lines": [{"sourceLineId": "L1", "quantity": 1}]})
+        )
+    assert err_info.value.code == "mcp_tool_failed"
+    assert "来源仓库与目标仓库不一致" in err_info.value.message
+
+    # 2. AllowedToolsMiddleware converts JSON Schema ValidationError into actionable feedback
+    async def check_middleware() -> None:
+        captured: list[tuple[str, dict[str, Any]]] = []
+
+        async def sink(kind: str, data: dict[str, Any]) -> None:
+            captured.append((kind, data))
+
+        middleware = AllowedToolsMiddleware([tool])
+        call = {
+            "id": "call-bad-arg",
+            "type": "tool_call",
+            "name": "validate_delivery",
+            "args": {
+                "requestId": "req-1",
+                "lines": [{"sourceOrderLineId": "L1", "quantity": 1}],
+            },
+        }
+        request = ToolCallRequest(
+            tool_call=cast(Any, call), tool=tool, state={}, runtime=cast(Any, None)
+        )
+
+        async def handler(req: ToolCallRequest) -> ToolMessage:
+            return ToolMessage(
+                content=str(await tool.ainvoke(req.tool_call["args"])),
+                tool_call_id="call-bad-arg",
+            )
+
+        token = event_sink.set(sink)
+        try:
+            result = await middleware.awrap_tool_call(request, handler)
+        finally:
+            event_sink.reset(token)
+
+        assert isinstance(result, ToolMessage)
+        assert result.status == "error"
+        content = str(result.content)
+        assert "lines[0]" in content
+        assert "sourceOrderLineId" in content
+        assert "sourceLineId" in content
+        assert "tenant_id" not in content
+        assert "agent_context_id" not in content
+        failed_events = [data for kind, data in captured if kind == "tool.failed"]
+        assert len(failed_events) == 1
+        assert failed_events[0]["error_code"] == "invalid_tool_arguments"
+
+    asyncio.run(check_middleware())

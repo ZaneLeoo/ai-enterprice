@@ -18,9 +18,10 @@ from eap_api.control_errors import ControlError
 
 MAX_FILE_BYTES = 10_000_000
 MAX_STORAGE_BYTES = 200_000_000
+EMU_PER_INCH = 914_400
 
 
-def validate_slide_layout(tree: ElementTree.Element, filename: str) -> None:
+def validate_slide_layout(tree: ElementTree.Element, filename: str) -> list[str]:
     """Catch significant text-on-text collisions, not backgrounds behind text.
 
     This is a basic geometry guard for unrotated, top-level text boxes. It is not
@@ -31,6 +32,7 @@ def validate_slide_layout(tree: ElementTree.Element, filename: str) -> None:
         "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
     }
     boxes: list[tuple[str, int, int, int, int]] = []
+    collisions: list[str] = []
     for shape in tree.findall("p:cSld/p:spTree/p:sp", ns):
         text = "".join(item.text or "" for item in shape.findall("p:txBody//a:t", ns)).strip()
         transform = shape.find("p:spPr/a:xfrm", ns)
@@ -46,12 +48,19 @@ def validate_slide_layout(tree: ElementTree.Element, filename: str) -> None:
         for other, ox, oy, ow, oh in boxes:
             overlap_x = min(x + width, ox + ow) - max(x, ox)
             overlap_y = min(y + height, oy + oh) - max(y, oy)
-            if overlap_x > 0.2 * min(width, ow) and overlap_y > 0.2 * min(height, oh):
-                raise ValueError(
-                    f"Overlapping text boxes in {filename}: {other[:30]!r} and {text[:30]!r}. "
-                    "Separate their positions with clear spacing; keep text editable."
+            if (
+                overlap_x > 0.35 * min(width, ow)
+                and overlap_y > 0.35 * min(height, oh)
+                and len(collisions) < 6
+            ):
+                collisions.append(
+                    f"{filename}: {other[:24]!r}(x={ox / EMU_PER_INCH:.2f}..{(ox + ow) / EMU_PER_INCH:.2f}, "
+                    f"y={oy / EMU_PER_INCH:.2f}..{(oy + oh) / EMU_PER_INCH:.2f}in) overlaps "
+                    f"{text[:24]!r}(x={x / EMU_PER_INCH:.2f}..{(x + width) / EMU_PER_INCH:.2f}, "
+                    f"y={y / EMU_PER_INCH:.2f}..{(y + height) / EMU_PER_INCH:.2f}in)"
                 )
         boxes.append((text, x, y, width, height))
+    return collisions
 
 
 def validate_office(
@@ -80,6 +89,7 @@ def validate_office(
         ):
             raise ValueError("Invalid Office package")
         formulas = 0
+        slide_overlaps: list[str] = []
         for item in entries:
             path = PurePosixPath(item.filename)
             lower = item.filename.lower()
@@ -108,7 +118,7 @@ def validate_office(
                     raise ValueError("Unsupported XML declaration")
                 tree = ElementTree.fromstring(xml)
                 if extension == "pptx" and re.fullmatch(r"ppt/slides/slide\d+\.xml", lower):
-                    validate_slide_layout(tree, item.filename)
+                    slide_overlaps.extend(validate_slide_layout(tree, item.filename))
                 if extension == "docx":
                     word_ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
                     fields = " ".join(
@@ -167,6 +177,12 @@ def validate_office(
                             "Formula value is missing after recalculation: "
                             + "; ".join(missing_cached)
                         )
+        if slide_overlaps:
+            raise ValueError(
+                "Overlapping text boxes: "
+                + "; ".join(slide_overlaps[:10])
+                + ". Separate their positions with clear spacing; keep background shapes empty and text editable."
+            )
         return {"formula_count": formulas}
 
 

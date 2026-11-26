@@ -17,6 +17,7 @@ from deepagents import (
 )
 from deepagents.backends import StateBackend
 from deepagents.backends.utils import create_file_data
+from jsonschema.exceptions import ValidationError as JsonSchemaValidationError
 from langchain.agents.middleware import ModelCallLimitMiddleware
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
 from langchain.agents.middleware.todo import Todo
@@ -31,6 +32,7 @@ from langgraph.types import Command
 from langsmith import tracing_context  # pyright: ignore[reportUnknownVariableType] -- upstream Mapping
 from openai import APIError, APITimeoutError
 from pydantic import BaseModel, Field
+from pydantic import ValidationError as PydanticValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from eap_api.artifact_contract import ARTIFACT_GUIDANCE, FORMATS, artifact_call_id, job_receipt
@@ -110,6 +112,40 @@ class AgentReply(BaseModel):
 
 class AgentPaused(Exception):
     """The graph committed an interrupt checkpoint; no model/tool remains executing."""
+
+
+_HIDDEN_SCOPED_FIELDS = frozenset(
+    {"tenant_id", "user_id", "context_token", "idempotency_key", "agent_context_id"}
+)
+
+
+def _format_tool_validation_error(
+    error: JsonSchemaValidationError | PydanticValidationError,
+) -> str:
+    if isinstance(error, JsonSchemaValidationError):
+        parts = [
+            f"[{part}]" if isinstance(part, int) else (f".{part}" if idx > 0 else str(part))
+            for idx, part in enumerate(error.absolute_path)
+        ]
+        location = "".join(parts) or "root"
+        detail = f"工具参数校验失败（{location}）：{error.message}"
+        if error.validator == "additionalProperties" and isinstance(error.schema, dict):
+            raw_props = error.schema.get("properties")
+            if isinstance(raw_props, dict):
+                allowed = sorted(
+                    str(key)
+                    for key in cast(dict[str, Any], raw_props)
+                    if str(key) not in _HIDDEN_SCOPED_FIELDS
+                )
+                if allowed:
+                    detail += f"；允许的字段：{', '.join(allowed)}"
+        return detail[:600]
+    items: list[str] = []
+    for issue in error.errors()[:4]:
+        loc = ".".join(str(part) for part in issue.get("loc", ())) or "root"
+        msg = str(issue.get("msg", "参数无效"))
+        items.append(f"{loc}: {msg}")
+    return ("工具参数校验失败：" + "；".join(items))[:600]
 
 
 class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
@@ -293,6 +329,18 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             )
         except GraphInterrupt:
             raise
+        except (JsonSchemaValidationError, PydanticValidationError) as error:
+            detail = _format_tool_validation_error(error)
+            await emit_tool_failure(
+                self.failure_state,
+                {
+                    **info,
+                    "error_code": "invalid_tool_arguments",
+                    "duration_ms": round((perf_counter() - started_at) * 1000),
+                },
+                detail,
+            )
+            return ToolMessage(content=detail, tool_call_id=request.tool_call["id"], status="error")
         except Exception:  # noqa: BLE001 -- tool boundary sanitizes external failures.
             await emit_tool_failure(
                 self.failure_state,

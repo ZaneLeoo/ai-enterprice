@@ -651,3 +651,79 @@ def test_validate_office_xlsx_reports_exact_error_cell_and_formula() -> None:
     assert "sheet1.xml!D5" in msg
     assert "SUMIF(A1:A5)" in msg
     assert "#VALUE!" in msg
+
+
+def test_validate_office_pptx_aggregates_overlaps_across_multiple_slides() -> None:
+    def overlapping_slide(label_a: str, label_b: str) -> str:
+        return (
+            '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+            'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>'
+            '<p:sp><p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="1828800" cy="914400"/>'
+            f"</a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>{label_a}</a:t></a:r></a:p></p:txBody></p:sp>"
+            '<p:sp><p:spPr><a:xfrm><a:off x="1371600" y="1143000"/><a:ext cx="1828800" cy="914400"/>'
+            f"</a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>{label_b}</a:t></a:r></a:p></p:txBody></p:sp>"
+            "</p:spTree></p:cSld></p:sld>"
+        )
+
+    pptx_bytes = package(
+        "pptx",
+        {
+            "ppt/slides/slide2.xml": overlapping_slide("趋势图标题", "同比+12%"),
+            "ppt/slides/slide5.xml": overlapping_slide("品类占比", "合计100%"),
+        },
+    )
+    with pytest.raises(ValueError) as exc_info:
+        validate_office(pptx_bytes, "pptx")
+    msg = str(exc_info.value)
+    assert "Overlapping text boxes" in msg
+    assert "slide2.xml" in msg
+    assert "slide5.xml" in msg
+    assert "x=1.00..3.00" in msg
+
+    # Minor footer padding graze (0.09in on 0.30in footer = 30% <= 35%) should not false-positive
+    footer_graze = (
+        '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>'
+        '<p:sp><p:spPr><a:xfrm><a:off x="822960" y="6099048"/><a:ext cx="10543032" cy="384048"/>'
+        "</a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>评级依据说明</a:t></a:r></a:p></p:txBody></p:sp>"
+        '<p:sp><p:spPr><a:xfrm><a:off x="548640" y="6400800"/><a:ext cx="11091672" cy="274320"/>'
+        "</a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>数据为模拟示例</a:t></a:r></a:p></p:txBody></p:sp>"
+        "</p:spTree></p:cSld></p:sld>"
+    )
+    validate_office(package("pptx", {"ppt/slides/slide5.xml": footer_graze}), "pptx")
+
+
+def test_office_artifacts_retry_transient_model_gateway_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    async def check() -> None:
+        @asynccontextmanager
+        async def connection() -> AsyncGenerator[SimpleNamespace]:
+            yield SimpleNamespace(execute=AsyncMock())
+
+        store = cast(Any, SimpleNamespace(pool=SimpleNamespace(connection=connection)))
+        provider = cast(Any, SimpleNamespace(execute=AsyncMock(), cancel=AsyncMock()))
+        svc = ArtifactService(store, Settings(), provider)
+        settings = SimpleNamespace(model_copy=Mock(return_value=object()))
+        code = AsyncMock(side_effect=[httpx.ConnectError("upstream 502"), ("python", "ok_code")])
+        state, persist = AsyncMock(), AsyncMock()
+        monkeypatch.setattr(svc, "model", AsyncMock(return_value=settings))
+        monkeypatch.setattr(svc, "state", state)
+        monkeypatch.setattr(svc, "guard", AsyncMock())
+        monkeypatch.setattr(svc, "code", code)
+        monkeypatch.setattr(svc, "persist", persist)
+        monkeypatch.setattr("eap_api.artifact_service.validate_outputs", Mock(return_value={}))
+        monkeypatch.setattr("eap_api.artifact_service.asyncio.sleep", AsyncMock())
+        provider.execute.return_value = {"ok": True, "files": {}}
+        job = {"id": "retry-gateway-job", "format": "docx"}
+        await svc.generate(job)
+
+        assert code.await_count == 2
+        provider.execute.assert_awaited_once_with(
+            "retry-gateway-job", "python", "docx", "ok_code", []
+        )
+        persist.assert_awaited_once_with(job, {}, {})
+
+    asyncio.run(check())

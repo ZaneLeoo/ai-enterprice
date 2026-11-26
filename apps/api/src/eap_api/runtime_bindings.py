@@ -251,7 +251,17 @@ def remote_tool(
                 await consume_write(name, kwargs)
             result = await client.call_tool(name, arguments)
             if result.is_error:
-                raise ControlError(502, "mcp_tool_failed", "MCP 工具调用失败。")
+                detail = "\n".join(
+                    item.text for item in result.content if isinstance(item, TextContent)
+                ).strip()
+                if not detail and result.structured_content is not None:
+                    detail = json.dumps(result.structured_content, ensure_ascii=False)
+                detail = detail[:1000]
+                raise ControlError(
+                    502,
+                    "mcp_tool_failed",
+                    f"MCP 工具调用失败：{detail}" if detail else "MCP 工具调用失败。",
+                )
             if spec["output_schema"] is not None and result.structured_content is not None:
                 Draft202012Validator(spec["output_schema"]).validate(result.structured_content)  # pyright: ignore[reportUnknownMemberType]
             text = "\n".join(item.text for item in result.content if isinstance(item, TextContent))

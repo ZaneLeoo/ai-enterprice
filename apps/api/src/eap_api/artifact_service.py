@@ -21,7 +21,7 @@ from langchain_core.messages import (
     SystemMessage,
 )
 from langsmith import tracing_context  # pyright: ignore[reportUnknownVariableType] -- upstream Mapping
-from openai import BadRequestError
+from openai import APIError, APITimeoutError, BadRequestError
 from psycopg.types.json import Jsonb
 from pypdf.errors import PdfReadError
 
@@ -108,7 +108,8 @@ def _output_limit_retry_feedback(fmt: str) -> str:
 PRESENTATION_GUIDANCE = """生成多页 PPT 时，用共用函数处理标题、页眉页脚、文字和指标卡，用数组和循环处理重复内容。
 表格和图表共用一份数据，不逐页复制样式与坐标。省略注释和多余装饰，保留用户要求的页数、内容和可编辑图表。
 使用原生图表标准接口，例如 PptxGenJS 的 addChart 与 ChartType.line 或 ChartType.bar（柱状图使用 barDir: "col"）。
-给标题、正文、图表和页脚分配互不重叠的区域。为代码围栏结尾和文件保存调用留出输出空间。
+卡片/横幅/区块底板矩形须保持纯背景无文字，所有标题、标签、指标数字与正文均放入互不重叠的独立文本框；图表区与注释/页脚严格分栏留白，避免任何文本框边界相交。
+为代码围栏结尾和文件保存调用留出输出空间。
 """
 
 
@@ -618,6 +619,19 @@ class ArtifactService:
                         )
                         if not outcome.get("ok"):
                             feedback = str(outcome.get("diagnostic", "Execution failed"))[-4000:]
+                            logging.getLogger("eap.api").warning(
+                                json.dumps(
+                                    {
+                                        "event": "artifact.attempt_retry",
+                                        "job_id": job["id"],
+                                        "format": job["format"],
+                                        "attempt": attempt,
+                                        "stage": "execute",
+                                        "reason": feedback[:300],
+                                    },
+                                    ensure_ascii=False,
+                                )
+                            )
                             continue
                         image_id = str(outcome.get("image_id", ""))
                         if re.fullmatch(r"sha256:[a-f0-9]{64}", image_id):
@@ -638,6 +652,23 @@ class ArtifactService:
                             raise
                         previous = ""
                         feedback = _output_limit_retry_feedback(str(job["format"]))
+                    except (APIError, APITimeoutError, httpx.HTTPError) as error:
+                        logging.getLogger("eap.api").warning(
+                            json.dumps(
+                                {
+                                    "event": "artifact.attempt_retry",
+                                    "job_id": job["id"],
+                                    "format": job["format"],
+                                    "attempt": attempt,
+                                    "stage": "model",
+                                    "reason": f"{type(error).__name__}: {str(error)[:240]}",
+                                },
+                                ensure_ascii=False,
+                            )
+                        )
+                        if attempt == max_attempts:
+                            raise
+                        await asyncio.sleep(2)
                     except (
                         ValueError,
                         KeyError,
@@ -647,6 +678,19 @@ class ArtifactService:
                         PdfReadError,
                     ) as error:
                         feedback = str(error)[-2000:]
+                        logging.getLogger("eap.api").warning(
+                            json.dumps(
+                                {
+                                    "event": "artifact.attempt_retry",
+                                    "job_id": job["id"],
+                                    "format": job["format"],
+                                    "attempt": attempt,
+                                    "stage": "validate",
+                                    "reason": feedback[:300],
+                                },
+                                ensure_ascii=False,
+                            )
+                        )
                 raise ControlError(
                     422, "artifact_validation_failed", "生成内容未通过校验，请简化要求后重试。"
                 )
