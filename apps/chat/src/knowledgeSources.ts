@@ -5,6 +5,33 @@ const sourceOrdinalMatch =
   /^\/api\/v1\/knowledge-bases\/[A-Za-z0-9_-]+\/sources\/[A-Za-z0-9_-]+\/([0-9]+)$/;
 const assetPath =
   /^\/api\/v1\/knowledge-bases\/[A-Za-z0-9_-]+\/documents\/[A-Za-z0-9_-]+\/versions\/[1-9][0-9]*\/assets\/[A-Za-z0-9_-]+$/;
+const originalPath =
+  /^\/api\/v1\/knowledge-bases\/[A-Za-z0-9_-]+\/documents\/[A-Za-z0-9_-]+\/versions\/[1-9][0-9]*\/original$/;
+
+function validatedKnowledgePath(
+  pattern: RegExp,
+  href: string | undefined,
+  origin?: string,
+): string | undefined {
+  if (!href) return undefined;
+  if (pattern.test(href)) return href;
+  if (!origin) return undefined;
+  try {
+    const url = new URL(href);
+    if (
+      url.origin === origin &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      pattern.test(url.pathname)
+    )
+      return url.pathname;
+  } catch {
+    // Ordinary Markdown links remain ordinary links.
+  }
+  return undefined;
+}
 
 /** Image previews load only the authenticated local knowledge asset endpoint. */
 export function knowledgeAssetPath(href: string | undefined, origin?: string) {
@@ -19,24 +46,23 @@ export function knowledgeAssetPath(href: string | undefined, origin?: string) {
 
 /** Accept only local source detail endpoints, never model-selected external APIs. */
 export function knowledgeSourcePath(href: string | undefined, origin?: string) {
-  if (!href) return undefined;
-  if (sourcePath.test(href)) return href;
-  if (!origin) return undefined;
-  try {
-    const url = new URL(href);
-    if (
-      url.origin === origin &&
-      !url.username &&
-      !url.password &&
-      !url.search &&
-      !url.hash &&
-      sourcePath.test(url.pathname)
-    )
-      return url.pathname;
-  } catch {
-    // Ordinary Markdown links remain ordinary links.
-  }
-  return undefined;
+  return validatedKnowledgePath(sourcePath, href, origin);
+}
+
+/** Accept only authenticated local original-document endpoints for inline citation preview. */
+export function knowledgeOriginalPath(href: string | undefined, origin?: string) {
+  return validatedKnowledgePath(originalPath, href, origin);
+}
+
+/** True when the cited knowledge detail points to an original PDF previewable inline. */
+export function isPdfKnowledgeSource(detail: {
+  original_url?: string | null;
+  original_filename?: string | null;
+}): boolean {
+  return Boolean(
+    knowledgeOriginalPath(detail.original_url ?? undefined) &&
+    detail.original_filename?.toLowerCase().endsWith(".pdf"),
+  );
 }
 
 export function knowledgeSourceOrdinal(

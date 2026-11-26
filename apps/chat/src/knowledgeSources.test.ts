@@ -2,7 +2,9 @@ import { parseRunEvent } from "@eap/contracts";
 import { expect, it } from "vitest";
 import { toThreadMessages } from "./transcript";
 import {
+  isPdfKnowledgeSource,
   knowledgeAssetPath,
+  knowledgeOriginalPath,
   knowledgeSourceOrdinal,
   knowledgeSourcePath,
   knowledgeSources,
@@ -56,6 +58,33 @@ it("只为本地知识引用提供详情入口，保留普通链接", () => {
   expect(
     knowledgeSources([source, source, { ...source, url: "https://other.test" }, null]),
   ).toEqual([source]);
+});
+
+it("仅允许本地原文件地址用于引用 PDF 预览，并正确识别 PDF 来源", () => {
+  const original = "/api/v1/knowledge-bases/kb/documents/doc/versions/2/original";
+  expect(knowledgeOriginalPath(original)).toBe(original);
+  expect(knowledgeOriginalPath(`https://chat.test${original}`, "https://chat.test")).toBe(original);
+  for (const href of [
+    `https://other.test${original}`,
+    `//other.test${original}`,
+    `${original}?download=1`,
+    `${original}#page=3`,
+    original.replace("/2/", "/0/"),
+    original.replace("doc", "../doc"),
+    "/api/v1/admin/users",
+    "javascript:alert(1)",
+  ]) {
+    expect(knowledgeOriginalPath(href, "https://chat.test")).toBeUndefined();
+  }
+  expect(isPdfKnowledgeSource({ original_url: original, original_filename: "维修手册.PDF" })).toBe(
+    true,
+  );
+  expect(isPdfKnowledgeSource({ original_url: original, original_filename: "规范.docx" })).toBe(
+    false,
+  );
+  expect(isPdfKnowledgeSource({ original_url: null, original_filename: "维修手册.pdf" })).toBe(
+    false,
+  );
 });
 
 it("知识来源映射为官方 source part，重复检索去重且正文保持增量", () => {

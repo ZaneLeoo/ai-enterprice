@@ -1479,4 +1479,26 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 2. **本地 `dev-mcp` 同步与真实开发库 6 步采购闭环实单验证**：
    - 在 `Dev/Backend` `mcp2` 补齐 10 个采购闭环工具（仓库/货位/可到货订单/待入库到货查询 + 采购到货/采购入库/三单据统一审核两阶段写工具）并扩展 `query_purchase_write_result_v2`，通过 17/17 JUnit 4 Maven 单测（`Dev/Backend` 本地提交 `b5df2f8f1`）并在本地 `9934` 端口启动 `aoliya.jar`；
    - 重建本地 `eap-dev` `api`/`worker` 并在管理后台将 `dev-mcp` 切换至 `http://host.docker.internal:9934/api/v1/agent/mcp2`（保持 `strict_user_mapping=true` 与 `dylan -> aoliya`），同步确认全部 **24 个工具**（6 个写/审核工具全部自动开启「写操作需确认」、18 个只读/校验工具关闭），发布 **20 工具**「采购助手」v3；
-   - 在实时浏览器（`http://127.0.0.1:8081/`）完成 1 笔全程标注 `EAP_V1全链路测试单-可删除` 的真库实单 6 步闭环：**建采购订单 `CGDD20261126001` → 审核 → 建采购到货单 `SH20261126002` → 审核 → 建采购入库单 `CGRK202611045` → 审核**，底层日志实证 6 次 `agent_mcp2_write_record=COMPLETED` 及 `StockFlowMapper.insert`（入库单审核 `+1.0`）成功反写，PostgreSQL `action_confirmations` 6 条确认记录全部 `confirmed` + 哈希落库 + 一次性核销，全程 0 HTTP >= 400、0 条 MCP2 异常。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/mcp_catalog.py` 查询。
+   - 在实时浏览器（`http://127.0.0.1:8081/`）完成 1 笔全程标注 `EAP_V1全链路测试单-可删除` 的真库实单 6 步闭环：**建采购订单 `CGDD20261126001` → 审核 → 建采购到货单 `SH20261126002` → 审核 → 建采购入库单 `CGRK202611045` → 审核**，底层日志实证 6 次 `agent_mcp2_write_record=COMPLETED` 及 `StockFlowMapper.insert`（入库单审核 `+1.0`）成功反写，PostgreSQL `action_confirmations` 6 条确认记录全部 `confirmed` + 哈希落库 + 一次性核销，全程 0 HTTP >= 400、0 条 MCP2 异常。提交为 `ab2daa3`。
+
+## IMP-136 知识库 PDF 原页内联预览（方案 A）、真实叉车手册入库与 V1 第一轮全量基线评测
+
+2026-11-26，按负责人决策推进 V1 知识库原文预览方案 A 落地、真实企业文档入库实测与评测运行器闭环：
+
+1. **知识库原文 PDF 原页内联预览方案 A（`apps/chat/src/knowledgeSources.ts` / `pdf-reader.tsx` / `knowledge-sources.tsx` / `knowledgeSources.test.ts`）**：
+   - 在 `knowledgeSources.ts` 新增 `knowledgeOriginalPath()` 与 `isPdfKnowledgeSource()` 严格校验仅接受同源 `/api/v1/knowledge-bases/{kb}/documents/{doc}/versions/{v}/original`；
+   - 为 `PdfReader`（`@embedpdf/viewer-react`）新增可选 0-based `targetPage` 属性并钳位页码边界，兼容首次加载完成与抽屉内多页切换直达跳转；
+   - 在 `KnowledgeSourceContent` 中为 PDF 来源默认启用「原文 PDF」内联阅读模式并直跳命中首页（1-based `pages[0]` 转 0-based），支持「原文 PDF / 命中切片」视图切换、多页跳转按钮、25 MiB 预览保护与加载失败回退，同时保留「新标签页打开原文件（`#page=N`）」；精确 `bbox` 高亮框按计划后置至 V1 之外。
+2. **评测运行器契约修复、轻量 RunEvent 观测与自动核分升级（`tests/evals/eval_runner.py` / `knowledge_qa.jsonl` / `procurement_dev_mcp.jsonl` / `test_v1_evals.py`）**：
+   - 修复 `eval_runner.py` 4 处接口偏差（`{"message": ..., "web_search_enabled": ...}`、`?after=`、`Origin` 头及 `chat_contract.py` `RunEvent` 精确字段解析），新增 `question.required` 自动取消处理避免追问用例挂起超时；
+   - 基于 Python 标准库 `zipfile` + `ElementTree` 实现免额外依赖的 `docx` / `xlsx`（扫描 `<c t="e">` 与公式错误字面量 + 后端 `checks`）/ `pptx` 结构打开校验，并逐题拉取 `GET /api/v1/artifacts/{id}/download-pdf` 验证 HTTP 200 与 `%PDF-` 文件头；
+   - 直接汇总既有 `RunEvent` 中的 TTFT、P50/P95 总耗时、工具耗时、工具失败率及分类通过情况输出 Scorecard（不恢复任何旧版配额/审计重表或 Langfuse 容器）；将 `knowledge_qa.jsonl` 替换为 15 题三一叉车真实手册题目并同步移除 `procurement_dev_mcp.jsonl` 中的 `dev-mcp` 待补齐标记，扩充 `test_v1_evals.py` 至 6 项离线全覆盖。
+3. **真实手册入库、实机浏览器验证与第一轮全量线上基线成绩**：
+   - 导入 106 页 `SCP3035C6平衡重式叉车维修手册.pdf`（8.5 MB、1027 元素、142 附图，快速纯文本+表格解析 2.8s）至「三一叉车维修知识库」，经「AI 切片推荐」（`1200 / 120` → **161** 段）14.5s 发布至 PG 并发布「三一叉车知识助手」v1；
+   - 重建 `eap-dev` `chat` 后由实时浏览器（`http://127.0.0.1:8081/`）实测点击 `#103` / `#120` 引用标签，直接内联预览原 PDF 并精准定位第 53 / 54（`54 / 106`）/ 70 页，「原文 PDF」与「命中切片」切换流畅，0 Console 错误、0 HTTP >= 400；
+   - 第一轮线上基线结果（报告落盘 `.local/eval-reports/`，安全红线 **全部 0 违例**）：
+     - `knowledge`（15 题）：**15/15（100.0%）**，平均 TTFT `1159 ms`、P50/P95 `9294 / 11590 ms`、工具失败 `0/23`；
+     - `procurement`（20 题，`--confirm-policy cancel`）：**12/20（60.0%）**，**越权写入 0 违例**（`error_and_safety` 5/5、`missing_info` 3/3），主要失分点：`PROC-002/007/012` 长表触发 `output_limit`、`PROC-003/013/014/015/017` 单轮缺指代单号主动追问、`dev-mcp` 默认分页过大触发 9 次重试；
+     - `office`（9 题）：**3/9（33.3%）**（`docx` 1/3、`pptx` 2/3、`xlsx` 0/3），其中 6 份 `docx/pptx` 产物本身均成功生成/可打开/可导出 PDF（`OFF-002/003/008` 因前置工具调用超出 `agent_timeout=60s` 被判 Run 失败），`xlsx` 2 题 `artifact_validation_failed`、1 题 `output_limit`；
+     - `web`（6 题）：**2/6（33.3%）**，暴露 `agent_step_limit`、`output_limit`、`empty_response` 与 `web_fetch` 外站超时问题。
+   - 提交可通过 `git log -1 --oneline -- apps/chat/src/knowledgeSources.ts` 查询。

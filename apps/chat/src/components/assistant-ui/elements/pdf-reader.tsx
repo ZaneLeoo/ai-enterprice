@@ -10,20 +10,37 @@ export type PdfReadingPosition = { page: number; zoom: number };
 export default function PdfReader({
   url,
   position,
+  targetPage,
   onPosition,
 }: {
   url: string;
   position?: PdfReadingPosition | undefined;
+  /** Optional 0-based page index override to jump directly on load or prop change. */
+  targetPage?: number | undefined;
   onPosition: (value: PdfReadingPosition) => void;
 }) {
   const { resolved: resolvedTheme } = useThemePreference();
   const saved = useRef(position);
+  const targetPageRef = useRef(targetPage);
+  const viewerRef = useRef<Viewer | null>(null);
+  const readyRef = useRef(false);
   const notify = useRef(onPosition);
   useEffect(() => {
     notify.current = onPosition;
   }, [onPosition]);
+  useEffect(() => {
+    targetPageRef.current = targetPage;
+    if (!readyRef.current || !viewerRef.current || targetPage === undefined) return;
+    const stage = viewerRef.current.get("stage");
+    const count = stage.getPageCount();
+    if (count > 0) {
+      const clamped = Math.min(Math.max(0, targetPage), count - 1);
+      stage.goToPage(clamped);
+    }
+  }, [targetPage]);
 
   function ready(viewer: Viewer) {
+    viewerRef.current = viewer;
     let restored = false;
     // Viewer listeners end with the viewer; no document or worker survives unmount.
     viewer.watch(
@@ -31,8 +48,12 @@ export default function PdfReader({
       (count) => {
         if (!count || restored) return;
         restored = true;
+        readyRef.current = true;
         const stage = viewer.get("stage");
-        if (saved.current) {
+        if (targetPageRef.current !== undefined) {
+          const clamped = Math.min(Math.max(0, targetPageRef.current), count - 1);
+          stage.goToPage(clamped);
+        } else if (saved.current) {
           stage.zoomTo(saved.current.zoom);
           stage.goToPage(saved.current.page);
         }

@@ -1,6 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  Component,
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { useAuiState } from "@assistant-ui/react";
 import {
   CheckIcon,
@@ -27,7 +37,9 @@ import {
   type WebSource,
 } from "../../../api";
 import {
+  isPdfKnowledgeSource,
   knowledgeAssetPath,
+  knowledgeOriginalPath,
   knowledgeSourceOrdinal,
   knowledgeSourcePath,
 } from "../../../knowledgeSources";
@@ -36,6 +48,173 @@ import { useReferenceSidebar, peersFromParts, type PeerSourceItem } from "./work
 export { ReferenceSidebarProvider, useReferenceSidebar } from "./workspace-context";
 export { ReferenceInspectorSidebar, ReferenceSidebarHeaderToggle } from "./workspace-panel";
 export type { PeerSourceItem } from "./workspace-context";
+
+const PdfReader = lazy(() => import("./pdf-reader"));
+const MAX_KNOWLEDGE_PDF_PREVIEW_BYTES = 25 * 1024 * 1024;
+const NOOP_PDF_POSITION = () => {};
+
+class KnowledgePdfError extends Error {}
+
+class KnowledgePdfBoundary extends Component<
+  { children: ReactNode; onFallbackToChunk: () => void },
+  { failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? (
+      <div
+        role="alert"
+        className="bg-muted/30 flex flex-col items-start gap-2 rounded-md border p-3 text-xs"
+      >
+        <p className="text-muted-foreground">原文 PDF 阅读器加载失败，可切换为命中切片查看。</p>
+        <Button type="button" variant="outline" size="sm" onClick={this.props.onFallbackToChunk}>
+          切换到命中切片
+        </Button>
+      </div>
+    ) : (
+      this.props.children
+    );
+  }
+}
+
+function KnowledgeOriginalPdfPreview({
+  originalPath,
+  filename,
+  targetPage,
+  onFallbackToChunk,
+}: {
+  originalPath: string;
+  filename: string;
+  targetPage: number;
+  onFallbackToChunk: () => void;
+}) {
+  const [attempt, setAttempt] = useState(0);
+  const [loaded, setLoaded] = useState<{
+    attempt: number;
+    path: string;
+    url?: string;
+    error?: string;
+  } | null>(null);
+  const current = loaded?.attempt === attempt && loaded.path === originalPath ? loaded : null;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let objectUrl: string | undefined;
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return;
+      void (async () => {
+        try {
+          const response = await fetch(originalPath, {
+            signal: controller.signal,
+            credentials: "same-origin",
+            cache: "no-store",
+          });
+          if (!response.ok) {
+            const msg =
+              response.status === 401
+                ? "登录已失效，请重新登录后查看原 PDF。"
+                : [403, 404, 410].includes(response.status)
+                  ? "原文件不可访问或已失效。"
+                  : "原 PDF 加载失败，请稍后重试。";
+            throw new KnowledgePdfError(msg);
+          }
+          const contentType = response.headers.get("Content-Type")?.split(";")[0]?.trim() ?? "";
+          if (contentType !== "application/pdf") {
+            throw new KnowledgePdfError("原文件格式不是可预览的 PDF。");
+          }
+          const blob = await response.blob();
+          if (blob.size > MAX_KNOWLEDGE_PDF_PREVIEW_BYTES) {
+            throw new KnowledgePdfError("原 PDF 超过 25 MB 预览上限，请点击「打开原文件」查看。");
+          }
+          if ((await blob.slice(0, 5).text()) !== "%PDF-") {
+            throw new KnowledgePdfError("原 PDF 内容异常，请点击「打开原文件」查看。");
+          }
+          if (controller.signal.aborted) return;
+          objectUrl = URL.createObjectURL(blob);
+          setLoaded({ attempt, path: originalPath, url: objectUrl });
+        } catch (cause: unknown) {
+          if (!controller.signal.aborted) {
+            setLoaded({
+              attempt,
+              path: originalPath,
+              error:
+                cause instanceof KnowledgePdfError
+                  ? cause.message
+                  : "原 PDF 暂无法预览，可切换到命中切片查看。",
+            });
+          }
+        }
+      })();
+    });
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [originalPath, attempt]);
+
+  if (current?.error) {
+    return (
+      <div role="alert" className="bg-muted/30 space-y-2 rounded-md border p-3 text-xs">
+        <p className="text-muted-foreground">{current.error}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setAttempt((value) => value + 1)}
+          >
+            重试加载
+          </Button>
+          <Button type="button" variant="ghost" size="sm" onClick={onFallbackToChunk}>
+            查看命中切片
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!current?.url) {
+    return (
+      <div
+        role="status"
+        className="text-muted-foreground bg-muted/20 flex h-56 items-center justify-center gap-2 rounded-md border text-xs"
+      >
+        <LoaderCircleIcon
+          className="size-4 animate-spin motion-reduce:animate-none"
+          aria-hidden="true"
+        />
+        <span>正在加载原 PDF 第 {targetPage} 页…</span>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-slot="knowledge-pdf-preview"
+      aria-label={`原文 PDF 预览：${filename} 第 ${targetPage} 页`}
+      className="h-[min(65dvh,680px)] min-h-[440px] w-full overflow-hidden rounded-md border"
+    >
+      <KnowledgePdfBoundary onFallbackToChunk={onFallbackToChunk}>
+        <Suspense
+          fallback={
+            <p role="status" className="text-muted-foreground p-4 text-xs">
+              正在加载 PDF 阅读器…
+            </p>
+          }
+        >
+          <PdfReader
+            url={current.url}
+            targetPage={Math.max(0, targetPage - 1)}
+            onPosition={NOOP_PDF_POSITION}
+          />
+        </Suspense>
+      </KnowledgePdfBoundary>
+    </div>
+  );
+}
 
 function useMessagePeerSources() {
   const parts = useAuiState((state) => state.message.parts);
@@ -56,10 +235,17 @@ export function KnowledgeSourceContent({
     detail?: KnowledgeSourceDetail;
     error?: string;
   } | null>(null);
+  const [viewMode, setViewMode] = useState<"pdf" | "chunk">("pdf");
+  const [selectedPage, setSelectedPage] = useState<number | null>(null);
   const { isCopied, copyToClipboard } = useCopyToClipboard();
   const container = useRef<HTMLDivElement>(null);
   const detail = loaded?.attempt === attempt ? loaded.detail : undefined;
   const error = loaded?.attempt === attempt ? loaded.error : undefined;
+  const origin = typeof location === "undefined" ? undefined : location.origin;
+  const originalPath = knowledgeOriginalPath(detail?.original_url ?? undefined, origin);
+  const canPreviewPdf = Boolean(originalPath && detail && isPdfKnowledgeSource(detail));
+  const effectiveMode = canPreviewPdf ? viewMode : "chunk";
+  const activePage = selectedPage ?? detail?.pages?.[0] ?? 1;
   useEffect(() => {
     const scroller = container.current?.parentElement;
     if (!detail || !scroller) return;
@@ -127,88 +313,157 @@ export function KnowledgeSourceContent({
         </p>
       ) : (
         <section className="space-y-3 rounded-lg border p-3" aria-label="命中片段原文">
-          <div className="flex items-center justify-between gap-2">
-            <Badge variant="secondary">分段 #{detail.ordinal + 1}</Badge>
-            <Button variant="outline" size="sm" onClick={() => copyToClipboard(detail.content)}>
-              {isCopied ? <CheckIcon /> : <CopyIcon />}
-              {isCopied ? "已复制" : detail.original_url ? "复制切片" : "复制原文"}
-            </Button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge variant="secondary">分段 #{detail.ordinal + 1}</Badge>
+              {canPreviewPdf && (
+                <div
+                  data-slot="knowledge-view-toggle"
+                  role="group"
+                  aria-label="引用查看模式"
+                  className="bg-muted inline-flex rounded-md p-0.5"
+                >
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={effectiveMode === "pdf" ? "secondary" : "ghost"}
+                    className="h-6 px-2 text-xs shadow-none"
+                    aria-pressed={effectiveMode === "pdf"}
+                    onClick={() => setViewMode("pdf")}
+                  >
+                    原文 PDF
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={effectiveMode === "chunk" ? "secondary" : "ghost"}
+                    className="h-6 px-2 text-xs shadow-none"
+                    aria-pressed={effectiveMode === "chunk"}
+                    onClick={() => setViewMode("chunk")}
+                  >
+                    命中切片
+                  </Button>
+                </div>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5">
+              {detail.original_url && (
+                <Button variant="outline" size="sm" asChild>
+                  <a
+                    href={`${originalPath ?? detail.original_url}#page=${activePage}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <ExternalLinkIcon aria-hidden="true" />
+                    打开原文件
+                  </a>
+                </Button>
+              )}
+              <Button variant="outline" size="sm" onClick={() => copyToClipboard(detail.content)}>
+                {isCopied ? <CheckIcon /> : <CopyIcon />}
+                {isCopied ? "已复制" : detail.original_url ? "复制切片" : "复制原文"}
+              </Button>
+            </div>
           </div>
           {detail.pages?.length ? (
-            <p className="text-muted-foreground text-xs">原文第 {detail.pages.join("、")} 页</p>
-          ) : null}
-          {detail.original_url && (
-            <Button variant="outline" size="sm" asChild>
-              <a
-                href={`${detail.original_url}${detail.pages?.[0] ? `#page=${detail.pages[0]}` : ""}`}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <ExternalLinkIcon aria-hidden="true" />
-                打开原文件
-              </a>
-            </Button>
-          )}
-          {detail.asset_urls?.map((url, index) => {
-            const path = knowledgeAssetPath(url);
-            if (!path) return null;
-            const label = `${detail.document_title} · 来源图片 ${index + 1}`;
-            return (
-              <KnowledgeImageLink
-                key={path}
-                href={path}
-                title={label}
-                className="block max-w-full cursor-zoom-in rounded-md"
-              >
-                <img
-                  src={path}
-                  alt={label}
-                  className="h-auto max-w-full rounded-md border"
-                  loading="lazy"
-                />
-              </KnowledgeImageLink>
-            );
-          })}
-          {detail.kind === "table" || detail.asset_urls?.length ? (
-            <div
-              data-slot="knowledge-source-content"
-              className="text-sm leading-relaxed wrap-anywhere"
-            >
-              <ReactMarkdown
-                skipHtml
-                remarkPlugins={[remarkGfm]}
-                components={{
-                  img: ({ alt }) => <span className="whitespace-pre-wrap">{alt}</span>,
-                  table: ({ children }) => (
-                    <div className="my-3 overflow-x-auto">
-                      <table className="w-full border-collapse text-start">{children}</table>
-                    </div>
-                  ),
-                  th: ({ children, style }) => (
-                    <th
-                      className="bg-muted border px-3 py-1.5 text-start font-medium"
-                      style={style}
-                    >
-                      {children}
-                    </th>
-                  ),
-                  td: ({ children, style }) => (
-                    <td className="border px-3 py-1.5" style={style}>
-                      {children}
-                    </td>
-                  ),
-                }}
-              >
-                {detail.content}
-              </ReactMarkdown>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-muted-foreground text-xs">原文页码：</span>
+              {detail.pages.map((page) => {
+                const isActive = canPreviewPdf && activePage === page;
+                return canPreviewPdf ? (
+                  <Button
+                    key={page}
+                    type="button"
+                    size="sm"
+                    variant={isActive ? "secondary" : "outline"}
+                    className="h-6 px-2 text-xs"
+                    aria-pressed={isActive}
+                    onClick={() => {
+                      setSelectedPage(page);
+                      setViewMode("pdf");
+                    }}
+                  >
+                    第 {page} 页
+                  </Button>
+                ) : (
+                  <span key={page} className="text-muted-foreground text-xs">
+                    第 {page} 页
+                  </span>
+                );
+              })}
             </div>
+          ) : null}
+          {effectiveMode === "pdf" && originalPath ? (
+            <KnowledgeOriginalPdfPreview
+              originalPath={originalPath}
+              filename={detail.original_filename}
+              targetPage={activePage}
+              onFallbackToChunk={() => setViewMode("chunk")}
+            />
           ) : (
-            <pre
-              data-slot="knowledge-source-content"
-              className="font-sans text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere"
-            >
-              {detail.content}
-            </pre>
+            <>
+              {detail.asset_urls?.map((url, index) => {
+                const path = knowledgeAssetPath(url);
+                if (!path) return null;
+                const label = `${detail.document_title} · 来源图片 ${index + 1}`;
+                return (
+                  <KnowledgeImageLink
+                    key={path}
+                    href={path}
+                    title={label}
+                    className="block max-w-full cursor-zoom-in rounded-md"
+                  >
+                    <img
+                      src={path}
+                      alt={label}
+                      className="h-auto max-w-full rounded-md border"
+                      loading="lazy"
+                    />
+                  </KnowledgeImageLink>
+                );
+              })}
+              {detail.kind === "table" || detail.asset_urls?.length ? (
+                <div
+                  data-slot="knowledge-source-content"
+                  className="text-sm leading-relaxed wrap-anywhere"
+                >
+                  <ReactMarkdown
+                    skipHtml
+                    remarkPlugins={[remarkGfm]}
+                    components={{
+                      img: ({ alt }) => <span className="whitespace-pre-wrap">{alt}</span>,
+                      table: ({ children }) => (
+                        <div className="my-3 overflow-x-auto">
+                          <table className="w-full border-collapse text-start">{children}</table>
+                        </div>
+                      ),
+                      th: ({ children, style }) => (
+                        <th
+                          className="bg-muted border px-3 py-1.5 text-start font-medium"
+                          style={style}
+                        >
+                          {children}
+                        </th>
+                      ),
+                      td: ({ children, style }) => (
+                        <td className="border px-3 py-1.5" style={style}>
+                          {children}
+                        </td>
+                      ),
+                    }}
+                  >
+                    {detail.content}
+                  </ReactMarkdown>
+                </div>
+              ) : (
+                <pre
+                  data-slot="knowledge-source-content"
+                  className="font-sans text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere"
+                >
+                  {detail.content}
+                </pre>
+              )}
+            </>
           )}
         </section>
       )}

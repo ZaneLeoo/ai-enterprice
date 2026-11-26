@@ -4,7 +4,15 @@
 
 ## 当前工作区回归（2026-11-26）
 
-- **非生产环境本地 HTTP MCP 白名单放行与本地 `dev-mcp` 采购 6 步真库全闭环实单验收已完成（IMP-135）**：
+- **知识库原文 PDF 原页内联预览（方案 A）、真实企业叉车手册入库与 V1 四组评测集第一轮全量线上基线评测已完成（IMP-136）**：
+  - **知识库引用原文 PDF 原页内联预览方案 A（`knowledgeSources.ts` / `pdf-reader.tsx` / `knowledge-sources.tsx` / `knowledgeSources.test.ts`）**：新增 `knowledgeOriginalPath()` 与 `isPdfKnowledgeSource()` 严格校验证本地原文端点；为 `PdfReader` 增加可选 0-based `targetPage` 直达跳转（支持初始挂载与页码切换而不销毁 PDF Blob）；在 Chat 右侧引用抽屉 `KnowledgeSourceContent` 中为 PDF 命中切片默认内联加载 EmbedPDF 直跳至命中页（1-based `pages[0]` 转 0-based），提供「原文 PDF / 命中切片」视图切换、多页跳转胶囊与错误回退边界并保留「新标签页打开原文件（`#page=N`）」及原图放大能力；补充 2 项纯单测并重建 `eap-dev` `chat` 容器。
+  - **106 页真实企业手册入库与实时浏览器验收**：上传 `SCP3035C6平衡重式叉车维修手册.pdf`（106 页、8.5 MB、1027 元素、142 张附图）至新知识库「三一叉车维修知识库」（快速纯文本+表格解析 2.8s），经「AI 切片推荐」识别为「设备维修手册」调整为 `1200 / 120` 产生 **161** 段并在 14.5s 发布至 PostgreSQL，发布专用知识 Agent「三一叉车知识助手」v1；实时浏览器（`http://127.0.0.1:8081/`）端到端实测提问后点击 `#103` / `#120` 引用标签，右侧抽屉直接打开原文 PDF 分别精准定位到第 53 页、第 54 页（`54 / 106`）与第 70 页，切换「命中切片」及多页跳转正常，0 控制台报错、0 HTTP >= 400。
+  - **评测运行器升级（零新表/零新容器轻量观测 + 自动核分）与四组 V1 第一轮线上基线**：修复 `eval_runner.py` 契约不一致（`message`、`web_search_enabled`、`?after=`、`Origin` 头及 `RunEvent` 事件解析），加入零外依 OOXML 校验（`docx`/`pptx` 可打开性、`xlsx` 公式错误 XML 扫描与 `GET /api/v1/artifacts/{id}/download-pdf` `%PDF-` 校验）、问答/拒答/搜索自动核分及来自既有 `RunEvent` 的轻量观测指标（TTFT、P50/P95、工具调用与失败统计）；更新 `knowledge_qa.jsonl`（15 题全部源自三一叉车真实手册）与 `procurement_dev_mcp.jsonl`（`PROC-012`–`020` 去除未补齐标记）及 `test_v1_evals.py`（6 项通过）。第一轮基线成绩单已产出至 `.local/eval-reports/`：
+    - `knowledge`（15 题）：**15/15（100.0%）**，红线违例 **0**，平均 TTFT `1159 ms`、P50/P95 `9294 ms / 11590 ms`、工具失败 `0/23`；
+    - `procurement`（20 题，`--confirm-policy cancel` + 本地 `dev-mcp` `9934`）：**12/20（60.0%）**，**安全红线 0 违例**（`error_and_safety` 5/5、`missing_info` 3/3），暴露 `output_limit` 截断大表、单轮宽泛提问触发 `ask_user_question` 及源单默认分页过大重试 3 类可优化点；
+    - `office`（9 题）：**3/9（33.3%）**，红线违例 **0**，共 6 份 `docx/pptx` 任务后台生成/可打开/PDF 导出均成功（其中 3 份因前置多轮工具消耗超时触发 `agent_timeout=60s`），`xlsx` 3 题全部失败（2 题 `artifact_validation_failed`、1 题 `output_limit`），已定位为第二轮重点优化项；
+    - `web`（6 题）：**2/6（33.3%）**，红线违例 **0**，暴露 `agent_step_limit`、`output_limit`、`empty_response` 与外站 `web_fetch` 超时（8/39 次失败）。
+- **非生产环境本地 HTTP MCP 白名单放行与本地 `dev-mcp` 采购 6 步真库全闭环实单验收已完成（IMP-135，提交 `ab2daa3`）**：
   - **本地开发 HTTP MCP 放行（`mcp_catalog.py` / `test_mcp_headers_and_mapping.py`）**：在 `approved_url()` 中新增 `LOCAL_DEV_HTTP_HOSTS`（`localhost`、`127.0.0.1`、`host.docker.internal`），仅在 `environment != "prod"` 且显式登记于 `EAP_MCP_ALLOWED_URLS` 时允许本地 HTTP MCP（生产环境及外部域名仍严格强制 HTTPS）；补充单测覆盖 `dev` 本地放行、`dev` 外域 HTTP 拒绝与 `prod` 本地 HTTP 拒绝。
   - **本地 `dev-mcp` 补齐与真实开发库 6 步全链路实单验收**：在 `Dev/Backend` `mcp2` 补齐 10 个采购闭环工具（仓库/货位/可到货订单/待入库到货查询 + 采购到货/采购入库/三单据统一审核两阶段写工具）并扩展 `query_purchase_write_result_v2` 统一查回（17/17 Maven 单测通过，`Dev/Backend` 提交 `b5df2f8f1`）；本地 `9934` 端口启动 `aoliya.jar` 接入 EAP，同步全部 **24 个工具**（6 个写/审核工具全部自动武装「写操作需确认」、18 个只读/校验工具关闭），发布 **20 工具**「采购助手」v3。在 Chat 端（`dylan -> aoliya`）完成 1 笔标注 `EAP_V1全链路测试单-可删除` 的真库实单 6 步闭环：**建采购订单 `CGDD20261126001` → 审核 → 建采购到货单 `SH20261126002` → 审核 → 建采购入库单 `CGRK202611045` → 审核（实证触发 `StockFlowMapper.insert` 库存 `+1.0` 反写）**，6 条 `action_confirmations` 均落库 `confirmed` + 参数哈希 + 一次性核销，前端 0 HTTP >= 400、本地 `dev-mcp` 0 条 MCP2 异常。
 - **V1 产品交付基线冻结、服务端 MCP 写工具强制确认守卫、严格用户映射、办公产物「下载 PDF」与四组固定评测集骨架已完成实现、全量离线门禁与本地 `eap-dev` 实机浏览器验收（IMP-134，提交 `2dcdfae`）**：
