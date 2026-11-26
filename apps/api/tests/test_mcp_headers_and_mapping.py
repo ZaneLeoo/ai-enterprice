@@ -18,6 +18,7 @@ from eap_api.identity import normalize_external_username
 from eap_api.mcp_catalog import (
     McpConnection,
     McpUserContext,
+    approved_url,
     build_mcp_headers,
     connection,
     resolve_mapped_username,
@@ -352,3 +353,27 @@ def test_tool_spec_extracts_annotations_and_keeps_legacy_compatibility() -> None
     )
     assert plain_spec.normalized_dump() == legacy_spec.normalized_dump()
     assert plain_spec.fingerprint == legacy_spec.fingerprint
+
+
+def test_approved_url_allows_local_http_only_in_non_prod_when_allowlisted() -> None:
+    local_url = "http://host.docker.internal:9934/api/v1/agent/mcp2"
+    external_http = "http://mcp.example.com/api/v1/agent/mcp2"
+    dev_settings = Settings(
+        environment="dev",
+        resource_key=SecretStr(Fernet.generate_key().decode("ascii")),
+        mcp_allowed_urls=f"{local_url},{external_http}",
+    )
+    assert approved_url(local_url, dev_settings) == local_url
+
+    with pytest.raises(ControlError) as ext_exc:
+        approved_url(external_http, dev_settings)
+    assert ext_exc.value.code == "mcp_url_denied"
+
+    prod_settings = Settings(
+        environment="prod",
+        resource_key=SecretStr(Fernet.generate_key().decode("ascii")),
+        mcp_allowed_urls=local_url,
+    )
+    with pytest.raises(ControlError) as prod_exc:
+        approved_url(local_url, prod_settings)
+    assert prod_exc.value.code == "mcp_url_denied"

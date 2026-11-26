@@ -1467,4 +1467,16 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
    - 新增 `tests/evals/` 四组固定 JSONL 题库骨架与 `eval_runner.py`（支持 `--validate` 离线校验与 `--suite` 在线批跑输出 Markdown 成绩单及越权写入检测）。
 4. **离线门禁与本地 `eap-dev` 实机验收**：
    - 重新生成 `@eap/contracts`；扩充 `test_mcp_headers_and_mapping.py`、`test_artifacts.py` 并新增 `test_write_confirmation_guard.py`、`test_v1_evals.py`、`artifact-preview.test.tsx`；全量 `pnpm check` 退出码 `0`（Vitest 29 文件 / **159 项**、桌面 **7 项**、API pytest **593 项**、Pyright strict 0 错、Ruff / ESLint / Prettier / TypeScript / 契约 / 品牌全过）；
-   - 重建本地 `eap-dev` 容器升级至 `0053_v1_mcp_write_guards` 并通过 `scripts/verify-compose.ps1`；实时浏览器（`http://127.0.0.1:8080/` 与 `http://127.0.0.1:8081/`）验收完成 `dev-mcp` 严格映射与 14 工具同步（3 个写工具自动武装、11 个只读保持关闭）、`通用Agent` v15 与独立 10 工具「采购助手」v2 发布、真实模型采购单据确认卡参数哈希落库与取消防写入闭环、以及 Word 简报「下载 PDF」实测可用，0 控制台报错、0 HTTP >= 400。提交可通过 `git log -1 --oneline -- apps/api/migrations/versions/0053_v1_mcp_write_guards.py` 查询。
+   - 重建本地 `eap-dev` 容器升级至 `0053_v1_mcp_write_guards` 并通过 `scripts/verify-compose.ps1`；实时浏览器（`http://127.0.0.1:8080/` 与 `http://127.0.0.1:8081/`）验收完成 `dev-mcp` 严格映射与 14 工具同步（3 个写工具自动武装、11 个只读保持关闭）、`通用Agent` v15 与独立 10 工具「采购助手」v2 发布、真实模型采购单据确认卡参数哈希落库与取消防写入闭环、以及 Word 简报「下载 PDF」实测可用，0 控制台报错、0 HTTP >= 400。提交为 `2dcdfae`。
+
+## IMP-135 非生产环境本地 HTTP MCP 白名单支持与本地 `dev-mcp` 采购 6 步真库全闭环验收
+
+2026-11-26，为支持在本地快速联调与迭代 `Dev/Backend`（`dev-mcp`）而不频繁更新线上服务，补齐 EAP 非生产环境本地 HTTP MCP 白名单支持并完成真实 ERP 开发库 6 步全链路实单验收：
+
+1. **受控本地 HTTP MCP 白名单（`apps/api/src/eap_api/mcp_catalog.py` / `apps/api/tests/test_mcp_headers_and_mapping.py`）**：
+   - 在 `approved_url()` 中定义 `LOCAL_DEV_HTTP_HOSTS = {"localhost", "127.0.0.1", "host.docker.internal"}`；仅当 `settings.environment != "prod"`、地址精确位于 `EAP_MCP_ALLOWED_URLS` 白名单且主机属于上述本地环回/宿主机桥接地址时放行 `http`，生产环境（`prod`）及任意外部域名继续严格强制 `https`；
+   - 补充单元测试 `test_approved_url_allows_local_http_only_in_non_prod_when_allowlisted` 覆盖全部正反边界。
+2. **本地 `dev-mcp` 同步与真实开发库 6 步采购闭环实单验证**：
+   - 在 `Dev/Backend` `mcp2` 补齐 10 个采购闭环工具（仓库/货位/可到货订单/待入库到货查询 + 采购到货/采购入库/三单据统一审核两阶段写工具）并扩展 `query_purchase_write_result_v2`，通过 17/17 JUnit 4 Maven 单测（`Dev/Backend` 本地提交 `b5df2f8f1`）并在本地 `9934` 端口启动 `aoliya.jar`；
+   - 重建本地 `eap-dev` `api`/`worker` 并在管理后台将 `dev-mcp` 切换至 `http://host.docker.internal:9934/api/v1/agent/mcp2`（保持 `strict_user_mapping=true` 与 `dylan -> aoliya`），同步确认全部 **24 个工具**（6 个写/审核工具全部自动开启「写操作需确认」、18 个只读/校验工具关闭），发布 **20 工具**「采购助手」v3；
+   - 在实时浏览器（`http://127.0.0.1:8081/`）完成 1 笔全程标注 `EAP_V1全链路测试单-可删除` 的真库实单 6 步闭环：**建采购订单 `CGDD20261126001` → 审核 → 建采购到货单 `SH20261126002` → 审核 → 建采购入库单 `CGRK202611045` → 审核**，底层日志实证 6 次 `agent_mcp2_write_record=COMPLETED` 及 `StockFlowMapper.insert`（入库单审核 `+1.0`）成功反写，PostgreSQL `action_confirmations` 6 条确认记录全部 `confirmed` + 哈希落库 + 一次性核销，全程 0 HTTP >= 400、0 条 MCP2 异常。提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/mcp_catalog.py` 查询。

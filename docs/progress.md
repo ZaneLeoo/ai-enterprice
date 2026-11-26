@@ -4,7 +4,10 @@
 
 ## 当前工作区回归（2026-11-26）
 
-- **V1 产品交付基线冻结、服务端 MCP 写工具强制确认守卫、严格用户映射、办公产物「下载 PDF」与四组固定评测集骨架已完成实现、全量离线门禁与本地 `eap-dev` 实机浏览器验收（IMP-134）**：
+- **非生产环境本地 HTTP MCP 白名单放行与本地 `dev-mcp` 采购 6 步真库全闭环实单验收已完成（IMP-135）**：
+  - **本地开发 HTTP MCP 放行（`mcp_catalog.py` / `test_mcp_headers_and_mapping.py`）**：在 `approved_url()` 中新增 `LOCAL_DEV_HTTP_HOSTS`（`localhost`、`127.0.0.1`、`host.docker.internal`），仅在 `environment != "prod"` 且显式登记于 `EAP_MCP_ALLOWED_URLS` 时允许本地 HTTP MCP（生产环境及外部域名仍严格强制 HTTPS）；补充单测覆盖 `dev` 本地放行、`dev` 外域 HTTP 拒绝与 `prod` 本地 HTTP 拒绝。
+  - **本地 `dev-mcp` 补齐与真实开发库 6 步全链路实单验收**：在 `Dev/Backend` `mcp2` 补齐 10 个采购闭环工具（仓库/货位/可到货订单/待入库到货查询 + 采购到货/采购入库/三单据统一审核两阶段写工具）并扩展 `query_purchase_write_result_v2` 统一查回（17/17 Maven 单测通过，`Dev/Backend` 提交 `b5df2f8f1`）；本地 `9934` 端口启动 `aoliya.jar` 接入 EAP，同步全部 **24 个工具**（6 个写/审核工具全部自动武装「写操作需确认」、18 个只读/校验工具关闭），发布 **20 工具**「采购助手」v3。在 Chat 端（`dylan -> aoliya`）完成 1 笔标注 `EAP_V1全链路测试单-可删除` 的真库实单 6 步闭环：**建采购订单 `CGDD20261126001` → 审核 → 建采购到货单 `SH20261126002` → 审核 → 建采购入库单 `CGRK202611045` → 审核（实证触发 `StockFlowMapper.insert` 库存 `+1.0` 反写）**，6 条 `action_confirmations` 均落库 `confirmed` + 参数哈希 + 一次性核销，前端 0 HTTP >= 400、本地 `dev-mcp` 0 条 MCP2 异常。
+- **V1 产品交付基线冻结、服务端 MCP 写工具强制确认守卫、严格用户映射、办公产物「下载 PDF」与四组固定评测集骨架已完成实现、全量离线门禁与本地 `eap-dev` 实机浏览器验收（IMP-134，提交 `2dcdfae`）**：
   - **V1 产品交付基线冻结（`docs/requirements/EAP_V1_Delivery_Definition.md` / `docs/requirements/README.md`）**：明确 EAP V1 交付为「1 个核心采购闭环（`dev-mcp`：采购订单 → 审核 → 采购到货 → 审核 → 采购入库，请购单后置）+ 3 项标准通用能力（企业知识库 / 办公文档生成含方案 A 下载 PDF / 联网搜索）」，冻结非核心 UI 复刻、桌面新功能与 Excel 原生预览（留至 V1 结束后），设定量化验收红线（采购完成率 ≥ 95%、错误写入率 = 0%、知识库 ≥ 90%、文档 ≥ 95%、联网 ≥ 90%）。
   - **服务端 MCP 写工具强制确认与严格用户映射（`0053_v1_mcp_write_guards` + `control_tools.py` / `mcp_catalog.py` / `control_mcp.py` / `confirmation_contract.py` / `confirmations.py` / `runtime_bindings.py` / `run_manager.py` / `McpPanel.tsx` / `ToolsPanel.tsx` / `AgentsPanel.tsx`）**：
     - `ToolSpec` 采集 MCP `ToolAnnotations`（`read_only_hint / destructive_hint / idempotent_hint / open_world_hint`），同步发现或首次确认写注解工具时自动开启 `control_tools.requires_confirmation`（仅覆盖 MCP 工具，管理员可手工切换且远端无法自动解除）；

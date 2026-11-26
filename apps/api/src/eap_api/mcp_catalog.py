@@ -27,6 +27,7 @@ MOCK_ID = "mock-mes"
 MOCK_URL = "http://mcp-mock:8010/mcp"
 MOCK_TOOL = "mes_get_work_order"
 MOCK_TOOL_ID = f"mcp:{MOCK_ID}:{MOCK_TOOL}"
+LOCAL_DEV_HTTP_HOSTS = frozenset({"localhost", "127.0.0.1", "host.docker.internal"})
 TOOL_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
 RESERVED = {
     "ls",
@@ -82,9 +83,14 @@ def approved_url(url: str, settings: Settings) -> str:
     if url == KNOWLEDGE_MCP_URL and settings.knowledge_mcp_enabled:
         return url
     endpoints = {entry.strip() for entry in settings.mcp_allowed_urls.split(",") if entry.strip()}
+    allowed_scheme = parts.scheme == "https" or (
+        settings.environment != "prod"
+        and parts.scheme == "http"
+        and parts.hostname in LOCAL_DEV_HTTP_HOSTS
+    )
     if (
         url not in endpoints
-        or parts.scheme != "https"
+        or not allowed_scheme
         or not parts.hostname
         or parts.username is not None
         or parts.password is not None
