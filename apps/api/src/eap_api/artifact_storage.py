@@ -131,23 +131,42 @@ def validate_office(
                             raise ValueError("External Office data dependency is not allowed")
                 if extension == "xlsx" and lower.startswith("xl/worksheets/"):
                     ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+                    error_cells: list[str] = []
+                    missing_cached: list[str] = []
                     for cell in tree.iter(ns + "c"):
+                        ref = cell.get("r") or "?"
+                        formula_el = cell.find(ns + "f")
+                        formula_text = (
+                            (formula_el.text or "").strip() if formula_el is not None else ""
+                        )
+                        cached = cell.find(ns + "v")
+                        cached_text = cached.text if cached is not None else None
                         if cell.get("t") == "e":
-                            raise ValueError(
-                                "Spreadsheet contains formula errors after recalculation"
-                            )
-                        if cell.find(ns + "f") is not None:
+                            if len(error_cells) < 8:
+                                error_cells.append(
+                                    f"{item.filename}!{ref} (={formula_text}) -> {cached_text or 'ERROR'}"
+                                )
+                            continue
+                        if formula_el is not None:
                             formulas += 1
-                            formula = cell.findtext(ns + "f", "")
                             if re.search(
                                 r"(?:\[[^\]]+\][^!]*!|\||\b(?:WEBSERVICE|RTD|CALL|EXEC|REGISTER|DDE|HYPERLINK)\s*\()",
-                                formula,
+                                formula_text,
                                 re.IGNORECASE,
                             ):
                                 raise ValueError("External or executable formulas are not allowed")
-                            cached = cell.find(ns + "v")
-                            if cached is None or cached.text is None:
-                                raise ValueError("Formula value is missing after recalculation")
+                            if (cached is None or cached_text is None) and len(missing_cached) < 8:
+                                missing_cached.append(f"{item.filename}!{ref} (={formula_text})")
+                    if error_cells:
+                        raise ValueError(
+                            "Spreadsheet contains formula errors after recalculation: "
+                            + "; ".join(error_cells)
+                        )
+                    if missing_cached:
+                        raise ValueError(
+                            "Formula value is missing after recalculation: "
+                            + "; ".join(missing_cached)
+                        )
         return {"formula_count": formulas}
 
 

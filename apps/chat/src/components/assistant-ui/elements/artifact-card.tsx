@@ -12,6 +12,7 @@ export function ArtifactCard({
   words = 0,
   icon,
   actions,
+  banner,
   thumbnailUrl,
   onPreview,
   children,
@@ -24,6 +25,7 @@ export function ArtifactCard({
   words?: number;
   icon?: ReactNode;
   actions?: ReactNode;
+  banner?: ReactNode | undefined;
   thumbnailUrl?: string | undefined;
   onPreview?: (() => void) | undefined;
 }) {
@@ -39,7 +41,7 @@ export function ArtifactCard({
       )}
       {...props}
     >
-      {showThumbnail && (
+      {showThumbnail ? (
         <button
           type="button"
           onClick={onPreview}
@@ -57,6 +59,8 @@ export function ArtifactCard({
             className="h-full w-full object-cover object-top"
           />
         </button>
+      ) : (
+        (banner ?? null)
       )}
       <div className="flex min-w-0 items-center gap-3">
         {icon ?? (

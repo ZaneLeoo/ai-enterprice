@@ -73,10 +73,10 @@ Node24、docx9.15.3、pptxgenjs4.0.1。仅这些库可用，不存在上游 scri
 平台随后自动使用 LibreOffice 重算 Excel 公式、转换 PDF 并生成缩略图，无需你调用这些命令或上游脚本。
 采用 Noto Sans CJK SC 中文字体，Word 设置东亚字体，幻灯片内容需留安全边距避免溢出。
 优先使用共享版式辅助函数（如 eap_office_kit）与数据驱动循环组织章节、表格与重复元素，避免逐段/逐行复制冗长样板样式，确保完整程序、保存调用与代码围栏结尾均在输出上限内结束。
-表格计算使用真实公式且无错误/外部数据源，Excel 设置打印区域、横向和 fitToPage 避免无意义分页。
+表格计算使用真实公式且无错误/外部数据源，优先使用经典兼容函数（SUM、SUMIF、SUMIFS、AVERAGE、IF、COUNTIF、ROUND 等），Excel 设置打印区域、横向和 fitToPage 避免无意义分页。
 禁止宏、外部图片引用、外部数据链接、OLE 或可执行文件。图片须用本地生成/已给文件，不联网下载。
 不要虚构企业数据；如请求示例，请显式标注示例。最多50个预览页，原文件不超过10MB。
-修正时结合诊断重新输出完整代码。仅代码，不输出解释、下载链接或其他工具调用。
+修正时结合诊断重新输出完整代码。仅输出唯一一个代码围栏，不要在正文解释、不要中途重开第二个代码块，也不要输出下载链接或其他工具调用。
 """
 
 
@@ -112,11 +112,22 @@ PRESENTATION_GUIDANCE = """生成多页 PPT 时，用共用函数处理标题、
 """
 
 
+_CODE_FENCE_RE = re.compile(r"```(python|javascript|js)[ \t]*\r?\n([\s\S]*?)\r?\n```")
+
+
 def extract_code(text: str) -> tuple[str, str]:
-    matched = re.fullmatch(r"\s*```(python|javascript|js)\s*\n([\s\S]+?)\n```\s*", text)
-    if matched is None or len(matched[2].encode()) > 100_000:
+    blocks = [
+        ("python" if match[1] == "python" else "javascript", match[2])
+        for match in _CODE_FENCE_RE.finditer(text)
+        if match[2].strip()
+    ]
+    if not blocks:
         raise ValueError("Return one complete python or javascript fenced program, under 100KB")
-    return ("python" if matched[1] == "python" else "javascript", matched[2])
+    # If the model self-corrects mid-response and emits a second fenced block, take the final block.
+    language, code = blocks[-1]
+    if len(code.encode()) > 100_000:
+        raise ValueError("Return one complete python or javascript fenced program, under 100KB")
+    return (language, code)
 
 
 class ArtifactService:

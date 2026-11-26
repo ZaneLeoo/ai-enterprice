@@ -228,10 +228,10 @@ export function AgentsPanel({
       knowledge_bases: [],
       ui_components: [],
       limits: {
-        max_model_calls: 6,
+        max_model_calls: 12,
         max_graph_steps: 64,
-        timeout_seconds: 60,
-        max_output_tokens: 2048,
+        timeout_seconds: 120,
+        max_output_tokens: 4096,
       },
     };
   }
@@ -677,10 +677,10 @@ export function AgentsPanel({
                         knowledge_bases: [],
                         ui_components: [],
                         limits: {
-                          max_model_calls: 6,
+                          max_model_calls: 12,
                           max_graph_steps: 64,
-                          timeout_seconds: 60,
-                          max_output_tokens: 2048,
+                          timeout_seconds: 120,
+                          max_output_tokens: 4096,
                         },
                         model_id: resolveDefaultModelId(data.models, "inference"),
                         additional_model_ids: [],
@@ -814,7 +814,7 @@ export function AgentsPanel({
                   <SectionLabel
                     icon={<SlidersHorizontal size={14} color="#475467" />}
                     title="运行边界参数"
-                    tooltip="限制单次 Run 的模型调用次数、LangGraph 图步数、超时秒数与最大输出 Token。"
+                    tooltip="按 Agent 独立配置单次 Run 上限。参考值：知识问答 8–10 轮 / 90s / 4096；采购与业务工具 12–15 轮 / 120s / 4096；通用办公与联网 12–15 轮 / 180s / 6144。"
                   />
                   <Row gutter={10}>
                     <Col span={6}>
@@ -824,7 +824,7 @@ export function AgentsPanel({
                         rules={[{ required: true }]}
                         style={{ marginBottom: 0 }}
                       >
-                        <InputNumber min={1} max={20} style={{ width: "100%" }} />
+                        <InputNumber min={1} max={30} style={{ width: "100%" }} />
                       </Form.Item>
                     </Col>
                     <Col span={6}>
@@ -854,7 +854,7 @@ export function AgentsPanel({
                         rules={[{ required: true }]}
                         style={{ marginBottom: 0 }}
                       >
-                        <InputNumber min={16} max={8192} style={{ width: "100%" }} />
+                        <InputNumber min={16} max={16384} style={{ width: "100%" }} />
                       </Form.Item>
                     </Col>
                   </Row>

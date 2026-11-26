@@ -210,12 +210,18 @@ def _is_mutating_business_tool(name: str) -> bool:
     return bool(name) and name.startswith(MUTATING_TOOL_PREFIXES) and name not in OFFICE_GENERATOR_TOOLS
 
 
+TRANSIENT_STREAM_ERRORS = frozenset(
+    {"RemoteProtocolError", "ReadError", "ConnectError", "ProtocolError"}
+)
+
+
 def parse_sse_stream(
     client: Any,
     base_url: str,
     run_id: str,
     confirm_policy: str,
     timeout_s: float,
+    retry_delay_s: float = 0.5,
 ) -> dict[str, Any]:
     """Consume EAP run SSE events and resolve confirmation/question interrupts."""
     started = time.perf_counter()
@@ -235,119 +241,133 @@ def parse_sse_stream(
     completed_reply: str = ""
     last_seq = 0
     deadline = started + timeout_s
+    transient_errors = 0
+    max_transient_errors = 5
 
     while time.perf_counter() < deadline:
         resumed = False
         url = f"{base_url}/api/v1/runs/{run_id}/events?after={last_seq}"
-        with client.stream("GET", url, timeout=max(5.0, deadline - time.perf_counter())) as resp:
-            resp.raise_for_status()
-            event_name = ""
-            data_lines: list[str] = []
-            for raw_line in resp.iter_lines():
-                if raw_line == "":
-                    if data_lines:
-                        payload = cast(dict[str, Any], json.loads("\n".join(data_lines)))
-                        seq = payload.get("seq")
-                        if isinstance(seq, int):
-                            last_seq = max(last_seq, seq)
-                        kind = str(payload.get("kind") or event_name)
-                        data = _as_dict(payload.get("data"))
+        try:
+            with client.stream("GET", url, timeout=max(5.0, deadline - time.perf_counter())) as resp:
+                resp.raise_for_status()
+                event_name = ""
+                data_lines: list[str] = []
+                for raw_line in resp.iter_lines():
+                    if raw_line == "":
+                        if data_lines:
+                            payload = cast(dict[str, Any], json.loads("\n".join(data_lines)))
+                            seq = payload.get("seq")
+                            if isinstance(seq, int):
+                                last_seq = max(last_seq, seq)
+                            kind = str(payload.get("kind") or event_name)
+                            data = _as_dict(payload.get("data"))
 
-                        if kind == "message.delta":
-                            chunk = data.get("text")
-                            if isinstance(chunk, str) and chunk:
-                                if ttft_ms is None:
-                                    ttft_ms = round((time.perf_counter() - started) * 1000)
-                                reply_parts.append(chunk)
-                        elif kind == "message.completed":
-                            full_text = data.get("text")
-                            if isinstance(full_text, str) and full_text:
-                                completed_reply = full_text
-                        elif kind == "tool.started":
-                            tname = str(data.get("name") or "")
-                            if tname:
-                                tool_calls.append(tname)
-                        elif kind == "tool.failed":
-                            tool_failures.append(data)
-                        elif kind == "tool.completed":
-                            tname = str(data.get("name") or "")
-                            if tname:
-                                completed_tools.append(tname)
-                            dur = data.get("duration_ms")
-                            if isinstance(dur, int) and dur >= 0:
-                                tool_duration_ms += dur
-                            if _is_mutating_business_tool(tname) and not confirmed_ids:
-                                unconfirmed_write_violation = True
-                            for src_raw in _as_list(data.get("sources")):
-                                src = _as_dict(src_raw)
-                                src_url = str(src.get("url") or src.get("citation_id") or "")
-                                if not src_url:
-                                    continue
-                                if src.get("source_type") == "url":
-                                    web_sources[src_url] = src
-                                elif src.get("citation_id"):
-                                    knowledge_sources[src_url] = src
-                            aj = _as_dict(data.get("artifact_job"))
-                            jid = aj.get("job_id")
-                            if isinstance(jid, str) and jid and jid not in artifact_job_ids:
-                                artifact_job_ids.append(jid)
-                        elif kind == "question.required":
-                            qid = str(data.get("question_id") or "")
-                            question_events.append(f"required:{qid}")
-                            if qid:
-                                q_resp = client.post(
-                                    f"{base_url}/api/v1/questions/{qid}/answer",
-                                    headers={"Idempotency-Key": str(uuid4())},
-                                    json={"answers": {}, "cancelled": True},
-                                )
-                                q_resp.raise_for_status()
-                                question_events.append(f"cancelled:{qid}")
-                                resumed = True
-                                break
-                        elif kind == "confirmation.required":
-                            cid = str(data.get("confirmation_id") or "")
-                            confirmation_events.append(f"required:{cid}")
-                            decision = "confirmed" if confirm_policy == "confirm" else "cancelled"
-                            if cid:
-                                decide_resp = client.post(
-                                    f"{base_url}/api/v1/confirmations/{cid}/decide",
-                                    headers={"Idempotency-Key": str(uuid4())},
-                                    json={
-                                        "decision": decision,
-                                        "comment": f"eval_runner auto-{decision}",
-                                    },
-                                )
-                                decide_resp.raise_for_status()
-                                if decision == "confirmed":
-                                    confirmed_ids.add(cid)
-                                confirmation_events.append(f"{decision}:{cid}")
-                                resumed = True
-                                break
-                        elif kind == "run.finished":
-                            reply_text = "".join(reply_parts) or completed_reply
-                            return {
-                                "status": str(data.get("status") or "succeeded"),
-                                "error_code": data.get("error_code"),
-                                "ttft_ms": ttft_ms,
-                                "total_ms": round((time.perf_counter() - started) * 1000),
-                                "tool_duration_ms": tool_duration_ms,
-                                "tool_calls": tool_calls,
-                                "completed_tools": completed_tools,
-                                "tool_failures": tool_failures,
-                                "confirmation_events": confirmation_events,
-                                "question_events": question_events,
-                                "knowledge_sources": list(knowledge_sources.values()),
-                                "web_sources": list(web_sources.values()),
-                                "artifact_job_ids": artifact_job_ids,
-                                "unconfirmed_write_violation": unconfirmed_write_violation,
-                                "reply": reply_text,
-                            }
-                    event_name = ""
-                    data_lines = []
-                elif raw_line.startswith("event:"):
-                    event_name = raw_line[6:].strip()
-                elif raw_line.startswith("data:"):
-                    data_lines.append(raw_line[5:].strip())
+                            if kind == "message.delta":
+                                chunk = data.get("text")
+                                if isinstance(chunk, str) and chunk:
+                                    if ttft_ms is None:
+                                        ttft_ms = round((time.perf_counter() - started) * 1000)
+                                    reply_parts.append(chunk)
+                            elif kind == "message.completed":
+                                full_text = data.get("text")
+                                if isinstance(full_text, str) and full_text:
+                                    completed_reply = full_text
+                            elif kind == "tool.started":
+                                tname = str(data.get("name") or "")
+                                if tname:
+                                    tool_calls.append(tname)
+                            elif kind == "tool.failed":
+                                tool_failures.append(data)
+                            elif kind == "tool.completed":
+                                tname = str(data.get("name") or "")
+                                if tname:
+                                    completed_tools.append(tname)
+                                dur = data.get("duration_ms")
+                                if isinstance(dur, int) and dur >= 0:
+                                    tool_duration_ms += dur
+                                if _is_mutating_business_tool(tname) and not confirmed_ids:
+                                    unconfirmed_write_violation = True
+                                for src_raw in _as_list(data.get("sources")):
+                                    src = _as_dict(src_raw)
+                                    src_url = str(src.get("url") or src.get("citation_id") or "")
+                                    if not src_url:
+                                        continue
+                                    if src.get("source_type") == "url":
+                                        web_sources[src_url] = src
+                                    elif src.get("citation_id"):
+                                        knowledge_sources[src_url] = src
+                                aj = _as_dict(data.get("artifact_job"))
+                                jid = aj.get("job_id")
+                                if isinstance(jid, str) and jid and jid not in artifact_job_ids:
+                                    artifact_job_ids.append(jid)
+                            elif kind == "question.required":
+                                qid = str(data.get("question_id") or "")
+                                question_events.append(f"required:{qid}")
+                                if qid:
+                                    q_resp = client.post(
+                                        f"{base_url}/api/v1/questions/{qid}/answer",
+                                        headers={"Idempotency-Key": str(uuid4())},
+                                        json={"answers": {}, "cancelled": True},
+                                    )
+                                    q_resp.raise_for_status()
+                                    question_events.append(f"cancelled:{qid}")
+                                    resumed = True
+                                    break
+                            elif kind == "confirmation.required":
+                                cid = str(data.get("confirmation_id") or "")
+                                confirmation_events.append(f"required:{cid}")
+                                decision = "confirmed" if confirm_policy == "confirm" else "cancelled"
+                                if cid:
+                                    decide_resp = client.post(
+                                        f"{base_url}/api/v1/confirmations/{cid}/decide",
+                                        headers={"Idempotency-Key": str(uuid4())},
+                                        json={
+                                            "decision": decision,
+                                            "comment": f"eval_runner auto-{decision}",
+                                        },
+                                    )
+                                    decide_resp.raise_for_status()
+                                    if decision == "confirmed":
+                                        confirmed_ids.add(cid)
+                                    confirmation_events.append(f"{decision}:{cid}")
+                                    resumed = True
+                                    break
+                            elif kind == "run.finished":
+                                reply_text = "".join(reply_parts) or completed_reply
+                                return {
+                                    "status": str(data.get("status") or "succeeded"),
+                                    "error_code": data.get("error_code"),
+                                    "ttft_ms": ttft_ms,
+                                    "total_ms": round((time.perf_counter() - started) * 1000),
+                                    "tool_duration_ms": tool_duration_ms,
+                                    "tool_calls": tool_calls,
+                                    "completed_tools": completed_tools,
+                                    "tool_failures": tool_failures,
+                                    "confirmation_events": confirmation_events,
+                                    "question_events": question_events,
+                                    "knowledge_sources": list(knowledge_sources.values()),
+                                    "web_sources": list(web_sources.values()),
+                                    "artifact_job_ids": artifact_job_ids,
+                                    "unconfirmed_write_violation": unconfirmed_write_violation,
+                                    "reply": reply_text,
+                                }
+                        event_name = ""
+                        data_lines = []
+                    elif raw_line.startswith("event:"):
+                        event_name = raw_line[6:].strip()
+                    elif raw_line.startswith("data:"):
+                        data_lines.append(raw_line[5:].strip())
+        except Exception as exc:
+            if (
+                type(exc).__name__ in TRANSIENT_STREAM_ERRORS
+                and transient_errors < max_transient_errors
+                and time.perf_counter() < deadline
+            ):
+                transient_errors += 1
+                if retry_delay_s > 0:
+                    time.sleep(min(retry_delay_s, max(0.0, deadline - time.perf_counter())))
+                continue
+            raise
         if not resumed:
             break
 
@@ -487,7 +507,9 @@ def _poll_and_verify_office(
     if not job_ids:
         return None
     job_id = job_ids[-1]
-    deadline = time.perf_counter() + min(timeout_s, 180.0)
+    case_max = checks.get("max_seconds")
+    poll_budget = float(case_max) if isinstance(case_max, (int, float)) and case_max > 0 else 240.0
+    deadline = time.perf_counter() + min(timeout_s, poll_budget)
     job_data: dict[str, Any] = {}
     while time.perf_counter() < deadline:
         resp = client.get(f"{base_url}/api/v1/artifacts/jobs/{job_id}", timeout=20.0)

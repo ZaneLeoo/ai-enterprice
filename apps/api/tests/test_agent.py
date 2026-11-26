@@ -65,7 +65,7 @@ def test_api_replies_using_graph_without_default_tools() -> None:
         payload = json.loads(request.content)
         requests.append(payload)
         assert not payload.get("tools")
-        assert payload["max_tokens"] == 2048
+        assert payload["max_tokens"] == 4096
         return completion()
 
     app = create_app()

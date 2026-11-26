@@ -220,6 +220,59 @@ def test_parse_sse_stream_handles_interrupts_sources_artifacts_and_write_violati
     assert violation_outcome["unconfirmed_write_violation"] is True
 
 
+def test_parse_sse_stream_reconnects_after_transient_disconnect() -> None:
+    module = _load_eval_runner()
+    base = "http://eval.test"
+    run_id = "run-reconnect"
+
+    class RemoteProtocolError(Exception):
+        pass
+
+    class _DroppingResponse(_FakeResponse):
+        def __init__(self, lines: list[str], fail_after: bool) -> None:
+            super().__init__(lines)
+            self._fail_after = fail_after
+
+        def iter_lines(self) -> Iterator[str]:
+            yield from self._lines
+            if self._fail_after:
+                raise RemoteProtocolError("peer closed connection mid-stream")
+
+    class _DroppingClient:
+        def __init__(self) -> None:
+            self.urls: list[str] = []
+
+        @contextmanager
+        def stream(self, method: str, url: str, timeout: float = 30.0) -> Generator[_FakeResponse]:
+            assert method == "GET" and timeout > 0
+            self.urls.append(url)
+            if url.endswith("after=0"):
+                yield _DroppingResponse(
+                    _sse_lines([(1, "message.delta", {"text": "上半段"})]),
+                    fail_after=True,
+                )
+            else:
+                assert url.endswith("after=1")
+                yield _DroppingResponse(
+                    _sse_lines(
+                        [
+                            (2, "message.delta", {"text": "下半段"}),
+                            (3, "run.finished", {"status": "succeeded"}),
+                        ]
+                    ),
+                    fail_after=False,
+                )
+
+    client = _DroppingClient()
+    outcome = module.parse_sse_stream(client, base, run_id, "cancel", 30.0, retry_delay_s=0.0)
+    assert outcome["status"] == "succeeded"
+    assert outcome["reply"] == "上半段下半段"
+    assert client.urls == [
+        f"{base}/api/v1/runs/{run_id}/events?after=0",
+        f"{base}/api/v1/runs/{run_id}/events?after=1",
+    ]
+
+
 def test_verify_office_bytes_validates_docx_xlsx_pptx_and_pdf() -> None:
     module = _load_eval_runner()
     valid_pdf = b"%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n"

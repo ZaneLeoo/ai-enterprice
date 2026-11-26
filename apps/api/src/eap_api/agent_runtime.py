@@ -82,10 +82,10 @@ from eap_api.workspace import (
 
 class AgentSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="EAP_AGENT_", extra="ignore", frozen=True)
-    max_model_calls: int = Field(default=6, ge=1, le=20)
+    max_model_calls: int = Field(default=12, ge=1, le=30)
     max_graph_steps: int = Field(default=64, ge=4, le=256)
-    timeout_seconds: float = Field(default=60, ge=1, le=300, allow_inf_nan=False)
-    max_output_tokens: int = Field(default=2048, ge=16, le=8192)
+    timeout_seconds: float = Field(default=120, ge=1, le=300, allow_inf_nan=False)
+    max_output_tokens: int = Field(default=4096, ge=16, le=16384)
 
 
 class AgentRunError(Exception):

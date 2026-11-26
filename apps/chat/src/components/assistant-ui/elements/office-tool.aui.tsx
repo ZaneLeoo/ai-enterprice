@@ -4,22 +4,30 @@ import { useEffect, useRef, useState } from "react";
 import { makeAssistantToolUI, type ToolCallMessagePartComponent } from "@assistant-ui/react";
 import {
   CheckCircle2Icon,
+  DownloadIcon,
+  EyeIcon,
   ExternalLinkIcon,
+  FileDownIcon,
   FolderDownIcon,
   FolderOpenIcon,
   LoaderCircleIcon,
 } from "lucide-react";
 import { api, type ArtifactJob } from "../../../api";
 import { getDesktopBridge } from "../../../lib/desktop-bridge";
+import { cn } from "../../../lib/utils";
 import { OfficeJobsProvider } from "../../../OfficeJobsProvider";
 import { terminalOfficeJobs, useOfficeJobs } from "../../../officeJobs";
 import { formatElapsedZh, useTaskElapsed } from "../utils/task";
 import { Button } from "../../ui/button";
-import { ArtifactCard } from "./artifact-card";
 import { useDesktopWorkspace } from "./desktop-workspace-controls";
 import { File, formatFileSize } from "./file";
-import { JobProgress } from "./job-progress";
 import { useReferenceSidebar } from "./knowledge-sources";
+import {
+  OFFICE_FORMAT_THEMES,
+  OfficeDocumentBanner,
+  computeOfficeProgress,
+} from "./office-creating-visual";
+import { ShimmerLabel } from "./surfaces";
 import { ToolFallback } from "./tool-fallback.aui";
 
 const officeNames = new Set(["create_document", "create_spreadsheet", "create_presentation"]);
@@ -35,12 +43,12 @@ const phases: Record<ArtifactJob["status"], string> = {
   cancelled: "已取消",
   interrupted: "服务重启，任务已中断，请重新生成",
 };
-const stages = [
-  { name: "排队", weight: 1 },
-  { name: "生成内容", weight: 1 },
-  { name: "制作文件", weight: 1 },
-  { name: "检查保存", weight: 1 },
-];
+const stageShortLabel: Partial<Record<ArtifactJob["status"], string>> = {
+  queued: "排队中",
+  generating: "正在生成内容",
+  executing: "正在制作文件",
+  validating: "正在检查保存",
+};
 
 export function officeJobId(part: {
   type: string;
@@ -135,100 +143,196 @@ function OfficeJobCard({
     }
   }
 
+  const resolvedFormat = job?.format ?? format;
+  const formatTheme = OFFICE_FORMAT_THEMES[resolvedFormat];
+  const progressPercent = computeOfficeProgress(job?.status, elapsed ?? 0);
+  const displayTitle = artifact?.filename ?? job?.title ?? title;
+  const busySubtitle =
+    job?.status === "generating" && job.attempt > 1
+      ? `${extension} · 正在修正内容（第 ${job.attempt} 次尝试）`
+      : `${extension} · ${stageShortLabel[job?.status ?? "queued"] ?? "正在生成"}`;
+
   return (
-    <div data-slot="office-artifact" data-job-id={jobId} className="my-3">
-      <ArtifactCard
-        title={artifact?.filename ?? job?.title ?? title}
-        meta={meta}
-        thumbnailUrl={artifact && !error ? artifact.thumbnail_url : undefined}
-        onPreview={artifact && !error ? () => sidebar?.openArtifact(artifact) : undefined}
-        icon={
-          <File.Icon mimeType={artifact?.mime_type ?? officeMimeTypes[format]} label={extension} />
-        }
-        actions={
-          busy ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={cancelling || job.status === "cancelling"}
-              onClick={() => void cancel()}
-            >
-              {cancelling || job.status === "cancelling" ? "正在停止" : "取消生成"}
-            </Button>
-          ) : null
-        }
+    <div data-slot="office-artifact" data-job-id={jobId} className="my-2.5 w-full">
+      <div
+        data-slot="artifact-card"
+        className="border-border/85 bg-card hover:border-border dark:bg-card/90 flex w-full flex-col gap-2.5 rounded-2xl border p-3 shadow-[0_2px_10px_rgba(15,23,42,0.04)] transition-colors dark:shadow-none"
       >
-        {busy && !error && job.status !== "cancelling" && (
-          <JobProgress
-            className="max-w-none rounded-none border-0 bg-transparent p-0 dark:bg-transparent"
-            title={
-              job.status === "generating" && job.attempt > 1
-                ? `正在修正内容 · 第 ${job.attempt} 次尝试`
-                : phases[job.status]
-            }
-            stages={stages}
-            stageIndex={Math.max(
-              0,
-              ["queued", "generating", "executing", "validating"].indexOf(job.status),
-            )}
-            stageProgress={0}
-            eta={
-              elapsed === undefined
-                ? ""
-                : `${job.status === "queued" ? "已等待" : "已用时"} ${formatElapsedZh(elapsed)}`
-            }
+        {busy && !error && job.status !== "cancelling" ? (
+          <OfficeDocumentBanner
+            format={resolvedFormat}
+            state="creating"
+            progress={progressPercent}
           />
+        ) : artifact && !error ? (
+          <button
+            type="button"
+            onClick={() => sidebar?.openArtifact(artifact)}
+            aria-label={`预览 ${artifact.filename}`}
+            className="block w-full cursor-pointer rounded-xl text-left transition-opacity hover:opacity-95 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
+          >
+            <OfficeDocumentBanner format={resolvedFormat} state="completed" />
+          </button>
+        ) : (
+          <OfficeDocumentBanner format={resolvedFormat} state="failed" />
         )}
+
+        <div className="flex min-w-0 items-center justify-between gap-3 px-0.5">
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[15px] leading-5 font-semibold" title={displayTitle}>
+              {displayTitle}
+            </p>
+            {busy && !error ? (
+              <p className="text-muted-foreground mt-0.5 text-xs leading-5">
+                <ShimmerLabel className="relative inline-block leading-none">
+                  {busySubtitle}
+                </ShimmerLabel>
+              </p>
+            ) : (
+              <p className="text-muted-foreground mt-0.5 text-xs leading-5">
+                {artifact && !error ? `${extension} · 已生成` : meta}
+              </p>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {busy && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 rounded-full px-3.5 text-xs font-normal shadow-none"
+                disabled={cancelling || job.status === "cancelling"}
+                onClick={() => void cancel()}
+              >
+                {cancelling || job.status === "cancelling" ? "正在停止" : "取消生成"}
+              </Button>
+            )}
+            {artifact && !error && (
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1.5 rounded-full px-3 text-xs font-normal shadow-none"
+                  onClick={() => sidebar?.openArtifact(artifact)}
+                >
+                  <EyeIcon className="size-3.5" aria-hidden="true" />
+                  预览
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 gap-1 rounded-full px-2.5 text-xs font-normal"
+                  asChild
+                >
+                  <File.Download
+                    data={new URL(artifact.download_url, window.location.origin).href}
+                    mimeType={artifact.mime_type}
+                    filename={artifact.filename}
+                    sourceType="url"
+                    aria-label={`下载 ${artifact.filename}`}
+                  >
+                    <DownloadIcon className="size-3.5" aria-hidden="true" />
+                    下载
+                  </File.Download>
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 gap-1 rounded-full px-2.5 text-xs font-normal"
+                  asChild
+                >
+                  <File.Download
+                    data={
+                      new URL(
+                        artifact.pdf_download_url ??
+                          `/api/v1/artifacts/${encodeURIComponent(artifact.id)}/download-pdf`,
+                        window.location.origin,
+                      ).href
+                    }
+                    mimeType="application/pdf"
+                    filename={pdfFilename(artifact.filename)}
+                    sourceType="url"
+                    aria-label={`下载 PDF ${pdfFilename(artifact.filename)}`}
+                  >
+                    <FileDownIcon className="size-3.5" aria-hidden="true" />
+                    PDF
+                  </File.Download>
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {busy && !error && job.status !== "cancelling" && (
+          <div className="flex flex-col gap-1.5 px-0.5" data-slot="job-progress">
+            <div
+              role="progressbar"
+              aria-label="文件生成进度"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progressPercent}
+              aria-valuetext={busySubtitle}
+              className="bg-foreground/[0.08] h-1.5 w-full overflow-hidden rounded-full"
+            >
+              <div
+                className={cn(
+                  "h-full rounded-full transition-[width] duration-1000 ease-linear motion-reduce:transition-none",
+                  formatTheme.barClass,
+                )}
+                style={{ width: `${progressPercent}%` }}
+              />
+            </div>
+            <div className="text-muted-foreground flex items-center justify-between text-xs tabular-nums">
+              <span>{phases[job.status]}</span>
+              <span>
+                {elapsed === undefined
+                  ? ""
+                  : `${job.status === "queued" ? "已等待" : "已用时"} ${formatElapsedZh(elapsed)}`}
+              </span>
+            </div>
+          </div>
+        )}
+
         {(error || job?.status === "cancelling") && (
-          <p role="status" className="text-muted-foreground text-sm">
-            {error || phases.cancelling}
-          </p>
+          <div className="flex items-center justify-between gap-2 px-0.5">
+            <p role="status" className="text-muted-foreground text-xs">
+              {error || phases.cancelling}
+            </p>
+            {record?.error && (
+              <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={state.retry}>
+                重新获取状态
+              </Button>
+            )}
+          </div>
         )}
-        {record?.error && (
-          <Button variant="ghost" size="sm" onClick={state.retry}>
-            重新获取状态
-          </Button>
-        )}
+
         {artifact && !error && (
-          <div className="flex flex-col gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <Button variant="outline" size="sm" onClick={() => sidebar?.openArtifact(artifact)}>
-                <File.Icon mimeType="application/pdf" className="[&_svg]:size-4" />
-                预览
-              </Button>
-              <Button variant="ghost" size="sm" asChild>
-                <File.Download
-                  data={new URL(artifact.download_url, window.location.origin).href}
-                  mimeType={artifact.mime_type}
-                  filename={artifact.filename}
-                  sourceType="url"
-                  aria-label={`下载 ${artifact.filename}`}
-                >
-                  下载文件
-                </File.Download>
-              </Button>
-              <Button variant="ghost" size="sm" asChild>
-                <File.Download
-                  data={
-                    new URL(
-                      artifact.pdf_download_url ??
-                        `/api/v1/artifacts/${encodeURIComponent(artifact.id)}/download-pdf`,
-                      window.location.origin,
-                    ).href
-                  }
-                  mimeType="application/pdf"
-                  filename={pdfFilename(artifact.filename)}
-                  sourceType="url"
-                  aria-label={`下载 PDF ${pdfFilename(artifact.filename)}`}
-                >
-                  下载 PDF
-                </File.Download>
-              </Button>
-              {desktopLocalActive && syncState?.status !== "saved" && (
+          <div className="flex flex-col gap-2 px-0.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="flex min-w-0 items-center gap-1.5 text-foreground/85">
+                <CheckCircle2Icon
+                  aria-hidden="true"
+                  className={cn(
+                    "size-4 shrink-0",
+                    resolvedFormat === "docx"
+                      ? "text-[#185abd] dark:text-blue-400"
+                      : "text-emerald-600 dark:text-emerald-400",
+                  )}
+                />
+                <span className="truncate">文档已生成，可预览或下载</span>
+              </span>
+              <span className="text-muted-foreground shrink-0 tabular-nums">
+                {formatFileSize(artifact.bytes)}
+              </span>
+            </div>
+
+            {desktopLocalActive && syncState?.status !== "saved" && (
+              <div>
                 <Button
                   type="button"
                   variant="secondary"
                   size="sm"
+                  className="h-7 rounded-lg text-xs"
                   disabled={syncState?.status === "saving"}
                   onClick={() => void desktop?.saveArtifactToLocal(artifact, { auto: false })}
                 >
@@ -244,8 +348,9 @@ function OfficeJobCard({
                     </>
                   )}
                 </Button>
-              )}
-            </div>
+              </div>
+            )}
+
             {desktopLocalActive && syncState?.status === "saved" && desktop?.folder && (
               <div
                 data-slot="artifact-local-saved"
@@ -298,21 +403,16 @@ function OfficeJobCard({
             )}
           </div>
         )}
+
         {!busy && !error && job && (
           <span role="status" className="sr-only">
             {phases[job.status]}
           </span>
         )}
-      </ArtifactCard>
+      </div>
     </div>
   );
 }
-
-const officeMimeTypes = {
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-};
 
 const OfficeToolRenderer: ToolCallMessagePartComponent<Record<string, unknown>, unknown> = (
   part,

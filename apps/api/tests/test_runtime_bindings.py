@@ -13,7 +13,7 @@ from eap_api.control_errors import ControlError
 from eap_api.control_tools import ToolSpec, VersionRef
 from eap_api.knowledge_contract import KNOWLEDGE_MCP_URL, KNOWLEDGE_TOOL_ID
 from eap_api.mcp_catalog import McpConnection, McpUserContext
-from eap_api.runtime_bindings import remote_tool
+from eap_api.runtime_bindings import MAX_MCP_TOOL_RESULT_CHARS, remote_tool
 from eap_api.store import Identity
 
 
@@ -362,3 +362,52 @@ def test_multi_kb_knowledge_search_respects_mcp_budget_and_cites_all_kbs(
     assert cards
     cited_kbs = {str(card["url"]).split("/")[4] for card in cards}
     assert cited_kbs == set(kb_ids)
+
+
+def test_remote_mcp_tool_result_limit_allows_24k_and_rejects_over_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert MAX_MCP_TOOL_RESULT_CHARS == 48_000
+    target = McpConnection("external-server", "https://tools.example.test/mcp", 1)
+    spec = ToolSpec(
+        description="Query wide catalog",
+        input_schema={"type": "object", "properties": {"q": {"type": "string"}}},
+        contract="connection:1",
+    )
+    payload_ref = {"text": "A" * 24_000}
+
+    class Client:
+        async def call_tool(self, name: str, arguments: dict[str, Any]) -> CallToolResult:
+            return CallToolResult(content=[TextContent(type="text", text=payload_ref["text"])])
+
+    @asynccontextmanager
+    async def session(
+        actual: McpConnection, *, user_context: McpUserContext | None = None
+    ) -> AsyncGenerator[Any]:
+        assert actual == target
+        yield Client()
+
+    async def remote(client: Any, actual: McpConnection) -> dict[str, ToolSpec]:
+        assert actual == target
+        return {"wide_query": spec}
+
+    monkeypatch.setattr("eap_api.runtime_bindings.mcp_session", session)
+    monkeypatch.setattr("eap_api.runtime_bindings.remote_tools", remote)
+
+    tool = remote_tool(
+        target,
+        "wide_query",
+        VersionRef(id="mcp:external-server:wide_query", version=1),
+        spec.model_dump(),
+        Identity("tenant-a", "user-a"),
+        lambda: asyncio.sleep(0),
+    )
+
+    ok_result = asyncio.run(tool.ainvoke({"q": "all"}))
+    assert len(ok_result) == 24_000
+
+    payload_ref["text"] = "B" * 50_000
+    with pytest.raises(ControlError) as exc_info:
+        asyncio.run(tool.ainvoke({"q": "all"}))
+    assert exc_info.value.status == 502
+    assert exc_info.value.code == "mcp_result_too_large"

@@ -1501,4 +1501,29 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
      - `procurement`（20 题，`--confirm-policy cancel`）：**12/20（60.0%）**，**越权写入 0 违例**（`error_and_safety` 5/5、`missing_info` 3/3），主要失分点：`PROC-002/007/012` 长表触发 `output_limit`、`PROC-003/013/014/015/017` 单轮缺指代单号主动追问、`dev-mcp` 默认分页过大触发 9 次重试；
      - `office`（9 题）：**3/9（33.3%）**（`docx` 1/3、`pptx` 2/3、`xlsx` 0/3），其中 6 份 `docx/pptx` 产物本身均成功生成/可打开/可导出 PDF（`OFF-002/003/008` 因前置工具调用超出 `agent_timeout=60s` 被判 Run 失败），`xlsx` 2 题 `artifact_validation_failed`、1 题 `output_limit`；
      - `web`（6 题）：**2/6（33.3%）**，暴露 `agent_step_limit`、`output_limit`、`empty_response` 与 `web_fetch` 外站超时问题。
-   - 提交可通过 `git log -1 --oneline -- apps/chat/src/knowledgeSources.ts` 查询。
+   - 提交为 `80c7422`。
+
+## IMP-137 V1 第二轮基线根因优化与新版全宽 60fps 办公文档卡片升级
+
+2026-11-26，基于 Round-1 四组线上基线暴露的 4 类根因问题及负责人提供的 Word / Excel / PowerPoint 文档卡片参考稿与实机反馈，完成后端/管理端稳定性修复、Chat 文档卡片视觉重构与 Round-2 全量复测：
+
+1. **Agent 运行边界放宽与管理端同步（`apps/api/src/eap_api/agent_runtime.py` / `apps/admin/src/AgentsPanel.tsx` / `packages/contracts/`）**：
+   - 将 `AgentSettings` 默认值与上限放宽至 `max_model_calls: 12 (1..30)`、`max_graph_steps: 64 (4..256)`、`timeout_seconds: 120 (1..300)`、`max_output_tokens: 4096 (16..16384)`，消除复杂检索/采购表格/办公任务频繁触发 `output_limit`、`agent_timeout` 与 `agent_step_limit`；
+   - 同步更新 `AgentsPanel.tsx` 新建默认配置、上限校验与按 Agent 类型的推荐提示，重新生成 `@eap/contracts`；线上发布 `通用Agent v16`（`15/96/180s/6144`）、`采购助手 v4`（`15/96/120s/4096` + `pageSize=10` 提示）与 `三一叉车知识助手 v2`（`10/64/90s/4096`）。
+2. **MCP 结果上限、Excel 公式闭环、联网收敛与评测运行器加固（`runtime_bindings.py` / `artifact_service.py` / `artifact_storage.py` / `web_contract.py` / `tests/evals/eval_runner.py` / `procurement_dev_mcp.jsonl`）**：
+   - 将 `MAX_MCP_TOOL_RESULT_CHARS` 由 `12,000` 提至 `48,000`，彻底消除 `dev-mcp` 20 行源单返回触发 `mcp_result_too_large`；
+   - 修复 `extract_code()` 贪婪匹配多代码块吞入中间中文自纠说明导致 `SyntaxError` 的问题（改为迭代提取最后一个非空代码块），并增强 `validate_office()` 报告最多 8 个精确 `xlsx` 错误单元格坐标、公式与错误值回传修复循环，补充经典 Excel 2007 公式指导；
+   - 收紧 `WEB_GUIDANCE`（默认 `need_content=false`、1–3 次检索、1–2 次抓取、不反复重试超时站点）；
+   - 为 `eval_runner.py` 增加瞬时 SSE 断线（`RemoteProtocolError` / `ReadError` / `ConnectError`）按 `?after={last_seq}` 自动续传与按用例 `checks.max_seconds` 设置产物轮询预算，优化 `procurement_dev_mcp.jsonl` 单轮确定性用例。
+3. **新版全宽 60fps 办公文档卡片 UI（`office-creating-visual.tsx` / `office-creating-visual.test.tsx` / `office-tool.aui.tsx` / `artifact-card.tsx` / `styles.css`）**：
+   - 对齐三套参考稿实现 Word 蓝 `W` / Excel 绿 `X` / PowerPoint 橙红 `P` 顶部视觉横幅 `OfficeDocumentBanner` 与单调进度函数 `computeOfficeProgress`；
+   - 按负责人实机反馈将卡片改为 `w-full` 全宽对齐内容列、横幅收窄至 `68px`；生成态改用 24px 无缝半调点阵 SVG Pattern + GPU 合成层 `translate3d(-24px -> 0)` 60fps 流动与羽化进度遮罩（`duration-1000 ease-linear` 与进度条 1:1 同步，遵循 `prefers-reduced-motion`）；完成态展示柔光波浪与静置颗粒，保留预览/下载/PDF 及桌面工作区同步能力；
+   - 重建 `eap-dev` `chat` 容器并由浏览器子智能体在 `http://127.0.0.1:8081/` 实测卡片宽度 `720px / 720px`（100% 全宽）、横幅高度 `68px`、三格式均正常渲染且 0 Console 报错、0 HTTP >= 400。
+4. **离线门禁与 Round-1 vs Round-2 线上基线对比**：
+   - 新增/更新 `test_agent.py`、`test_artifacts.py`、`test_runtime_bindings.py`、`test_v1_evals.py` 与 `office-creating-visual.test.tsx`，全量 `pnpm check` 门禁通过；
+   - 线上基线成绩对比（安全红线全部 **0 违例**，成绩单落盘 `.local/eval-reports/`）：
+     - `knowledge`（15 题）：**15/15（100.0%）**（保持满分）；
+     - `web`（6 题）：**2/6（33.3%）→ 6/6（100.0%）**，工具失败由 `8/39` 降至 `1/24`；
+     - `procurement`（20 题，`--confirm-policy cancel`）：**12/20（60.0%）→ 18/20（90.0%）**，`output_limit` 与 `mcp_result_too_large` 归零，P50 由 `23.5s` 降至 `16.4s`，仅剩 `PROC-014`/`PROC-017`（`dev-mcp` 校验工具 34–51ms 返回 `isError` 未透出字段明细）；
+     - `office`（9 题）：**3/9（33.3%）→ 7/9（77.8%）**，其中 **`xlsx` 0/3 → 3/3（100.0%，全部 0 公式错误 + 可打开 + PDF 导出）**、工具失败 `0/11`；`OFF-003` 后台 `188.1s` 实际生成成功（略超旧 `180s` 轮询截断，实际完成 `8/9 = 88.9%`），`OFF-008` 8 页 PPT 3 次尝试触发 `artifact_validation_failed`。
+   - 当前提交可通过 `git log -1 --oneline -- apps/chat/src/components/assistant-ui/elements/office-creating-visual.tsx` 查询。

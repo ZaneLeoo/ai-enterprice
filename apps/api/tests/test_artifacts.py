@@ -614,3 +614,40 @@ def test_download_pdf_route_serves_pdf_with_security_headers_and_authz(
         # 3. Missing or unauthorized artifact returns 404
         res_missing = client.get(f"/api/v1/artifacts/{other_artifact_id}/download-pdf")
         assert res_missing.status_code == 404
+
+
+def test_extract_code_picks_final_fenced_block_when_model_self_corrects() -> None:
+    first_code = "print('draft')"
+    final_code = "from docx import Document\nprint('final')"
+    response_text = (
+        "先生成初版脚本如下：\n"
+        f"```python\n{first_code}\n```\n"
+        "修正参数表布局后重新输出完整可运行代码：\n"
+        f"```python\n{final_code}\n```\n"
+        "以上代码已处理表格列宽与字体。"
+    )
+    lang, code = extract_code(response_text)
+    assert lang == "python"
+    assert code == final_code
+    assert "修正参数表" not in code
+    assert "draft" not in code
+
+    with pytest.raises(ValueError):
+        extract_code("没有代码围栏的普通说明文本")
+    with pytest.raises(ValueError):
+        extract_code(f"```python\n{'x' * 100_001}\n```")
+
+
+def test_validate_office_xlsx_reports_exact_error_cell_and_formula() -> None:
+    sheet_xml = (
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<sheetData><row><c r="D5" t="e"><f>SUMIF(A1:A5)</f><v>#VALUE!</v></c></row></sheetData>'
+        "</worksheet>"
+    )
+    xlsx_bytes = package("xlsx", {"xl/worksheets/sheet1.xml": sheet_xml})
+    with pytest.raises(ValueError) as exc_info:
+        validate_office(xlsx_bytes, "xlsx")
+    msg = str(exc_info.value)
+    assert "sheet1.xml!D5" in msg
+    assert "SUMIF(A1:A5)" in msg
+    assert "#VALUE!" in msg

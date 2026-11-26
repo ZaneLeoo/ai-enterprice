@@ -44,6 +44,8 @@ from eap_api.workspace import (
     workspace_runtime_tools,
 )
 
+MAX_MCP_TOOL_RESULT_CHARS = 48_000
+
 
 def tool_refs_for_ui(
     refs: list[VersionRef], ui_components: Sequence[dict[str, Any]]
@@ -255,7 +257,7 @@ def remote_tool(
             text = "\n".join(item.text for item in result.content if isinstance(item, TextContent))
             if not text and result.structured_content is not None:
                 text = json.dumps(result.structured_content, ensure_ascii=False)
-            if len(text) > 12000:
+            if len(text) > MAX_MCP_TOOL_RESULT_CHARS:
                 raise ControlError(502, "mcp_result_too_large", "MCP 工具结果超出大小限制。")
             return text
 

@@ -2564,17 +2564,17 @@ export interface components {
       max_graph_steps?: number;
       /**
        * Max Model Calls
-       * @default 6
+       * @default 12
        */
       max_model_calls?: number;
       /**
        * Max Output Tokens
-       * @default 2048
+       * @default 4096
        */
       max_output_tokens?: number;
       /**
        * Timeout Seconds
-       * @default 60
+       * @default 120
        */
       timeout_seconds?: number;
     };
