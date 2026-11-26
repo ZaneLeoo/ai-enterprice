@@ -1,10 +1,21 @@
 # EAP 开发进度
 
-更新日期：2026-11-25（Asia/Shanghai）。本文件随任务推进更新，是当前状态入口；历史阶段证据另存验收文档。
+更新日期：2026-11-26（Asia/Shanghai）。本文件随任务推进更新，是当前状态入口；历史阶段证据另存验收文档。
+
+## 当前工作区回归（2026-11-26）
+
+- **V1 产品交付基线冻结、服务端 MCP 写工具强制确认守卫、严格用户映射、办公产物「下载 PDF」与四组固定评测集骨架已完成实现、全量离线门禁与本地 `eap-dev` 实机浏览器验收（IMP-134）**：
+  - **V1 产品交付基线冻结（`docs/requirements/EAP_V1_Delivery_Definition.md` / `docs/requirements/README.md`）**：明确 EAP V1 交付为「1 个核心采购闭环（`dev-mcp`：采购订单 → 审核 → 采购到货 → 审核 → 采购入库，请购单后置）+ 3 项标准通用能力（企业知识库 / 办公文档生成含方案 A 下载 PDF / 联网搜索）」，冻结非核心 UI 复刻、桌面新功能与 Excel 原生预览（留至 V1 结束后），设定量化验收红线（采购完成率 ≥ 95%、错误写入率 = 0%、知识库 ≥ 90%、文档 ≥ 95%、联网 ≥ 90%）。
+  - **服务端 MCP 写工具强制确认与严格用户映射（`0053_v1_mcp_write_guards` + `control_tools.py` / `mcp_catalog.py` / `control_mcp.py` / `confirmation_contract.py` / `confirmations.py` / `runtime_bindings.py` / `run_manager.py` / `McpPanel.tsx` / `ToolsPanel.tsx` / `AgentsPanel.tsx`）**：
+    - `ToolSpec` 采集 MCP `ToolAnnotations`（`read_only_hint / destructive_hint / idempotent_hint / open_world_hint`），同步发现或首次确认写注解工具时自动开启 `control_tools.requires_confirmation`（仅覆盖 MCP 工具，管理员可手工切换且远端无法自动解除）；
+    - `ConfirmActionInput`（`builtin:confirm_action` v2 / `eap:business-action-card` v2）新增可选 `target_tool` 与 `target_arguments`（落库 SHA-256 哈希至 `action_confirmations.target_tool_name / target_args_hash`，UI 卡片 payload 剥离原始 `target_arguments` 不泄密）；`remote_tool()` 在发网前执行只读预检 `verify_write_execution`、在发 `client.call_tool` 前一刻执行 `FOR UPDATE SKIP LOCKED` 原子单次核销 `consume_write_execution`，拦截跳过确认、参数篡改、重复写入、用户取消、过期、未绑确认卡及定时任务等全部场景；
+    - `control_mcp_servers` 新增 `strict_user_mapping` 开关，开启后未配置专属映射或人员 `external_username` 的账号调用直接返回 `403 mcp_user_mapping_required`，禁止静默回退 `default_mapped_username` 或裸登录名；同步修复 `McpPanel.tsx` 卡片快捷启停丢配置与 `AgentsPanel.tsx` `syncDependencies()` 遗漏 `builtin:confirm_action` ↔ `eap:business-action-card` 自动联动与版本刷新的既有缺陷。
+  - **办公产物导出 PDF 方案 A 与 V1 四组评测集骨架（`artifact_routes.py` / `api.ts` / `office-tool.aui.tsx` / `artifact-preview.tsx` / `tests/evals/*`）**：新增 `GET /api/v1/artifacts/{id}/download-pdf`（沿用鉴权与安全响应头，复用沙箱已生成的 `result.pdf`），在 Chat 产物卡片与右侧预览栏增加「下载 PDF」按钮；建立 `tests/evals/` 四组固定 JSONL 题库骨架与 `eval_runner.py`（支持 `--validate` 离线校验与 `--suite` 在线批跑输出 Markdown 成绩单及越权写入检测）。
+  - **离线门禁与本地 `eap-dev` 实机验收**：重新生成 `@eap/contracts`；扩充 `test_mcp_headers_and_mapping.py`、`test_artifacts.py` 并新增 `test_write_confirmation_guard.py`、`test_v1_evals.py`、`artifact-preview.test.tsx`；全量 `pnpm check` 退出码 `0`（Vitest **159 项**、桌面 **7 项**、API pytest **593 项**、Pyright strict 0 错、Ruff / ESLint / Prettier / TypeScript / 契约 / 品牌全过）。重建 `eap-dev` 容器升级至 `0053_v1_mcp_write_guards` 并通过 `scripts/verify-compose.ps1`；实时浏览器（`http://127.0.0.1:8080/` 与 `http://127.0.0.1:8081/`）实测：① `dev-mcp` 开启 `strict_user_mapping=true` 并同步 14 工具至 v5，3 个写工具（含 `create_purchase_order_v2`）自动开启「写操作需确认」，11 个只读/校验工具保持关闭；② 发布 `通用Agent` v15 与独立 10 工具「采购助手」v2（`ui_components` 均自动同步至 `generative-ui@4` + `business-action-card@2`）；③「采购助手」调通 `dev-mcp` 校验并弹出可交互中文采购确认卡，PostgreSQL 实证持久化 `target_tool_name='create_purchase_order_v2'` 与非空参数哈希且 `payload.target_arguments` 为空，点击「取消」后转为不可变「已取消」回执且未执行任何 ERP 写入；④「通用Agent」生成 Word 简报后卡片与预览栏均正常呈现「下载 PDF」并下载合法单页中文 PDF；全程 0 控制台报错、0 HTTP >= 400。下一步进入 `Dev/Backend` `dev-mcp` 采购缺失工具补齐。
 
 ## 当前工作区回归（2026-11-25）
 
-- **办公文件（DOCX / XLSX / PPTX）长文档生成上限放宽、全格式截断自动重试与沙箱 422 诊断回传修复已完成实现与本地实测验证（IMP-133）**：
+- **办公文件（DOCX / XLSX / PPTX）长文档生成上限放宽、全格式截断自动重试与沙箱 422 诊断回传修复已完成实现与本地实测验证（IMP-133，提交 `0445662`）**：
   - **可配置代码输出上限与网关安全回退（`config.py` / `artifact_service.py`）**：新增 `EAP_ARTIFACT_CODE_MAX_OUTPUT_TOKENS`（默认 `16384`，区间 `4096–65536`）与 `EAP_ARTIFACT_CODE_MAX_ATTEMPTS`（默认 `3`，区间 `1–5`），取代写死的 `8192` / `3`；当上游模型网关拒绝高于 `8192` 的 `max_tokens`（HTTP 400）时自动降级到 `8192` 重试一次；在 `CODE_GUIDANCE` 中引导模型优先复用 `eap_office_kit` 与数据驱动循环减少样板冗余。
   - **全格式截断重试与沙箱 422 诊断闭环（`artifact_service.py` / `artifact_provider.py` / `infra/artifacts/runner.py`）**：移除仅 `pptx` 允许截断重试的硬编码限制，使 `docx` / `xlsx` / `pptx` 在命中 `finish_reason="length"` 时均自动带紧凑生成反馈重试；修复 `DockerProvider.execute()` 对 Runner HTTP `422` 响应直接 `raise_for_status()` 导致提前抛 `502 artifact_runner_failed` 中断重试的问题，让安全 `ValueError` 诊断文本回到 LLM 修复循环；同时将 Office 沙箱内存由 `768m` 对齐提升至 `1024m`。
   - **离线与真实任务复测**：扩充 `test_artifacts.py`（全格式截断重试、网关超限自动回退 `8192`、Runner 422 诊断回传），40/40 通过；重建本地 `api`/`worker`/`sandbox-runner` 后重放原失败的 Word 调研报告任务（`主流 AI Agent 框架调研与选型分析报告`），第 2 次尝试成功产出 `56,521` 字节、17 页预览的 `.docx` 产物。

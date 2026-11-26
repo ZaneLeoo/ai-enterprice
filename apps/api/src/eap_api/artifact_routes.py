@@ -27,6 +27,12 @@ def service(request: Request) -> ArtifactService:
     return value
 
 
+def pdf_download_filename(filename: str) -> str:
+    stem = filename.rsplit(".", 1)[0] if "." in filename else filename
+    cleaned = stem.strip(". ") or "文档"
+    return f"{cleaned}.pdf"
+
+
 def artifact_view(row: dict[str, Any]) -> dict[str, Any]:
     artifact_id = row["id"]
     return {
@@ -46,6 +52,7 @@ def artifact_view(row: dict[str, Any]) -> dict[str, Any]:
             )
         },
         "download_url": f"/api/v1/artifacts/{artifact_id}/download",
+        "pdf_download_url": f"/api/v1/artifacts/{artifact_id}/download-pdf",
         "preview_url": f"/api/v1/artifacts/{artifact_id}/preview",
         "thumbnail_url": f"/api/v1/artifacts/{artifact_id}/thumbnail",
     }
@@ -135,7 +142,7 @@ async def get_artifact(
 
 async def file_response(
     artifact_id: str,
-    kind: Literal["download", "preview", "thumbnail"],
+    kind: Literal["download", "download_pdf", "preview", "thumbnail"],
     request: Request,
     principal: Principal,
 ) -> FileResponse:
@@ -145,22 +152,29 @@ async def file_response(
         "result." + row["format"]
         if kind == "download"
         else "result.pdf"
-        if kind == "preview"
+        if kind in {"preview", "download_pdf"}
         else "thumbnail.png"
     )
     mime_type = (
         row["mime_type"]
         if kind == "download"
         else "application/pdf"
-        if kind == "preview"
+        if kind in {"preview", "download_pdf"}
         else "image/png"
+    )
+    download_name = (
+        row["filename"]
+        if kind == "download"
+        else pdf_download_filename(str(row["filename"]))
+        if kind == "download_pdf"
+        else name
     )
     path = svc.storage.file(artifact_id, name)
     return FileResponse(
         path,
         media_type=mime_type,
-        filename=row["filename"] if kind == "download" else name,
-        content_disposition_type="attachment" if kind == "download" else "inline",
+        filename=download_name,
+        content_disposition_type="attachment" if kind in {"download", "download_pdf"} else "inline",
         headers={
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
@@ -173,6 +187,13 @@ async def file_response(
 @router.get("/{artifact_id}/download")
 async def download(artifact_id: UUID, request: Request, principal: PrincipalDep) -> FileResponse:
     return await file_response(str(artifact_id), "download", request, principal)
+
+
+@router.get("/{artifact_id}/download-pdf")
+async def download_pdf(
+    artifact_id: UUID, request: Request, principal: PrincipalDep
+) -> FileResponse:
+    return await file_response(str(artifact_id), "download_pdf", request, principal)
 
 
 @router.get("/{artifact_id}/preview")

@@ -96,6 +96,18 @@
           "title": "Tables",
           "type": "array"
         },
+        "target_arguments": {
+          "anyOf": [{ "additionalProperties": true, "type": "object" }, { "type": "null" }],
+          "default": null,
+          "description": "后续调用 target_tool 时将传入的完整参数对象；仅用于服务端签名校验，不在确认卡展示。",
+          "title": "Target Arguments"
+        },
+        "target_tool": {
+          "anyOf": [{ "maxLength": 64, "type": "string" }, { "type": "null" }],
+          "default": null,
+          "description": "受服务端强保护写工具的准确名称；传入后服务端将按此工具与 target_arguments 绑定放行。",
+          "title": "Target Tool"
+        },
         "title": { "maxLength": 120, "minLength": 1, "title": "Title", "type": "string" },
         "warnings": {
           "items": { "type": "string" },

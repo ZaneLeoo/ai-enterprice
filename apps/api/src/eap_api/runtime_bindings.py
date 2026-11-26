@@ -57,6 +57,13 @@ def tool_refs_for_ui(
     ]
 
 
+WriteExecutionGuard = Callable[[str, dict[str, Any]], Awaitable[str]]
+PROTECTED_WRITE_NOTICE = (
+    "\n[服务端强保护写操作：调用前必须先调用 confirm_action 展示单据卡片并传入"
+    " target_tool 与完全一致的 target_arguments，获用户确认后方可调用，否则服务端直接拦截。]"
+)
+
+
 async def bound_tools(
     store: ChatStore,
     settings: Settings,
@@ -71,6 +78,8 @@ async def bound_tools(
     artifact_submit: SubmitArtifact | None = None,
     ask_question: AskQuestion | None = None,
     confirm_action: RequestConfirmation | None = None,
+    verify_write: WriteExecutionGuard | None = None,
+    consume_write: WriteExecutionGuard | None = None,
     sandbox_execute: ExecutePythonSandbox | None = None,
     workspace_execute: ExecuteWorkspace | None = None,
     on_workspace_image: Callable[[str, str], None] | None = None,
@@ -89,9 +98,16 @@ async def bound_tools(
         builtins["builtin:ask_user_question"] = next(
             tool for tool in interaction_tools(ask_question) if tool.name == "ask_user_question"
         )
+    active_refs = tool_refs_for_ui(refs, ui_components)
+    can_confirm_writes = (
+        confirm_action is not None
+        and verify_write is not None
+        and consume_write is not None
+        and any(ref.id == CONFIRMATION_TOOL_ID for ref in active_refs)
+    )
     tools: list[BaseTool] = []
     async with store.pool.connection() as conn:
-        for ref in tool_refs_for_ui(refs, ui_components):
+        for ref in active_refs:
             tool, version = await active_tool(conn, ref)
             if tool.source == "builtin":
                 implementation = builtins.get(ref.id)
@@ -132,12 +148,15 @@ async def bound_tools(
                 target,
                 tool.name,
                 ref,
-                version.spec.model_dump(),
+                version.spec.normalized_dump(),
                 identity,
                 guard,
                 scope_guard,
                 knowledge_ticket,
                 user_context=mcp_user_context,
+                requires_confirmation=tool.requires_confirmation,
+                verify_write=verify_write if can_confirm_writes else None,
+                consume_write=consume_write if can_confirm_writes else None,
             )
             implementation.metadata = {
                 **(implementation.metadata or {}),
@@ -145,6 +164,7 @@ async def bound_tools(
                 "eap_tool_id": ref.id,
                 "eap_tool_version": ref.version,
                 "eap_icon": tool.icon,
+                "eap_requires_confirmation": tool.requires_confirmation,
             }
             tools.append(implementation)
     return tools
@@ -161,6 +181,9 @@ def remote_tool(
     knowledge_ticket: str | None = None,
     *,
     user_context: McpUserContext | None = None,
+    requires_confirmation: bool = False,
+    verify_write: WriteExecutionGuard | None = None,
+    consume_write: WriteExecutionGuard | None = None,
 ) -> BaseTool:
     schema = deepcopy(spec["input_schema"])
     remote_required = set(schema.get("required", []))
@@ -184,9 +207,18 @@ def remote_tool(
     ]
     # Model-supplied tenant/user values are never accepted for any remote MCP tool.
     schema["additionalProperties"] = False
+    expected_spec = {k: v for k, v in spec.items() if not (k == "annotations" and v is None)}
 
     async def invoke(**kwargs: Any) -> str:
         Draft202012Validator(schema).validate(kwargs)  # pyright: ignore[reportUnknownMemberType] -- upstream validator signature
+        if requires_confirmation:
+            if verify_write is None or consume_write is None:
+                raise ControlError(
+                    403,
+                    "write_confirmation_unavailable",
+                    f"工具 {name} 为受保护写操作，需要用户确认；当前运行未绑定 confirm_action 或处于非交互模式，已禁止执行。",
+                )
+            await verify_write(name, kwargs)
         arguments = {**kwargs}
         if "tenant_id" in scoped_fields:
             arguments["tenant_id"] = identity.tenant_id
@@ -198,7 +230,7 @@ def remote_tool(
             arguments["context_token"] = knowledge_ticket
         async with mcp_session(target, user_context=user_context) as client:
             observed = (await remote_tools(client, target)).get(name)
-            if observed is None or observed.model_dump() != spec:
+            if observed is None or observed.normalized_dump() != expected_spec:
                 raise ControlError(
                     409, "tool_version_unavailable", "远端工具已变化，请在后台刷新并重新绑定。"
                 )
@@ -212,6 +244,9 @@ def remote_tool(
             if "idempotency_key" in scoped_fields:
                 arguments["idempotency_key"] = uuid4().hex
             Draft202012Validator(spec["input_schema"]).validate(arguments)  # pyright: ignore[reportUnknownMemberType]
+            if requires_confirmation:
+                assert consume_write is not None
+                await consume_write(name, kwargs)
             result = await client.call_tool(name, arguments)
             if result.is_error:
                 raise ControlError(502, "mcp_tool_failed", "MCP 工具调用失败。")
@@ -224,9 +259,13 @@ def remote_tool(
                 raise ControlError(502, "mcp_result_too_large", "MCP 工具结果超出大小限制。")
             return text
 
+    description = spec["description"]
+    if requires_confirmation:
+        description = f"{description}{PROTECTED_WRITE_NOTICE}"
+
     return StructuredTool.from_function(
         name=name,
-        description=spec["description"],
+        description=description,
         args_schema=schema,
         coroutine=invoke,
     )

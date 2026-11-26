@@ -56,6 +56,12 @@ type LoadedPreview = {
   error?: string;
 };
 
+function pdfFilename(filename: string): string {
+  const dot = filename.lastIndexOf(".");
+  const stem = (dot > 0 ? filename.slice(0, dot) : filename).trim() || "文档";
+  return `${stem}.pdf`;
+}
+
 export function ArtifactPreview({
   artifact,
   onClose,
@@ -75,6 +81,10 @@ export function ArtifactPreview({
     : isSandbox
       ? `/api/v1/sandbox/files/${encodeURIComponent(artifact.id)}/download`
       : `/api/v1/artifacts/${encodeURIComponent(artifact.id)}/download`;
+  const pdfDownloadPath = !isDirectContent
+    ? (artifact.pdf_download_url ??
+      `/api/v1/artifacts/${encodeURIComponent(artifact.id)}/download-pdf`)
+    : null;
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<LoadedPreview | null>(null);
   const current = loaded?.attempt === attempt ? loaded : null;
@@ -214,22 +224,42 @@ export function ArtifactPreview({
           </div>
         </div>
         <span className="sr-only">{barLabel}</span>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-7 shrink-0 rounded-lg px-2.5 text-xs shadow-none"
-          asChild
-        >
-          <File.Download
-            data={new URL(downloadPath, window.location.origin).href}
-            mimeType={artifact.mime_type}
-            filename={artifact.filename}
-            sourceType="url"
-            aria-label={`下载原文件 ${artifact.filename}`}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {pdfDownloadPath && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 shrink-0 rounded-lg px-2.5 text-xs shadow-none"
+              asChild
+            >
+              <File.Download
+                data={new URL(pdfDownloadPath, window.location.origin).href}
+                mimeType="application/pdf"
+                filename={pdfFilename(artifact.filename)}
+                sourceType="url"
+                aria-label={`下载 PDF ${pdfFilename(artifact.filename)}`}
+              >
+                下载 PDF
+              </File.Download>
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 shrink-0 rounded-lg px-2.5 text-xs shadow-none"
+            asChild
           >
-            下载原文件
-          </File.Download>
-        </Button>
+            <File.Download
+              data={new URL(downloadPath, window.location.origin).href}
+              mimeType={artifact.mime_type}
+              filename={artifact.filename}
+              sourceType="url"
+              aria-label={`下载原文件 ${artifact.filename}`}
+            >
+              下载原文件
+            </File.Download>
+          </Button>
+        </div>
       </div>
       {current?.error ? (
         <div className="p-4">

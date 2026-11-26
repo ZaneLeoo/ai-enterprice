@@ -96,6 +96,20 @@ const schema19 = {
           title: "Tables",
           type: "array",
         },
+        target_arguments: {
+          anyOf: [{ additionalProperties: true, type: "object" }, { type: "null" }],
+          default: null,
+          description:
+            "后续调用 target_tool 时将传入的完整参数对象；仅用于服务端签名校验，不在确认卡展示。",
+          title: "Target Arguments",
+        },
+        target_tool: {
+          anyOf: [{ maxLength: 64, type: "string" }, { type: "null" }],
+          default: null,
+          description:
+            "受服务端强保护写工具的准确名称；传入后服务端将按此工具与 target_arguments 绑定放行。",
+          title: "Target Tool",
+        },
         title: { maxLength: 120, minLength: 1, title: "Title", type: "string" },
         warnings: { items: { type: "string" }, maxItems: 10, title: "Warnings", type: "array" },
       },
@@ -11124,6 +11138,20 @@ const schema56 = {
       title: "Tables",
       type: "array",
     },
+    target_arguments: {
+      anyOf: [{ additionalProperties: true, type: "object" }, { type: "null" }],
+      default: null,
+      description:
+        "后续调用 target_tool 时将传入的完整参数对象；仅用于服务端签名校验，不在确认卡展示。",
+      title: "Target Arguments",
+    },
+    target_tool: {
+      anyOf: [{ maxLength: 64, type: "string" }, { type: "null" }],
+      default: null,
+      description:
+        "受服务端强保护写工具的准确名称；传入后服务端将按此工具与 target_arguments 绑定放行。",
+      title: "Target Tool",
+    },
     title: { maxLength: 120, minLength: 1, title: "Title", type: "string" },
     warnings: { items: { type: "string" }, maxItems: 10, title: "Warnings", type: "array" },
   },
@@ -12921,47 +12949,78 @@ function validate118(
                                   var valid0 = true;
                                 }
                                 if (valid0) {
-                                  if (data.title !== undefined) {
-                                    let data18 = data.title;
+                                  if (data.target_arguments !== undefined) {
+                                    let data18 = data.target_arguments;
                                     const _errs53 = errors;
-                                    if (errors === _errs53) {
-                                      if (typeof data18 === "string") {
-                                        if (func2(data18) > 120) {
-                                          validate118.errors = [
-                                            {
-                                              instancePath: instancePath + "/title",
-                                              schemaPath: "#/properties/title/maxLength",
-                                              keyword: "maxLength",
-                                              params: { limit: 120 },
-                                              message: "must NOT have more than 120 characters",
-                                            },
-                                          ];
-                                          return false;
-                                        } else {
-                                          if (func2(data18) < 1) {
-                                            validate118.errors = [
-                                              {
-                                                instancePath: instancePath + "/title",
-                                                schemaPath: "#/properties/title/minLength",
-                                                keyword: "minLength",
-                                                params: { limit: 1 },
-                                                message: "must NOT have fewer than 1 characters",
-                                              },
-                                            ];
-                                            return false;
-                                          }
-                                        }
+                                    const _errs54 = errors;
+                                    let valid11 = false;
+                                    const _errs55 = errors;
+                                    if (errors === _errs55) {
+                                      if (
+                                        data18 &&
+                                        typeof data18 == "object" &&
+                                        !Array.isArray(data18)
+                                      ) {
                                       } else {
-                                        validate118.errors = [
-                                          {
-                                            instancePath: instancePath + "/title",
-                                            schemaPath: "#/properties/title/type",
-                                            keyword: "type",
-                                            params: { type: "string" },
-                                            message: "must be string",
-                                          },
-                                        ];
-                                        return false;
+                                        const err16 = {
+                                          instancePath: instancePath + "/target_arguments",
+                                          schemaPath: "#/properties/target_arguments/anyOf/0/type",
+                                          keyword: "type",
+                                          params: { type: "object" },
+                                          message: "must be object",
+                                        };
+                                        if (vErrors === null) {
+                                          vErrors = [err16];
+                                        } else {
+                                          vErrors.push(err16);
+                                        }
+                                        errors++;
+                                      }
+                                    }
+                                    var _valid4 = _errs55 === errors;
+                                    valid11 = valid11 || _valid4;
+                                    const _errs58 = errors;
+                                    if (data18 !== null) {
+                                      const err17 = {
+                                        instancePath: instancePath + "/target_arguments",
+                                        schemaPath: "#/properties/target_arguments/anyOf/1/type",
+                                        keyword: "type",
+                                        params: { type: "null" },
+                                        message: "must be null",
+                                      };
+                                      if (vErrors === null) {
+                                        vErrors = [err17];
+                                      } else {
+                                        vErrors.push(err17);
+                                      }
+                                      errors++;
+                                    }
+                                    var _valid4 = _errs58 === errors;
+                                    valid11 = valid11 || _valid4;
+                                    if (!valid11) {
+                                      const err18 = {
+                                        instancePath: instancePath + "/target_arguments",
+                                        schemaPath: "#/properties/target_arguments/anyOf",
+                                        keyword: "anyOf",
+                                        params: {},
+                                        message: "must match a schema in anyOf",
+                                      };
+                                      if (vErrors === null) {
+                                        vErrors = [err18];
+                                      } else {
+                                        vErrors.push(err18);
+                                      }
+                                      errors++;
+                                      validate118.errors = vErrors;
+                                      return false;
+                                    } else {
+                                      errors = _errs54;
+                                      if (vErrors !== null) {
+                                        if (_errs54) {
+                                          vErrors.length = _errs54;
+                                        } else {
+                                          vErrors = null;
+                                        }
                                       }
                                     }
                                     var valid0 = _errs53 === errors;
@@ -12969,61 +13028,205 @@ function validate118(
                                     var valid0 = true;
                                   }
                                   if (valid0) {
-                                    if (data.warnings !== undefined) {
-                                      let data19 = data.warnings;
-                                      const _errs55 = errors;
-                                      if (errors === _errs55) {
-                                        if (Array.isArray(data19)) {
-                                          if (data19.length > 10) {
-                                            validate118.errors = [
-                                              {
-                                                instancePath: instancePath + "/warnings",
-                                                schemaPath: "#/properties/warnings/maxItems",
-                                                keyword: "maxItems",
-                                                params: { limit: 10 },
-                                                message: "must NOT have more than 10 items",
-                                              },
-                                            ];
-                                            return false;
+                                    if (data.target_tool !== undefined) {
+                                      let data19 = data.target_tool;
+                                      const _errs60 = errors;
+                                      const _errs61 = errors;
+                                      let valid12 = false;
+                                      const _errs62 = errors;
+                                      if (errors === _errs62) {
+                                        if (typeof data19 === "string") {
+                                          if (func2(data19) > 64) {
+                                            const err19 = {
+                                              instancePath: instancePath + "/target_tool",
+                                              schemaPath:
+                                                "#/properties/target_tool/anyOf/0/maxLength",
+                                              keyword: "maxLength",
+                                              params: { limit: 64 },
+                                              message: "must NOT have more than 64 characters",
+                                            };
+                                            if (vErrors === null) {
+                                              vErrors = [err19];
+                                            } else {
+                                              vErrors.push(err19);
+                                            }
+                                            errors++;
+                                          }
+                                        } else {
+                                          const err20 = {
+                                            instancePath: instancePath + "/target_tool",
+                                            schemaPath: "#/properties/target_tool/anyOf/0/type",
+                                            keyword: "type",
+                                            params: { type: "string" },
+                                            message: "must be string",
+                                          };
+                                          if (vErrors === null) {
+                                            vErrors = [err20];
                                           } else {
-                                            var valid11 = true;
-                                            const len5 = data19.length;
-                                            for (let i5 = 0; i5 < len5; i5++) {
-                                              const _errs57 = errors;
-                                              if (typeof data19[i5] !== "string") {
+                                            vErrors.push(err20);
+                                          }
+                                          errors++;
+                                        }
+                                      }
+                                      var _valid5 = _errs62 === errors;
+                                      valid12 = valid12 || _valid5;
+                                      const _errs64 = errors;
+                                      if (data19 !== null) {
+                                        const err21 = {
+                                          instancePath: instancePath + "/target_tool",
+                                          schemaPath: "#/properties/target_tool/anyOf/1/type",
+                                          keyword: "type",
+                                          params: { type: "null" },
+                                          message: "must be null",
+                                        };
+                                        if (vErrors === null) {
+                                          vErrors = [err21];
+                                        } else {
+                                          vErrors.push(err21);
+                                        }
+                                        errors++;
+                                      }
+                                      var _valid5 = _errs64 === errors;
+                                      valid12 = valid12 || _valid5;
+                                      if (!valid12) {
+                                        const err22 = {
+                                          instancePath: instancePath + "/target_tool",
+                                          schemaPath: "#/properties/target_tool/anyOf",
+                                          keyword: "anyOf",
+                                          params: {},
+                                          message: "must match a schema in anyOf",
+                                        };
+                                        if (vErrors === null) {
+                                          vErrors = [err22];
+                                        } else {
+                                          vErrors.push(err22);
+                                        }
+                                        errors++;
+                                        validate118.errors = vErrors;
+                                        return false;
+                                      } else {
+                                        errors = _errs61;
+                                        if (vErrors !== null) {
+                                          if (_errs61) {
+                                            vErrors.length = _errs61;
+                                          } else {
+                                            vErrors = null;
+                                          }
+                                        }
+                                      }
+                                      var valid0 = _errs60 === errors;
+                                    } else {
+                                      var valid0 = true;
+                                    }
+                                    if (valid0) {
+                                      if (data.title !== undefined) {
+                                        let data20 = data.title;
+                                        const _errs66 = errors;
+                                        if (errors === _errs66) {
+                                          if (typeof data20 === "string") {
+                                            if (func2(data20) > 120) {
+                                              validate118.errors = [
+                                                {
+                                                  instancePath: instancePath + "/title",
+                                                  schemaPath: "#/properties/title/maxLength",
+                                                  keyword: "maxLength",
+                                                  params: { limit: 120 },
+                                                  message: "must NOT have more than 120 characters",
+                                                },
+                                              ];
+                                              return false;
+                                            } else {
+                                              if (func2(data20) < 1) {
                                                 validate118.errors = [
                                                   {
-                                                    instancePath: instancePath + "/warnings/" + i5,
-                                                    schemaPath: "#/properties/warnings/items/type",
-                                                    keyword: "type",
-                                                    params: { type: "string" },
-                                                    message: "must be string",
+                                                    instancePath: instancePath + "/title",
+                                                    schemaPath: "#/properties/title/minLength",
+                                                    keyword: "minLength",
+                                                    params: { limit: 1 },
+                                                    message:
+                                                      "must NOT have fewer than 1 characters",
                                                   },
                                                 ];
                                                 return false;
                                               }
-                                              var valid11 = _errs57 === errors;
-                                              if (!valid11) {
-                                                break;
+                                            }
+                                          } else {
+                                            validate118.errors = [
+                                              {
+                                                instancePath: instancePath + "/title",
+                                                schemaPath: "#/properties/title/type",
+                                                keyword: "type",
+                                                params: { type: "string" },
+                                                message: "must be string",
+                                              },
+                                            ];
+                                            return false;
+                                          }
+                                        }
+                                        var valid0 = _errs66 === errors;
+                                      } else {
+                                        var valid0 = true;
+                                      }
+                                      if (valid0) {
+                                        if (data.warnings !== undefined) {
+                                          let data21 = data.warnings;
+                                          const _errs68 = errors;
+                                          if (errors === _errs68) {
+                                            if (Array.isArray(data21)) {
+                                              if (data21.length > 10) {
+                                                validate118.errors = [
+                                                  {
+                                                    instancePath: instancePath + "/warnings",
+                                                    schemaPath: "#/properties/warnings/maxItems",
+                                                    keyword: "maxItems",
+                                                    params: { limit: 10 },
+                                                    message: "must NOT have more than 10 items",
+                                                  },
+                                                ];
+                                                return false;
+                                              } else {
+                                                var valid13 = true;
+                                                const len5 = data21.length;
+                                                for (let i5 = 0; i5 < len5; i5++) {
+                                                  const _errs70 = errors;
+                                                  if (typeof data21[i5] !== "string") {
+                                                    validate118.errors = [
+                                                      {
+                                                        instancePath:
+                                                          instancePath + "/warnings/" + i5,
+                                                        schemaPath:
+                                                          "#/properties/warnings/items/type",
+                                                        keyword: "type",
+                                                        params: { type: "string" },
+                                                        message: "must be string",
+                                                      },
+                                                    ];
+                                                    return false;
+                                                  }
+                                                  var valid13 = _errs70 === errors;
+                                                  if (!valid13) {
+                                                    break;
+                                                  }
+                                                }
                                               }
+                                            } else {
+                                              validate118.errors = [
+                                                {
+                                                  instancePath: instancePath + "/warnings",
+                                                  schemaPath: "#/properties/warnings/type",
+                                                  keyword: "type",
+                                                  params: { type: "array" },
+                                                  message: "must be array",
+                                                },
+                                              ];
+                                              return false;
                                             }
                                           }
+                                          var valid0 = _errs68 === errors;
                                         } else {
-                                          validate118.errors = [
-                                            {
-                                              instancePath: instancePath + "/warnings",
-                                              schemaPath: "#/properties/warnings/type",
-                                              keyword: "type",
-                                              params: { type: "array" },
-                                              message: "must be array",
-                                            },
-                                          ];
-                                          return false;
+                                          var valid0 = true;
                                         }
                                       }
-                                      var valid0 = _errs55 === errors;
-                                    } else {
-                                      var valid0 = true;
                                     }
                                   }
                                 }

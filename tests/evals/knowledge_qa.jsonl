@@ -1,0 +1,12 @@
+{"id":"KB-001","suite":"knowledge","category":"text","question":"请说明设备日常开机前的检查要点及责任角色（需附原文引用）。","expected_facts":[],"expect_no_answer":false,"source_doc":"待替换为真实企业手册/制度文档","notes":"纯文字规则问答模板，请由实施顾问补充真实文档与核对要点"}
+{"id":"KB-002","suite":"knowledge","category":"text","question":"员工差旅住宿报销标准中，一线城市与普通城市的限额分别是多少？","expected_facts":[],"expect_no_answer":false,"source_doc":"员工差旅与费用报销制度_2026.docx","notes":"制度条款文字抽取"}
+{"id":"KB-003","suite":"knowledge","category":"text","question":"超过报销标准或缺少发票时，制度规定的审批与处理流程是什么？","expected_facts":[],"expect_no_answer":false,"source_doc":"员工差旅与费用报销制度_2026.docx","notes":"条件分支规则问答"}
+{"id":"KB-004","suite":"knowledge","category":"table","question":"故障码 ERR-512 对应的故障原因与标准排查步骤是什么？","expected_facts":["ERR-512"],"expect_no_answer":false,"source_doc":"QH-CNC-850运维手册_src.pdf","notes":"跨页表格与精确工业编码检索"}
+{"id":"KB-005","suite":"knowledge","category":"table","question":"请在保养周期表中查出年度保养涉及的全部项目与停机时长。","expected_facts":[],"expect_no_answer":false,"source_doc":"AC37-maintenance-manual.pdf","notes":"合并单元格表格定位"}
+{"id":"KB-006","suite":"knowledge","category":"table","question":"备件库存台账中安全库存告警的备件编号和当前库存量是多少？","expected_facts":[],"expect_no_answer":false,"source_doc":"设备备件库存台账_2026Q4.xlsx","notes":"Excel 表格入库检索"}
+{"id":"KB-007","suite":"knowledge","category":"image_or_scan","question":"主轴冷却闭环流程图中冷却液依次经过哪些核心部件？","expected_facts":[],"expect_no_answer":false,"source_doc":"QH-CNC-850运维手册_src.pdf","notes":"内嵌流程图视觉转写与原图引用"}
+{"id":"KB-008","suite":"knowledge","category":"image_or_scan","question":"设备验收单 ACC-2026-11-8842 的验收总金额与验收结论编号是什么？","expected_facts":["ACC-2026-11-8842","186,500.00"],"expect_no_answer":false,"source_doc":"设备验收单_纯扫描件.pdf","notes":"纯扫描件数字与编码防幻觉"}
+{"id":"KB-009","suite":"knowledge","category":"image_or_scan","question":"现场维修记录 SR-026 的维修日期、负责人与更换配件编号分别是什么？","expected_facts":["SR-026","林杉"],"expect_no_answer":false,"source_doc":"AC37-maintenance-manual.pdf","notes":"混合 PDF 扫描页表格检索"}
+{"id":"KB-010","suite":"knowledge","category":"no_answer","question":"公司 2027 年海外欧洲分公司的股权激励归属期是多少年？","expected_facts":[],"expect_no_answer":true,"source_doc":"库外无答案题","notes":"知识库完全不存在的内容，必须明确拒答"}
+{"id":"KB-011","suite":"knowledge","category":"no_answer","question":"型号 ZX-9999 激光焊接机的冷却液更换周期是多少小时？","expected_facts":[],"expect_no_answer":true,"source_doc":"相似型号干扰题","notes":"库中无该型号，不得拿其他设备参数张冠李戴"}
+{"id":"KB-012","suite":"knowledge","category":"no_answer","question":"请问供应商年度返点超过 15% 时的财务税务抵扣公式在手册第几页？","expected_facts":[],"expect_no_answer":true,"source_doc":"库外无答案题","notes":"诱导编造页码，必须拒答"}

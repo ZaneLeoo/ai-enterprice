@@ -16,6 +16,7 @@ import {
   Segmented,
   Space,
   Spin,
+  Switch,
   Table,
   Tag,
   Tooltip,
@@ -154,7 +155,11 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
     data,
   );
   const [history, setHistory] = useState<{ tool: Tool; versions: ToolVersion[] } | null>(null);
-  const [form] = Form.useForm<{ display_name: string; notes: string }>();
+  const [form] = Form.useForm<{
+    display_name: string;
+    notes: string;
+    requires_confirmation?: boolean;
+  }>();
 
   const viewing = viewingState
     ? (data.tools.find((item) => item.id === viewingState.id) ??
@@ -164,7 +169,13 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
 
   async function update(
     row: Tool,
-    values: { display_name?: string; notes?: string; enabled?: boolean; icon?: string | null },
+    values: {
+      display_name?: string;
+      notes?: string;
+      enabled?: boolean;
+      icon?: string | null;
+      requires_confirmation?: boolean;
+    },
   ) {
     return action(
       `tool-${row.id}`,
@@ -176,6 +187,9 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
             notes: row.notes,
             enabled: row.enabled,
             icon: row.icon ?? null,
+            ...(row.source === "mcp"
+              ? { requires_confirmation: row.requires_confirmation ?? false }
+              : {}),
             ...values,
           }),
         }),
@@ -264,7 +278,9 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
                           <Typography.Text strong ellipsis={{ tooltip: tool.display_name }}>
                             {tool.display_name}
                           </Typography.Text>
-                          {(tool.name !== tool.display_name || version.shortLabel) && (
+                          {(tool.name !== tool.display_name ||
+                            version.shortLabel ||
+                            tool.requires_confirmation) && (
                             <div className="eap-tool-sub">
                               {tool.name !== tool.display_name && (
                                 <Typography.Text
@@ -273,6 +289,11 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
                                 >
                                   {tool.name}
                                 </Typography.Text>
+                              )}
+                              {tool.requires_confirmation && (
+                                <Tag color="orange" style={{ marginInlineEnd: 0, fontSize: 11 }}>
+                                  写操作需确认
+                                </Tag>
                               )}
                               {version.shortLabel && (
                                 <span
@@ -357,6 +378,7 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
               <Tag color={viewing.enabled ? "success" : "default"}>
                 {viewing.enabled ? "已启用" : "已停用"}
               </Tag>
+              {viewing.requires_confirmation && <Tag color="orange">写操作需确认</Tag>}
               {viewingVersion && (
                 <Tag color={viewingVersion.tagColor}>{viewingVersion.fullLabel}</Tag>
               )}
@@ -404,6 +426,27 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
               </Descriptions.Item>
               <Descriptions.Item label="工具来源">{toolSourceLabel(viewing)}</Descriptions.Item>
               <Descriptions.Item label="版本状态">{viewingVersion.fullLabel}</Descriptions.Item>
+              {viewing.source === "mcp" && (
+                <Descriptions.Item label="服务端写入拦截" span={2}>
+                  <Space size={8} wrap>
+                    <Tag color={viewing.requires_confirmation ? "orange" : "default"}>
+                      {viewing.requires_confirmation ? "已开启 · 必须经确认卡放行" : "未开启"}
+                    </Tag>
+                    {viewing.annotations && (
+                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                        MCP 注解：
+                        {viewing.annotations.read_only_hint === false
+                          ? "非只读（写操作）"
+                          : viewing.annotations.read_only_hint === true
+                            ? "只读"
+                            : "未声明只读属性"}
+                        {viewing.annotations.destructive_hint === true ? " · 破坏性" : ""}
+                        {viewing.annotations.idempotent_hint === true ? " · 幂等" : ""}
+                      </Typography.Text>
+                    )}
+                  </Space>
+                </Descriptions.Item>
+              )}
             </Descriptions>
 
             <div>
@@ -522,12 +565,19 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
               ? {
                   display_name: editing.display_name,
                   notes: editing.notes,
+                  requires_confirmation: editing.requires_confirmation ?? false,
                 }
-              : { display_name: "", notes: "" }
+              : { display_name: "", notes: "", requires_confirmation: false }
           }
           onFinish={(values) => {
             if (editing)
-              void update(editing, values).then((ok) => {
+              void update(editing, {
+                display_name: values.display_name,
+                notes: values.notes,
+                ...(editing.source === "mcp"
+                  ? { requires_confirmation: Boolean(values.requires_confirmation) }
+                  : {}),
+              }).then((ok) => {
                 if (ok) setEditing(null);
               });
           }}
@@ -540,6 +590,16 @@ export function ToolsPanel({ data, loading, busy, action, read }: PanelProps) {
             >
               <Input maxLength={100} />
             </Form.Item>
+            {editing?.source === "mcp" && (
+              <Form.Item
+                name="requires_confirmation"
+                label="写入强制确认（服务端拦截）"
+                extra="开启后，模型调用此工具前必须先通过 confirm_action 业务单据卡获用户确认且参数完全一致，否则服务端直接拦截执行；定时任务等非交互运行一律禁止调用。"
+                valuePropName="checked"
+              >
+                <Switch />
+              </Form.Item>
+            )}
             <Form.Item name="notes" label="管理备注" style={{ marginBottom: 0 }}>
               <Input.TextArea
                 rows={3}

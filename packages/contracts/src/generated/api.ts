@@ -1380,6 +1380,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/artifacts/{artifact_id}/download-pdf": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Download Pdf */
+    get: operations["download_pdf_api_v1_artifacts__artifact_id__download_pdf_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/artifacts/{artifact_id}/preview": {
     parameters: {
       query?: never;
@@ -3360,6 +3377,18 @@ export interface components {
       summary?: string | null;
       /** Tables */
       tables?: components["schemas"]["DocumentTable"][];
+      /**
+       * Target Arguments
+       * @description 后续调用 target_tool 时将传入的完整参数对象；仅用于服务端签名校验，不在确认卡展示。
+       */
+      target_arguments?: {
+        [key: string]: unknown;
+      } | null;
+      /**
+       * Target Tool
+       * @description 受服务端强保护写工具的准确名称；传入后服务端将按此工具与 target_arguments 绑定放行。
+       */
+      target_tool?: string | null;
       /** Title */
       title: string;
       /** Warnings */
@@ -5783,6 +5812,11 @@ export interface components {
       /** Last Sync At */
       last_sync_at: string | null;
       /**
+       * Strict User Mapping
+       * @default false
+       */
+      strict_user_mapping?: boolean;
+      /**
        * Timeout Seconds
        * @default 30
        */
@@ -5829,6 +5863,11 @@ export interface components {
       headers?: {
         [key: string]: string;
       } | null;
+      /**
+       * Strict User Mapping
+       * @default false
+       */
+      strict_user_mapping?: boolean;
       /**
        * Timeout Seconds
        * @default 30
@@ -6140,6 +6179,10 @@ export interface components {
     };
     /** ToolSpec */
     ToolSpec: {
+      /** Annotations */
+      annotations?: {
+        [key: string]: boolean;
+      } | null;
       /** Contract */
       contract: string;
       /** Description */
@@ -6209,6 +6252,8 @@ export interface components {
        * @default
        */
       notes?: string;
+      /** Requires Confirmation */
+      requires_confirmation?: boolean | null;
     };
     /** ToolVersion */
     ToolVersion: {
@@ -6227,6 +6272,10 @@ export interface components {
     };
     /** ToolView */
     ToolView: {
+      /** Annotations */
+      annotations?: {
+        [key: string]: boolean;
+      } | null;
       /** Current Version */
       current_version: number | null;
       /**
@@ -6255,6 +6304,11 @@ export interface components {
       notes?: string;
       /** Observed Version */
       observed_version: number | null;
+      /**
+       * Requires Confirmation
+       * @default false
+       */
+      requires_confirmation?: boolean;
       /** Server Id */
       server_id: string | null;
       /**
@@ -18563,6 +18617,109 @@ export interface operations {
     };
   };
   download_api_v1_artifacts__artifact_id__download_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        artifact_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  download_pdf_api_v1_artifacts__artifact_id__download_pdf_get: {
     parameters: {
       query?: never;
       header?: never;

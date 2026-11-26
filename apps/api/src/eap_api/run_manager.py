@@ -408,8 +408,14 @@ class RunManager:
                     artifact_submit=lambda name, payload, call_id: self.artifacts.submit(
                         run["id"], name, payload, call_id
                     ),
-                    ask_question=questions.ask,
-                    confirm_action=confirmations.request,
+                    ask_question=None if scheduled_task_run_id else questions.ask,
+                    confirm_action=None if scheduled_task_run_id else confirmations.request,
+                    verify_write=None
+                    if scheduled_task_run_id
+                    else confirmations.verify_write_execution,
+                    consume_write=None
+                    if scheduled_task_run_id
+                    else confirmations.consume_write_execution,
                     sandbox_execute=lambda payload, call_id: self.sandbox.execute_python(
                         run["id"], payload, call_id
                     ),

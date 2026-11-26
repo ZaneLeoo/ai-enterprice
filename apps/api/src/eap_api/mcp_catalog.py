@@ -59,6 +59,7 @@ class McpConnection:
     headers: dict[str, str] = field(default_factory=lambda: dict[str, str]())
     timeout_seconds: int = 30
     forward_user_context: bool = False
+    strict_user_mapping: bool = False
     default_mapped_username: str | None = None
     user_mappings: dict[str, str] = field(default_factory=lambda: dict[str, str]())
 
@@ -114,6 +115,12 @@ def resolve_mapped_username(target: McpConnection, user_context: McpUserContext)
         return mapped.strip()
     if user_context.external_username and user_context.external_username.strip():
         return user_context.external_username.strip()
+    if target.strict_user_mapping:
+        raise ControlError(
+            403,
+            "mcp_user_mapping_required",
+            "当前账号未配置该 MCP 服务的外部业务用户映射，已拒绝调用，请联系管理员配置映射。",
+        )
     if target.default_mapped_username and target.default_mapped_username.strip():
         return target.default_mapped_username.strip()
     return user_context.username
@@ -139,6 +146,7 @@ def connection(row: dict[str, Any], settings: Settings) -> McpConnection:
         headers=_decrypt_headers(row.get("encrypted_headers"), settings),
         timeout_seconds=timeout_seconds,
         forward_user_context=bool(row.get("forward_user_context", False)),
+        strict_user_mapping=bool(row.get("strict_user_mapping", False)),
         default_mapped_username=str(default_mapped).strip()
         if isinstance(default_mapped, str) and default_mapped.strip()
         else None,
@@ -237,10 +245,26 @@ def tool_spec(target: McpConnection, tool: Tool) -> ToolSpec:
         bounded_schema(tool.output_schema)
     if tool.input_schema.get("type") != "object":
         raise ValueError("MCP tool input must be an object")
+    annotations: dict[str, bool] | None = None
+    raw_annotations = getattr(tool, "annotations", None)
+    if raw_annotations is not None:
+        extracted = {
+            key: value
+            for key, value in {
+                "read_only_hint": getattr(raw_annotations, "read_only_hint", None),
+                "destructive_hint": getattr(raw_annotations, "destructive_hint", None),
+                "idempotent_hint": getattr(raw_annotations, "idempotent_hint", None),
+                "open_world_hint": getattr(raw_annotations, "open_world_hint", None),
+            }.items()
+            if isinstance(value, bool)
+        }
+        if extracted:
+            annotations = extracted
     return ToolSpec(
         description=(tool.description or tool.name)[:2000],
         input_schema=tool.input_schema,
         output_schema=tool.output_schema,
+        annotations=annotations,
         contract=f"connection:{target.version}",
     )
 

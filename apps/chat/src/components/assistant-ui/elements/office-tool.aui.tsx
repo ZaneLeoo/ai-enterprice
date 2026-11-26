@@ -53,6 +53,12 @@ export function officeJobId(part: {
   return typeof id === "string" && uuid.test(id) ? id : null;
 }
 
+function pdfFilename(filename: string): string {
+  const dot = filename.lastIndexOf(".");
+  const stem = (dot > 0 ? filename.slice(0, dot) : filename).trim() || "文档";
+  return `${stem}.pdf`;
+}
+
 function OfficeJobCard({
   jobId,
   title,
@@ -199,6 +205,23 @@ function OfficeJobCard({
                   aria-label={`下载 ${artifact.filename}`}
                 >
                   下载文件
+                </File.Download>
+              </Button>
+              <Button variant="ghost" size="sm" asChild>
+                <File.Download
+                  data={
+                    new URL(
+                      artifact.pdf_download_url ??
+                        `/api/v1/artifacts/${encodeURIComponent(artifact.id)}/download-pdf`,
+                      window.location.origin,
+                    ).href
+                  }
+                  mimeType="application/pdf"
+                  filename={pdfFilename(artifact.filename)}
+                  sourceType="url"
+                  aria-label={`下载 PDF ${pdfFilename(artifact.filename)}`}
+                >
+                  下载 PDF
                 </File.Download>
               </Button>
               {desktopLocalActive && syncState?.status !== "saved" && (

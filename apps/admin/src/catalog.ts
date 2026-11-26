@@ -62,6 +62,8 @@ export type Tool = {
   source: "builtin" | "mcp";
   server_id?: string | null;
   enabled: boolean;
+  requires_confirmation?: boolean;
+  annotations?: Record<string, boolean> | null;
   description?: string;
   input_schema?: Record<string, unknown>;
   current_version: number | null;
@@ -73,6 +75,7 @@ export type ToolVersion = {
     description: string;
     input_schema: Record<string, unknown>;
     output_schema: Record<string, unknown> | null;
+    annotations?: Record<string, boolean> | null;
   };
 };
 export type McpServer = {
@@ -85,6 +88,7 @@ export type McpServer = {
   header_names?: string[];
   timeout_seconds?: number;
   forward_user_context?: boolean;
+  strict_user_mapping?: boolean;
   default_mapped_username?: string | null;
   user_mappings?: Record<string, string>;
   connection_version: number;

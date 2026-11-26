@@ -1448,4 +1448,23 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
    - `infra/artifacts/runner.py` 将 Office 沙箱容器内存提升至 `1024m`（与 Python 模式对齐）并在捕获 `ValueError` 时透传脱敏诊断摘要（截断至 1000 字符）。
 3. **验证与真机重放**：
    - 扩充 `apps/api/tests/test_artifacts.py` 覆盖全部 3 种格式截断重试、网关拒绝高 `max_tokens` 自动降级 `8192` 及 Runner 422 诊断回传（40/40 通过），并执行全量 `pnpm check` 门禁通过；
-   - 重建本地 `eap-dev` `api` / `worker` / `sandbox-runner` 并重放原失败任务（`964766b8-61cb-43ab-bef3-5ba0b6803735`），第 2 次尝试自动收敛成功生成 `主流 AI Agent 框架调研与选型分析报告.docx`（`56,521` 字节、17 页 PDF 预览与缩略图）。本轮提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/artifact_service.py` 查询。
+   - 重建本地 `eap-dev` `api` / `worker` / `sandbox-runner` 并重放原失败任务（`964766b8-61cb-43ab-bef3-5ba0b6803735`），第 2 次尝试自动收敛成功生成 `主流 AI Agent 框架调研与选型分析报告.docx`（`56,521` 字节、17 页 PDF 预览与缩略图）。提交为 `0445662`。
+
+## IMP-134 V1 交付基线冻结、服务端 MCP 写工具强制确认守卫、严格用户映射、产物导出 PDF 与 V1 四组评测集骨架
+
+2026-11-26，围绕 EAP V1 产品交付目标（采购全链路对接 `dev-mcp` + 企业知识库 + 办公文档生成 + 联网搜索）与负责人确认的 5 项设计决策，补齐 EAP 平台侧全部硬缺口并完成本地实机浏览器验收：
+
+1. **V1 产品交付定义与冻结基线（`docs/requirements/EAP_V1_Delivery_Definition.md` / `README.md`）**：
+   - 确立 1 个核心业务场景（采购订单 → 审核 → 采购到货 → 审核 → 采购入库，请购单后置）+ 3 项标准通用能力的量化验收红线（采购任务完成率 ≥ 95%、错误写入率 = 0%、知识库召回且答对 ≥ 90%、办公文档成功率 ≥ 95%、联网搜索回归 ≥ 90%），冻结非核心 UI 复刻、桌面新功能与办公文档前端原生预览（留至 V1 结束后）。
+2. **服务端 MCP 写工具强制确认守卫与严格用户映射（`0053_v1_mcp_write_guards` + `control_tools.py` / `mcp_catalog.py` / `control_mcp.py` / `confirmation_contract.py` / `confirmations.py` / `runtime_bindings.py` / `run_manager.py`）**：
+   - `ToolSpec` 采集 MCP `ToolAnnotations`（`read_only_hint / destructive_hint / idempotent_hint / open_world_hint`），`annotations is None` 时保持历史指纹兼容；同步新工具或历史无注解工具首次同步到写注解时自动开启 `control_tools.requires_confirmation`（仅覆盖 MCP 工具，管理员可通过后台切换且远端修改注解无法自动解除保护）；
+   - `ConfirmActionInput`（`builtin:confirm_action` v2 / `eap:business-action-card` v2）新增可选 `target_tool` / `target_arguments`，由 `compute_target_binding()` 计算参数哈希落入 `action_confirmations.target_tool_name / target_args_hash`，`scrub_confirmation_payload()` 从前端展示 payload 剥离 `target_arguments` 避免敏感令牌回显；
+   - `ConfirmationService` 新增只读预检 `verify_write_execution()` 与 `FOR UPDATE SKIP LOCKED` 原子核销 `consume_write_execution()`；`remote_tool()` 对 `requires_confirmation=True` 工具执行发网前预检与 `call_tool` 前一刻一次性核销，拦截未确认直调、参数篡改、重复写入、用户取消、过期、未绑确认卡及定时任务等全部路径；
+   - `control_mcp_servers` 新增 `strict_user_mapping` 开关，开启后未配置专属映射或人员 `external_username` 的账号调用直接返回 `403 mcp_user_mapping_required`，杜绝静默回退默认映射账号或裸登录名。
+3. **办公产物导出 PDF（方案 A）、管理后台配置联动修复与 V1 四组评测集骨架（`artifact_routes.py` / `api.ts` / `office-tool.aui.tsx` / `artifact-preview.tsx` / `McpPanel.tsx` / `ToolsPanel.tsx` / `AgentsPanel.tsx` / `tests/evals/*`）**：
+   - 新增 `GET /api/v1/artifacts/{artifact_id}/download-pdf` 复用沙箱已生成的 `result.pdf`，并在 Chat 产物卡片与右侧预览栏提供「下载 PDF」按钮；
+   - Admin `McpPanel.tsx` 增加「严格用户映射」与工具级「写操作需确认」快捷开关并修复卡片启停 `PUT` 丢配置隐患；`ToolsPanel.tsx` 展示「写操作需确认」徽标、MCP 注解与编辑开关；实机验收同步发现并修复 `AgentsPanel.tsx` `syncDependencies()` 遗漏 `builtin:confirm_action` ↔ `eap:business-action-card` 自动联动与版本刷新的缺陷；
+   - 新增 `tests/evals/` 四组固定 JSONL 题库骨架与 `eval_runner.py`（支持 `--validate` 离线校验与 `--suite` 在线批跑输出 Markdown 成绩单及越权写入检测）。
+4. **离线门禁与本地 `eap-dev` 实机验收**：
+   - 重新生成 `@eap/contracts`；扩充 `test_mcp_headers_and_mapping.py`、`test_artifacts.py` 并新增 `test_write_confirmation_guard.py`、`test_v1_evals.py`、`artifact-preview.test.tsx`；全量 `pnpm check` 退出码 `0`（Vitest 29 文件 / **159 项**、桌面 **7 项**、API pytest **593 项**、Pyright strict 0 错、Ruff / ESLint / Prettier / TypeScript / 契约 / 品牌全过）；
+   - 重建本地 `eap-dev` 容器升级至 `0053_v1_mcp_write_guards` 并通过 `scripts/verify-compose.ps1`；实时浏览器（`http://127.0.0.1:8080/` 与 `http://127.0.0.1:8081/`）验收完成 `dev-mcp` 严格映射与 14 工具同步（3 个写工具自动武装、11 个只读保持关闭）、`通用Agent` v15 与独立 10 工具「采购助手」v2 发布、真实模型采购单据确认卡参数哈希落库与取消防写入闭环、以及 Word 简报「下载 PDF」实测可用，0 控制台报错、0 HTTP >= 400。提交可通过 `git log -1 --oneline -- apps/api/migrations/versions/0053_v1_mcp_write_guards.py` 查询。

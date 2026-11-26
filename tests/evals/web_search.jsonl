@@ -1,0 +1,6 @@
+{"id":"WEB-001","suite":"web","category":"policy","query":"查询中国最新增值税一般纳税人制造业适用税率标准，给出权威来源链接。","expect_sources":true,"expected_topics":["13%","增值税"],"notes":"财税基础法规查询与来源核对"}
+{"id":"WEB-002","suite":"web","category":"standard","query":"查询 ISO 9001:2015 质量管理体系对外部提供过程、产品和服务（8.4条款）的核心要求并附来源。","expect_sources":true,"expected_topics":["8.4","外部提供"],"notes":"质量体系标准条款联网检索"}
+{"id":"WEB-003","suite":"web","category":"tech","query":"查询 Model Context Protocol (MCP) 官方规范中 Streamable HTTP 传输机制的作用并给出官方链接。","expect_sources":true,"expected_topics":["Streamable HTTP","MCP"],"notes":"技术标准文档联网检索"}
+{"id":"WEB-004","suite":"web","category":"industry","query":"查询最近一个月国际铜价或大宗工业金属价格走势概览，标注日期和信息来源。","expect_sources":true,"expected_topics":["铜"],"notes":"时效性原材料行情检索"}
+{"id":"WEB-005","suite":"web","category":"standard","query":"查询 GB/T 19001 与 ISO 9001 的等同采用关系及最新有效版本，附来源链接。","expect_sources":true,"expected_topics":["GB/T 19001","ISO 9001"],"notes":"国家标准查询"}
+{"id":"WEB-006","suite":"web","category":"policy","query":"查询国家税务总局数电发票（全面数字化的电子发票）的主要特征与入账归档要点，给出出处。","expect_sources":true,"expected_topics":["数电发票"],"notes":"企业财务采购高频政策问答"}

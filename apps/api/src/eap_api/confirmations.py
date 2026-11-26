@@ -7,8 +7,12 @@ from uuid import uuid4
 from langgraph.types import interrupt
 from psycopg.types.json import Jsonb
 
-from eap_api.confirmation_contract import ConfirmationDecision, scrub_confirmation_payload
-from eap_api.control_db import fetch_one
+from eap_api.confirmation_contract import (
+    ConfirmationDecision,
+    compute_target_binding,
+    scrub_confirmation_payload,
+)
+from eap_api.control_db import Conn, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.redaction import redact
 from eap_api.run_store import TERMINAL, record
@@ -24,8 +28,15 @@ class ConfirmationService:
         self.ttl_seconds = ttl_seconds
 
     async def request(self, call_id: str, raw_payload: dict[str, Any]) -> dict[str, Any]:
+        target_tool_name, target_args_hash = compute_target_binding(raw_payload)
         payload = scrub_confirmation_payload(raw_payload)
-        fingerprint = args_digest(payload)
+        fingerprint = args_digest(
+            {
+                "payload": payload,
+                "target_tool_name": target_tool_name,
+                "target_args_hash": target_args_hash,
+            }
+        )
         async with self.store.pool.connection() as conn, conn.transaction():
             run = await fetch_one(
                 conn,
@@ -44,7 +55,8 @@ class ConfirmationService:
                 row = await fetch_one(
                     conn,
                     "INSERT INTO action_confirmations(id,run_id,tenant_id,user_id,tool_call_id,args_hash,"
-                    "payload,status,expires_at) VALUES(%s,%s,%s,%s,%s,%s,%s,'pending',"
+                    "payload,target_tool_name,target_args_hash,status,expires_at) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,'pending',"
                     "now()+%s*interval '1 second') RETURNING *",
                     (
                         str(uuid4()),
@@ -54,6 +66,8 @@ class ConfirmationService:
                         call_id,
                         fingerprint,
                         Jsonb(payload),
+                        target_tool_name,
+                        target_args_hash,
                         self.ttl_seconds,
                     ),
                 )
@@ -103,6 +117,109 @@ class ConfirmationService:
                 "status": current["status"],
                 "comment": current["comment"] or "",
             }
+
+    async def _diagnose_missing_write_confirmation(
+        self, conn: Conn, tool_name: str, call_args_hash: str
+    ) -> ControlError:
+        rows = await fetch_all(
+            conn,
+            "SELECT status, target_args_hash, expires_at, execution_consumed_at "
+            "FROM action_confirmations "
+            "WHERE run_id=%s AND tenant_id=%s AND user_id=%s AND target_tool_name=%s "
+            "ORDER BY COALESCE(decided_at, created_at) DESC",
+            (self.run_id, self.identity.tenant_id, self.identity.user_id, tool_name),
+        )
+        now = datetime.now(UTC)
+        exact = [row for row in rows if row["target_args_hash"] == call_args_hash]
+        if any(row["status"] == "cancelled" for row in exact):
+            return ControlError(
+                403,
+                "write_confirmation_cancelled",
+                f"用户已取消对写入工具 {tool_name} 的确认，禁止执行该写入操作。",
+            )
+        if any(
+            row["status"] == "confirmed" and row["execution_consumed_at"] is not None
+            for row in exact
+        ):
+            return ControlError(
+                409,
+                "write_confirmation_consumed",
+                f"写入工具 {tool_name} 的确认凭据已执行核销，禁止重复写入；如需再次执行请重新调用 confirm_action 确认。",
+            )
+        if any(row["status"] == "confirmed" and row["expires_at"] <= now for row in exact):
+            return ControlError(
+                409,
+                "write_confirmation_expired",
+                f"写入工具 {tool_name} 的确认凭据已过期，请重新调用 confirm_action 获取用户确认。",
+            )
+        if any(
+            row["status"] == "confirmed"
+            and row["execution_consumed_at"] is None
+            and row["expires_at"] > now
+            for row in rows
+        ):
+            return ControlError(
+                409,
+                "write_confirmation_args_mismatch",
+                f"服务端已拦截写入工具 {tool_name}：实际调用参数与用户确认的 target_arguments 不一致，请使用完全一致的参数重新调用 confirm_action 确认。",
+            )
+        return ControlError(
+            403,
+            "write_confirmation_required",
+            f"服务端已拦截受保护的写入工具 {tool_name}：执行前必须先调用 confirm_action 展示单据卡片并传入 target_tool='{tool_name}' 及完全一致的 target_arguments，待用户点击确认后再调用。",
+        )
+
+    async def verify_write_execution(self, tool_name: str, arguments: dict[str, Any]) -> str:
+        """Read-only preflight check before opening a remote MCP write session."""
+        call_args_hash = args_digest(arguments)
+        async with self.store.pool.connection() as conn:
+            row = await fetch_one(
+                conn,
+                "SELECT id FROM action_confirmations "
+                "WHERE run_id=%s AND tenant_id=%s AND user_id=%s "
+                "AND target_tool_name=%s AND target_args_hash=%s "
+                "AND status='confirmed' AND execution_consumed_at IS NULL AND expires_at > now() "
+                "ORDER BY decided_at DESC LIMIT 1",
+                (
+                    self.run_id,
+                    self.identity.tenant_id,
+                    self.identity.user_id,
+                    tool_name,
+                    call_args_hash,
+                ),
+            )
+            if row is not None:
+                return str(row["id"])
+            raise await self._diagnose_missing_write_confirmation(conn, tool_name, call_args_hash)
+
+    async def consume_write_execution(self, tool_name: str, arguments: dict[str, Any]) -> str:
+        """Atomically consume one confirmed authorization immediately prior to remote write execution."""
+        call_args_hash = args_digest(arguments)
+        async with self.store.pool.connection() as conn, conn.transaction():
+            row = await fetch_one(
+                conn,
+                "SELECT id FROM action_confirmations "
+                "WHERE run_id=%s AND tenant_id=%s AND user_id=%s "
+                "AND target_tool_name=%s AND target_args_hash=%s "
+                "AND status='confirmed' AND execution_consumed_at IS NULL AND expires_at > now() "
+                "ORDER BY decided_at DESC LIMIT 1 FOR UPDATE SKIP LOCKED",
+                (
+                    self.run_id,
+                    self.identity.tenant_id,
+                    self.identity.user_id,
+                    tool_name,
+                    call_args_hash,
+                ),
+            )
+            if row is None:
+                raise await self._diagnose_missing_write_confirmation(
+                    conn, tool_name, call_args_hash
+                )
+            await conn.execute(
+                "UPDATE action_confirmations SET execution_consumed_at=now() WHERE id=%s",
+                (row["id"],),
+            )
+            return str(row["id"])
 
 
 async def decide_confirmation(

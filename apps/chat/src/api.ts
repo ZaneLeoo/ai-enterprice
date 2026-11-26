@@ -101,6 +101,7 @@ export type GeneratedArtifact = {
   bytes: number;
   version: number;
   download_url: string;
+  pdf_download_url?: string | null;
   preview_url: string;
   thumbnail_url: string;
   source?: "artifact" | "sandbox" | "attachment";

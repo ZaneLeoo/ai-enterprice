@@ -2,6 +2,7 @@
 
 import json
 import math
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal, cast
 
@@ -20,10 +21,13 @@ from pydantic import (
 
 from eap_api.control_errors import ControlError
 from eap_api.redaction import redact
+from eap_api.tool_hash import args_digest
 
 COMPONENT_ID = "eap:business-action-card"
 TOOL_ID = "builtin:confirm_action"
 TOOL_NAME = "confirm_action"
+TARGET_TOOL_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
+MAX_TARGET_ARGS_BYTES = 8000
 
 ActionType = Literal["create", "review", "unreview", "update", "delete", "submit"]
 RequestConfirmation = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
@@ -34,6 +38,8 @@ CONFIRMATION_GUIDANCE = (
     "①单表（仅填 header_fields，适用于审核/弃审/状态变更）；"
     "②主子表（header_fields + columns/rows 或单元素 tables，适用于采购订单/入库单/委外单）；"
     "③一主多子表（header_fields + 多个 tables 页签，如物料明细+付款计划/工艺路线）。"
+    "调用受服务端强保护的业务写入工具前，必须同时传入 target_tool（目标写工具准确名称）和 "
+    "target_arguments（后续调用该写工具时将传入的完整 JSON 参数对象），服务端会按二者哈希校验并一次性核销放行。"
     "当缺少必填业务信息或存在实体歧义需要向用户追问时，应使用 ask_user_question，不要与 confirm_action 混用。"
     "confirm_action 必须单独调用，等待确认期间停止模型和工具调度。"
     "只有当 confirm_action 返回 status='confirmed' 时才可执行正式写入工具；"
@@ -118,14 +124,45 @@ class ConfirmActionInput(ConfirmationModel):
     warnings: list[str] = Field(default_factory=lambda: list[str](), max_length=10)
     confirm_label: str = Field(default="确认提交", strict=True, min_length=1, max_length=40)
     cancel_label: str = Field(default="取消", strict=True, min_length=1, max_length=40)
+    target_tool: str | None = Field(
+        default=None,
+        max_length=64,
+        description="受服务端强保护写工具的准确名称；传入后服务端将按此工具与 target_arguments 绑定放行。",
+    )
+    target_arguments: dict[str, Any] | None = Field(
+        default=None,
+        description="后续调用 target_tool 时将传入的完整参数对象；仅用于服务端签名校验，不在确认卡展示。",
+    )
 
-    @field_validator("summary", "reference_id", "items_title")
+    @field_validator("summary", "reference_id", "items_title", "target_tool")
     @classmethod
     def blank_optional_to_none(cls, value: str | None) -> str | None:
         if value is None:
             return None
         cleaned = value.strip()
         return cleaned or None
+
+    @field_validator("target_tool")
+    @classmethod
+    def validate_target_tool(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not TARGET_TOOL_PATTERN.fullmatch(value):
+            raise ValueError("target_tool 名称格式无效")
+        return value
+
+    @field_validator("target_arguments")
+    @classmethod
+    def validate_target_arguments(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        try:
+            encoded = json.dumps(value, ensure_ascii=False, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("target_arguments 必须是合法的 JSON 对象") from exc
+        if len(encoded.encode("utf-8")) > MAX_TARGET_ARGS_BYTES:
+            raise ValueError("target_arguments 超出允许大小上限")
+        return value
 
     @field_validator("warnings")
     @classmethod
@@ -145,6 +182,8 @@ class ConfirmActionInput(ConfirmationModel):
         _validate_columns_and_rows(self.columns, self.rows)
         if len(self.rows) + sum(len(table.rows) for table in self.tables) > 150:
             raise ValueError("所有明细表总行数不得超过 150 行")
+        if self.target_arguments is not None and not self.target_tool:
+            raise ValueError("提供 target_arguments 时必须同时指定 target_tool")
         return self
 
 
@@ -171,9 +210,20 @@ def has_confirmation_component(components: Any) -> bool:
     return False
 
 
+def compute_target_binding(payload: dict[str, Any]) -> tuple[str | None, str | None]:
+    """Validate and extract canonical (target_tool, target_args_hash) binding before scrubbing."""
+    validated = ConfirmActionInput.model_validate(payload)
+    if not validated.target_tool:
+        return None, None
+    args = validated.target_arguments if validated.target_arguments is not None else {}
+    return validated.target_tool, args_digest(args)
+
+
 def scrub_confirmation_payload(payload: dict[str, Any]) -> dict[str, Any]:
     """Validate and redact sensitive strings before persisting or streaming confirmation cards."""
     validated = ConfirmActionInput.model_validate(payload).model_dump(mode="json")
+    # Never echo raw target_arguments into UI card payloads; server stores only its hash.
+    validated["target_arguments"] = None
     for field_list in ("header_fields", "footer_totals"):
         for item in validated[field_list]:
             item["label"] = redact(item["label"])
@@ -222,6 +272,8 @@ def confirm_action_tool(request_confirmation: RequestConfirmation | None = None)
         warnings: list[str] | None = None,
         confirm_label: str = "确认提交",
         cancel_label: str = "取消",
+        target_tool: str | None = None,
+        target_arguments: dict[str, Any] | None = None,
         runtime: ToolRuntime[Any, Any] | None = None,
     ) -> str:
         payload = ConfirmActionInput.model_validate(
@@ -240,6 +292,8 @@ def confirm_action_tool(request_confirmation: RequestConfirmation | None = None)
                 "warnings": warnings or [],
                 "confirm_label": confirm_label,
                 "cancel_label": cancel_label,
+                "target_tool": target_tool,
+                "target_arguments": target_arguments,
             }
         ).model_dump(mode="json")
         if request_confirmation is None or runtime is None or runtime.tool_call_id is None:

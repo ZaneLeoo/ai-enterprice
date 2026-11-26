@@ -112,6 +112,7 @@ type ServerFields = {
   server_identifier?: string;
   timeout_seconds?: number;
   forward_user_context?: boolean;
+  strict_user_mapping?: boolean;
   default_mapped_username?: string;
 };
 
@@ -147,6 +148,7 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
   const [userMappings, setUserMappings] = useState<UserMappingRow[]>([{ eap: "", target: "" }]);
   const [form] = Form.useForm<ServerFields>();
   const forwardUserContext = Form.useWatch("forward_user_context", form);
+  const strictUserMapping = Form.useWatch("strict_user_mapping", form);
 
   const selectedServer = useMemo(
     () => data.mcp.find((item) => item.id === selectedServerId) ?? null,
@@ -230,6 +232,7 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
               clear_headers: values.clear_headers ?? false,
               timeout_seconds: values.timeout_seconds ?? 30,
               forward_user_context: values.forward_user_context ?? false,
+              strict_user_mapping: values.strict_user_mapping ?? false,
               default_mapped_username: values.default_mapped_username?.trim() || null,
               user_mappings: mappingsObj,
             }),
@@ -246,7 +249,10 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
     });
   }
 
-  async function updateToolQuick(tool: Tool, patch: { enabled?: boolean }) {
+  async function updateToolQuick(
+    tool: Tool,
+    patch: { enabled?: boolean; requires_confirmation?: boolean },
+  ) {
     await action(
       `mcp-tool-${tool.id}`,
       () =>
@@ -256,6 +262,8 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
             display_name: tool.display_name,
             notes: tool.notes,
             enabled: patch.enabled ?? tool.enabled,
+            requires_confirmation:
+              patch.requires_confirmation ?? tool.requires_confirmation ?? false,
           }),
         }),
       "工具治理状态已更新",
@@ -341,6 +349,11 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
                                 display_name: row.display_name,
                                 url: row.url,
                                 enabled,
+                                timeout_seconds: row.timeout_seconds ?? 30,
+                                forward_user_context: row.forward_user_context ?? false,
+                                strict_user_mapping: row.strict_user_mapping ?? false,
+                                default_mapped_username: row.default_mapped_username ?? null,
+                                user_mappings: row.user_mappings ?? {},
                               }),
                             }),
                           )
@@ -622,6 +635,19 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
                                     onChange={(enabled) => void updateToolQuick(tool, { enabled })}
                                   />
                                 </Space>
+                                <Space size={6}>
+                                  <Typography.Text style={{ fontSize: 12, color: "#475467" }}>
+                                    写操作需确认:
+                                  </Typography.Text>
+                                  <Switch
+                                    size="small"
+                                    checked={Boolean(tool.requires_confirmation)}
+                                    disabled={!!busy}
+                                    onChange={(requires_confirmation) =>
+                                      void updateToolQuick(tool, { requires_confirmation })
+                                    }
+                                  />
+                                </Space>
                               </Space>
                               <Button
                                 size="small"
@@ -795,6 +821,7 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
                   server_identifier: editing.id,
                   timeout_seconds: editing.timeout_seconds ?? 30,
                   forward_user_context: editing.forward_user_context ?? false,
+                  strict_user_mapping: editing.strict_user_mapping ?? false,
                   default_mapped_username: editing.default_mapped_username ?? "",
                   clear_token: false,
                   clear_headers: false,
@@ -805,6 +832,7 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
                   clear_headers: false,
                   timeout_seconds: 30,
                   forward_user_context: false,
+                  strict_user_mapping: false,
                   default_mapped_username: "",
                 }
           }
@@ -1022,13 +1050,27 @@ export function McpPanel({ data, loading, busy, action, read }: PanelProps) {
             {forwardUserContext && (
               <>
                 <Form.Item
+                  name="strict_user_mapping"
+                  label="严格用户映射（未映射拒绝调用）"
+                  extra="开启后，仅允许已配置下方专属映射或人员外部映射用户名的账号调用此 MCP；禁止回退到默认映射用户名或 EAP 登录账号。"
+                  valuePropName="checked"
+                  style={{ marginBottom: 12 }}
+                >
+                  <Switch />
+                </Form.Item>
+                <Form.Item
                   name="default_mapped_username"
                   label="默认映射用户名（兜底）"
-                  extra="当用户未配置专属映射和人员外部映射用户名时使用的外部业务账号。"
+                  extra={
+                    strictUserMapping
+                      ? "当前已开启「严格用户映射」，默认映射用户名不会作为兜底生效。"
+                      : "当用户未配置专属映射和人员外部映射用户名时使用的外部业务账号。"
+                  }
                   style={{ marginBottom: 12 }}
                 >
                   <Input
                     className="eap-dify-input"
+                    disabled={Boolean(strictUserMapping)}
                     maxLength={80}
                     allowClear
                     placeholder="留空则直接透传 EAP 登录账号"

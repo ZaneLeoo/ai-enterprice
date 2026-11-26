@@ -75,6 +75,7 @@ class ServerWrite(BaseModel):
     clear_headers: bool = False
     timeout_seconds: int = Field(default=30, ge=5, le=120)
     forward_user_context: bool = False
+    strict_user_mapping: bool = False
     default_mapped_username: str | None = Field(default=None, max_length=80)
     user_mappings: dict[str, str] = Field(default_factory=dict)
 
@@ -89,6 +90,7 @@ class ServerView(BaseModel):
     header_names: list[str] = Field(default_factory=list)
     timeout_seconds: int = 30
     forward_user_context: bool = False
+    strict_user_mapping: bool = False
     default_mapped_username: str | None = None
     user_mappings: dict[str, str] = Field(default_factory=dict)
     connection_version: int
@@ -139,6 +141,7 @@ def public_server(row: dict[str, Any]) -> ServerView:
             "header_names": list(row.get("header_names") or []),
             "timeout_seconds": int(row.get("timeout_seconds") or 30),
             "forward_user_context": bool(row.get("forward_user_context", False)),
+            "strict_user_mapping": bool(row.get("strict_user_mapping", False)),
             "default_mapped_username": row.get("default_mapped_username"),
             "user_mappings": dict(row.get("user_mappings") or {}),
         }
@@ -267,8 +270,8 @@ async def register_server(payload: ServerWrite, db: ControlDB, settings: Setting
                 conn,
                 "INSERT INTO control_mcp_servers(id,display_name,url,enabled,encrypted_token,"
                 "encrypted_headers,header_names,timeout_seconds,forward_user_context,"
-                "default_mapped_username,user_mappings) "
-                "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
+                "strict_user_mapping,default_mapped_username,user_mappings) "
+                "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
                 (
                     str(uuid4()),
                     payload.display_name,
@@ -279,6 +282,7 @@ async def register_server(payload: ServerWrite, db: ControlDB, settings: Setting
                     header_names,
                     payload.timeout_seconds,
                     payload.forward_user_context,
+                    payload.strict_user_mapping,
                     default_mapped,
                     Jsonb(mappings),
                 ),
@@ -336,7 +340,7 @@ async def update_server(
                 conn,
                 "UPDATE control_mcp_servers SET display_name=%s,url=%s,enabled=%s,encrypted_token=%s,"
                 "encrypted_headers=%s,header_names=%s,timeout_seconds=%s,forward_user_context=%s,"
-                "default_mapped_username=%s,user_mappings=%s,"
+                "strict_user_mapping=%s,default_mapped_username=%s,user_mappings=%s,"
                 "connection_version=connection_version+%s,updated_at=now() WHERE id=%s RETURNING *",
                 (
                     payload.display_name,
@@ -347,6 +351,7 @@ async def update_server(
                     header_names,
                     payload.timeout_seconds,
                     payload.forward_user_context,
+                    payload.strict_user_mapping,
                     default_mapped,
                     Jsonb(mappings),
                     int(changed),
@@ -412,8 +417,9 @@ async def store_discovery(
             old = by_name.get(name)
             if old is None:
                 await conn.execute(
-                    "INSERT INTO control_tools(id,source,server_id,name,display_name) VALUES(%s,'mcp',%s,%s,%s)",
-                    (tool_id, server_id, name, name),
+                    "INSERT INTO control_tools(id,source,server_id,name,display_name,requires_confirmation) "
+                    "VALUES(%s,'mcp',%s,%s,%s,%s)",
+                    (tool_id, server_id, name, name, spec.write_hint),
                 )
             latest: int = old["revision_seq"] if old else 0
             version = latest
@@ -566,9 +572,19 @@ async def confirm_version(server_id: str, tool_id: str, version: int, db: Contro
         tool = await tool_row(conn, tool_id)
         if tool.server_id != server_id or tool.observed_version != version:
             raise ControlError(409, "mcp_confirmation_stale", "仅可确认当前仍被远端发现的版本。")
-        await tool_version(conn, tool_id, version)
+        target_version = await tool_version(conn, tool_id, version)
+        prior_had_annotations = False
+        if tool.current_version is not None:
+            prior_version = await tool_version(conn, tool_id, tool.current_version)
+            prior_had_annotations = prior_version.spec.annotations is not None
+        auto_arm_confirmation = (
+            not tool.requires_confirmation
+            and not prior_had_annotations
+            and target_version.spec.write_hint
+        )
         await conn.execute(
-            "UPDATE control_tools SET current_version=%s,updated_at=now() WHERE id=%s",
-            (version, tool_id),
+            "UPDATE control_tools SET current_version=%s,requires_confirmation=requires_confirmation OR %s,"
+            "updated_at=now() WHERE id=%s",
+            (version, auto_arm_confirmation, tool_id),
         )
         return await tool_row(conn, tool_id)

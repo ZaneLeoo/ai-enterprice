@@ -517,3 +517,100 @@ def test_runner_outage_cannot_keep_the_parent_model_running(
             await asyncio.gather(task, return_exceptions=True)
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [
+        ("采购报告.docx", "采购报告.pdf"),
+        ("月度汇总.xlsx", "月度汇总.pdf"),
+        ("汇报材料.pptx", "汇报材料.pdf"),
+        ("无后缀文件", "无后缀文件.pdf"),
+        (".hidden", "文档.pdf"),
+        (" . ", "文档.pdf"),
+    ],
+)
+def test_pdf_download_filename_rewrites_extension(filename: str, expected: str) -> None:
+    from eap_api.artifact_routes import pdf_download_filename
+
+    assert pdf_download_filename(filename) == expected
+
+
+def test_download_pdf_route_serves_pdf_with_security_headers_and_authz(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from eap_api.artifact_routes import artifact_view
+    from eap_api.identity import Principal
+    from eap_api.identity_auth import get_principal
+    from eap_api.main import create_app
+
+    artifact_id = str(uuid4())
+    other_artifact_id = str(uuid4())
+    settings = Settings(environment="test", artifact_storage_dir=str(tmp_path / "artifacts"))
+    svc = ArtifactService(cast(Any, SimpleNamespace()), settings)
+    pdf_bytes = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+    asyncio.run(
+        svc.storage.write(
+            artifact_id,
+            {"result.docx": package("docx"), "result.pdf": pdf_bytes},
+        )
+    )
+
+    owner = Principal(
+        identity=Identity("tenant-a", "user-a"),
+        username="alice",
+        display_name="Alice",
+        role_ids=frozenset(),
+    )
+    row: dict[str, Any] = {
+        "id": artifact_id,
+        "filename": "采购分析报告.docx",
+        "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "bytes": 128,
+        "sha256": "0" * 64,
+        "version": 1,
+        "parent_id": None,
+        "created_at": "2026-11-25T00:00:00Z",
+        "expires_at": "2026-12-25T00:00:00Z",
+        "checks": {},
+        "format": "docx",
+    }
+    view = artifact_view(row)
+    assert view["pdf_download_url"] == f"/api/v1/artifacts/{artifact_id}/download-pdf"
+
+    async def fake_artifact(target_id: str, principal: Principal, **_kw: Any) -> dict[str, Any]:
+        if target_id == artifact_id and principal.identity == owner.identity:
+            return row
+        raise ControlError(404, "artifact_not_found", "文件不存在或当前账号无权访问。")
+
+    monkeypatch.setattr(svc, "artifact", fake_artifact)
+
+    # 1. Unauthenticated request returns 401
+    unauth_app = create_app(settings)
+    with TestClient(unauth_app) as unauth_client:
+        unauth_app.state.artifacts = svc
+        res_unauth = unauth_client.get(f"/api/v1/artifacts/{artifact_id}/download-pdf")
+        assert res_unauth.status_code == 401
+
+    # 2. Authenticated owner gets 200 application/pdf attachment with security headers
+    app = create_app(settings)
+    app.dependency_overrides[get_principal] = lambda: owner
+    with TestClient(app) as client:
+        app.state.artifacts = svc
+        res_ok = client.get(f"/api/v1/artifacts/{artifact_id}/download-pdf")
+        assert res_ok.status_code == 200
+        assert res_ok.headers["content-type"].startswith("application/pdf")
+        disposition = res_ok.headers.get("content-disposition", "")
+        assert disposition.startswith("attachment;")
+        assert ".pdf" in disposition.lower()
+        assert res_ok.headers.get("cache-control") == "no-store"
+        assert res_ok.headers.get("x-content-type-options") == "nosniff"
+        assert res_ok.headers.get("content-security-policy") == "sandbox; default-src 'none'"
+        assert res_ok.headers.get("referrer-policy") == "no-referrer"
+        assert res_ok.content == pdf_bytes
+
+        # 3. Missing or unauthorized artifact returns 404
+        res_missing = client.get(f"/api/v1/artifacts/{other_artifact_id}/download-pdf")
+        assert res_missing.status_code == 404

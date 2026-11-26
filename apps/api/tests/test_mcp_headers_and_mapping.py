@@ -2,6 +2,7 @@
 
 import pytest
 from cryptography.fernet import Fernet
+from mcp.types import Tool, ToolAnnotations
 from pydantic import SecretStr
 
 from eap_api.config import Settings
@@ -12,6 +13,7 @@ from eap_api.control_mcp import (
     normalized_default_mapped_username,
     normalized_user_mappings,
 )
+from eap_api.control_tools import ToolSpec
 from eap_api.identity import normalize_external_username
 from eap_api.mcp_catalog import (
     McpConnection,
@@ -19,6 +21,7 @@ from eap_api.mcp_catalog import (
     build_mcp_headers,
     connection,
     resolve_mapped_username,
+    tool_spec,
 )
 
 
@@ -239,3 +242,113 @@ def test_remote_tools_supports_over_100_tools() -> None:
     target = McpConnection(id="ys-1", url="https://mcp.example.com/ys-mcp", version=1)
     result = asyncio.run(remote_tools(FakeClient(), target))  # type: ignore[arg-type]
     assert len(result) == 130
+
+
+def test_strict_user_mapping_blocks_fallbacks() -> None:
+    settings = _settings()
+    strict_conn = connection(
+        {
+            "id": "srv-strict",
+            "url": "https://mcp.example.com/api/v1/agent/mcp2",
+            "connection_version": 2,
+            "encrypted_token": None,
+            "encrypted_headers": None,
+            "forward_user_context": True,
+            "strict_user_mapping": True,
+            "default_mapped_username": "erp_shared_fallback",
+            "user_mappings": {"alice": "erp_alice"},
+        },
+        settings,
+    )
+    assert strict_conn.strict_user_mapping is True
+
+    # 1. Explicit per-server user_mappings passes
+    assert (
+        resolve_mapped_username(
+            strict_conn,
+            McpUserContext("t1", "u1", "alice"),
+        )
+        == "erp_alice"
+    )
+    # 2. User profile external_username passes
+    assert (
+        resolve_mapped_username(
+            strict_conn,
+            McpUserContext("t1", "u2", "bob", external_username="erp_bob"),
+        )
+        == "erp_bob"
+    )
+    # 3. Unmapped user refuses default_mapped_username and bare username fallback
+    for ctx in (
+        McpUserContext("t1", "u3", "charlie"),
+        McpUserContext("t1", "u3", "charlie", external_username="   "),
+    ):
+        with pytest.raises(ControlError) as exc_info:
+            resolve_mapped_username(strict_conn, ctx)
+        assert exc_info.value.status == 403
+        assert exc_info.value.code == "mcp_user_mapping_required"
+
+        with pytest.raises(ControlError) as hdr_exc:
+            build_mcp_headers(strict_conn, ctx)
+        assert hdr_exc.value.status == 403
+        assert hdr_exc.value.code == "mcp_user_mapping_required"
+
+
+def test_tool_spec_extracts_annotations_and_keeps_legacy_compatibility() -> None:
+    from typing import Any
+
+    target = McpConnection(id="srv-1", url="https://mcp.example.com/api/v1/agent/mcp2", version=1)
+    schema: dict[str, Any] = {"type": "object", "properties": {"id": {"type": "string"}}}
+
+    write_tool = Tool(
+        name="create_po",
+        description="Create PO",
+        input_schema=schema,
+        annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False),
+    )
+    write_spec = tool_spec(target, write_tool)
+    assert write_spec.annotations == {"read_only_hint": False, "destructive_hint": False}
+    assert write_spec.write_hint is True
+    assert write_spec.normalized_dump()["annotations"] == {
+        "read_only_hint": False,
+        "destructive_hint": False,
+    }
+
+    destructive_spec = tool_spec(
+        target,
+        Tool(
+            name="delete_po",
+            description="Delete PO",
+            input_schema=schema,
+            annotations=ToolAnnotations(destructive_hint=True),
+        ),
+    )
+    assert destructive_spec.write_hint is True
+
+    readonly_spec = tool_spec(
+        target,
+        Tool(
+            name="query_po",
+            description="Query PO",
+            input_schema=schema,
+            annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True),
+        ),
+    )
+    assert readonly_spec.annotations == {"read_only_hint": True, "idempotent_hint": True}
+    assert readonly_spec.write_hint is False
+
+    plain_spec = tool_spec(
+        target,
+        Tool(name="legacy_po", description="Legacy PO", input_schema=schema, annotations=None),
+    )
+    assert plain_spec.annotations is None
+    assert plain_spec.write_hint is False
+    assert "annotations" not in plain_spec.normalized_dump()
+    legacy_spec = ToolSpec(
+        description="Legacy PO",
+        input_schema=schema,
+        output_schema=None,
+        contract="connection:1",
+    )
+    assert plain_spec.normalized_dump() == legacy_spec.normalized_dump()
+    assert plain_spec.fingerprint == legacy_spec.fingerprint

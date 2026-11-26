@@ -179,7 +179,11 @@ export function AgentsPanel({
     }
 
     const nextUi = new Set<string>(
-      currentUi.filter((ref: string) => !ref.startsWith("assistant-ui:generative-ui@")),
+      currentUi.filter(
+        (ref: string) =>
+          !ref.startsWith("assistant-ui:generative-ui@") &&
+          !ref.startsWith("eap:business-action-card@"),
+      ),
     );
 
     const hasPresentTool = currentTools.some((ref: string) => ref.startsWith("builtin:present@"));
@@ -189,6 +193,18 @@ export function AgentsPanel({
       );
       if (generativeUi) {
         nextUi.add(`${generativeUi.id}@${generativeUi.current_version}`);
+      }
+    }
+
+    const hasConfirmTool = currentTools.some((ref: string) =>
+      ref.startsWith("builtin:confirm_action@"),
+    );
+    if (hasConfirmTool) {
+      const confirmationUi = data.uiComponents.find(
+        (c) => c.id === "eap:business-action-card" && c.enabled && c.current_version !== null,
+      );
+      if (confirmationUi) {
+        nextUi.add(`${confirmationUi.id}@${confirmationUi.current_version}`);
       }
     }
 
@@ -309,7 +325,10 @@ export function AgentsPanel({
       const value = `${t.id}@${ver}`;
       const isBuiltin = t.source === "builtin";
       const serverName = t.server_id ? (serverNameMap.get(t.server_id) ?? "MCP 服务") : "MCP 服务";
-      const hasGenerativeUi = t.id === "builtin:present" || t.name === "mes_get_work_order";
+      const hasGenerativeUi =
+        t.id === "builtin:present" ||
+        t.id === "builtin:confirm_action" ||
+        t.name === "mes_get_work_order";
       return {
         value,
         id: t.id,
@@ -325,13 +344,16 @@ export function AgentsPanel({
             tone: isBuiltin ? "blue" : "purple",
           },
           ...(hasGenerativeUi ? [{ text: "✨ Generative UI", tone: "blue" as const }] : []),
+          ...(t.requires_confirmation ? [{ text: "写操作需确认", tone: "amber" as const }] : []),
         ],
         description:
           t.id === "builtin:present"
             ? "调用后自动启用 Generative UI 组件词表，支持在对话中动态生成折线图、柱状图、数据表与结构化卡片。"
-            : t.name === "mes_get_work_order"
-              ? "查询 MES 模拟工单数据，并自动联动渲染工单进度结构化卡片。"
-              : `工具函数名：${t.name}`,
+            : t.id === "builtin:confirm_action"
+              ? "调用后自动启用业务单据确认卡片，在执行受保护写操作前展示主子表明细并等待用户明确确认。"
+              : t.name === "mes_get_work_order"
+                ? "查询 MES 模拟工单数据，并自动联动渲染工单进度结构化卡片。"
+                : `工具函数名：${t.name}`,
         icon: (
           <span
             style={{

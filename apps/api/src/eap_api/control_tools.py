@@ -43,13 +43,27 @@ class ToolSpec(BaseModel):
     description: str
     input_schema: dict[str, Any]
     output_schema: dict[str, Any] | None = None
+    annotations: dict[str, bool] | None = None
     contract: str
 
     @property
+    def write_hint(self) -> bool:
+        if not self.annotations:
+            return False
+        return (
+            self.annotations.get("read_only_hint") is False
+            or self.annotations.get("destructive_hint") is True
+        )
+
+    def normalized_dump(self) -> dict[str, Any]:
+        data = self.model_dump(mode="json")
+        if data.get("annotations") is None:
+            data.pop("annotations", None)
+        return data
+
+    @property
     def fingerprint(self) -> str:
-        encoded = json.dumps(
-            self.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
-        ).encode()
+        encoded = json.dumps(self.normalized_dump(), sort_keys=True, separators=(",", ":")).encode()
         return hashlib.sha256(encoded).hexdigest()
 
 
@@ -59,16 +73,23 @@ class ToolUpdate(BaseModel):
     notes: str = Field(default="", max_length=500)
     enabled: bool
     icon: str | None = Field(default=None, max_length=80)
+    requires_confirmation: bool | None = None
 
 
-class ToolView(ToolUpdate):
+class ToolView(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str
     name: str
+    display_name: Label
+    notes: str = Field(default="", max_length=500)
+    enabled: bool
+    icon: str | None = Field(default=None, max_length=80)
     source: Literal["builtin", "mcp"]
     server_id: str | None
     current_version: int | None
     observed_version: int | None
+    requires_confirmation: bool = False
+    annotations: dict[str, bool] | None = None
     description: str = ""
     input_schema: dict[str, Any] = Field(default_factory=dict)
     updated_at: datetime
@@ -87,7 +108,8 @@ async def tool_row(conn: Conn, tool_id: str) -> ToolView:
         conn,
         """SELECT t.*,
             COALESCE(v.spec->>'description', '') AS description,
-            COALESCE(v.spec->'input_schema', '{}'::jsonb) AS input_schema
+            COALESCE(v.spec->'input_schema', '{}'::jsonb) AS input_schema,
+            v.spec->'annotations' AS annotations
         FROM control_tools t
         LEFT JOIN control_tool_versions v
           ON v.tool_id = t.id AND v.version = COALESCE(t.current_version, t.observed_version)
@@ -141,7 +163,7 @@ async def active_tool(conn: Conn, ref: VersionRef) -> tuple[ToolView, ToolVersio
 async def append_tool_version(conn: Conn, tool_id: str, version: int, spec: ToolSpec) -> None:
     await conn.execute(
         "INSERT INTO control_tool_versions(tool_id,version,spec,fingerprint) VALUES(%s,%s,%s,%s)",
-        (tool_id, version, Jsonb(spec.model_dump(mode="json")), spec.fingerprint),
+        (tool_id, version, Jsonb(spec.normalized_dump()), spec.fingerprint),
     )
 
 
@@ -192,7 +214,7 @@ BUILTIN_CONTRACTS = {
     "create_presentation": "artifact:1",
     "run_python": "sandbox:1",
     "ask_user_question": "code:user_input:1",
-    "confirm_action": "code:user_confirmation:1",
+    "confirm_action": "code:user_confirmation:2",
     "write_todos": "code:session_state:1",
     "local_workspace": "workspace:1",
 }
@@ -263,7 +285,8 @@ async def list_tools(
             query,
             select=sql.SQL("""SELECT t.*,
                 COALESCE(v.spec->>'description', '') AS description,
-                COALESCE(v.spec->'input_schema', '{}'::jsonb) AS input_schema
+                COALESCE(v.spec->'input_schema', '{}'::jsonb) AS input_schema,
+                v.spec->'annotations' AS annotations
             FROM control_tools t
             LEFT JOIN control_tool_versions v
               ON v.tool_id = t.id AND v.version = COALESCE(t.current_version, t.observed_version)
@@ -295,9 +318,27 @@ async def update_tool(tool_id: str, payload: ToolUpdate, db: ControlDB) -> ToolV
             if "icon" in payload.model_fields_set
             else tool.icon
         )
+        next_requires_confirmation = (
+            bool(payload.requires_confirmation)
+            if "requires_confirmation" in payload.model_fields_set
+            and payload.requires_confirmation is not None
+            else tool.requires_confirmation
+        )
+        if tool.source == "builtin" and next_requires_confirmation:
+            raise ControlError(
+                422, "builtin_confirmation_unsupported", "内置工具不支持开启 MCP 写操作拦截开关。"
+            )
         await conn.execute(
-            "UPDATE control_tools SET display_name=%s,notes=%s,enabled=%s,icon=%s,updated_at=now() WHERE id=%s",
-            (payload.display_name, payload.notes, payload.enabled, next_icon, tool_id),
+            "UPDATE control_tools SET display_name=%s,notes=%s,enabled=%s,icon=%s,"
+            "requires_confirmation=%s,updated_at=now() WHERE id=%s",
+            (
+                payload.display_name,
+                payload.notes,
+                payload.enabled,
+                next_icon,
+                next_requires_confirmation,
+                tool_id,
+            ),
         )
         return await tool_row(conn, tool_id)
 
