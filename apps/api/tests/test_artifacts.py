@@ -318,9 +318,10 @@ def test_model_code_needs_one_bounded_program() -> None:
         extract_code("```bash\nrm -rf /\n```")
 
 
+@pytest.mark.parametrize("office_format", ["docx", "xlsx", "pptx"])
 @pytest.mark.parametrize("recovers", [True, False])
-def test_presentation_retries_truncated_code(
-    monkeypatch: pytest.MonkeyPatch, recovers: bool
+def test_office_artifacts_retry_truncated_code_across_all_formats(
+    monkeypatch: pytest.MonkeyPatch, office_format: str, recovers: bool
 ) -> None:
     async def check() -> None:
         @asynccontextmanager
@@ -341,7 +342,7 @@ def test_presentation_retries_truncated_code(
         monkeypatch.setattr(svc, "persist", persist)
         monkeypatch.setattr("eap_api.artifact_service.validate_outputs", Mock(return_value={}))
         provider.execute.return_value = {"ok": True, "files": {}}
-        job = {"id": "test-job", "format": "pptx"}
+        job = {"id": "test-job", "format": office_format}
         await svc.generate(job)
 
         assert code.await_count == (2 if recovers else 3)
@@ -349,13 +350,120 @@ def test_presentation_retries_truncated_code(
         assert code.await_args_list[1].args[-1] == ""
         if recovers:
             provider.execute.assert_awaited_once_with(
-                "test-job", "python", "pptx", "complete code", []
+                "test-job", "python", office_format, "complete code", []
             )
             persist.assert_awaited_once_with(job, {}, {})
         else:
             provider.execute.assert_not_awaited()
             persist.assert_not_awaited()
             state.assert_any_await("test-job", "failed", error="artifact_code_output_limit")
+
+    asyncio.run(check())
+
+
+def test_artifact_code_falls_back_to_8192_when_gateway_rejects_larger_max_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+    from langchain_core.messages import AIMessageChunk
+    from openai import BadRequestError
+
+    async def check() -> None:
+        @asynccontextmanager
+        async def connection() -> AsyncGenerator[SimpleNamespace]:
+            yield SimpleNamespace(execute=AsyncMock())
+
+        store = cast(Any, SimpleNamespace(pool=SimpleNamespace(connection=connection)))
+        provider = cast(Any, SimpleNamespace(execute=AsyncMock(), cancel=AsyncMock()))
+        svc = ArtifactService(store, Settings(artifact_code_max_output_tokens=16384), provider)
+        requested_budgets: list[int] = []
+
+        class FakeModel:
+            def __init__(self, budget: int) -> None:
+                self.budget = budget
+
+            async def astream(self, _messages: Any) -> AsyncGenerator[AIMessageChunk]:
+                requested_budgets.append(self.budget)
+                if self.budget > 8192:
+                    req = httpx.Request("POST", "https://api.example.com/v1/chat/completions")
+                    resp = httpx.Response(400, request=req)
+                    raise BadRequestError(
+                        "max_tokens must be <= 8192", response=cast(Any, resp), body=None
+                    )
+                yield AIMessageChunk(
+                    content="```python\nprint('ok')\n```",
+                    response_metadata={"finish_reason": "stop"},
+                )
+
+        def fake_create_chat_model(_ms: Any, *, max_output_tokens: int, **_kw: Any) -> FakeModel:
+            return FakeModel(max_output_tokens)
+
+        monkeypatch.setattr(
+            "eap_api.artifact_service.create_chat_model",
+            fake_create_chat_model,
+        )
+        monkeypatch.setattr(
+            "eap_api.artifact_service.get_default_office_style",
+            AsyncMock(return_value=("executive_blue", False)),
+        )
+
+        lang, code = await svc.code(
+            {
+                "id": "job-1",
+                "format": "docx",
+                "title": "调研报告",
+                "instructions": "生成一份报告",
+                "generation_options": {"max_output_tokens": 16384},
+            },
+            cast(Any, SimpleNamespace()),
+            "",
+            "",
+        )
+        assert (lang, code) == ("python", "print('ok')")
+        assert requested_budgets == [16384, 8192]
+
+    asyncio.run(check())
+
+
+def test_docker_provider_returns_422_diagnostic_for_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    from eap_api.artifact_provider import DockerProvider
+
+    async def check() -> None:
+        transport = httpx.MockTransport(
+            lambda _request: httpx.Response(
+                422,
+                json={
+                    "ok": False,
+                    "diagnostic": "Sandbox command exceeded its time or output budget",
+                },
+            )
+        )
+        real_client = httpx.AsyncClient
+
+        def fake_async_client(**kw: Any) -> httpx.AsyncClient:
+            return real_client(transport=transport, **kw)
+
+        monkeypatch.setattr(
+            "eap_api.artifact_provider.httpx.AsyncClient",
+            fake_async_client,
+        )
+        provider = DockerProvider(
+            Settings(
+                artifact_runner_url="http://sandbox-runner:8030",
+                artifact_runner_token="x" * 40,  # type: ignore[arg-type]
+            )
+        )
+        outcome = await provider.execute(
+            "00000000-0000-0000-0000-000000000001", "python", "docx", "x", []
+        )
+        assert outcome == {
+            "ok": False,
+            "diagnostic": "Sandbox command exceeded its time or output budget",
+        }
 
     asyncio.run(check())
 

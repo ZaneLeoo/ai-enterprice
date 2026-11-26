@@ -1433,4 +1433,19 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
    - 当 MCP 开启 `forward_user_context=true` 时，无论远端工具 Schema 将 `agent_context_id` 标为可选还是必填，均从模型可见入参中剥离以防模型幻觉或追问；若远端标为必填，调用时由 EAP 自动补传 `agent_context_id=""` 通过远端 JSON Schema 校验并触发 `X-EAP-Username` 回退，使线上新增的 104 个 YS 工具及后续 `u8`/`u9` MCP 均可开箱即用。
 3. **验证与真实浏览器端到端验收**：
    - 补充 `apps/api/tests/test_mcp_headers_and_mapping.py` 单测覆盖必填 `agent_context_id` 自动隐藏/空串注入及 `130` 工具目录发现；重建本地 `api`/`worker` 并完成 `local-user -> dylan` 映射、全量同步确认 `ys-mcp` **126 个工具**与 `ys-agent` v2 发布；
-   - 实时浏览器（`http://127.0.0.1:8081/`）逐项验收：① `myAgent`（`dev-mcp`）调通真实 `query_vendor_master_v2`（900 条）与 `query_inventory_classification_v2`（131 条）并由 `present` 表格呈现；② `ys-agent`（`ys-mcp`）全程未索要 `agent_context_id`，调通真实 `ys_purchase_order_query_list`（231 单，含 `CGDD261118000004`）与 `ys_vendor_query_list`（2,039 条）；③ 基于查得的真实供应商/物料触发 `confirm_action` 采购订单确认卡片，输入备注点击「取消」转为不可变 `已取消` 审计回执并恢复回复，未向生产 ERP 写入测试单；全程 0 控制台报错、0 HTTP 4xx/5xx。本轮提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/mcp_catalog.py` 查询。
+   - 实时浏览器（`http://127.0.0.1:8081/`）逐项验收：① `myAgent`（`dev-mcp`）调通真实 `query_vendor_master_v2`（900 条）与 `query_inventory_classification_v2`（131 条）并由 `present` 表格呈现；② `ys-agent`（`ys-mcp`）全程未索要 `agent_context_id`，调通真实 `ys_purchase_order_query_list`（231 单，含 `CGDD261118000004`）与 `ys_vendor_query_list`（2,039 条）；③ 基于查得的真实供应商/物料触发 `confirm_action` 采购订单确认卡片，输入备注点击「取消」转为不可变 `已取消` 审计回执并恢复回复，未向生产 ERP 写入测试单；全程 0 控制台报错、0 HTTP 4xx/5xx。提交为 `7f26fd3`。
+
+## IMP-133 办公文件长文档生成输出上限配置化、全格式截断重试与沙箱 422 诊断闭环修复
+
+2026-11-25，排查真实会话中生成《主流 AI Agent 框架调研与选型分析报告》Word 文档失败的根因时，发现两层叠加限制：① `artifact_service.py` 写死 `max_output_tokens=8192` 且仅放行 `pptx` 在命中输出上限时自动重试（`docx` / `xlsx` 首次截断即直接失败）；② 复测重试过程中还暴露 `artifact_provider.py` 对 `sandbox-runner` 返回的 HTTP `422` 诊断 JSON 直接调用 `raise_for_status()`，将可修复的沙箱执行/校验失败误判为不可重试的 `502 artifact_runner_failed`，且 Office 沙箱内存限制 `768m` 低于 Python 模式（`1024m`）。已完成如下改进：
+
+1. **放宽并配置化代码生成预算与安全回退（`apps/api/src/eap_api/config.py` / `artifact_service.py`）**：
+   - 新增 `artifact_code_max_output_tokens`（默认 `16384`，区间 `4096–65536`）与 `artifact_code_max_attempts`（默认 `3`，区间 `1–5`），并在上游网关因超出单次输出上限返回 `BadRequestError` 时自动回退 `8192` 重试一次；
+   - 在 `CODE_GUIDANCE` 中显式引导模型优先复用 `eap_office_kit` 共享样式函数与数据驱动循环，减少长文档代码膨胀。
+2. **打通全格式截断重试与沙箱 422 诊断修复循环（`artifact_service.py` / `artifact_provider.py` / `infra/artifacts/runner.py`）**：
+   - 移除 `job["format"] != "pptx"` 的格式硬编码分叉，`docx`、`xlsx`、`pptx` 触发 `artifact_code_output_limit` 后均自动附带定向压缩提示重试；
+   - `DockerProvider.execute()` 对符合 `{"ok": false, "diagnostic": ...}` 契约的 HTTP `422` 正常解析返回给 `ArtifactService` 触发下一轮自动修复，不再提前抛出 `artifact_runner_failed`；
+   - `infra/artifacts/runner.py` 将 Office 沙箱容器内存提升至 `1024m`（与 Python 模式对齐）并在捕获 `ValueError` 时透传脱敏诊断摘要（截断至 1000 字符）。
+3. **验证与真机重放**：
+   - 扩充 `apps/api/tests/test_artifacts.py` 覆盖全部 3 种格式截断重试、网关拒绝高 `max_tokens` 自动降级 `8192` 及 Runner 422 诊断回传（40/40 通过），并执行全量 `pnpm check` 门禁通过；
+   - 重建本地 `eap-dev` `api` / `worker` / `sandbox-runner` 并重放原失败任务（`964766b8-61cb-43ab-bef3-5ba0b6803735`），第 2 次尝试自动收敛成功生成 `主流 AI Agent 框架调研与选型分析报告.docx`（`56,521` 字节、17 页 PDF 预览与缩略图）。本轮提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/artifact_service.py` 查询。

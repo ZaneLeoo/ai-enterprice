@@ -122,7 +122,9 @@ def docker(
             deadline = time.monotonic() + timeout
             while process.poll() is None:
                 if time.monotonic() > deadline or os.fstat(log.fileno()).st_size > cap:
-                    raise ValueError("Sandbox command exceeded its time or output budget")
+                    raise ValueError(
+                        "Sandbox command exceeded its time or output budget"
+                    )
                 time.sleep(0.05)
             if os.fstat(log.fileno()).st_size > cap:
                 raise ValueError("Sandbox output exceeded its transfer budget")
@@ -149,7 +151,13 @@ def container_name(job_id: str) -> str:
 def remove(job_id: str) -> None:
     name = container_name(job_id)
     inspected = subprocess.run(
-        ["docker", "inspect", "--format", '{{index .Config.Labels "eap.sandbox-runner"}}', name],
+        [
+            "docker",
+            "inspect",
+            "--format",
+            '{{index .Config.Labels "eap.sandbox-runner"}}',
+            name,
+        ],
         capture_output=True,
         timeout=10,
         check=False,
@@ -190,7 +198,12 @@ def stage(name: str, request: dict) -> None:
             entries.append(("inputs/" + filename, data))
         for filename, data in entries:
             entry = tarfile.TarInfo(filename)
-            entry.size, entry.uid, entry.gid, entry.mode = len(data), 10001, 10001, 0o600
+            entry.size, entry.uid, entry.gid, entry.mode = (
+                len(data),
+                10001,
+                10001,
+                0o600,
+            )
             archive.addfile(entry, io.BytesIO(data))
     # Docker's archive upload endpoint cannot write a read-only root even when
     # the target is tmpfs. Stage via a fixed stdin-only program, as task UID.
@@ -200,11 +213,15 @@ def stage(name: str, request: dict) -> None:
         "[(lambda p,m:(p.parent.mkdir(parents=True,exist_ok=True),"
         "p.write_bytes(t.extractfile(m).read())))(Path('/work')/m.name,m) for m in t]"
     )
-    docker(["exec", "-i", name, "python", "-I", "-c", unpack], payload=stream.getvalue())
+    docker(
+        ["exec", "-i", name, "python", "-I", "-c", unpack], payload=stream.getvalue()
+    )
 
 
 def execute_office(job_id: str, request: dict) -> dict:
-    if request.get("format") not in {"docx", "xlsx", "pptx"} or request.get("language") not in {
+    if request.get("format") not in {"docx", "xlsx", "pptx"} or request.get(
+        "language"
+    ) not in {
         "python",
         "javascript",
     }:
@@ -230,9 +247,9 @@ def execute_office(job_id: str, request: dict) -> dict:
                 "--pids-limit",
                 "64",
                 "--memory",
-                "768m",
+                "1024m",
                 "--memory-swap",
-                "768m",
+                "1024m",
                 "--cpus",
                 "1",
                 "--ulimit",
@@ -256,12 +273,23 @@ def execute_office(job_id: str, request: dict) -> dict:
         stage(name, request)
         check_cancelled(job_id)
         outcome = docker(
-            ["exec", name, "python", "-I", "/opt/eap/task.py", request["language"], request["format"]],
+            [
+                "exec",
+                name,
+                "python",
+                "-I",
+                "/opt/eap/task.py",
+                request["language"],
+                request["format"],
+            ],
             timeout=260,
         )
         parsed = json.loads(outcome)
         if not parsed.get("ok"):
-            return {"ok": False, "diagnostic": str(parsed.get("diagnostic", ""))[-4000:]}
+            return {
+                "ok": False,
+                "diagnostic": str(parsed.get("diagnostic", ""))[-4000:],
+            }
         packed = docker(
             ["exec", name, "python", "-I", "/opt/eap/collect.py", request["format"]],
             cap=MAX_TRANSFER,
@@ -417,7 +445,11 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(401, {"error": "unauthorized"})
             return
         elements = self.path.strip("/").split("/")
-        if len(elements) != 3 or elements[0] != "jobs" or elements[2] not in {"execute", "cancel"}:
+        if (
+            len(elements) != 3
+            or elements[0] != "jobs"
+            or elements[2] not in {"execute", "cancel"}
+        ):
             self.reply(404, {"error": "not_found"})
             return
         try:
@@ -443,16 +475,37 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, execute(job_id, request))
             finally:
                 SLOTS.release()
+        except ValueError as error:
+            self.reply(
+                422,
+                {
+                    "ok": False,
+                    "diagnostic": str(error)[:1000]
+                    or "Sandbox execution or output validation failed",
+                },
+            )
         except Exception:
-            self.reply(422, {"ok": False, "diagnostic": "Sandbox execution or output validation failed"})
+            self.reply(
+                422,
+                {
+                    "ok": False,
+                    "diagnostic": "Sandbox execution or output validation failed",
+                },
+            )
 
 
 if __name__ == "__main__":
     if len(TOKEN) < 32:
-        raise SystemExit("Configure a dedicated EAP_SANDBOX_RUNNER_TOKEN of at least 32 characters")
-    IMAGE_ID = docker(["image", "inspect", "--format", "{{.Id}}", IMAGE]).decode().strip()
+        raise SystemExit(
+            "Configure a dedicated EAP_SANDBOX_RUNNER_TOKEN of at least 32 characters"
+        )
+    IMAGE_ID = (
+        docker(["image", "inspect", "--format", "{{.Id}}", IMAGE]).decode().strip()
+    )
     # Remove only this Runner's abandoned containers after a restart; never unrelated workloads.
     for label in (LABEL, LEGACY_LABEL):
-        for abandoned in docker(["ps", "-aq", "--filter", "label=" + label]).decode().split():
+        for abandoned in (
+            docker(["ps", "-aq", "--filter", "label=" + label]).decode().split()
+        ):
             docker(["rm", "--force", abandoned])
     ThreadingHTTPServer(("0.0.0.0", 8030), Handler).serve_forever()

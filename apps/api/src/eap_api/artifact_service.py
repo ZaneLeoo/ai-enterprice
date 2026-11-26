@@ -21,6 +21,7 @@ from langchain_core.messages import (
     SystemMessage,
 )
 from langsmith import tracing_context  # pyright: ignore[reportUnknownVariableType] -- upstream Mapping
+from openai import BadRequestError
 from psycopg.types.json import Jsonb
 from pypdf.errors import PdfReadError
 
@@ -62,6 +63,7 @@ def artifact_filename(title: str, format: str) -> str:
 RESOURCE_ROOT = Path(__file__).parent / "resources" / "office_skills"
 TERMINAL_JOBS = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
 LIVE_JOBS = ("queued", "generating", "executing", "validating", "cancelling")
+FALLBACK_CODE_MAX_OUTPUT_TOKENS = 8192
 CODE_GUIDANCE = """你是办公文件生成器。仅输出一份可直接运行的完整代码，用 python 或 javascript 代码围栏包裹。
 根据用户完整要求和已给数据生成真正可编辑的 Office 文件；不可用整页图片冒充幻灯片/表格。
 EAP 执行环境规定优先于附带格式参考：无网络、不可安装依赖、不可访问宿主或任何凭据。
@@ -70,11 +72,39 @@ Node24、docx9.15.3、pptxgenjs4.0.1。仅这些库可用，不存在上游 scri
 只写 /work/output/result.{format}；临时文件放 /work。输入文件清单见用户消息（包含修改源文件及本轮沙箱数据文件），均在 /work/inputs。
 平台随后自动使用 LibreOffice 重算 Excel 公式、转换 PDF 并生成缩略图，无需你调用这些命令或上游脚本。
 采用 Noto Sans CJK SC 中文字体，Word 设置东亚字体，幻灯片内容需留安全边距避免溢出。
+优先使用共享版式辅助函数（如 eap_office_kit）与数据驱动循环组织章节、表格与重复元素，避免逐段/逐行复制冗长样板样式，确保完整程序、保存调用与代码围栏结尾均在输出上限内结束。
 表格计算使用真实公式且无错误/外部数据源，Excel 设置打印区域、横向和 fitToPage 避免无意义分页。
 禁止宏、外部图片引用、外部数据链接、OLE 或可执行文件。图片须用本地生成/已给文件，不联网下载。
 不要虚构企业数据；如请求示例，请显式标注示例。最多50个预览页，原文件不超过10MB。
 修正时结合诊断重新输出完整代码。仅代码，不输出解释、下载链接或其他工具调用。
 """
+
+
+def _is_max_tokens_bad_request(error: BaseException) -> bool:
+    if not isinstance(error, BadRequestError):
+        return False
+    detail = str(error).lower()
+    return (
+        "max_tokens" in detail
+        or "max_completion_tokens" in detail
+        or "output tokens" in detail
+        or "maximum context" in detail
+    )
+
+
+def _output_limit_retry_feedback(fmt: str) -> str:
+    if fmt == "pptx":
+        return (
+            "上次未能在输出上限内完成。请从头用共享版式函数和数据循环生成更短的完整程序。"
+            "保留所需页数、内容和原生图表，省略重复样式和装饰。"
+        )
+    return (
+        "上次未能在输出上限内完成。请从头用共享样式函数（优先复用 eap_office_kit）和数据驱动循环"
+        "生成更紧凑的完整程序：保留用户要求的全部章节、核心结论、表格与公式，精炼重复长段落与样板样式代码，"
+        "确保完整写出文件保存调用与闭合代码围栏。"
+    )
+
+
 PRESENTATION_GUIDANCE = """生成多页 PPT 时，用共用函数处理标题、页眉页脚、文字和指标卡，用数组和循环处理重复内容。
 表格和图表共用一份数据，不逐页复制样式与坐标。省略注释和多余装饰，保留用户要求的页数、内容和可编辑图表。
 使用原生图表标准接口，例如 PptxGenJS 的 addChart 与 ChartType.line 或 ChartType.bar（柱状图使用 barDir: "col"）。
@@ -271,8 +301,8 @@ class ArtifactService:
                     Jsonb(
                         {
                             "thinking": self.settings.artifact_code_thinking,
-                            "max_output_tokens": 8192,
-                            "max_model_calls": 3,
+                            "max_output_tokens": self.settings.artifact_code_max_output_tokens,
+                            "max_model_calls": self.settings.artifact_code_max_attempts,
                         }
                     ),
                     payload.file_key,
@@ -432,22 +462,41 @@ class ArtifactService:
         }
         if extra_input_paths:
             payload["extra_input_files"] = extra_input_paths
+        raw_max_tokens = job.get("generation_options", {}).get("max_output_tokens")
+        max_output_tokens = (
+            int(raw_max_tokens)
+            if isinstance(raw_max_tokens, int) and 4096 <= raw_max_tokens <= 65536
+            else self.settings.artifact_code_max_output_tokens
+        )
         messages: list[AnyMessage] = [HumanMessage(content=json.dumps(payload, ensure_ascii=False))]
         with (
             tracing_context(enabled=False),
             httpx.Client(follow_redirects=False, trust_env=False) as sync_client,
         ):
             async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as async_client:
-                model = create_chat_model(
-                    model_settings,
-                    max_output_tokens=8192,
-                    http_client=sync_client,
-                    http_async_client=async_client,
-                )
-                combined: AIMessageChunk | None = None
-                async for chunk in model.astream([system, *messages]):
-                    if isinstance(chunk, AIMessageChunk):
-                        combined = chunk if combined is None else combined + chunk
+
+                async def stream_code(token_budget: int) -> AIMessageChunk | None:
+                    model = create_chat_model(
+                        model_settings,
+                        max_output_tokens=token_budget,
+                        http_client=sync_client,
+                        http_async_client=async_client,
+                    )
+                    result: AIMessageChunk | None = None
+                    async for chunk in model.astream([system, *messages]):
+                        if isinstance(chunk, AIMessageChunk):
+                            result = chunk if result is None else result + chunk
+                    return result
+
+                try:
+                    combined = await stream_code(max_output_tokens)
+                except BadRequestError as error:
+                    if (
+                        max_output_tokens <= FALLBACK_CODE_MAX_OUTPUT_TOKENS
+                        or not _is_max_tokens_bad_request(error)
+                    ):
+                        raise
+                    combined = await stream_code(FALLBACK_CODE_MAX_OUTPUT_TOKENS)
         if combined is None:
             raise ValueError("The model did not return code")
         if combined.response_metadata.get("finish_reason") == "length" or not combined.text.strip():
@@ -524,7 +573,13 @@ class ArtifactService:
                         extra_input_paths.extend(
                             f"/work/inputs/{item['name']}" for item in attached_inputs
                         )
-                for attempt in range(1, 4):
+                raw_attempts = job.get("generation_options", {}).get("max_model_calls")
+                max_attempts = (
+                    int(raw_attempts)
+                    if isinstance(raw_attempts, int) and 1 <= raw_attempts <= 5
+                    else self.settings.artifact_code_max_attempts
+                )
+                for attempt in range(1, max_attempts + 1):
                     await self.state(job["id"], "generating", attempt=attempt)
                     await self.guard(job)
                     try:
@@ -568,17 +623,10 @@ class ArtifactService:
                         await self.persist(job, outcome["files"], checks)
                         return
                     except ControlError as error:
-                        if (
-                            job["format"] != "pptx"
-                            or error.code != "artifact_code_output_limit"
-                            or attempt == 3
-                        ):
+                        if error.code != "artifact_code_output_limit" or attempt == max_attempts:
                             raise
                         previous = ""
-                        feedback = (
-                            "上次未能在输出上限内完成。请从头用共享版式函数和数据循环生成更短的完整程序。"
-                            "保留所需页数、内容和原生图表，省略重复样式和装饰。"
-                        )
+                        feedback = _output_limit_retry_feedback(str(job["format"]))
                     except (
                         ValueError,
                         KeyError,

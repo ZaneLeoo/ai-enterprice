@@ -60,13 +60,20 @@ class DockerProvider:
             ):
                 if response.status_code == 429:
                     raise ControlError(429, "sandbox_busy", "沙箱正在执行其他任务，请稍后重试。")
-                response.raise_for_status()
+                if response.status_code != 422:
+                    response.raise_for_status()
                 body = bytearray()
                 async for part in response.aiter_bytes():
                     body.extend(part)
                     if len(body) > 40_000_000:
                         raise ValueError("Runner response exceeded its transfer limit")
-            return json.loads(body)
+            parsed_raw = json.loads(body)
+            if not isinstance(parsed_raw, dict):
+                raise TypeError("Runner returned an unexpected payload")
+            parsed = cast(dict[str, Any], parsed_raw)
+            if response.status_code == 422 and parsed.get("ok") is not False:
+                raise ValueError("Runner returned an unexpected 422 payload")
+            return parsed
         except ControlError:
             raise
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
