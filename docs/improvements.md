@@ -1600,7 +1600,7 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 
 1. **后端注册表与前端渲染器清理**：从 `apps/api/src/eap_api/control_ui_components.py` 移除 `eap:work-order-card` 种子（仅保留 `assistant-ui:generative-ui` 与 `eap:business-action-card`）；删除 Chat 侧 `work-order-card.aui.tsx`、`work-order-schema.ts`、`work-order-schema.test.ts` 与无引用的 `spec-sheet.tsx`，清理 `App.tsx`、`thread.aui.tsx` 与 `AgentsPanel.tsx` 相关引用（保留 `mes_get_work_order` 模拟 MCP 工具及单测）。
 2. **Admin「Generative UI」预览画布同步**：在 `apps/admin/src/UiComponentsPanel.tsx` 移除旧工单预览，补齐 `eap:business-action-card` 对应的关联工具标注（`confirm_action`）、实时渲染预览与示例 JSON 载荷；同步更新 `test_ui_components.py`、`test_streaming.py` 与 E2E 测试断言。
-3. **验证与实机验收**：全仓检索 0 残留；`pnpm check` 退出码 `0`（166 项 Vitest、7 项桌面测试、621 项 pytest、Pyright/Ruff/ESLint/Prettier/契约/品牌全过）；清理本地 `eap-dev` 库未引用记录并重建容器，实机浏览器验证 Admin Generative UI 页面仅余 2 个通用组件且预览与 JSON 正常，0 控制台报错、0 HTTP 4xx/5xx；本条所在提交可通过 `git log -1 --oneline -- docs/generative-ui-standard.md` 查询。
+3. **验证与实机验收**：全仓检索 0 残留；`pnpm check` 退出码 `0`（166 项 Vitest、7 项桌面测试、621 项 pytest、Pyright/Ruff/ESLint/Prettier/契约/品牌全过）；清理本地 `eap-dev` 库未引用记录并重建容器，实机浏览器验证 Admin Generative UI 页面仅余 2 个通用组件且预览与 JSON 正常，0 控制台报错、0 HTTP 4xx/5xx；提交为 `e330a73`。
 
 ## IMP-143 自研业务卡片设计标准落库、Action Card 四态生命周期与通用 BusinessDataCard 全栈交付
 
@@ -1618,4 +1618,4 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
    - Admin 端补齐 `AgentsPanel` 工具与组件自动依赖联动，并在 `UiComponentsPanel` 同步升级 `eap:business-action-card` 4 态切换预览与新增 `eap:business-data-card` 精简/完整双视图交互预览及 JSON 示例。
 4. **验证与双端实机验收**：
    - 新增 `test_business_data_card.py`、`business-data-card.test.tsx` 并更新 `test_ui_components.py` 与 `business-action-card.test.tsx`；Impeccable 检测 `0` 告警；`pnpm check` 退出码 `0`（Vitest **171**、桌面 **7**、pytest **638**、Pyright strict 0 错）；
-   - 重建 `eap-dev` 并为「采购助手 v9」「通用Agent v20」绑定发布后，浏览器双端实测 Admin 3 组件交互预览、Chat Action Card 历史四态自动识别（创建成功/审核成功 + `未审核 → 已审核`）与全新 `BusinessDataCard` 实单查询（4 列 0 滚动精简视图 ↔ 11 列完整视图切换及刷新持久化）均通过，0 JS 报错、0 HTTP 4xx/5xx；本条所在提交可通过 `git log -1 --oneline -- docs/generative-ui-standard.md` 查询。
+   - 重建 `eap-dev` 并为「采购助手 v9」「通用Agent v20」绑定发布后，浏览器双端实测 Admin 3 组件交互预览、Chat Action Card 历史四态自动识别（创建成功/审核成功 + `未审核 → 已审核`）与全新 `BusinessDataCard` 实单查询（4 列 0 滚动精简视图 ↔ 11 列完整视图切换及刷新持久化）均通过，0 JS 报错、0 HTTP 4xx/5xx；提交为 `e330a73`。
