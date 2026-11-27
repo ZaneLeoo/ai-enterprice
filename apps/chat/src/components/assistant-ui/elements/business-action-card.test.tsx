@@ -1,6 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { BusinessActionCard, type BusinessActionPayload } from "./business-action-card";
+import {
+  BusinessActionCard,
+  formatReferenceDisplay,
+  getColumnCellClass,
+  type BusinessActionPayload,
+} from "./business-action-card";
 import { GenerativeChart } from "./generative-chart";
 
 const SAMPLE_PO: BusinessActionPayload = {
@@ -132,6 +137,50 @@ describe("BusinessActionCard", () => {
     expect(multiHtml).toContain("工艺路线");
     expect(multiHtml).toContain("MAT-1");
     expect(multiHtml).toContain("子件行数");
+  });
+
+  it("derives column wrap classes generically from data lengths and compacts opaque reference tokens", () => {
+    expect(
+      getColumnCellClass({ key: "c1", label: "短文本", align: "start" }, [
+        { c1: "过硫酸铵引发剂" },
+      ]),
+    ).toBe("whitespace-nowrap");
+
+    expect(
+      getColumnCellClass({ key: "c2", label: "长说明", align: "start" }, [
+        { c2: "这是一段超过二十二个视觉宽度的通用业务备注说明文本" },
+      ]),
+    ).toContain("min-w-[12rem]");
+
+    expect(getColumnCellClass({ key: "c3", label: "数值", align: "end" }, [{ c3: 125 }])).toBe(
+      "text-right whitespace-nowrap",
+    );
+
+    expect(formatReferenceDisplay("CGDD20261126003")).toEqual({
+      text: "#CGDD20261126003",
+      opaque: false,
+      full: "CGDD20261126003",
+    });
+
+    const opaque = formatReferenceDisplay("bcXGGywL4h1YMe_RfSsQ7n0M1w98NsVrAeRSc7LjTpI");
+    expect(opaque.opaque).toBe(true);
+    expect(opaque.text).toBe("#bcXGGy…jTpI");
+    expect(opaque.full).toBe("bcXGGywL4h1YMe_RfSsQ7n0M1w98NsVrAeRSc7LjTpI");
+
+    const html = renderToStaticMarkup(
+      <BusinessActionCard
+        confirmationId="44444444-4444-4444-8444-444444444444"
+        payload={{
+          ...SAMPLE_PO,
+          reference_id: "bcXGGywL4h1YMe_RfSsQ7n0M1w98NsVrAeRSc7LjTpI",
+        }}
+        status="confirmed"
+      />,
+    );
+    expect(html).toContain('data-opaque="true"');
+    expect(html).toContain("#bcXGGy…jTpI");
+    expect(html).toContain('data-slot="business-action-hero-total"');
+    expect(html).toContain("min-w-max");
   });
 });
 
