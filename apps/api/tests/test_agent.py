@@ -4,14 +4,21 @@ import asyncio
 import json
 import os
 from collections.abc import Callable
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import httpx
 import pytest
 from deepagents.backends import StateBackend
 from fastapi.testclient import TestClient
+from langchain.agents.middleware.types import ModelRequest, ModelResponse
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from eap_api.agent_runtime import AgentRuntime, AgentSettings
+from eap_api.agent_runtime import (
+    AgentRuntime,
+    AgentSettings,
+    AllowedToolsMiddleware,
+)
 from eap_api.config import get_settings
 from eap_api.control_errors import ControlError
 from eap_api.main import create_app
@@ -299,3 +306,123 @@ def test_emergency_disable_is_checked_after_model_and_before_tool() -> None:
             await runtime.aclose()
 
     asyncio.run(run())
+
+
+def test_empty_final_response_retries_once_after_tool_calls() -> None:
+    async def check() -> None:
+        middleware = AllowedToolsMiddleware([])
+        request = ModelRequest(
+            model=cast(Any, SimpleNamespace()),
+            messages=[
+                HumanMessage(content="查询供应商"),
+                ToolMessage(content='{"ok": true}', tool_call_id="call-1"),
+            ],
+            tools=[],
+        )
+        calls: list[ModelRequest[Any]] = []
+        replies = [
+            ModelResponse(
+                result=[
+                    AIMessage(
+                        content="", tool_calls=[], response_metadata={"finish_reason": "stop"}
+                    )
+                ]
+            ),
+            ModelResponse(
+                result=[
+                    AIMessage(
+                        content="供应商查询结果正常。",
+                        response_metadata={"finish_reason": "stop"},
+                    )
+                ]
+            ),
+        ]
+
+        async def handler(req: ModelRequest[Any]) -> ModelResponse[Any]:
+            calls.append(req)
+            return replies[len(calls) - 1]
+
+        result = await middleware.awrap_model_call(request, handler)
+        assert len(calls) == 2
+        assert isinstance(calls[1].messages[-1], HumanMessage)
+        assert "请基于上述工具返回结果" in calls[1].messages[-1].text
+        assert "不要返回空内容" in calls[1].messages[-1].text
+        assert isinstance(result.result[0], AIMessage)
+        assert result.result[0].text == "供应商查询结果正常。"
+
+        # Retries at most once even if the recovery call also returns empty.
+        bounded_calls = 0
+
+        async def always_empty(_req: ModelRequest[Any]) -> ModelResponse[Any]:
+            nonlocal bounded_calls
+            bounded_calls += 1
+            return ModelResponse(
+                result=[
+                    AIMessage(
+                        content="", tool_calls=[], response_metadata={"finish_reason": "stop"}
+                    )
+                ]
+            )
+
+        bounded = await middleware.awrap_model_call(request, always_empty)
+        assert bounded_calls == 2
+        assert isinstance(bounded.result[0], AIMessage)
+        assert not bounded.result[0].text
+
+    asyncio.run(check())
+
+
+def test_empty_final_response_does_not_retry_without_tool_calls_or_on_length() -> None:
+    async def check() -> None:
+        middleware = AllowedToolsMiddleware([])
+
+        no_tool_request = ModelRequest(
+            model=cast(Any, SimpleNamespace()),
+            messages=[HumanMessage(content="你好")],
+            tools=[],
+        )
+        no_tool_calls = 0
+
+        async def handle_no_tool(_req: ModelRequest[Any]) -> ModelResponse[Any]:
+            nonlocal no_tool_calls
+            no_tool_calls += 1
+            return ModelResponse(
+                result=[
+                    AIMessage(
+                        content="", tool_calls=[], response_metadata={"finish_reason": "stop"}
+                    )
+                ]
+            )
+
+        no_tool_resp = await middleware.awrap_model_call(no_tool_request, handle_no_tool)
+        assert no_tool_calls == 1
+        assert isinstance(no_tool_resp.result[0], AIMessage)
+        assert not no_tool_resp.result[0].text
+
+        length_request = ModelRequest(
+            model=cast(Any, SimpleNamespace()),
+            messages=[
+                HumanMessage(content="查询"),
+                ToolMessage(content='{"ok": true}', tool_call_id="call-2"),
+            ],
+            tools=[],
+        )
+        length_calls = 0
+
+        async def handle_length(_req: ModelRequest[Any]) -> ModelResponse[Any]:
+            nonlocal length_calls
+            length_calls += 1
+            return ModelResponse(
+                result=[
+                    AIMessage(
+                        content="", tool_calls=[], response_metadata={"finish_reason": "length"}
+                    )
+                ]
+            )
+
+        length_resp = await middleware.awrap_model_call(length_request, handle_length)
+        assert length_calls == 1
+        assert isinstance(length_resp.result[0], AIMessage)
+        assert length_resp.result[0].response_metadata.get("finish_reason") == "length"
+
+    asyncio.run(check())

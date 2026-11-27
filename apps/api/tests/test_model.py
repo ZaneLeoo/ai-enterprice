@@ -209,7 +209,7 @@ def test_probe_sends_one_authenticated_request_and_discards_response(
             "max_completion_tokens": 128,
             "stream": False,
         }
-        assert request.extensions["timeout"]["read"] == 30
+        assert request.extensions["timeout"]["read"] == 90
         return httpx.Response(
             200,
             json={"choices": [{"message": {"role": "assistant", "content": TEST_KEY}}]},

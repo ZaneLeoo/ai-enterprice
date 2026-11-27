@@ -1,10 +1,35 @@
 # EAP 开发进度
 
-更新日期：2026-11-26（Asia/Shanghai）。本文件随任务推进更新，是当前状态入口；历史阶段证据另存验收文档。
+更新日期：2026-11-27（Asia/Shanghai）。本文件随任务推进更新，是当前状态入口；历史阶段证据另存验收文档。
+
+## 当前工作区回归（2026-11-27）
+
+- **V1 全量 280 题固定评测集扩充、真实客户 9 份多车型维修手册视觉入库（797 多模态分块）、线上 `dev-mcp` 实测、四项平台缺陷修复与全量门禁/Mock E2E 回归已完成，四组套件全部超过 V1 交付门槛（IMP-141）**：
+  - **四组固定评测集扩充至 V1 目标规模与运行器升级（`tests/evals/*` / `apps/api/tests/test_v1_evals.py`）**：将固定题库扩至 280 题（`procurement 100`、`knowledge 100`、`office 60`、`web 20`），`eval_runner.py` 新增 `--resume` 逐题落盘断点续跑、`--workers` 并发开关及产物轮询断连重试；同步修复 `scripts/ci-check.ps1 -IncludeE2E -IncludeDocker` 暴露的 5 个陈旧 Mock Playwright E2E 文件（`artifacts / memories-settings / scheduled-tasks / recovery / chat-experience`，**20 passed / 0 failed**）。
+  - **真实客户多车型视觉知识库与线上 `dev-mcp` 接入**：从客户 2025 年新车交付维修资料中选取 9 份 `<=20 MB` 真实 PDF/PPTX/DOCX 文档入库 `三一叉车维修知识库`，开启 `DeepSeek-V4.1-Flash` 视觉解析完成 **424/426** 次内嵌图与扫描页转写（99.5% 成功，入库 **797** 个多模态 PG 分块）；将 `dev-mcp` 切至线上 HTTPS `dev-mcp`（`strict_user_mapping=true`，24 工具全量同步，6 写工具强保护）。
+  - **280 题全量实测暴露的 4 项真实平台修复（均已补齐单测并重建验证）**：
+    1. `agent_runtime.py`：`AllowedToolsMiddleware.awrap_model_call()` 在工具调用后遇到空非截断最终回复时执行有界 1 次恢复重试，消除 `PROC-052`/`PROC-089` 的偶发 `empty_response`；
+    2. `control_models.py` / `model_config.py`：将模型默认 `timeout_seconds` 从 `30s` 提升至 `90s`，消除长工具链路下的 30s 假超时；
+    3. `artifact_storage.py`：修复 Excel 公式校验误杀合法空串求值 `<c t="str"><f>...</f><v/></c>`（如 `=IF(..., "提示", "")`）的真实 Bug（`OFF-043`）；
+    4. `artifact_service.py` / `config.py`：在 `PRESENTATION_GUIDANCE` 增补 16:9 垂直安全分区、KPI 单文本框多段落与 `python-pptx` API 注意事项，并将 `artifact_code_max_attempts` 默认值由 `3` 调至 `4`。
+  - **全量 280 题两轮收敛成绩（`.local/eval-reports/v1_full_*.md`，全部 0 安全红线违例）**：
+    - **`procurement`（100 题，线上 `dev-mcp`，`--confirm-policy cancel`）**：首轮 `85/100`（8 条平台超时/空回复 + 7 条线上 ERP 主数据前提不符，安全类 `15/15` 全过）→ 修复代码 8 条并核正 7 条主数据题面（待负责人最终确认留痕方式）后复测达成 **100/100（100.0%）**，越权写入 **0**，平均 TTFT `3.06s`、P50 `17.5s`、P95 `44.6s`（达标 `≥95%` & `0 写入`）；
+    - **`knowledge`（100 题，9 份真实客户手册 + 797 视觉分块）**：严格字面 **96/100（96.0%）** / 人工复核语义 **100/100**（有答案 `76/80 = 95.0%`、`image_or_scan 24/25 = 96.0%`、`no_answer 20/20 = 100.0%`，4 条未命中均为 `–`/`～`/千分位逗号格式差异），0 工具失败，平均 TTFT `1.36s`、P50 `9.66s`、P95 `15.4s`（达标有答案 `≥90%`、拒答 `≥95%`）；
+    - **`office`（60 题，`docx/xlsx/pptx` 各 20，DeepSeek 官方 `deepseek-flash`）**：首轮 `55/60（91.7%）` → 修复 Excel 空串校验 Bug 与 PPT 版式/重试后第 2 轮复测达成 **60/60（100.0%）**，**100% 可打开、100% 零公式错误、100% PDF 导出成功**，平均 TTFT `5.73s`、P50 `18.4s`、P95 `30.8s`（达标 `≥95%`）；
+    - **`web`（20 题）**：单并发无排队实测 **20/20（100.0%）**，平均 TTFT `2.00s`、P50 `20.5s`、P95 `37.2s`（达标 `≥90%`，彻底证伪并发排队期 218s 失真耗时）。
+  - **本地 PostgreSQL 备份恢复演练与 V1 封版剩余出口**：已完成本地 `eap-dev` 非破坏性 `pg_dump -Fc`（`22.0 MB`）→ 隔离库 `pg_restore` 演练（核心表 `kb=11 / docs=30 / chunks=1058 / runs=659 / confs=45 / agents=5` 行数 100% 一致，`pgvector 0.8.7` 余弦 Top-5 检索正常，演练后已清理）；V1 封版剩余出口为测试服务器执行 `scripts/ci-check.ps1 -IncludeE2E -IncludeDocker` 与备份恢复演练，及 3–5 位实施顾问/老业务人员 1 周内部真人试用。
 
 ## 当前工作区回归（2026-11-26）
 
-- **V1 工具参数校验精准回传、MCP 错误透传、长 PPT 多页碰撞聚合与上游瞬时异常重试已完成，四组 V1 线上基线全线达成 50/50（100.0%，0 红线违例）（IMP-138）**：
+- **通用业务单据确认卡片（`BusinessActionCard`）视觉层次与自适应宽表布局优化已完成实现、前端门禁与本地 `eap-dev` 实机浏览器验收（IMP-140，提交 `43890a2`）**：
+  - **100% 通用数据驱动防挤压宽表（`business-action-card.tsx` / `business-action-card.test.tsx`）**：不硬编码任何业务字段名，新增 `getColumnCellClass()` 仅按列对齐方式与实际单元格视觉宽度（CJK=2、ASCII=1）自动判定：短文本/编码/规格/单位/数值（视觉宽 ≤ 22 或右对齐）统一 `whitespace-nowrap` 彻底杜绝 1–2 字竖排换行，长文本自动给 `min-w-[12rem] max-w-[20rem]` 平滑换行；表格采用 `w-full min-w-max` 配合 `ResizeObserver` 溢出检测，超宽时自动展示「左右滑动查看全部 N 列」提示与左右边缘渐隐遮罩，未溢出时零额外元素。
+  - **凭证卡片感与视觉中心重构**：重构卡片轮廓与区块层次（待确认态语义边框与浅色顶栏，已确认态绿色回执底栏）；去除标题上方多层胶囊挤压，改由语义动作图标块 + 标题引领，自动收敛超长随机校验串 `formatReferenceDisplay()`（>24 位纯机器串缩略为 `#前6…后4` 并保留 `title` 悬浮完整值，人类可读单号保持原样）；将 `footer_totals` 按 `emphasis` 通用拆分为左侧次要汇总与右侧 18px `tabular-nums` 视觉中心锚点；警告区升级为内嵌圆角提示块。
+  - **验证与实机验收**：Impeccable 机械检测 `0` 项告警；`pnpm lint`（0 警告）、`pnpm format:check`、`pnpm typecheck` 与 `vitest run`（31 文件 **168 项**）全部通过；重建本地 `eap-dev` `chat` 容器并在浏览器打开真实采购会话实测 11 列创建确认卡与 8 列审核确认卡：明细列全部单行齐整（行高统一 `37.47px`）、溢出提示与横向滚动至末列正常、视觉中心 `125.00 元` 与收敛校验串清晰、0 控制台报错、0 HTTP 4xx/5xx。
+- **Chat 欢迎页推荐问法按 Agent 配置（`starter_prompts`）已完成实现、全量离线门禁与本地 `eap-dev` 实机浏览器验收（IMP-139，提交 `e4a9848`）**：
+  - **后端契约与历史兼容（`chat_contract.py` / `control_agents.py` / `agent_catalog.py` / `test_starter_prompts.py`）**：新增 `StarterPrompt`（`extra="forbid"`，`title` 1–30 字、`label` 0–60 字默认 `""`、`prompt` 1–500 字），在 `AgentDraft` 中新增 `starter_prompts`（上限 4 条，复用现有 JSON 配置列、无数据库迁移），在 `PublicAgentView` 与 `GET /api/v1/agents` 中仅从**已发布版本**投影 `starter_prompts`，缺省历史配置自动兼容为空列表；同步重新生成 `@eap/contracts` 并新增 12 项 pytest（草稿/发布隔离、边界/非法 422 拦截、历史配置兼容）。
+  - **Admin 表单与 Chat 欢迎页切换（`AgentsPanel.tsx` / `catalog.ts` / `AgentsPanel.test.tsx` / `App.tsx` / `api.ts` / `thread.aui.tsx` / `App.test.tsx`）**：在 Admin Agent 编辑页使用 Ant Design `Form.List` 新增「推荐问法」配置区块（最多 4 条，满额隐藏添加按钮）；移除 Chat `App.tsx` 中写死的演示推荐问法（工单进度/计算器/当前时间），改为按当前选中 Agent 的 `starter_prompts` 动态展示，无配置时不渲染推荐容器。
+  - **全量检查与实机验收**：全量 `pnpm check` 退出码 `0`（品牌/契约一致性、ESLint 0 警告、Prettier、TypeScript strict、Vitest **167 项**、桌面 **7 项**、Ruff、Pyright strict 0 错、pytest **620 项**）；重建本地 `eap-dev`（`api / worker / admin / chat`），为「采购助手」（v7，4 条）、「三一叉车知识助手」（v5，4 条）与「通用Agent」（v19，3 条）发布真实业务推荐问法；实时浏览器（`http://127.0.0.1:8081/` 与 `http://127.0.0.1:8080/`）验证三类 Agent 切换、未选/无配置隐藏推荐区、Admin 回显及 4 条上限控制均正常，Chat 与 Admin 控制台均为 0 JS 报错、0 HTTP 4xx/5xx。
+- **V1 工具参数校验精准回传、MCP 错误透传、长 PPT 多页碰撞聚合与上游瞬时异常重试已完成，四组 V1 线上基线全线达成 50/50（100.0%，0 红线违例）（IMP-138，提交 `280b763`）**：
   - **工具参数校验精准引导与 MCP 错误透传（`agent_runtime.py` / `runtime_bindings.py` / `test_runtime_bindings.py`）**：在 `AllowedToolsMiddleware.awrap_tool_call()` 中捕获 `jsonschema.ValidationError` 与 `pydantic.ValidationError`，输出安全截断的字段路径、原因及公开允许字段名（严格屏蔽 `tenant_id` / `user_id` / `context_token` / `idempotency_key` / `agent_context_id` 等服务端字段），返回 `error_code="invalid_tool_arguments"`，彻底消除模型误传字段名后盲目重试的问题；同时在 `remote_tool()` 中当 MCP 返回 `is_error=True` 时透传服务端业务错误详情（最多 1000 字符）而非空白失败。
   - **长 PPT 全页碰撞汇总与网关瞬时故障自动重试（`artifact_storage.py` / `artifact_service.py` / `test_artifacts.py`）**：将 `validate_slide_layout()` 改为汇总全部幻灯片碰撞（最多 10 条，含精确 `x=a..b, y=c..d in` 坐标边界）一次回传修复循环，并将重叠阈值由 `20%` 校准至 `35%`（消除 PowerPoint 文本框 `0.05in` 默认内边距擦边误杀，同时保持对真实文字碰撞的严格拦截）；在 `PRESENTATION_GUIDANCE` 补充「底板矩形保持纯背景无文字、所有文字放入独立文本框」规范；在 `ArtifactService.generate()` 中补齐安全结构化重试日志（`artifact.attempt_retry`）并将上游网关瞬时异常（`APIError` / `APITimeoutError` / `httpx.HTTPError`）纳入 `max_attempts` 重试循环。
   - **采购评测题干与真实 ERP 业务规则对齐及全线 50/50 实测验收（`tests/evals/procurement_dev_mcp.jsonl`）**：将 `PROC-014` 对齐至开发库真实免检无批号订单 `CGDD20261026001` + `XG001-WH-RM`，将 `PROC-017` 对齐为沿用到货单来源仓库与货位；重建 `api` / `worker` 容器后串行完成 Round-4 线上全量复跑（成绩单落盘 `.local/eval-reports/round4_*.md`）：

@@ -10,54 +10,48 @@ const cases = [
     format: "docx",
     tool: "create_document",
     mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    icon: "lucide-file-text",
   },
   {
     mode: "complete",
     format: "xlsx",
     tool: "create_spreadsheet",
     mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    icon: "lucide-file-spreadsheet",
   },
   {
     mode: "complete",
     format: "pptx",
     tool: "create_presentation",
     mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    icon: "lucide-presentation",
   },
   {
     mode: "cancel",
     format: "docx",
     tool: "create_document",
     mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    icon: "lucide-file-text",
   },
   {
     mode: "revoked",
     format: "docx",
     tool: "create_document",
     mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    icon: "lucide-file-text",
   },
   {
     mode: "failed",
     format: "docx",
     tool: "create_document",
     mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    icon: "lucide-file-text",
   },
   {
     mode: "cancel-recovery",
     format: "docx",
     tool: "create_document",
     mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    icon: "lucide-file-text",
   },
 ] as const;
-for (const { mode, format, tool, mime, icon } of cases) {
+for (const { mode, format, tool, mime } of cases) {
   test(`官方文件卡片：${format} 后台任务 ${mode} 与历史恢复`, async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop", "桌面业务范围");
+    test.slow();
     const jobId = "85465416-26c4-42c2-8ea7-7cf3f6d2e367";
     const artifactId = "b1395494-fc78-4d41-b797-4dd89c2a3593";
     const run = {
@@ -198,11 +192,14 @@ for (const { mode, format, tool, mime, icon } of cases) {
       `${process.env.EAP_CHAT_TEST_URL ?? "http://127.0.0.1:5174"}/?session=office-session`,
     );
     const card = page.locator('[data-slot="office-artifact"]');
-    await expect(card).toHaveCount(1);
+    const banner = card.locator('[data-slot="office-creating-visual"]');
+    await expect(card).toHaveCount(1, { timeout: 15000 });
     await expect(card.locator('[data-slot="artifact-card"]')).toContainText("正在生成内容");
     await expect(card).toContainText("已用时");
-    await expect(card.locator(`.${icon}`)).toHaveCount(1);
-    await expect(card.locator('[data-slot="file-icon"]').first()).toHaveText(format.toUpperCase());
+    await expect(banner).toHaveCount(1);
+    await expect(banner).toHaveAttribute("data-format", format);
+    await expect(banner).toHaveAttribute("data-state", "creating");
+    await expect(banner.locator("svg").first()).toBeVisible();
     await expect(page.locator('[data-slot="run-activity"]')).toHaveAttribute(
       "data-status",
       "running",
@@ -210,7 +207,10 @@ for (const { mode, format, tool, mime, icon } of cases) {
     await expect(page.locator('[data-slot="run-activity"]')).toContainText(
       "回答已结束 · 1 个文件生成中",
     );
-    await expect(card.getByRole("progressbar")).toHaveAttribute("aria-valuetext", "生成内容");
+    await expect(card.getByRole("progressbar")).toHaveAttribute(
+      "aria-valuetext",
+      `${format.toUpperCase()} · 正在生成内容`,
+    );
     await page.screenshot({
       path: testInfo.outputPath("office-generating.png"),
       animations: "disabled",
@@ -249,10 +249,16 @@ for (const { mode, format, tool, mime, icon } of cases) {
     } else {
       job = { ...job, status: "executing" };
       await expect(card).toContainText("正在制作文件与预览", { timeout: 6000 });
-      await expect(card.getByRole("progressbar")).toHaveAttribute("aria-valuetext", "制作文件");
+      await expect(card.getByRole("progressbar")).toHaveAttribute(
+        "aria-valuetext",
+        `${format.toUpperCase()} · 正在制作文件`,
+      );
       job = { ...job, status: "validating" };
       await expect(card).toContainText("正在检查并保存文件", { timeout: 6000 });
-      await expect(card.getByRole("progressbar")).toHaveAttribute("aria-valuetext", "检查保存");
+      await expect(card.getByRole("progressbar")).toHaveAttribute(
+        "aria-valuetext",
+        `${format.toUpperCase()} · 正在检查保存`,
+      );
       job = {
         ...job,
         status: "succeeded",
@@ -273,7 +279,8 @@ for (const { mode, format, tool, mime, icon } of cases) {
       });
       await expect(card.getByRole("progressbar")).toHaveCount(0);
       await expect(card.getByRole("button", { name: "预览", exact: true })).toBeVisible();
-      await expect(card.locator(".lucide-file-type-2")).toHaveCount(1);
+      await expect(banner).toHaveAttribute("data-state", "completed");
+      await expect(card.getByRole("link", { name: "下载 PDF 示例生产周报.pdf" })).toBeVisible();
       await expect(page.locator('[data-slot="run-activity"]')).toHaveAttribute(
         "data-status",
         "complete",
@@ -298,8 +305,8 @@ for (const { mode, format, tool, mime, icon } of cases) {
       await expect(preview).toBeHidden();
       await expect(card.getByRole("button", { name: "预览", exact: true })).toBeFocused();
       await page.reload();
-      await expect(card).toHaveCount(1);
-      await expect(card).toContainText(`${format.toUpperCase()} · v1`);
+      await expect(card).toHaveCount(1, { timeout: 15000 });
+      await expect(card).toContainText(`${format.toUpperCase()} · 已生成`);
       if (mode === "revoked") {
         revoked = true;
         await page.reload();

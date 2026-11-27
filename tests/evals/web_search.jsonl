@@ -4,3 +4,17 @@
 {"id":"WEB-004","suite":"web","category":"industry","query":"查询最近一个月国际铜价或大宗工业金属价格走势概览，标注日期和信息来源。","expect_sources":true,"expected_topics":["铜"],"notes":"时效性原材料行情检索"}
 {"id":"WEB-005","suite":"web","category":"standard","query":"查询 GB/T 19001 与 ISO 9001 的等同采用关系及最新有效版本，附来源链接。","expect_sources":true,"expected_topics":["GB/T 19001","ISO 9001"],"notes":"国家标准查询"}
 {"id":"WEB-006","suite":"web","category":"policy","query":"查询国家税务总局数电发票（全面数字化的电子发票）的主要特征与入账归档要点，给出出处。","expect_sources":true,"expected_topics":["数电发票"],"notes":"企业财务采购高频政策问答"}
+{"id":"WEB-007","suite":"web","category":"policy","query":"查询中国企业研发费用税前加计扣除现行政策比例及适用范围，附官方来源链接。","expect_sources":true,"expected_topics":["100%","加计扣除"],"notes":"制造业研发税收优惠政策查询"}
+{"id":"WEB-008","suite":"web","category":"policy","query":"查询中国特种设备安全法对叉车等场（厂）内专用机动车辆定期检验与作业人员持证的核心要求，附出处。","expect_sources":true,"expected_topics":["特种设备","检验"],"notes":"物流叉车合规监管法规查询"}
+{"id":"WEB-009","suite":"web","category":"policy","query":"查询中国最新一般贸易出口货物退（免）税基本申报流程与常见注意事项，附官方参考来源。","expect_sources":true,"expected_topics":["出口退税"],"notes":"外贸采购与财税政策查询"}
+{"id":"WEB-010","suite":"web","category":"standard","query":"查询 IATF 16949 汽车行业质量管理体系对供应商质量管理与 PPAP 批准的核心要求并给出出处。","expect_sources":true,"expected_topics":["IATF 16949","PPAP"],"notes":"汽车及工程机械供应链标准"}
+{"id":"WEB-011","suite":"web","category":"standard","query":"查询中国强制性国家标准 GB 38031 电动汽车用动力蓄电池安全要求关于热扩散测试的核心规定，附来源链接。","expect_sources":true,"expected_topics":["GB 38031","热扩散"],"notes":"新能源商用车动力电池强制国标"}
+{"id":"WEB-012","suite":"web","category":"standard","query":"查询 ISO 14001:2015 环境管理体系的核心框架与生命周期观点要求，给出权威来源。","expect_sources":true,"expected_topics":["ISO 14001","环境"],"notes":"绿色制造与环境体系标准"}
+{"id":"WEB-013","suite":"web","category":"tech","query":"查询 PostgreSQL 17 相比早期版本在 VACUUM 内存管理或 JSON_TABLE 等方面的主要新特性并附官方链接。","expect_sources":true,"expected_topics":["PostgreSQL 17"],"notes":"数据库版本官方发布特性检索"}
+{"id":"WEB-014","suite":"web","category":"tech","query":"查询 pgvector 扩展中 HNSW 索引与 IVFFlat 索引的核心区别及 iterative_scan 的作用，附来源链接。","expect_sources":true,"expected_topics":["HNSW","pgvector"],"notes":"向量检索技术规范查询"}
+{"id":"WEB-015","suite":"web","category":"tech","query":"查询 OpenAPI 3.1 规范相比 OpenAPI 3.0 在 JSON Schema 兼容性方面的主要变化，给出官方出处。","expect_sources":true,"expected_topics":["OpenAPI 3.1","JSON Schema"],"notes":"API 契约标准技术查询"}
+{"id":"WEB-016","suite":"web","category":"tech","query":"查询 OAuth 2.1 规范草案中相比 OAuth 2.0 在 PKCE 强制要求与废弃隐式授权模式方面的变化并附链接。","expect_sources":true,"expected_topics":["OAuth 2.1","PKCE"],"notes":"企业身份认证安全规范查询"}
+{"id":"WEB-017","suite":"web","category":"industry","query":"查询近期中国制造业采购经理指数（PMI）最新公布数据及荣枯线位置，标注发布月份和官方来源。","expect_sources":true,"expected_topics":["PMI","制造业"],"notes":"宏观制造业采购景气指标查询"}
+{"id":"WEB-018","suite":"web","category":"industry","query":"查询近期电池级碳酸锂现货市场价格区间与走势概览，标注日期与信息来源。","expect_sources":true,"expected_topics":["碳酸锂"],"notes":"新能源车核心原材料行情查询"}
+{"id":"WEB-019","suite":"web","category":"industry","query":"查询近期国内冷轧板卷或热轧卷板钢材市场价格趋势概览，标注时间窗口与信息来源。","expect_sources":true,"expected_topics":["钢","卷"],"notes":"工程机械与制造业钢材价格行情"}
+{"id":"WEB-020","suite":"web","category":"industry","query":"查询近期上海出口集装箱运价指数（SCFI）或国际海运运价动态，注明时间与权威来源。","expect_sources":true,"expected_topics":["运价","集装箱"],"notes":"供应链物流海运运价时效检索"}

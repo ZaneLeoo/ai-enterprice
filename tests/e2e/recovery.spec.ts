@@ -666,7 +666,7 @@ test("present 工具展示官方 Generative UI 图表并在 RunActivity 保留�
 
   await page.goto(`http://127.0.0.1:5174/?session=${run.session_id}`);
   const chartContainer = page.locator('[data-slot="present-generative-ui"]');
-  await expect(chartContainer).toBeVisible();
+  await expect(chartContainer).toBeVisible({ timeout: 15000 });
   await expect(chartContainer.locator('[data-aui="card-title"]')).toHaveText(
     "模拟产量趋势（示例数据）",
   );
@@ -689,6 +689,6 @@ test("present 工具展示官方 Generative UI 图表并在 RunActivity 保留�
   await page.reload();
   await expect(
     page.locator('[data-slot="present-generative-ui"] svg[data-aui="chart"]'),
-  ).toHaveCount(1);
+  ).toHaveCount(1, { timeout: 15000 });
   await expect(page.getByText("以上是模拟折线图示例。", { exact: true })).toBeVisible();
 });

@@ -345,7 +345,7 @@ def test_office_artifacts_retry_truncated_code_across_all_formats(
         job = {"id": "test-job", "format": office_format}
         await svc.generate(job)
 
-        assert code.await_count == (2 if recovers else 3)
+        assert code.await_count == (2 if recovers else 4)
         assert "输出上限" in code.await_args_list[1].args[-2]
         assert code.await_args_list[1].args[-1] == ""
         if recovers:
@@ -727,3 +727,26 @@ def test_office_artifacts_retry_transient_model_gateway_errors(
         persist.assert_awaited_once_with(job, {}, {})
 
     asyncio.run(check())
+
+
+def test_validate_office_xlsx_allows_empty_string_formula_cache_but_rejects_missing_or_numeric_empty() -> (
+    None
+):
+    prefix = '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row>'
+    suffix = "</row></sheetData></worksheet>"
+
+    empty_str_cell = '<c r="A1" t="str"><f>IF(B1&gt;0,"Y","")</f><v/></c>'
+    result = validate_office(
+        package("xlsx", {"xl/worksheets/sheet1.xml": prefix + empty_str_cell + suffix}), "xlsx"
+    )
+    assert result["formula_count"] == 1
+
+    for cell_xml, expected_ref in (
+        ('<c r="A1" t="str"><f>IF(B1&gt;0,"Y","")</f></c>', "sheet1.xml!A1"),
+        ('<c r="A2"><f>SUM(B1:B2)</f><v/></c>', "sheet1.xml!A2"),
+    ):
+        with pytest.raises(ValueError, match="Formula value is missing after recalculation") as exc:
+            validate_office(
+                package("xlsx", {"xl/worksheets/sheet1.xml": prefix + cell_xml + suffix}), "xlsx"
+            )
+        assert expected_ref in str(exc.value)

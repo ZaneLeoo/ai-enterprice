@@ -165,7 +165,9 @@ def validate_office(
                                 re.IGNORECASE,
                             ):
                                 raise ValueError("External or executable formulas are not allowed")
-                            if (cached is None or cached_text is None) and len(missing_cached) < 8:
+                            if (
+                                cached is None or (cached_text is None and cell.get("t") != "str")
+                            ) and len(missing_cached) < 8:
                                 missing_cached.append(f"{item.filename}!{ref} (={formula_text})")
                     if error_cells:
                         raise ValueError(

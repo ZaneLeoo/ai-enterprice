@@ -352,13 +352,16 @@ test.describe("V2-06 左下角账户菜单、统一设置弹窗、个人记忆�
       "AGENTS.md",
     );
 
-    // 打开设置弹窗 -> 「通用」页签可见桌面客户端版本信息与更新操作
+    // 打开设置弹窗 -> 切换到「桌面端」页签可见桌面客户端版本信息与更新操作
     await page.getByRole("button", { name: "账户菜单" }).click();
     await page
       .locator('[data-slot="eap_account-menu"]')
       .getByRole("button", { name: "设置" })
       .click();
     const dialog = page.locator('[data-slot="eap_settings-dialog"]');
+    const desktopTab = dialog.getByRole("tab", { name: "桌面端" });
+    await expect(desktopTab).toBeVisible();
+    await desktopTab.click();
     const versionSection = dialog.locator('[data-slot="eap_desktop-version-section"]');
     await expect(versionSection).toBeVisible();
     await expect(versionSection).toContainText("当前版本：v0.1.0");

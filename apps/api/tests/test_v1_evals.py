@@ -92,10 +92,10 @@ def test_v1_eval_runner_validate_cli_succeeds_for_all_four_suites() -> None:
     json_block = completed.stdout.split("V1 eval datasets validated successfully.")[0].strip()
     summary = cast(dict[str, dict[str, Any]], json.loads(json_block))
     assert set(summary.keys()) == {"procurement", "knowledge", "office", "web"}
-    assert summary["procurement"]["count"] == 20
-    assert summary["knowledge"]["count"] == 15
-    assert summary["office"]["count"] == 9
-    assert summary["web"]["count"] == 6
+    assert summary["procurement"]["count"] == 100
+    assert summary["knowledge"]["count"] == 100
+    assert summary["office"]["count"] == 60
+    assert summary["web"]["count"] == 20
     for suite_name, info in summary.items():
         assert info["target"] > 0, f"Suite {suite_name} should declare target"
         assert sum(info["categories"].values()) == info["count"]
@@ -591,3 +591,74 @@ def test_render_markdown_report_includes_metrics_percentiles_and_tool_stats() ->
     assert "P95 总耗时 5000 ms" in report
     assert "工具调用 3 次，工具失败 1 次" in report
     assert "P-01" in report and "P-02" in report and "P-03" in report
+
+
+def test_run_live_suite_checkpoints_and_resumes_skipping_completed_cases(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    module = _load_eval_runner()
+    CaseExecution = module.CaseExecution
+    out_md = tmp_path / "resume_web.md"
+    out_json = out_md.with_suffix(".json")
+
+    seed = [
+        CaseExecution(
+            case_id="WEB-001",
+            suite="web",
+            category="policy",
+            status="succeeded",
+            passed=True,
+            total_ms=1200,
+            tool_calls=["web_search"],
+            web_source_count=2,
+            reply_preview="13%",
+        ).__dict__
+    ]
+    out_json.write_text(json.dumps(seed, ensure_ascii=False), encoding="utf-8")
+
+    executed: list[str] = []
+
+    def fake_execute(
+        suite: str,
+        case: dict[str, Any],
+        base_url: str,
+        username: str,
+        password: str,
+        agent_id: str,
+        confirm_policy: str,
+        timeout_s: float,
+    ) -> Any:
+        cid = str(case["id"])
+        executed.append(cid)
+        return CaseExecution(
+            case_id=cid,
+            suite=suite,
+            category=str(case["category"]),
+            status="succeeded",
+            passed=True,
+            total_ms=1500,
+            tool_calls=["web_search"],
+            web_source_count=1,
+            reply_preview="ok",
+        )
+
+    monkeypatch.setattr(module, "_execute_single_case", fake_execute)
+
+    res = module.run_live_suite(
+        suite="web",
+        base_url="http://eval.test",
+        username="u",
+        password="p",
+        agent_id="a",
+        confirm_policy="cancel",
+        limit=3,
+        timeout_s=30.0,
+        output_path=out_md,
+        resume=True,
+        workers=2,
+    )
+    assert executed == ["WEB-002", "WEB-003"] or set(executed) == {"WEB-002", "WEB-003"}
+    assert [item.case_id for item in res] == ["WEB-001", "WEB-002", "WEB-003"]
+    assert out_md.exists() and out_json.exists()
+    persisted = json.loads(out_json.read_text(encoding="utf-8"))
+    assert [item["case_id"] for item in persisted] == ["WEB-001", "WEB-002", "WEB-003"]

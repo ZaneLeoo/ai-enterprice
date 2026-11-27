@@ -59,7 +59,7 @@ class ModelConfig(BaseModel):
     credential_name: str | None = Field(default=None, max_length=100)
     vision: bool | None = None
     context_window: int | None = Field(default=None, ge=512, le=20_000_000)
-    timeout_seconds: float = Field(default=30, ge=1, le=120, allow_inf_nan=False)
+    timeout_seconds: float = Field(default=90, ge=1, le=120, allow_inf_nan=False)
     probe_max_tokens: int = Field(default=128, ge=16, le=4096)
     temperature: float | None = Field(default=None, ge=0, le=2, allow_inf_nan=False)
 

@@ -119,6 +119,26 @@ _HIDDEN_SCOPED_FIELDS = frozenset(
 )
 
 
+_EMPTY_RECOVERY_PROMPT = (
+    "请基于上述工具返回结果，直接向用户输出简洁、完整的简体中文最终答复，不要返回空内容。"
+)
+
+
+def _is_empty_final_model_response(response: ModelResponse[Any]) -> bool:
+    raw_result: Any = getattr(response, "result", None)
+    if not isinstance(raw_result, list):
+        return False
+    result = cast(list[Any], raw_result)
+    if len(result) != 1:
+        return False
+    message: Any = result[0]
+    if not isinstance(message, AIMessage):
+        return False
+    if message.response_metadata.get("finish_reason") == "length":
+        return False
+    return not message.text.strip() and not message.tool_calls
+
+
 def _format_tool_validation_error(
     error: JsonSchemaValidationError | PydanticValidationError,
 ) -> str:
@@ -251,7 +271,17 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             )
         else:
             request = request.override(tools=filtered)
-        return await handler(request)
+        response = await handler(request)
+        if _is_empty_final_model_response(response) and any(
+            isinstance(item, ToolMessage) for item in request.messages
+        ):
+            if self.guard:
+                await self.guard()
+            retry_request = request.override(
+                messages=[*request.messages, HumanMessage(content=_EMPTY_RECOVERY_PROMPT)]
+            )
+            response = await handler(retry_request)
+        return response
 
     async def awrap_tool_call(
         self,

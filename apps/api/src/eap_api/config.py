@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     artifact_retention_days: int = Field(default=7, ge=1, le=365)
     artifact_code_thinking: bool = False
     artifact_code_max_output_tokens: int = Field(default=16384, ge=4096, le=65536)
-    artifact_code_max_attempts: int = Field(default=3, ge=1, le=5)
+    artifact_code_max_attempts: int = Field(default=4, ge=1, le=5)
     embedding_base_url: str = "https://api.siliconflow.cn/v1"
     embedding_model: str = "Qwen/Qwen3-Embedding-4B"
     embedding_dimensions: int = Field(default=1024, ge=1024, le=1024)

@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 
 test("长回答保留阅读位置，重连去重，停止与刷新保留最后正文", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "桌面业务范围");
+  test.slow();
   await page.setViewportSize({ width: 1440, height: 900 });
   const run = {
     id: "experience-run",
@@ -198,14 +199,22 @@ test("终态先被轮询读到时仍补齐工具和答案，停止订阅", async
       seq: 1,
       kind: "tool.completed",
       data: { name: "calculator", tool_call_id: "calc", display_name: "计算器", summary: "42" },
+      created_at: run.created_at,
     },
     {
       run_id: run.id,
       seq: 2,
       kind: "message.completed",
       data: { part_id: "answer", text: "结果为 42。" },
+      created_at: run.created_at,
     },
-    { run_id: run.id, seq: 3, kind: "run.finished", data: { status: "succeeded" } },
+    {
+      run_id: run.id,
+      seq: 3,
+      kind: "run.finished",
+      data: { status: "succeeded" },
+      created_at: run.created_at,
+    },
   ];
   const clients = new Set<ServerResponse>();
   const server = createServer((_request, response) => {
@@ -222,7 +231,11 @@ test("终态先被轮询读到时仍补齐工具和答案，停止订阅", async
   const port = (server.address() as AddressInfo).port;
   await page.route("**/api/v1/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
-    if (path.endsWith("/events"))
+    if (path === "/api/v1/auth/session")
+      await route.fulfill({
+        json: { authenticated: true, user_id: "tester", tenant_id: "tenant" },
+      });
+    else if (path.endsWith("/events"))
       await route.fulfill({
         status: 307,
         headers: { Location: `http://127.0.0.1:${port}/events` },

@@ -109,6 +109,8 @@ PRESENTATION_GUIDANCE = """生成多页 PPT 时，用共用函数处理标题、
 表格和图表共用一份数据，不逐页复制样式与坐标。省略注释和多余装饰，保留用户要求的页数、内容和可编辑图表。
 使用原生图表标准接口，例如 PptxGenJS 的 addChart 与 ChartType.line 或 ChartType.bar（柱状图使用 barDir: "col"）。
 卡片/横幅/区块底板矩形须保持纯背景无文字，所有标题、标签、指标数字与正文均放入互不重叠的独立文本框；图表区与注释/页脚严格分栏留白，避免任何文本框边界相交。
+16:9 画布（13.333×7.5in）须严守垂直分区：正文与卡片严格控制在 y<=6.65in，页脚与模拟数据标注合并在同一单行（y=7.05..7.35in），不要上下叠加两个底部文本框；KPI 指标卡的大数字与说明文字须放入同一个多段落文本框（add_paragraph），勿拆成上下紧贴的两个文本框。
+使用 python-pptx 时注意：cell.merge() 返回 None（合并后对左上角 cell 赋值）；折线图数据点标记用 series.marker.style / series.marker.format.fill，不存在 series.marker_format，柱状图 BarSeries 无 marker 属性；访问 chart.plots[1] 前须检查 len(chart.plots) > 1。
 为代码围栏结尾和文件保存调用留出输出空间。
 """
 

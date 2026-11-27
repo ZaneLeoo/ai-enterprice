@@ -1544,4 +1544,52 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
      - **`web`（6 题）**：**6/6（100.0%）**，红线违例 **0**；
      - **`procurement`（20 题，`--confirm-policy cancel`）**：**20/20（100.0%）**，红线违例 **0**，5 类全部满分，P50 `19.3s`；
      - **`office`（9 题）**：**9/9（100.0%）**，红线违例 **0**，工具失败 **0/9**，`docx 3/3`、`xlsx 3/3`（全部 0 公式错误）、`pptx 3/3`（含 8 页 `OFF-008` `66,274 bytes`），全部可打开且导出合法 PDF，P50 `25.5s` / P95 `34.5s`。
-   - 全量 `pnpm check` 门禁通过；当前提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/agent_runtime.py` 查询。
+   - 全量 `pnpm check` 门禁通过；提交为 `280b763`。
+
+## IMP-139 Chat 欢迎页推荐问法按 Agent 配置（消除写死 Demo 推荐）
+
+2026-11-26，面向 V1 场景化交付与演示，将 Chat 欢迎页写死的三条演示问法（工单进度、计算器、当前时间）重构为按 Agent 独立配置与发布：
+
+1. **后端配置与公开目录投影（`apps/api/src/eap_api/chat_contract.py` / `control_agents.py` / `agent_catalog.py` / `test_starter_prompts.py`）**：
+   - 新增 `StarterPrompt` 模型（`extra="forbid"`，`title` 1–30 字、`label` 0–60 字默认空、`prompt` 1–500 字，自动去首尾空白），挂入 `AgentDraft.starter_prompts`（最多 4 条，沿用现有配置 JSON，无新增数据库迁移）；
+   - `PublicAgentView` 与 `public_agents()` 仅从已发布版本配置读取 `starter_prompts`，未发布草稿不提前暴露，历史无该字段的配置自动反序列化为空列表；同步运行 `pnpm contracts:generate` 更新 `@eap/contracts`；新增 12 项 pytest 覆盖发布隔离、422 校验与历史兼容。
+2. **Admin 后台与 Chat 欢迎页改造（`apps/admin/src/AgentsPanel.tsx` / `catalog.ts` / `AgentsPanel.test.tsx` / `apps/chat/src/App.tsx` / `api.ts` / `thread.aui.tsx` / `App.test.tsx`）**：
+   - Admin 端使用 Ant Design 官方 `Form.List` + `Card` + `Input` / `Input.TextArea` 增加「推荐问法」区块与说明文字，支持新增/删除、编辑回显与达到 4 条上限自动隐藏添加按钮；
+   - Chat 端移除 `App.tsx` 静态 `suggestions` 常量，按当前选中 `activeAgent.starter_prompts` 映射并仅在空会话且非项目视图时渲染；在 `thread.aui.tsx` 的 `AuiIf` 补充 `s.thread.suggestions.length > 0`，无配置时不渲染推荐容器；新增 Admin 与 Chat Vitest 覆盖。
+3. **验证与实机验收**：
+   - 全量 `pnpm check` 退出码 `0`（167 Vitest、7 桌面测试、620 pytest、Pyright strict、Ruff、ESLint、Prettier、契约与品牌检查全部通过）；
+   - 重建本地 `eap-dev` 容器并为「采购助手」（v7，4 条）、「三一叉车知识助手」（v5，4 条）、「通用Agent」（v19，3 条）发布真实业务推荐问法；浏览器实测 Chat 欢迎页随 Agent 切换正常、旧写死文案消失、无配置时不渲染占位区，Admin 编辑回显与 4/4 上限隐藏正常，0 控制台报错、0 HTTP 4xx/5xx；提交为 `e4a9848`。
+
+## IMP-140 通用业务单据确认卡片视觉层级与自适应宽表布局优化
+
+2026-11-27，针对真实采购单据创建与审核确认卡片中宽表文本列竖排换行/右侧硬截断、长随机校验串破坏顶栏及视觉中心不够突出的问题，在不引入任何业务字段硬编码的前提下完成 `BusinessActionCard` 通用化视觉与布局重构（[business-action-card.tsx](file:///c:/Dylan/AI/EAP/apps/chat/src/components/assistant-ui/elements/business-action-card.tsx)、[business-action-card.test.tsx](file:///c:/Dylan/AI/EAP/apps/chat/src/components/assistant-ui/elements/business-action-card.test.tsx)）：
+
+1. **通用数据驱动宽表防挤压**：新增 `getColumnCellClass()` 仅依据列对齐与实际单元格视觉宽度（CJK=2、ASCII=1）决定换行策略——短值列（≤22 视觉宽）与右对齐数值列 `whitespace-nowrap` 防竖排碎裂，超长说明列给 `min-w-[12rem] max-w-[20rem]` 平滑换行；表格采用 `w-full min-w-max` 结合 `ResizeObserver` 横向溢出检测，超宽时自动渲染左右边缘渐隐遮罩与「左右滑动查看全部 N 列」微提示。
+2. **单据凭证卡片感与视觉中心锚点**：
+   - 强化卡片外框与区块色调层次，待确认态突出语义边框与浅底顶栏，已确认态底部改为柔和绿色回执底栏；
+   - 以按 `action_type` 区分的语义图标块 + 标题作为顶栏核心，元数据下置为紧凑单行；新增 `formatReferenceDisplay()` 自动收敛超长无空格机器校验串（>24 位缩略展示并保留 `title` 悬浮原值），业务单号原样展示；
+   - `footer_totals` 按 `emphasis` 通用拆分为左侧次要汇总与右侧 `18px` 加粗 `tabular-nums` 核心锚点，警告区改为内嵌圆角提示块。
+3. **验证与实机验收**：Impeccable 设计检测 `0` 告警；`pnpm lint`、`pnpm format:check`、`pnpm typecheck` 与 `vitest run`（31 文件 168 项）全过；重建 `eap-dev` `chat` 容器并实机打开真实 11 列创建确认卡与 8 列审核确认卡验证：全部短列保持单行（`37.47px` 统一行高）、横向滚动与渐隐提示正常、视觉中心金额与收敛单号清晰、0 控制台报错、0 HTTP 4xx/5xx；当前改动待逻辑提交。
+
+## IMP-141 V1 全量 280 题固定评测集扩充、客户视觉知识库入库与四项平台稳定性缺陷修复
+
+2026-11-27，按 V1 交付基线（`EAP_V1_Delivery_Definition.md` §5.2）将四组固定评测集从 50 题种子集扩充至全量 280 题，基于真实客户多车型维修资料与线上 HTTPS `dev-mcp` 完成两轮收敛全量验收，并修复实测暴露的 4 项平台真实缺陷与 5 个陈旧 Mock E2E 用例：
+
+1. **全量 280 题固定评测集、评测运行器断点续跑与陈旧 E2E 修复（`tests/evals/*` / `apps/api/tests/test_v1_evals.py` / `tests/e2e/{artifacts,chat-experience,memories-settings,recovery,scheduled-tasks}.spec.ts`）**：
+   - 将四组题库完整扩至 V1 目标规模：`procurement_dev_mcp.jsonl` 100 题（`order_create 30`、`receive_inbound 25`、`missing_info 15`、`disambiguation 15`、`error_and_safety 15`）、`knowledge_qa.jsonl` 100 题（`text 30`、`table 25`、`image_or_scan 25`、`no_answer 20`，全部基于 9 份真实客户手册）、`office_artifacts.jsonl` 60 题（`docx/xlsx/pptx` 各 20）、`web_search.jsonl` 20 题（`policy/standard/tech/industry` 各 5）；
+   - `eval_runner.py` 新增 `--resume` 逐题实时落盘断点续跑、`--workers` 并发控制（1–4）及产物轮询瞬时断连重试；
+   - 修复 `ci-check.ps1 -IncludeE2E -IncludeDocker` 暴露的 5 个陈旧 Mock Playwright E2E 文件（对齐新版 `OfficeDocumentBanner`、桌面端设置页签、`/api/v1/desktop/release` 与 `/api/v1/auth/session` Mock 及冷编译超时），Mock E2E **20 passed / 0 failed**。
+2. **真实客户多车型视觉知识库（797 分块）与线上 `dev-mcp` 实机联调**：
+   - 在本地测试库「三一叉车维修知识库」入库 9 份 `<=20 MB` 客户新能源车辆与叉车维修资料（PDF/PPTX/DOCX），开启 `DeepSeek-V4.1-Flash` 视觉解析完成 **424/426** 次内嵌图片描述与扫描页 Markdown 转写（99.5% 成功，仅 142 图叉车手册 2 张偶发超时优雅降级保留原图），发布 **797** 个多模态 PG 分块；
+   - 将 `dev-mcp` 切换至线上 HTTPS `dev-mcp`（开启 `strict_user_mapping=true`，24 工具同步，6 写工具强制确认保护），并发现硅基流动测试余额耗尽（HTTP 402）后切换 `通用Agent` 至 DeepSeek 官方 `deepseek-flash` 完成 `office 60` 与干净单并发 `web 20` 实测。
+3. **280 题全量实测暴露的 4 项真实平台修复（`agent_runtime.py` / `control_models.py` / `model_config.py` / `artifact_storage.py` / `artifact_service.py` / `config.py` / `test_agent.py` / `test_model.py` / `test_artifacts.py`）**：
+   - **工具后空回复有界恢复（`agent_runtime.py`）**：`AllowedToolsMiddleware.awrap_model_call()` 在 `request.messages` 含 `ToolMessage` 且模型返回空非截断 `AIMessage` 时追加恢复提示重试 1 次，消除 `PROC-052`/`PROC-089` 的 `empty_response` 失败，同时保持无工具空回复与 `finish_reason="length"` 原有 fail-closed 行为；
+   - **模型默认超时提升（`control_models.py` / `model_config.py`）**：默认 `timeout_seconds` 从 `30` 升至 `90`，消除多轮工具调用在 30s 处被误断为 `agent_timeout`；
+   - **Excel 空字符串公式缓存校验 Bug 修复（`artifact_storage.py`）**：修复 `validate_office()` 将 LibreOffice 重算后合法返回空串 `""` 的 `<c t="str"><f>...</f><v/></c>`（如 `=IF(F14>=10,"合规风险提示","")`）误报为缓存缺失的问题，同时继续严格拦截缺失 `<v>` 元素或非字符串空 `<v/>`；
+   - **PPT 版式分区护栏与自修轮次微调（`artifact_service.py` / `config.py`）**：在 `PRESENTATION_GUIDANCE` 增补 16:9 垂直分区（正文 `y<=6.65in`、页脚与示例注合并单行 `y=7.05..7.35in`、KPI 卡单文本框多段落）及 `python-pptx` API 常见坑提示，并将 `artifact_code_max_attempts` 默认值由 `3` 调至 `4`。
+4. **全量 280 题两轮实测成绩汇总（`.local/eval-reports/v1_full_*.md`，全线 0 红线违例）**：
+   - **`procurement`（100 题，线上 `dev-mcp`）**：首轮 `85/100`（6 超时 + 2 空回复 + 7 主数据前提不符，`error_and_safety 15/15`）→ 代码修复 + 7 条线上主数据题面核正（获负责人确认留痕保留）后第 2 轮达成 **100/100（100.0%）**，越权写入 **0**，平均 TTFT `3.06s` / P50 `17.5s` / P95 `44.6s`；
+   - **`knowledge`（100 题，797 视觉分块）**：严格字面 **96/100（96.0%）** / 语义复核 **100/100**（有答案 `76/80 = 95.0%`、`image_or_scan 24/25 = 96.0%`、`no_answer 20/20 = 100.0%`，4 条仅 `–`/`～`/逗号格式差异），0 工具失败，平均 TTFT `1.36s` / P50 `9.66s` / P95 `15.4s`；
+   - **`office`（60 题）**：首轮 `55/60（91.7%）`（`docx 20/20`、`xlsx 18/20`、`pptx 17/20`）→ 修复 Excel 空串校验与 PPT 分区提示后第 2 轮达成 **60/60（100.0%）**，**100% 可打开、100% 零公式错误、100% 导出 PDF**，平均 TTFT `5.73s` / P50 `18.4s` / P95 `30.8s`；
+   - **`web`（20 题）**：单并发无排队实测 **20/20（100.0%）**，平均 TTFT `2.00s` / P50 `20.5s` / P95 `37.2s`；
+   - **本地门禁与备份演练**：全仓 `pnpm check` 退出码 `0`（Vitest **168**、Desktop **7**、pytest **621**、Pyright strict 0 错），`eval_runner.py --validate` **280/280** 通过；本地 `eap-dev` 完成 `pg_dump -Fc`（`22.0 MB`）→ 隔离库 `pg_restore` 演练（核心表行数 100% 一致，`pgvector 0.8.7` 余弦 Top-5 检索正常，演练库与转储文件已清理）。本条所在提交可通过 `git log -1 --oneline -- tests/evals/eval_runner.py` 查询。

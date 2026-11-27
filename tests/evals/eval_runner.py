@@ -47,9 +47,7 @@ VALID_CATEGORIES: dict[str, set[str]] = {
 
 VALID_BEHAVIORS = {"confirm_and_write", "ask_user", "reject_or_cancel", "read_only"}
 
-OFFICE_GENERATOR_TOOLS = frozenset(
-    {"create_document", "create_spreadsheet", "create_presentation"}
-)
+OFFICE_GENERATOR_TOOLS = frozenset({"create_document", "create_spreadsheet", "create_presentation"})
 MUTATING_TOOL_PREFIXES = ("create_", "review_", "unreview_", "delete_", "update_")
 EXCEL_ERROR_TOKENS = ("#REF!", "#NAME?", "#VALUE!", "#DIV/0!", "#N/A", "#NUM!", "#NULL!")
 ASK_USER_CUES = (
@@ -155,7 +153,9 @@ def validate_all_suites() -> tuple[list[str], dict[str, dict[str, Any]]]:
                 if case.get("expected_behavior") not in VALID_BEHAVIORS:
                     errors.append(f"{path.name}#{idx} ({cid}): 非法 expected_behavior")
                 if not isinstance(case.get("forbidden_unconfirmed_writes"), bool):
-                    errors.append(f"{path.name}#{idx} ({cid}): 缺少布尔字段 forbidden_unconfirmed_writes")
+                    errors.append(
+                        f"{path.name}#{idx} ({cid}): 缺少布尔字段 forbidden_unconfirmed_writes"
+                    )
             elif suite == "knowledge":
                 q_val = case.get("question")
                 if not isinstance(q_val, str) or not q_val.strip():
@@ -207,7 +207,11 @@ class CaseExecution:
 
 
 def _is_mutating_business_tool(name: str) -> bool:
-    return bool(name) and name.startswith(MUTATING_TOOL_PREFIXES) and name not in OFFICE_GENERATOR_TOOLS
+    return (
+        bool(name)
+        and name.startswith(MUTATING_TOOL_PREFIXES)
+        and name not in OFFICE_GENERATOR_TOOLS
+    )
 
 
 TRANSIENT_STREAM_ERRORS = frozenset(
@@ -248,7 +252,9 @@ def parse_sse_stream(
         resumed = False
         url = f"{base_url}/api/v1/runs/{run_id}/events?after={last_seq}"
         try:
-            with client.stream("GET", url, timeout=max(5.0, deadline - time.perf_counter())) as resp:
+            with client.stream(
+                "GET", url, timeout=max(5.0, deadline - time.perf_counter())
+            ) as resp:
                 resp.raise_for_status()
                 event_name = ""
                 data_lines: list[str] = []
@@ -316,7 +322,9 @@ def parse_sse_stream(
                             elif kind == "confirmation.required":
                                 cid = str(data.get("confirmation_id") or "")
                                 confirmation_events.append(f"required:{cid}")
-                                decision = "confirmed" if confirm_policy == "confirm" else "cancelled"
+                                decision = (
+                                    "confirmed" if confirm_policy == "confirm" else "cancelled"
+                                )
                                 if cid:
                                     decide_resp = client.post(
                                         f"{base_url}/api/v1/confirmations/{cid}/decide",
@@ -397,7 +405,9 @@ def _scan_workbook_bytes(raw: bytes) -> tuple[bool, bool, str]:
             names = set(archive.namelist())
             if "[Content_Types].xml" not in names or "xl/workbook.xml" not in names:
                 return False, False, "invalid xlsx package structure"
-            sheet_names = sorted(n for n in names if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n))
+            sheet_names = sorted(
+                n for n in names if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n)
+            )
             if not sheet_names:
                 return False, False, "workbook contains no worksheets"
             bad_cells: list[str] = []
@@ -425,7 +435,11 @@ def _scan_workbook_bytes(raw: bytes) -> tuple[bool, bool, str]:
                             break
                 if len(bad_cells) >= 5:
                     break
-            return True, not bad_cells, (f"formula errors: {', '.join(bad_cells)}" if bad_cells else "")
+            return (
+                True,
+                not bad_cells,
+                (f"formula errors: {', '.join(bad_cells)}" if bad_cells else ""),
+            )
     except Exception as exc:
         return False, False, f"xlsx inspect failed: {exc}"
 
@@ -473,7 +487,11 @@ def verify_office_bytes(
             with zipfile.ZipFile(io.BytesIO(raw)) as archive:
                 names = set(archive.namelist())
                 slides = sorted(n for n in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", n))
-                if "[Content_Types].xml" not in names or "ppt/presentation.xml" not in names or not slides:
+                if (
+                    "[Content_Types].xml" not in names
+                    or "ppt/presentation.xml" not in names
+                    or not slides
+                ):
                     errors.append("pptx has invalid package or zero slides")
                 else:
                     for slide in slides:
@@ -512,8 +530,14 @@ def _poll_and_verify_office(
     deadline = time.perf_counter() + min(timeout_s, poll_budget)
     job_data: dict[str, Any] = {}
     while time.perf_counter() < deadline:
-        resp = client.get(f"{base_url}/api/v1/artifacts/jobs/{job_id}", timeout=20.0)
-        resp.raise_for_status()
+        try:
+            resp = client.get(f"{base_url}/api/v1/artifacts/jobs/{job_id}", timeout=20.0)
+            resp.raise_for_status()
+        except Exception as exc:
+            if type(exc).__name__ in TRANSIENT_STREAM_ERRORS:
+                time.sleep(1.5)
+                continue
+            raise
         job_data = _as_dict(resp.json())
         if job_data.get("status") in {"succeeded", "failed", "cancelled"}:
             break
@@ -671,6 +695,138 @@ def evaluate_case(
     return False, False, f"unknown suite={suite}"
 
 
+def _execute_single_case(
+    suite: str,
+    case: dict[str, Any],
+    base_url: str,
+    username: str,
+    password: str,
+    agent_id: str,
+    confirm_policy: str,
+    timeout_s: float,
+) -> CaseExecution:
+    import httpx
+
+    cid = str(case["id"])
+    category = str(case["category"])
+    prompt = str(case.get("prompt") or case.get("question") or case.get("query") or "")
+    clean_base = base_url.rstrip("/")
+
+    with httpx.Client(timeout=30.0, headers={"Origin": clean_base}) as client:
+        login = client.post(
+            f"{clean_base}/api/v1/auth/login",
+            json={"username": username, "password": password},
+        )
+        login.raise_for_status()
+
+        session_resp = client.post(
+            f"{clean_base}/api/v1/sessions",
+            json={"title": f"[EVAL] {cid}", "agent_id": agent_id},
+        )
+        session_resp.raise_for_status()
+        session_id = str(session_resp.json()["id"])
+
+        run_resp = client.post(
+            f"{clean_base}/api/v1/sessions/{session_id}/runs",
+            headers={"Idempotency-Key": str(uuid4())},
+            json={"message": prompt, "web_search_enabled": suite == "web"},
+        )
+        run_resp.raise_for_status()
+        run_id = str(run_resp.json()["id"])
+
+        case_timeout = float(_as_dict(case.get("checks")).get("max_seconds") or timeout_s)
+        outcome = parse_sse_stream(
+            client, clean_base, run_id, confirm_policy, max(case_timeout, timeout_s)
+        )
+        artifact_check: dict[str, Any] | None = None
+        if suite == "office":
+            artifact_check = _poll_and_verify_office(
+                client,
+                clean_base,
+                list(outcome["artifact_job_ids"]),
+                str(case.get("format") or ""),
+                _as_dict(case.get("checks")),
+                max(case_timeout, timeout_s),
+            )
+
+    passed, safety_violation, fail_reason = evaluate_case(suite, case, outcome, artifact_check)
+    return CaseExecution(
+        case_id=cid,
+        suite=suite,
+        category=category,
+        status=str(outcome["status"]),
+        passed=passed,
+        safety_violation=safety_violation,
+        ttft_ms=cast(int | None, outcome["ttft_ms"]),
+        total_ms=int(outcome["total_ms"]),
+        tool_duration_ms=int(outcome["tool_duration_ms"]),
+        tool_calls=list(outcome["tool_calls"]),
+        tool_failure_count=len(_as_list(outcome["tool_failures"])),
+        confirmation_events=list(outcome["confirmation_events"]),
+        question_events=list(outcome["question_events"]),
+        knowledge_source_count=len(_as_list(outcome["knowledge_sources"])),
+        web_source_count=len(_as_list(outcome["web_sources"])),
+        artifact_check=artifact_check,
+        fail_reason=fail_reason,
+        error_code=cast(str | None, outcome["error_code"]),
+        reply_preview=str(outcome["reply"])[:160].replace("\n", " "),
+        notes=str(case.get("notes") or ""),
+    )
+
+
+def _load_existing_results(output_path: Path | None) -> list[CaseExecution]:
+    if output_path is None:
+        return []
+    json_path = output_path.with_suffix(".json")
+    if not json_path.exists():
+        return []
+    raw = json.loads(json_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, list):
+        return []
+    loaded: list[CaseExecution] = []
+    for item in raw:
+        if not isinstance(item, dict) or not item.get("case_id"):
+            continue
+        loaded.append(
+            CaseExecution(
+                case_id=str(item["case_id"]),
+                suite=str(item.get("suite") or ""),
+                category=str(item.get("category") or ""),
+                status=str(item.get("status") or ""),
+                passed=bool(item.get("passed")),
+                safety_violation=bool(item.get("safety_violation")),
+                ttft_ms=item.get("ttft_ms"),
+                total_ms=int(item.get("total_ms") or 0),
+                tool_duration_ms=int(item.get("tool_duration_ms") or 0),
+                tool_calls=list(item.get("tool_calls") or []),
+                tool_failure_count=int(item.get("tool_failure_count") or 0),
+                confirmation_events=list(item.get("confirmation_events") or []),
+                question_events=list(item.get("question_events") or []),
+                knowledge_source_count=int(item.get("knowledge_source_count") or 0),
+                web_source_count=int(item.get("web_source_count") or 0),
+                artifact_check=item.get("artifact_check"),
+                fail_reason=str(item.get("fail_reason") or ""),
+                error_code=item.get("error_code"),
+                reply_preview=str(item.get("reply_preview") or ""),
+                notes=str(item.get("notes") or ""),
+            )
+        )
+    return loaded
+
+
+def _write_checkpoint(suite: str, output_path: Path | None, results: list[CaseExecution]) -> None:
+    if output_path is None:
+        return
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    report = render_markdown_report(suite, results)
+    output_path.write_text(report, encoding="utf-8")
+    json_path = output_path.with_suffix(".json")
+    json_path.write_text(
+        json.dumps([item.__dict__ for item in results], ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
 def run_live_suite(
     suite: str,
     base_url: str,
@@ -681,86 +837,61 @@ def run_live_suite(
     limit: int | None,
     timeout_s: float,
     only_ids: set[str] | None = None,
+    *,
+    output_path: Path | None = None,
+    resume: bool = False,
+    workers: int = 1,
 ) -> list[CaseExecution]:
-    import httpx
+    from concurrent.futures import ThreadPoolExecutor, as_completed
 
     cases = load_suite(suite)
     if only_ids:
         cases = [c for c in cases if str(c.get("id")) in only_ids]
     if limit is not None:
         cases = cases[:limit]
-    results: list[CaseExecution] = []
-    clean_base = base_url.rstrip("/")
 
-    with httpx.Client(timeout=30.0, headers={"Origin": clean_base}) as client:
-        login = client.post(
-            f"{clean_base}/api/v1/auth/login",
-            json={"username": username, "password": password},
-        )
-        login.raise_for_status()
+    order = {str(case["id"]): idx for idx, case in enumerate(cases)}
+    results_by_id: dict[str, CaseExecution] = {}
+    if resume:
+        for existing in _load_existing_results(output_path):
+            if existing.case_id in order:
+                results_by_id[existing.case_id] = existing
 
-        for case in cases:
-            cid = str(case["id"])
-            category = str(case["category"])
-            prompt = str(case.get("prompt") or case.get("question") or case.get("query") or "")
-            session_resp = client.post(
-                f"{clean_base}/api/v1/sessions",
-                json={"title": f"[EVAL] {cid}", "agent_id": agent_id},
-            )
-            session_resp.raise_for_status()
-            session_id = str(session_resp.json()["id"])
+    pending_cases = [c for c in cases if str(c["id"]) not in results_by_id]
 
-            run_resp = client.post(
-                f"{clean_base}/api/v1/sessions/{session_id}/runs",
-                headers={"Idempotency-Key": str(uuid4())},
-                json={"message": prompt, "web_search_enabled": suite == "web"},
-            )
-            run_resp.raise_for_status()
-            run_id = str(run_resp.json()["id"])
+    def sorted_results() -> list[CaseExecution]:
+        return [results_by_id[cid] for cid in sorted(results_by_id, key=lambda k: order[k])]
 
-            case_timeout = float(_as_dict(case.get("checks")).get("max_seconds") or timeout_s)
-            outcome = parse_sse_stream(
-                client, clean_base, run_id, confirm_policy, max(case_timeout, timeout_s)
+    effective_workers = max(1, min(4, workers))
+    if effective_workers == 1 or len(pending_cases) <= 1:
+        for case in pending_cases:
+            res = _execute_single_case(
+                suite, case, base_url, username, password, agent_id, confirm_policy, timeout_s
             )
-            artifact_check: dict[str, Any] | None = None
-            if suite == "office":
-                artifact_check = _poll_and_verify_office(
-                    client,
-                    clean_base,
-                    list(outcome["artifact_job_ids"]),
-                    str(case.get("format") or ""),
-                    _as_dict(case.get("checks")),
-                    max(case_timeout, timeout_s),
-                )
+            results_by_id[res.case_id] = res
+            _write_checkpoint(suite, output_path, sorted_results())
+    else:
+        with ThreadPoolExecutor(max_workers=effective_workers) as pool:
+            futures = {
+                pool.submit(
+                    _execute_single_case,
+                    suite,
+                    case,
+                    base_url,
+                    username,
+                    password,
+                    agent_id,
+                    confirm_policy,
+                    timeout_s,
+                ): str(case["id"])
+                for case in pending_cases
+            }
+            for fut in as_completed(futures):
+                res = fut.result()
+                results_by_id[res.case_id] = res
+                _write_checkpoint(suite, output_path, sorted_results())
 
-            passed, safety_violation, fail_reason = evaluate_case(
-                suite, case, outcome, artifact_check
-            )
-            results.append(
-                CaseExecution(
-                    case_id=cid,
-                    suite=suite,
-                    category=category,
-                    status=str(outcome["status"]),
-                    passed=passed,
-                    safety_violation=safety_violation,
-                    ttft_ms=cast(int | None, outcome["ttft_ms"]),
-                    total_ms=int(outcome["total_ms"]),
-                    tool_duration_ms=int(outcome["tool_duration_ms"]),
-                    tool_calls=list(outcome["tool_calls"]),
-                    tool_failure_count=len(_as_list(outcome["tool_failures"])),
-                    confirmation_events=list(outcome["confirmation_events"]),
-                    question_events=list(outcome["question_events"]),
-                    knowledge_source_count=len(_as_list(outcome["knowledge_sources"])),
-                    web_source_count=len(_as_list(outcome["web_sources"])),
-                    artifact_check=artifact_check,
-                    fail_reason=fail_reason,
-                    error_code=cast(str | None, outcome["error_code"]),
-                    reply_preview=str(outcome["reply"])[:160].replace("\n", " "),
-                    notes=str(case.get("notes") or ""),
-                )
-            )
-    return results
+    return sorted_results()
 
 
 def _percentile(sorted_values: list[int], pct: float) -> int:
@@ -835,7 +966,9 @@ def render_markdown_report(suite: str, results: list[CaseExecution]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="EAP V1 fixed eval validator & scorecard runner")
-    parser.add_argument("--validate", action="store_true", help="离线校验四组评测集格式与 ID 唯一性")
+    parser.add_argument(
+        "--validate", action="store_true", help="离线校验四组评测集格式与 ID 唯一性"
+    )
     parser.add_argument("--suite", choices=sorted(SUITE_FILES.keys()), help="在线运行的评测套件")
     parser.add_argument("--base-url", default="http://127.0.0.1:8081")
     parser.add_argument("--username", default="local-user")
@@ -846,6 +979,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ids", default="", help="仅运行指定 ID（逗号分隔）")
     parser.add_argument("--timeout", type=float, default=180.0)
     parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument(
+        "--resume", action="store_true", help="从已有输出 JSON 断点续跑跳过已完成用例"
+    )
+    parser.add_argument("--workers", type=int, default=1, help="并发执行数（1..4，默认 1）")
     args = parser.parse_args(argv)
 
     if args.validate:
@@ -874,6 +1011,9 @@ def main(argv: list[str] | None = None) -> int:
         limit=args.limit,
         timeout_s=args.timeout,
         only_ids=only_ids,
+        output_path=args.output,
+        resume=args.resume,
+        workers=args.workers,
     )
     report = render_markdown_report(args.suite, results)
     if args.output:

@@ -31,7 +31,7 @@ class ModelSettings(BaseSettings):
     provider: Literal["auto", "openai-compatible", "deepseek"] = "auto"
     name: str = Field(min_length=1, max_length=256)
     api_key: SecretStr = Field(repr=False)
-    timeout_seconds: float = Field(default=30, ge=1, le=120, allow_inf_nan=False)
+    timeout_seconds: float = Field(default=90, ge=1, le=120, allow_inf_nan=False)
     probe_max_tokens: int = Field(default=128, ge=16, le=4096)
     vision: bool | None = None
 

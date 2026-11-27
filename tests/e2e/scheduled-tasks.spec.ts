@@ -278,6 +278,18 @@ function createScheduleApiState() {
       await route.fulfill({ json: [] });
       return;
     }
+    if (path.endsWith("/desktop/release") && method === "GET") {
+      await route.fulfill({
+        json: {
+          latest_version: "0.3.0",
+          min_version: "0.1.0",
+          download_url: null,
+          release_notes: "",
+          platform: "win32",
+        },
+      });
+      return;
+    }
     if (path.endsWith("/memories")) {
       await route.fulfill({
         json: {
@@ -663,7 +675,11 @@ test.describe("V2-12 定时任务", () => {
     await page.getByRole("button", { name: "现在运行" }).click();
 
     await expect(page).toHaveURL(/\?session=sess-sched-1$/);
-    await expect(page.getByText("已完成今日华东渠道销售简报汇总，环比增长 12.4%。")).toBeVisible();
+    await expect(
+      page
+        .locator('[data-slot="aui_assistant-message-content"]')
+        .getByText("已完成今日华东渠道销售简报汇总，环比增长 12.4%。"),
+    ).toBeVisible();
 
     const drawer = page.locator('[data-slot="eap_scheduled-task-drawer"]');
     await expect(drawer).toBeVisible();
