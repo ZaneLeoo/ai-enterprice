@@ -121,6 +121,7 @@ import {
   listSessions,
   markScheduledTaskRead,
   patchSession,
+  starterSuggestionsForAgent,
   triggerScheduledTask,
   updateProject,
   updateScheduledTask,
@@ -147,24 +148,6 @@ import {
   ModelSelectorRoot,
   ModelSelectorTrigger,
 } from "@/components/assistant-ui/elements/model-selector";
-
-const suggestions = [
-  {
-    title: "查看工单进度",
-    label: "MES · 工序、负责人与预计完成时间",
-    prompt: "查询工单 WO-20261106-001 的进度。",
-  },
-  {
-    title: "快速计算",
-    label: "计算器 · 逐步展示运算过程",
-    prompt: "请用计算器计算 (125+75)*3/2。",
-  },
-  {
-    title: "查询当前时间",
-    label: "时间查询 · 按上海时区返回",
-    prompt: "请查询当前上海时间。",
-  },
-];
 
 /** Run-level notices (request errors, reconnecting, stopped/failed runs) live in
  * the conversation flow above the composer, not in a separate bar below it. */
@@ -924,9 +907,13 @@ function WorkspaceBody({
       }
     },
   };
+  const suggestions = useMemo(
+    () => (messages.length === 0 && !viewingProject ? starterSuggestionsForAgent(activeAgent) : []),
+    [activeAgent, messages.length, viewingProject],
+  );
   const runtime = useExternalStoreRuntime<ThreadMessageLike>({
     messages,
-    suggestions: messages.length === 0 && !viewingProject ? suggestions : [],
+    suggestions,
     adapters: {
       threadList,
       attachments: attachmentAdapter,

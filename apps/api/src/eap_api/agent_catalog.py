@@ -135,6 +135,7 @@ async def public_agents(conn: Conn, principal: Principal) -> list[dict[str, Any]
                 **dict(row),
                 "models": models,
                 "ui_components": selected["config"].get("ui_components", []),
+                "starter_prompts": selected["config"].get("starter_prompts") or [],
                 "web_search_available": any(
                     ref.id in WEB_TOOL_IDS for ref in selected["tool_refs"]
                 ),

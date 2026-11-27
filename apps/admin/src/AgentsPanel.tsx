@@ -33,6 +33,7 @@ import {
   HelpCircle,
   History,
   Layers,
+  MessageSquare,
   MoreHorizontal,
   Pencil,
   Trash2,
@@ -46,17 +47,13 @@ import { adminApi } from "./api";
 import { DateText } from "./IdentityManagement";
 import { useAdminPage, useResourceQuery } from "./pagination";
 import { ResourcePager } from "./ResourceListParts";
-import { readRefs, refValue } from "./catalog";
-import type { Agent, AgentDraft, AgentVersion, PanelProps } from "./catalog";
+import { buildAgentDraftPayload, refValue } from "./catalog";
+import type { Agent, AgentDraftFields, AgentVersion, PanelProps } from "./catalog";
 import { SEARCH_METHOD_META, resolveDefaultModelId } from "./knowledgeConfig";
 import { DifyModelSelector, SystemModelSettingsModal } from "./ModelSelector";
 import { DifyResourceSelector, type ResourceSelectorItem } from "./ResourceSelector";
 
-type DraftFields = Omit<AgentDraft, "tools" | "skills" | "ui_components"> & {
-  tools: string[];
-  skills: string[];
-  ui_components: string[];
-};
+type DraftFields = AgentDraftFields;
 
 const KNOWLEDGE_TOOL_ID = "mcp:knowledge:knowledge_search";
 
@@ -227,6 +224,7 @@ export function AgentsPanel({
       skills: [],
       knowledge_bases: [],
       ui_components: [],
+      starter_prompts: [],
       limits: {
         max_model_calls: 12,
         max_graph_steps: 64,
@@ -241,6 +239,7 @@ export function AgentsPanel({
     if (agent !== "new") {
       form.setFieldsValue({
         ...agent.draft,
+        starter_prompts: agent.draft.starter_prompts ?? [],
         tools: agent.draft.tools.map(refValue),
         skills: agent.draft.skills.map(refValue),
         ui_components: agent.draft.ui_components.map(refValue),
@@ -272,14 +271,7 @@ export function AgentsPanel({
           method: id ? "PUT" : "POST",
           body: JSON.stringify({
             enabled: editing && editing !== "new" ? editing.enabled : true,
-            draft: {
-              ...values,
-              description: values.description ?? "",
-              tools: readRefs(values.tools),
-              skills: readRefs(values.skills),
-              ui_components: readRefs(values.ui_components),
-              knowledge_bases: values.knowledge_bases ?? [],
-            },
+            draft: buildAgentDraftPayload(values),
           }),
         });
         if (publishAfterSave) {
@@ -666,6 +658,7 @@ export function AgentsPanel({
                   editing !== "new"
                     ? {
                         ...editing.draft,
+                        starter_prompts: editing.draft.starter_prompts ?? [],
                         tools: editing.draft.tools.map(refValue),
                         skills: editing.draft.skills.map(refValue),
                         ui_components: editing.draft.ui_components.map(refValue),
@@ -676,6 +669,7 @@ export function AgentsPanel({
                         skills: [],
                         knowledge_bases: [],
                         ui_components: [],
+                        starter_prompts: [],
                         limits: {
                           max_model_calls: 12,
                           max_graph_steps: 64,
@@ -808,6 +802,95 @@ export function AgentsPanel({
                       description="发布时会固定工具版本和知识库绑定。租户内已登录用户可通过该 Agent 检索绑定知识库中的已索引文档。"
                     />
                   )}
+                </div>
+
+                <div className="eap-config-section">
+                  <SectionLabel
+                    icon={<MessageSquare size={14} color="#475467" />}
+                    title="推荐问法"
+                    tooltip="显示在 Chat 欢迎页，帮助用户了解该助手能做什么"
+                  />
+                  <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 12 }}>
+                    显示在 Chat 欢迎页，帮助用户了解该助手能做什么
+                  </Typography.Paragraph>
+                  <Form.List name="starter_prompts">
+                    {(fields, { add, remove }) => (
+                      <Flex vertical gap={10}>
+                        {fields.map(({ key, name, ...restField }, index) => (
+                          <Card
+                            key={key}
+                            size="small"
+                            title={`推荐问法 ${index + 1}`}
+                            extra={
+                              <Button
+                                type="text"
+                                danger
+                                size="small"
+                                icon={<Trash2 size={14} />}
+                                aria-label={`删除推荐问法 ${index + 1}`}
+                                onClick={() => remove(name)}
+                              />
+                            }
+                          >
+                            <Row gutter={12}>
+                              <Col span={10}>
+                                <Form.Item
+                                  {...restField}
+                                  name={[name, "title"]}
+                                  label="标题"
+                                  rules={[
+                                    { required: true, whitespace: true, message: "请输入标题" },
+                                    { max: 30, message: "标题最多 30 字" },
+                                  ]}
+                                >
+                                  <Input maxLength={30} placeholder="如：查看工单进度" />
+                                </Form.Item>
+                              </Col>
+                              <Col span={14}>
+                                <Form.Item
+                                  {...restField}
+                                  name={[name, "label"]}
+                                  label="说明（可选）"
+                                  rules={[{ max: 60, message: "说明最多 60 字" }]}
+                                >
+                                  <Input
+                                    maxLength={60}
+                                    placeholder="如：MES · 工序、负责人与预计完成时间"
+                                  />
+                                </Form.Item>
+                              </Col>
+                            </Row>
+                            <Form.Item
+                              {...restField}
+                              name={[name, "prompt"]}
+                              label="提问内容"
+                              rules={[
+                                { required: true, whitespace: true, message: "请输入提问内容" },
+                                { max: 500, message: "提问内容最多 500 字" },
+                              ]}
+                              style={{ marginBottom: 0 }}
+                            >
+                              <Input.TextArea
+                                rows={2}
+                                maxLength={500}
+                                placeholder="点击推荐卡片后发送给助手的完整问题..."
+                              />
+                            </Form.Item>
+                          </Card>
+                        ))}
+                        {fields.length < 4 && (
+                          <Button
+                            type="dashed"
+                            block
+                            icon={<Plus size={14} />}
+                            onClick={() => add({ title: "", label: "", prompt: "" })}
+                          >
+                            添加推荐问法（{fields.length}/4）
+                          </Button>
+                        )}
+                      </Flex>
+                    )}
+                  </Form.List>
                 </div>
 
                 <div className="eap-config-section">

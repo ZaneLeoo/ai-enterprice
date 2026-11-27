@@ -1,8 +1,14 @@
+import {
+  AssistantRuntimeProvider,
+  useExternalStoreRuntime,
+  type ThreadMessageLike,
+} from "@assistant-ui/react";
 import { renderGenerativeUI } from "@assistant-ui/generative-ui/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { App } from "./App";
-import { type Run, type RunEvent } from "./api";
+import { starterSuggestionsForAgent, type Agent, type Run, type RunEvent } from "./api";
+import { Thread } from "./components/assistant-ui/elements/thread.aui";
 import { styledGenerativeUILibrary } from "./components/assistant-ui/elements/generative-ui";
 import {
   GENERATIVE_UI_COMPONENT_ID,
@@ -168,4 +174,70 @@ it("将 present 完成事件的结构化 result 映射为可渲染图表节点�
   expect(chartHtml).toContain('data-aui="chart"');
   expect(chartHtml).toContain('data-aui-variant="line"');
   expect(chartHtml).toContain("示例序列");
+});
+
+function renderWelcomeThread(agent: Agent | undefined, messages: ThreadMessageLike[] = []): string {
+  const Harness = () => {
+    const runtime = useExternalStoreRuntime<ThreadMessageLike>({
+      messages,
+      suggestions: messages.length === 0 ? starterSuggestionsForAgent(agent) : [],
+      convertMessage: (m) => m,
+      onNew: async () => {},
+    });
+    return (
+      <AssistantRuntimeProvider runtime={runtime}>
+        <Thread autoFocus={false} />
+      </AssistantRuntimeProvider>
+    );
+  };
+  return renderToStaticMarkup(<Harness />);
+}
+
+it("欢迎页推荐问法随当前 Agent 配置切换并在无配置时不渲染", () => {
+  const agentA: Agent = {
+    id: "agent-a",
+    name: "生产助手",
+    description: "",
+    published_version: 1,
+    starter_prompts: [
+      { title: "今日排程", label: "产线计划", prompt: "查看今日排程。" },
+      { title: "设备点检", label: "", prompt: "列出待点检设备。" },
+    ],
+  };
+  const agentB: Agent = {
+    id: "agent-b",
+    name: "财务助手",
+    description: "",
+    published_version: 2,
+    starter_prompts: [{ title: "报销制度", label: "差旅标准", prompt: "差旅住宿标准是多少？" }],
+  };
+  const agentEmpty: Agent = {
+    id: "agent-empty",
+    name: "通用助手",
+    description: "",
+    published_version: 1,
+    starter_prompts: [],
+  };
+
+  const htmlA = renderWelcomeThread(agentA);
+  expect(htmlA).toContain("aui-thread-welcome-suggestion");
+  expect(htmlA).toContain("今日排程");
+  expect(htmlA).toContain("产线计划");
+  expect(htmlA).toContain("设备点检");
+  expect(htmlA).not.toContain("报销制度");
+  expect(htmlA).not.toContain("查看工单进度");
+
+  const htmlB = renderWelcomeThread(agentB);
+  expect(htmlB).toContain("aui-thread-welcome-suggestion");
+  expect(htmlB).toContain("报销制度");
+  expect(htmlB).toContain("差旅标准");
+  expect(htmlB).not.toContain("今日排程");
+
+  const htmlEmpty = renderWelcomeThread(agentEmpty);
+  expect(htmlEmpty).not.toContain("aui-thread-welcome-suggestion");
+  expect(htmlEmpty).not.toContain("aui-thread-welcome-suggestions");
+
+  const htmlUndefined = renderWelcomeThread(undefined);
+  expect(htmlUndefined).not.toContain("aui-thread-welcome-suggestion");
+  expect(htmlUndefined).not.toContain("aui-thread-welcome-suggestions");
 });

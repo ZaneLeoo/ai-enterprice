@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from eap_api.admin_auth import ADMIN_PATH, require_admin
 from eap_api.agent_runtime import AgentSettings
+from eap_api.chat_contract import StarterPrompt
 from eap_api.config import get_settings
 from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
@@ -44,6 +45,7 @@ class AgentDraft(BaseModel):
     skills: list[VersionRef] = Field(default_factory=list[VersionRef], max_length=12)
     knowledge_bases: list[str] = Field(default_factory=list, max_length=20)
     ui_components: list[VersionRef] = Field(default_factory=list[VersionRef], max_length=40)
+    starter_prompts: list[StarterPrompt] = Field(default_factory=list[StarterPrompt], max_length=4)
     knowledge_tenant_id: str | None = None
 
     @model_validator(mode="after")

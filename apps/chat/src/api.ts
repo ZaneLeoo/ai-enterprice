@@ -24,6 +24,24 @@ export type {
   WebSource,
 } from "@eap/contracts";
 
+export type StarterPrompt = components["schemas"]["StarterPrompt"];
+
+export type WelcomeSuggestion = {
+  title: string;
+  label: string;
+  prompt: string;
+};
+
+export function starterSuggestionsForAgent(
+  agent: Pick<components["schemas"]["PublicAgentView"], "starter_prompts"> | undefined,
+): WelcomeSuggestion[] {
+  return (agent?.starter_prompts ?? []).map((item) => ({
+    title: item.title,
+    label: item.label ?? "",
+    prompt: item.prompt,
+  }));
+}
+
 // UI projections also represent optimistic records before the server assigns metadata.
 export type ChatAttachment = components["schemas"]["ChatAttachmentView"];
 export type ContextSummary = components["schemas"]["ContextSummaryView"];

@@ -335,7 +335,11 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
             <ComposerPanel>
               <ThreadFollowupSuggestions />
               <Composer autoFocus={autoFocus} />
-              <AuiIf condition={(s) => isNewChatView(s) && s.composer.isEmpty}>
+              <AuiIf
+                condition={(s) =>
+                  isNewChatView(s) && s.composer.isEmpty && s.thread.suggestions.length > 0
+                }
+              >
                 <ThreadSuggestions />
               </AuiIf>
             </ComposerPanel>

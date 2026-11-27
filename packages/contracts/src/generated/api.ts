@@ -2528,6 +2528,8 @@ export interface components {
       prompt?: string;
       /** Skills */
       skills?: components["schemas"]["VersionRef"][];
+      /** Starter Prompts */
+      starter_prompts?: components["schemas"]["StarterPrompt"][];
       /** Tools */
       tools?: components["schemas"]["VersionRef"][];
       /** Ui Components */
@@ -4702,7 +4704,7 @@ export interface components {
       thinking?: boolean;
       /**
        * Timeout Seconds
-       * @default 30
+       * @default 90
        */
       timeout_seconds?: number;
       /** Vision */
@@ -5052,6 +5054,8 @@ export interface components {
       name: string;
       /** Published Version */
       published_version: number;
+      /** Starter Prompts */
+      starter_prompts?: components["schemas"]["StarterPrompt"][];
       /** Ui Components */
       ui_components?: components["schemas"]["VersionRef"][];
       /**
@@ -6064,6 +6068,18 @@ export interface components {
        * Format: date-time
        */
       updated_at: string;
+    };
+    /** StarterPrompt */
+    StarterPrompt: {
+      /**
+       * Label
+       * @default
+       */
+      label?: string;
+      /** Prompt */
+      prompt: string;
+      /** Title */
+      title: string;
     };
     /** SystemDefaultModels */
     SystemDefaultModels: {

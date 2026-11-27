@@ -26,9 +26,30 @@ export type Model = Pick<
   config: ModelConfig;
   capabilities?: ModelCapabilities | undefined;
 };
+export type StarterPrompt = components["schemas"]["StarterPrompt"];
 export type AgentDraft = Required<
   Omit<components["schemas"]["AgentDraft"], "limits" | "knowledge_tenant_id">
 > & { limits: Required<components["schemas"]["AgentSettings"]> };
+export type AgentDraftFields = Omit<AgentDraft, "tools" | "skills" | "ui_components"> & {
+  tools: string[];
+  skills: string[];
+  ui_components: string[];
+};
+export function buildAgentDraftPayload(values: AgentDraftFields) {
+  return {
+    ...values,
+    description: values.description ?? "",
+    starter_prompts: (values.starter_prompts ?? []).map((item) => ({
+      title: item.title,
+      label: item.label ?? "",
+      prompt: item.prompt,
+    })),
+    tools: readRefs(values.tools),
+    skills: readRefs(values.skills),
+    ui_components: readRefs(values.ui_components),
+    knowledge_bases: values.knowledge_bases ?? [],
+  };
+}
 export type Agent = Omit<components["schemas"]["AgentView"], "draft" | "enabled"> & {
   draft: AgentDraft;
   enabled: boolean;

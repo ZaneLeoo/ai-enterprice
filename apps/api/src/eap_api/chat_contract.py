@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, model_validator
 
 from eap_api.confirmation_contract import ConfirmActionInput
 from eap_api.control_tools import VersionRef
@@ -124,6 +124,13 @@ class RunView(BaseModel):
     finished_at: datetime | None
 
 
+class StarterPrompt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=30)]
+    label: Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)] = ""
+    prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
 class PublicAgentModel(BaseModel):
     id: str
     name: str
@@ -136,6 +143,7 @@ class PublicAgentView(BaseModel):
     description: str
     published_version: int
     ui_components: list[VersionRef] = Field(default_factory=list[VersionRef])
+    starter_prompts: list[StarterPrompt] = Field(default_factory=list[StarterPrompt])
     web_search_available: bool = False
     local_workspace_available: bool = False
     models: list[PublicAgentModel] = Field(default_factory=list[PublicAgentModel])
