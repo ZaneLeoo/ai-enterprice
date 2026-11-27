@@ -182,9 +182,9 @@ test("一次运行合并工具前后的连续过程", async ({ page }, testInfo)
       data: {
         tool_call_id: "inventory-1",
         category: "tool",
-        name: "mes_get_work_order",
-        display_name: "工单查询 · 模拟 MES",
-        args: { work_order_id: "WO-1001" },
+        name: "present",
+        display_name: "界面与图表展示",
+        args: { _type: "Card", title: "精密轴承库存概览" },
       },
     },
     {
@@ -194,17 +194,24 @@ test("一次运行合并工具前后的连续过程", async ({ page }, testInfo)
       data: {
         tool_call_id: "inventory-1",
         category: "tool",
-        name: "mes_get_work_order",
-        display_name: "工单查询 · 模拟 MES",
-        summary: JSON.stringify({
-          work_order_id: "WO-1001",
-          status: "生产中",
-          quantity: 500,
-          completed: 320,
-          product: "精密轴承",
-          progress_percent: 64,
-        }),
-        ui_components: [{ id: "eap:work-order-card", version: 1 }],
+        name: "present",
+        display_name: "界面与图表展示",
+        summary: '{"ui_component":"assistant-ui:generative-ui"}',
+        result: {
+          ui_component: "assistant-ui:generative-ui",
+          node: {
+            _type: "Card",
+            title: "精密轴承库存概览",
+            children: [
+              {
+                _type: "Fact",
+                label: "当前库存",
+                value: "320 / 500 件（剩余 180 件）",
+              },
+            ],
+          },
+        },
+        ui_components: [{ id: "assistant-ui:generative-ui", version: 4 }],
       },
     },
     {
@@ -248,10 +255,10 @@ test("一次运行合并工具前后的连续过程", async ({ page }, testInfo)
   const activity = page.getByRole("button", { name: /已完成.*1 次工具调用/ });
   await expect(activity).toBeVisible();
   await expect(page.getByRole("button", { name: /推理过程/ })).toHaveCount(0);
-  const card = page.locator('[data-slot="work-order-generative-ui"]');
+  const card = page.locator('[data-slot="present-generative-ui"]');
   await expect(card).toHaveCount(1);
   await expect(card).toBeVisible();
-  await expect(card).toContainText("精密轴承");
+  await expect(card).toContainText("精密轴承库存概览");
   await expect(card).toContainText("320 / 500 件（剩余 180 件）");
   await expect(card.locator('[data-slot="tool-fallback-root"]')).toHaveCount(0);
   await activity.click();
@@ -260,22 +267,24 @@ test("一次运行合并工具前后的连续过程", async ({ page }, testInfo)
   await expect(execution.locator('[data-activity-kind="tool"]')).toHaveCount(1);
   await expect(execution).toContainText("先查询库存，再解释结果。");
   await expect(execution).toContainText("根据查询结果计算剩余数量。");
-  await execution.getByRole("button", { name: /完成：工单查询/ }).click();
+  await execution.getByRole("button", { name: /完成：界面与图表展示/ }).click();
   await expect(
-    execution.locator('[data-activity-kind="tool"] [data-slot="spec-sheet"]'),
+    execution.locator('[data-activity-kind="tool"] [data-slot="present-generative-ui"]'),
   ).toHaveCount(0);
   await expect(card).toHaveCount(1);
   await expect(execution.locator('[data-slot="tool-fallback-args"]')).toHaveCount(0);
   await expect(execution.locator('[data-slot="tool-fallback-result"]')).toHaveCount(0);
   const details = execution.getByRole("button", { name: "技术详情", exact: true });
   await details.click();
-  await expect(execution.locator('[data-slot="tool-fallback-args"]')).toContainText("WO-1001");
+  await expect(execution.locator('[data-slot="tool-fallback-args"]')).toContainText(
+    "精密轴承库存概览",
+  );
   await expect(execution.locator('[data-slot="tool-fallback-result"]')).toContainText("320");
   await activity.click();
   await expect(card).toBeVisible();
   await expect(execution.locator('[data-slot="tool-fallback-result"]')).toBeHidden();
   await page.screenshot({
-    path: testInfo.outputPath("work-order-card-outside-process.png"),
+    path: testInfo.outputPath("present-card-outside-process.png"),
     fullPage: true,
     animations: "disabled",
   });

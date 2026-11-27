@@ -44,6 +44,7 @@ import {
   ReferenceSidebarHeaderToggle,
   ReferenceSidebarProvider,
 } from "./components/assistant-ui/elements/knowledge-sources";
+import { BusinessDataToolUI } from "./components/assistant-ui/elements/business-data-tool.aui";
 import { PresentToolUI } from "./components/assistant-ui/elements/present-tool.aui";
 import { OfficeToolUIs } from "./components/assistant-ui/elements/office-tool.aui";
 import { SandboxToolUI } from "./components/assistant-ui/elements/sandbox-tool.aui";
@@ -68,7 +69,6 @@ import {
 } from "./components/session-organization-context";
 import type { SettingsTab } from "./components/settings-dialog";
 import { ThreadListSidebar } from "./components/assistant-ui/elements/threadlist-sidebar.aui";
-import { WorkOrderCardToolUI } from "./components/assistant-ui/elements/work-order-card.aui";
 import { WorkspaceApprovalCard } from "./components/assistant-ui/elements/workspace-approval-card";
 import { getDesktopBridge } from "./lib/desktop-bridge";
 import { Button } from "./components/ui/button";
@@ -1172,8 +1172,8 @@ function WorkspaceBody({
         <AssistantRuntimeProvider runtime={runtime}>
           <AttachmentErrorListener onNotice={setAttachmentNotice} />
           <ReferenceSidebarProvider key={`${user?.tenant_id ?? ""}:${user?.user_id ?? ""}`}>
-            <WorkOrderCardToolUI />
             <PresentToolUI />
+            <BusinessDataToolUI />
             <OfficeToolUIs />
             <SandboxToolUI />
             <QuestionToolUI />

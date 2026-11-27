@@ -14,16 +14,22 @@ import {
   Typography,
 } from "antd";
 import {
+  ArrowRight,
   BarChart3,
   Briefcase,
+  CheckCircle2,
   Code2,
+  Columns3,
   Eye,
+  FileCheck2,
   HelpCircle,
   Layers,
   ListOrdered,
+  Loader2,
   Sparkles,
   Table2,
   Wrench,
+  XCircle,
 } from "lucide-react";
 import { adminApi } from "./api";
 import { PanelBoundary } from "./PanelBoundary";
@@ -32,6 +38,11 @@ import type { PanelProps, UiComponent, UiComponentVersion } from "./catalog";
 type ComponentFields = Pick<UiComponent, "display_name" | "description">;
 type CategoryTab = "all" | "assistant-ui" | "eap";
 type VocabDemoKey = "chart" | "table" | "timeline";
+type ActionPreviewState = "pending" | "running" | "succeeded" | "failed";
+
+const GENERATIVE_UI_ID = "assistant-ui:generative-ui";
+const BUSINESS_ACTION_ID = "eap:business-action-card";
+const BUSINESS_DATA_ID = "eap:business-data-card";
 
 const VOCAB_ATOM_PILLS = [
   "Chart 折线/柱状/面积图",
@@ -120,16 +131,103 @@ const VOCAB_SAMPLE_TREES: Record<VocabDemoKey, Record<string, unknown>> = {
   },
 };
 
-const WORK_ORDER_SAMPLE_JSON = {
-  work_order_id: "WO-1001",
-  status: "生产进行中",
-  product: "精密轴承 A型 · 高速主轴组件",
-  quantity: 500,
-  completed: 360,
-  progress_percent: 72,
-  line: "一号智能装配线 (Line-A1)",
-  expected_finish: "2026-11-09 18:00",
-  source: "MES 生产执行系统",
+const BUSINESS_ACTION_SAMPLE_JSON = {
+  action_type: "review",
+  document_type: "采购订单",
+  title: "审核精密轴承采购订单",
+  summary: "请核对供应商、状态流转与物料明细后确认执行。",
+  reference_id: "CGDD-20261127-018",
+  header_fields: [
+    { label: "供应商", value: "华东精密制造有限公司", emphasis: true },
+    { label: "需求车间", value: "一号智能装配车间" },
+    { label: "当前状态", value: "未审核" },
+    { label: "审核后状态", value: "已审核", emphasis: true },
+  ],
+  items_title: "物料明细",
+  columns: [
+    { key: "item", label: "物料名称", align: "start" },
+    { key: "qty", label: "数量", align: "end" },
+    { key: "amount", label: "含税金额", align: "end" },
+  ],
+  rows: [
+    { item: "精密主轴轴承 SKF-6205", qty: "200 套", amount: "¥36,000.00" },
+    { item: "高强度紧固螺栓 M8", qty: "1,000 颗", amount: "¥2,400.00" },
+  ],
+  footer_totals: [
+    { label: "明细行数", value: "2 项" },
+    { label: "含税总金额", value: "¥38,400.00", emphasis: true },
+  ],
+  confirm_label: "确认审核单据",
+  cancel_label: "取消",
+  target_tool: "review_purchase_order",
+};
+
+const BUSINESS_DATA_SAMPLE_JSON = {
+  title: "本月采购订单执行台账",
+  entity_badge: "采购订单 · 11月",
+  subtitle: "共 3 笔主单 · 已筛选有效业务单据",
+  summary_metrics: [
+    { label: "订单笔数", value: "3 笔", emphasis: false },
+    { label: "含税总额", value: "¥186,400.00", emphasis: true },
+    { label: "已入库金额", value: "¥124,000.00", emphasis: false },
+    { label: "按期交付率", value: "95.0%", emphasis: false },
+  ],
+  columns: [
+    { key: "order_no", label: "单据号", align: "start", priority: "primary" },
+    {
+      key: "delivery_date",
+      label: "预计交期",
+      align: "start",
+      priority: "secondary",
+      combine_under: "order_no",
+    },
+    { key: "supplier", label: "供应商", align: "start", priority: "primary" },
+    {
+      key: "buyer",
+      label: "采购员",
+      align: "start",
+      priority: "secondary",
+      combine_under: "supplier",
+    },
+    { key: "amount", label: "含税金额", align: "end", priority: "primary" },
+    { key: "qty", label: "采购数量", align: "end", priority: "secondary" },
+    { key: "warehouse", label: "收货仓库", align: "start", priority: "secondary" },
+    { key: "status", label: "单据状态", align: "start", priority: "secondary" },
+  ],
+  rows: [
+    {
+      order_no: "CGDD-20261125-011",
+      delivery_date: "2026-12-03",
+      supplier: "华东精密制造有限公司",
+      buyer: "张敏",
+      amount: "¥96,000.00",
+      qty: 400,
+      warehouse: "一号智能主仓",
+      status: "已审核",
+    },
+    {
+      order_no: "CGDD-20261126-014",
+      delivery_date: "2026-12-06",
+      supplier: "深圳精工轴承科技",
+      buyer: "李涛",
+      amount: "¥52,000.00",
+      qty: 260,
+      warehouse: "二号备品备件仓",
+      status: "部分入库",
+    },
+    {
+      order_no: "CGDD-20261127-018",
+      delivery_date: "2026-12-09",
+      supplier: "苏州新材紧固件厂",
+      buyer: "陈雪",
+      amount: "¥38,400.00",
+      qty: 1200,
+      warehouse: "一号智能主仓",
+      status: "待入库",
+    },
+  ],
+  scope_note:
+    "统计范围：2026-11-01 至 2026-11-27 期间已审核采购订单，不含已作废及草稿单据；含税总额按本位币 CNY 折算并保留两位小数，按期交付率按应到货行实绩计算。",
 };
 
 function renderVocabLivePreview(demoKey: VocabDemoKey) {
@@ -363,97 +461,630 @@ function renderVocabLivePreview(demoKey: VocabDemoKey) {
   );
 }
 
-function renderWorkOrderLivePreview() {
-  const rows = [
-    { label: "产品名称", value: WORK_ORDER_SAMPLE_JSON.product, emphasis: true },
-    {
-      label: "完成数量",
-      value: `${WORK_ORDER_SAMPLE_JSON.completed} / ${WORK_ORDER_SAMPLE_JSON.quantity} 件（剩余 140 件）`,
-      emphasis: true,
-    },
-    { label: "生产产线", value: WORK_ORDER_SAMPLE_JSON.line, emphasis: false },
-    { label: "预计完工", value: WORK_ORDER_SAMPLE_JSON.expected_finish, emphasis: false },
-    { label: "数据来源", value: WORK_ORDER_SAMPLE_JSON.source, emphasis: false },
-  ];
-  return (
-    <div className="eap-genui-mock-card" style={{ maxWidth: 460 }}>
-      <Flex justify="space-between" align="flex-start" gap={8}>
-        <div>
-          <div style={{ fontSize: 14.5, fontWeight: 600, color: "#101828" }}>
-            工单 {WORK_ORDER_SAMPLE_JSON.work_order_id}
-          </div>
-          <div style={{ fontSize: 12, color: "#667085", marginTop: 2 }}>
-            {WORK_ORDER_SAMPLE_JSON.product}
-          </div>
-        </div>
-        <span
-          style={{
-            padding: "2px 10px",
-            borderRadius: 999,
-            background: "#ecfdf3",
-            color: "#027a48",
-            fontSize: 12,
-            fontWeight: 600,
-          }}
-        >
-          {WORK_ORDER_SAMPLE_JSON.status}
-        </span>
-      </Flex>
+function renderBusinessActionLivePreview(state: ActionPreviewState) {
+  const borderColor =
+    state === "pending"
+      ? "rgba(25, 82, 230, 0.35)"
+      : state === "running"
+        ? "rgba(25, 82, 230, 0.4)"
+        : state === "failed"
+          ? "rgba(217, 45, 32, 0.35)"
+          : "rgba(16, 24, 40, 0.12)";
+  const headerBg =
+    state === "pending" || state === "running"
+      ? "rgba(25, 82, 230, 0.04)"
+      : state === "failed"
+        ? "rgba(217, 45, 32, 0.04)"
+        : "#f9fafb";
+  const statusPill =
+    state === "pending"
+      ? { bg: "#fffaeb", color: "#b54708", label: "待确认" }
+      : state === "running"
+        ? { bg: "#eff4ff", color: "#155eef", label: "执行中" }
+        : state === "succeeded"
+          ? { bg: "#ecfdf3", color: "#027a48", label: "审核成功" }
+          : { bg: "#fef3f2", color: "#b42318", label: "执行失败" };
 
-      <div style={{ marginTop: 14, marginBottom: 14 }}>
-        <Flex justify="space-between" style={{ fontSize: 12, marginBottom: 6 }}>
-          <span style={{ color: "#667085" }}>完成进度</span>
-          <span style={{ fontWeight: 600, color: "#101828" }}>
-            {WORK_ORDER_SAMPLE_JSON.progress_percent}%
+  return (
+    <div
+      style={{
+        maxWidth: 620,
+        margin: "0 auto",
+        borderRadius: 16,
+        border: `1px solid ${borderColor}`,
+        background: "#ffffff",
+        overflow: "hidden",
+      }}
+    >
+      {/* Top Header Band */}
+      <div
+        style={{
+          padding: "16px 20px",
+          background: headerBg,
+          borderBottom: "1px solid #eaecf0",
+        }}
+      >
+        <Flex justify="space-between" align="flex-start" gap={12}>
+          <Flex align="flex-start" gap={12} style={{ minWidth: 0, flex: 1 }}>
+            <span
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 10,
+                background: "#ecfdf3",
+                border: "1px solid rgba(2, 122, 72, 0.2)",
+                color: "#027a48",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+              }}
+            >
+              <FileCheck2 size={16} />
+            </span>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <Space size={8} wrap align="center">
+                <span
+                  style={{
+                    fontSize: 15.5,
+                    fontWeight: 600,
+                    color: "#101828",
+                    letterSpacing: "-0.015em",
+                  }}
+                >
+                  {BUSINESS_ACTION_SAMPLE_JSON.title}
+                </span>
+                <span
+                  style={{
+                    padding: "2px 6px",
+                    borderRadius: 6,
+                    border: "1px solid #d0d5dd",
+                    background: "#ffffff",
+                    fontFamily: "monospace",
+                    fontSize: 12,
+                    color: "#344054",
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                >
+                  #{BUSINESS_ACTION_SAMPLE_JSON.reference_id}
+                </span>
+              </Space>
+
+              <Space size={6} wrap style={{ marginTop: 6 }}>
+                <span
+                  style={{
+                    padding: "2px 6px",
+                    borderRadius: 6,
+                    border: "1px solid rgba(2, 122, 72, 0.25)",
+                    background: "#ecfdf3",
+                    color: "#027a48",
+                    fontSize: 11,
+                    fontWeight: 500,
+                  }}
+                >
+                  审核单据
+                </span>
+                <span style={{ fontSize: 12, fontWeight: 500, color: "#344054" }}>
+                  {BUSINESS_ACTION_SAMPLE_JSON.document_type}
+                </span>
+                <span
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                    paddingLeft: 4,
+                    fontSize: 11,
+                  }}
+                >
+                  <span
+                    style={{
+                      padding: "2px 6px",
+                      borderRadius: 4,
+                      border: "1px solid #d0d5dd",
+                      background: "#ffffff",
+                      color: "#475467",
+                      fontWeight: 500,
+                    }}
+                  >
+                    未审核
+                  </span>
+                  <ArrowRight size={11} color="#667085" />
+                  <span
+                    style={{
+                      padding: "2px 6px",
+                      borderRadius: 4,
+                      border:
+                        state === "succeeded"
+                          ? "1px solid rgba(2, 122, 72, 0.25)"
+                          : "1px solid rgba(25, 82, 230, 0.22)",
+                      background: state === "succeeded" ? "#ecfdf3" : "#eff4ff",
+                      color: state === "succeeded" ? "#027a48" : "#155eef",
+                      fontWeight: 600,
+                    }}
+                  >
+                    已审核
+                  </span>
+                </span>
+              </Space>
+            </div>
+          </Flex>
+
+          <span
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 5,
+              padding: "4px 10px",
+              borderRadius: 999,
+              background: statusPill.bg,
+              color: statusPill.color,
+              fontSize: 12,
+              fontWeight: 500,
+              flexShrink: 0,
+            }}
+          >
+            {state === "pending" && (
+              <span style={{ width: 6, height: 6, borderRadius: 999, background: "#f79009" }} />
+            )}
+            {state === "running" && <Loader2 size={12} />}
+            {state === "succeeded" && <CheckCircle2 size={12} />}
+            {state === "failed" && <XCircle size={12} />}
+            {statusPill.label}
           </span>
         </Flex>
-        <div
-          style={{
-            height: 7,
-            borderRadius: 999,
-            background: "#f2f4f7",
-            overflow: "hidden",
-          }}
-        >
-          <div
-            style={{
-              width: `${WORK_ORDER_SAMPLE_JSON.progress_percent}%`,
-              height: "100%",
-              borderRadius: 999,
-              background: "#101828",
-            }}
-          />
+
+        <div style={{ marginTop: 10, fontSize: 13, color: "#475467" }}>
+          {BUSINESS_ACTION_SAMPLE_JSON.summary}
         </div>
       </div>
 
-      <div>
-        {rows.map((r, idx) => (
-          <div
-            key={r.label}
+      {/* Header Fields */}
+      <div style={{ padding: "14px 20px" }}>
+        <div style={{ fontSize: 12, color: "#667085", fontWeight: 500, marginBottom: 8 }}>
+          单据表头
+        </div>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+            gap: "10px 20px",
+          }}
+        >
+          {BUSINESS_ACTION_SAMPLE_JSON.header_fields.map((field) => (
+            <div key={field.label}>
+              <div style={{ fontSize: 12, color: "#667085" }}>{field.label}</div>
+              <div
+                style={{
+                  fontSize: field.emphasis ? 13.5 : 13,
+                  fontWeight: field.emphasis ? 600 : 400,
+                  color: "#101828",
+                  marginTop: 2,
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                {field.value}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Line-Items Table */}
+      <div style={{ borderTop: "1px solid #eaecf0" }}>
+        <Flex
+          justify="space-between"
+          align="center"
+          style={{ padding: "12px 20px 8px", fontSize: 12 }}
+        >
+          <span style={{ fontWeight: 500, color: "#344054" }}>
+            {BUSINESS_ACTION_SAMPLE_JSON.items_title}
+          </span>
+          <span style={{ color: "#667085", fontVariantNumeric: "tabular-nums" }}>
+            共 {BUSINESS_ACTION_SAMPLE_JSON.rows.length} 项
+          </span>
+        </Flex>
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
+            <thead>
+              <tr
+                style={{
+                  background: "#f9fafb",
+                  borderTop: "1px solid #eaecf0",
+                  borderBottom: "1px solid #eaecf0",
+                }}
+              >
+                <th
+                  style={{
+                    padding: "9px 14px 9px 20px",
+                    fontSize: 12,
+                    fontWeight: 500,
+                    color: "#475467",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  物料名称
+                </th>
+                <th
+                  style={{
+                    padding: "9px 14px",
+                    fontSize: 12,
+                    fontWeight: 500,
+                    color: "#475467",
+                    textAlign: "right",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  数量
+                </th>
+                <th
+                  style={{
+                    padding: "9px 20px 9px 14px",
+                    fontSize: 12,
+                    fontWeight: 500,
+                    color: "#475467",
+                    textAlign: "right",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  含税金额
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {BUSINESS_ACTION_SAMPLE_JSON.rows.map((row, idx) => (
+                <tr
+                  key={row.item}
+                  style={{
+                    borderBottom:
+                      idx < BUSINESS_ACTION_SAMPLE_JSON.rows.length - 1
+                        ? "1px solid #f2f4f7"
+                        : "none",
+                    fontSize: 13,
+                    color: "#101828",
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                >
+                  <td style={{ padding: "10px 14px 10px 20px", fontWeight: 500 }}>{row.item}</td>
+                  <td
+                    style={{
+                      padding: "10px 14px",
+                      textAlign: "right",
+                      whiteSpace: "nowrap",
+                      color: "#475467",
+                    }}
+                  >
+                    {row.qty}
+                  </td>
+                  <td
+                    style={{
+                      padding: "10px 20px 10px 14px",
+                      textAlign: "right",
+                      whiteSpace: "nowrap",
+                      fontWeight: 600,
+                    }}
+                  >
+                    {row.amount}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Dashed Voucher Totals Anchor */}
+      <Flex
+        justify="space-between"
+        align="center"
+        wrap="wrap"
+        gap={12}
+        style={{
+          padding: "12px 20px",
+          background: "#f9fafb",
+          borderTop: "1px dashed rgba(16, 24, 40, 0.16)",
+        }}
+      >
+        <span style={{ fontSize: 12, color: "#667085" }}>
+          明细行数：<strong style={{ color: "#101828", fontSize: 13 }}>2 项</strong>
+        </span>
+        <Space size={8} align="baseline">
+          <span style={{ fontSize: 12, fontWeight: 500, color: "#475467" }}>含税总金额</span>
+          <span
             style={{
-              display: "flex",
-              justifyContent: "space-between",
-              gap: 12,
-              padding: "7px 0",
-              borderTop: idx === 0 ? "none" : "1px solid #f2f4f7",
-              fontSize: 13,
+              fontSize: 19,
+              fontWeight: 600,
+              color: "#101828",
+              letterSpacing: "-0.02em",
+              fontVariantNumeric: "tabular-nums",
             }}
           >
-            <span style={{ color: "#667085" }}>{r.label}</span>
-            <span
+            ¥38,400.00
+          </span>
+        </Space>
+      </Flex>
+
+      {/* State-specific Footer */}
+      {state === "pending" ? (
+        <div
+          style={{
+            padding: "12px 20px",
+            background: "#fcfcfd",
+            borderTop: "1px solid #eaecf0",
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            flexWrap: "wrap",
+          }}
+        >
+          <Input
+            size="small"
+            readOnly
+            value=""
+            placeholder="补充备注或修改意见（可选）"
+            style={{ flex: 1, minWidth: 180 }}
+          />
+          <Space size={8}>
+            <Button size="small">{BUSINESS_ACTION_SAMPLE_JSON.cancel_label}</Button>
+            <Button size="small" type="primary">
+              {BUSINESS_ACTION_SAMPLE_JSON.confirm_label}
+            </Button>
+          </Space>
+        </div>
+      ) : (
+        <Flex
+          justify="space-between"
+          align="center"
+          gap={8}
+          style={{
+            padding: "10px 20px",
+            borderTop:
+              state === "running"
+                ? "1px solid rgba(25, 82, 230, 0.2)"
+                : state === "succeeded"
+                  ? "1px solid rgba(2, 122, 72, 0.18)"
+                  : "1px solid rgba(217, 45, 32, 0.2)",
+            background:
+              state === "running"
+                ? "rgba(25, 82, 230, 0.06)"
+                : state === "succeeded"
+                  ? "rgba(2, 122, 72, 0.06)"
+                  : "rgba(217, 45, 32, 0.06)",
+            color: state === "running" ? "#155eef" : state === "succeeded" ? "#027a48" : "#b42318",
+            fontSize: 12,
+          }}
+        >
+          <Space size={6}>
+            {state === "running" && <Loader2 size={13} />}
+            {state === "succeeded" && <CheckCircle2 size={13} />}
+            {state === "failed" && <XCircle size={13} />}
+            <span style={{ fontWeight: 500 }}>
+              {state === "running"
+                ? "正在执行 审核采购单据…"
+                : state === "succeeded"
+                  ? `单据已审核生效 · #${BUSINESS_ACTION_SAMPLE_JSON.reference_id}`
+                  : "执行未成功：单据已关闭，不允许审核"}
+            </span>
+          </Space>
+          {state === "succeeded" && (
+            <span style={{ fontFamily: "monospace", fontSize: 11, opacity: 0.75 }}>0.8s</span>
+          )}
+        </Flex>
+      )}
+    </div>
+  );
+}
+
+function renderBusinessDataLivePreview(expanded: boolean, onToggleExpanded: () => void) {
+  const cols = BUSINESS_DATA_SAMPLE_JSON.columns;
+  const primaryCols = cols.filter((col) => col.priority === "primary" && !col.combine_under);
+  const visibleCols = expanded ? cols : primaryCols;
+  const subColsByParent = new Map<string, typeof cols>();
+  for (const col of cols) {
+    if ("combine_under" in col && col.combine_under) {
+      const list = subColsByParent.get(col.combine_under) ?? [];
+      list.push(col);
+      subColsByParent.set(col.combine_under, list);
+    }
+  }
+
+  return (
+    <div
+      style={{
+        maxWidth: 640,
+        margin: "0 auto",
+        borderRadius: 16,
+        border: "1px solid rgba(16, 24, 40, 0.12)",
+        background: "#ffffff",
+        overflow: "hidden",
+      }}
+    >
+      {/* Top Header */}
+      <div
+        style={{
+          padding: "16px 20px",
+          background: "#f9fafb",
+          borderBottom: "1px solid #eaecf0",
+        }}
+      >
+        <Flex justify="space-between" align="flex-start" gap={12} wrap="wrap">
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div
               style={{
-                fontWeight: r.emphasis ? 600 : 400,
-                color: r.emphasis ? "#101828" : "#475467",
-                textAlign: "right",
+                fontSize: 15.5,
+                fontWeight: 600,
+                color: "#101828",
+                letterSpacing: "-0.015em",
               }}
             >
-              {r.value}
-            </span>
+              {BUSINESS_DATA_SAMPLE_JSON.title}
+            </div>
+            <Space size={8} wrap style={{ marginTop: 6 }}>
+              <span
+                style={{
+                  padding: "2px 6px",
+                  borderRadius: 6,
+                  border: "1px solid #d0d5dd",
+                  background: "#ffffff",
+                  fontFamily: "monospace",
+                  fontSize: 12,
+                  color: "#344054",
+                }}
+              >
+                {BUSINESS_DATA_SAMPLE_JSON.entity_badge}
+              </span>
+              <span style={{ fontSize: 12, color: "#475467" }}>
+                {BUSINESS_DATA_SAMPLE_JSON.subtitle}
+              </span>
+            </Space>
+          </div>
+          <Button
+            size="small"
+            icon={<Columns3 size={13} />}
+            onClick={onToggleExpanded}
+            style={{ fontSize: 12 }}
+          >
+            {expanded ? "收起精简视图" : `展开完整 ${cols.length} 列`}
+          </Button>
+        </Flex>
+      </div>
+
+      {/* Front KPI Summary Strip */}
+      <div
+        style={{
+          padding: "14px 20px",
+          borderBottom: "1px solid #eaecf0",
+          background: "#ffffff",
+          display: "grid",
+          gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+          gap: "10px 16px",
+        }}
+      >
+        {BUSINESS_DATA_SAMPLE_JSON.summary_metrics.map((metric) => (
+          <div key={metric.label}>
+            <div style={{ fontSize: 12, color: "#667085" }}>{metric.label}</div>
+            <div
+              style={{
+                marginTop: 2,
+                fontSize: metric.emphasis ? 18 : 17,
+                fontWeight: 600,
+                color: "#101828",
+                letterSpacing: "-0.02em",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {metric.value}
+            </div>
           </div>
         ))}
       </div>
+
+      {/* Dual-View Table */}
+      <div style={{ overflowX: "auto" }}>
+        <table
+          style={{
+            width: "100%",
+            minWidth: "max-content",
+            borderCollapse: "collapse",
+            textAlign: "left",
+          }}
+        >
+          <thead>
+            <tr style={{ background: "#f9fafb", borderBottom: "1px solid #eaecf0" }}>
+              {visibleCols.map((col, idx) => (
+                <th
+                  key={col.key}
+                  style={{
+                    padding:
+                      idx === 0
+                        ? "10px 14px 10px 20px"
+                        : idx === visibleCols.length - 1
+                          ? "10px 20px 10px 14px"
+                          : "10px 14px",
+                    fontSize: 12,
+                    fontWeight: 500,
+                    color: "#475467",
+                    textAlign: col.align === "end" ? "right" : "left",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {col.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {BUSINESS_DATA_SAMPLE_JSON.rows.map((row, rowIdx) => (
+              <tr
+                key={row.order_no}
+                style={{
+                  borderBottom:
+                    rowIdx < BUSINESS_DATA_SAMPLE_JSON.rows.length - 1
+                      ? "1px solid #f2f4f7"
+                      : "none",
+                  background: rowIdx % 2 === 1 ? "rgba(249, 250, 251, 0.5)" : "#ffffff",
+                  fontSize: 13,
+                  color: "#101828",
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                {visibleCols.map((col, idx) => {
+                  const subCols = !expanded ? (subColsByParent.get(col.key) ?? []) : [];
+                  const val = row[col.key as keyof typeof row];
+                  return (
+                    <td
+                      key={col.key}
+                      style={{
+                        padding:
+                          idx === 0
+                            ? "11px 14px 11px 20px"
+                            : idx === visibleCols.length - 1
+                              ? "11px 20px 11px 14px"
+                              : "11px 14px",
+                        verticalAlign: "top",
+                        textAlign: col.align === "end" ? "right" : "left",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      <div>{typeof val === "number" ? val.toLocaleString("zh-CN") : val}</div>
+                      {subCols.length > 0 && (
+                        <div style={{ marginTop: 2, fontSize: 12, color: "#667085" }}>
+                          {subCols
+                            .map((sub) => `${sub.label}：${row[sub.key as keyof typeof row]}`)
+                            .join(" · ")}
+                        </div>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Bottom Scope Note */}
+      <div
+        style={{
+          padding: "12px 20px",
+          background: "#f9fafb",
+          borderTop: "1px solid #eaecf0",
+          fontSize: 12,
+          lineHeight: 1.6,
+          color: "#475467",
+        }}
+      >
+        <strong style={{ color: "#1d2939" }}>统计口径：</strong>
+        {BUSINESS_DATA_SAMPLE_JSON.scope_note}
+      </div>
     </div>
   );
+}
+
+function linkedToolLabel(componentId: string): string {
+  if (componentId === GENERATIVE_UI_ID) return "present（界面与图表展示）";
+  if (componentId === BUSINESS_ACTION_ID) return "confirm_action（业务单据确认）";
+  if (componentId === BUSINESS_DATA_ID) return "present_business_data（业务数据列表卡片）";
+  return "未绑定工具";
 }
 
 export function UiComponentsPanel({ data, loading, busy, action, read }: PanelProps) {
@@ -465,6 +1096,8 @@ export function UiComponentsPanel({ data, loading, busy, action, read }: PanelPr
   const [categoryTab, setCategoryTab] = useState<CategoryTab>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [vocabDemo, setVocabDemo] = useState<VocabDemoKey>("chart");
+  const [actionStateDemo, setActionStateDemo] = useState<ActionPreviewState>("pending");
+  const [dataViewExpanded, setDataViewExpanded] = useState(false);
   const [showSchemaJson, setShowSchemaJson] = useState(false);
   const [form] = Form.useForm<ComponentFields>();
 
@@ -530,7 +1163,7 @@ export function UiComponentsPanel({ data, loading, busy, action, read }: PanelPr
                 { label: `业务 · 平台自研 EAP (${loading ? "…" : eapCount})`, value: "eap" },
               ]}
             />
-            <Tooltip title="通用组件由大模型通过 present 工具自由拼装图表与看板；业务组件绑定固定业务工具（如 mes_get_work_order）渲染定制卡片。">
+            <Tooltip title="通用组件由大模型通过 present 工具自由拼装图表与看板；业务组件绑定固定业务工具（如 confirm_action / present_business_data）渲染受控业务卡片。">
               <span className="eap-help-icon">
                 <HelpCircle size={14} />
               </span>
@@ -679,15 +1312,12 @@ export function UiComponentsPanel({ data, loading, busy, action, read }: PanelPr
                       </Typography.Text>
                       <span className="eap-code-pill" style={{ fontSize: 11 }}>
                         <Wrench size={10} style={{ marginRight: 4 }} />
-                        关联工具：
-                        {activeComponent.source === "assistant-ui"
-                          ? "present（界面与图表展示）"
-                          : "mes_get_work_order（工单查询）"}
+                        关联工具：{linkedToolLabel(activeComponent.id)}
                       </span>
                     </Space>
 
                     <Space size={8} wrap>
-                      {activeComponent.source === "assistant-ui" && (
+                      {activeComponent.id === GENERATIVE_UI_ID && (
                         <Segmented
                           size="small"
                           value={vocabDemo}
@@ -723,6 +1353,33 @@ export function UiComponentsPanel({ data, loading, busy, action, read }: PanelPr
                           ]}
                         />
                       )}
+                      {activeComponent.id === BUSINESS_ACTION_ID && (
+                        <Segmented
+                          size="small"
+                          value={actionStateDemo}
+                          onChange={(val) => setActionStateDemo(val as ActionPreviewState)}
+                          options={[
+                            { label: "待确认", value: "pending" },
+                            { label: "执行中", value: "running" },
+                            { label: "审核成功", value: "succeeded" },
+                            { label: "执行失败", value: "failed" },
+                          ]}
+                        />
+                      )}
+                      {activeComponent.id === BUSINESS_DATA_ID && (
+                        <Segmented
+                          size="small"
+                          value={dataViewExpanded ? "full" : "compact"}
+                          onChange={(val) => setDataViewExpanded(val === "full")}
+                          options={[
+                            { label: "精简主视图", value: "compact" },
+                            {
+                              label: `展开完整 ${BUSINESS_DATA_SAMPLE_JSON.columns.length} 列`,
+                              value: "full",
+                            },
+                          ]}
+                        />
+                      )}
                       <Button
                         size="small"
                         icon={<Code2 size={13} />}
@@ -735,7 +1392,7 @@ export function UiComponentsPanel({ data, loading, busy, action, read }: PanelPr
                     </Space>
                   </div>
 
-                  {activeComponent.source === "assistant-ui" && (
+                  {activeComponent.id === GENERATIVE_UI_ID && (
                     <div
                       style={{
                         padding: "10px 20px",
@@ -763,27 +1420,35 @@ export function UiComponentsPanel({ data, loading, busy, action, read }: PanelPr
                           strong
                           style={{ display: "block", fontSize: 13, marginBottom: 8 }}
                         >
-                          {activeComponent.source === "assistant-ui"
+                          {activeComponent.id === GENERATIVE_UI_ID
                             ? "大模型调用 present 工具传入的声明式组件树 JSON 示例："
-                            : "mes_get_work_order 工具返回并触发工单卡片渲染的数据载荷："}
+                            : activeComponent.id === BUSINESS_DATA_ID
+                              ? "大模型调用 present_business_data 工具传入的业务数据列表载荷示例："
+                              : "大模型调用 confirm_action 工具传入的业务单据确认载荷示例："}
                         </Typography.Text>
                         <Input.TextArea
                           readOnly
                           autoSize={{ minRows: 10, maxRows: 18 }}
                           style={{ fontFamily: "monospace", fontSize: 12 }}
                           value={JSON.stringify(
-                            activeComponent.source === "assistant-ui"
+                            activeComponent.id === GENERATIVE_UI_ID
                               ? VOCAB_SAMPLE_TREES[vocabDemo]
-                              : WORK_ORDER_SAMPLE_JSON,
+                              : activeComponent.id === BUSINESS_DATA_ID
+                                ? BUSINESS_DATA_SAMPLE_JSON
+                                : BUSINESS_ACTION_SAMPLE_JSON,
                             null,
                             2,
                           )}
                         />
                       </div>
-                    ) : activeComponent.source === "assistant-ui" ? (
+                    ) : activeComponent.id === GENERATIVE_UI_ID ? (
                       renderVocabLivePreview(vocabDemo)
+                    ) : activeComponent.id === BUSINESS_DATA_ID ? (
+                      renderBusinessDataLivePreview(dataViewExpanded, () =>
+                        setDataViewExpanded((prev) => !prev),
+                      )
                     ) : (
-                      renderWorkOrderLivePreview()
+                      renderBusinessActionLivePreview(actionStateDemo)
                     )}
                   </div>
                 </div>

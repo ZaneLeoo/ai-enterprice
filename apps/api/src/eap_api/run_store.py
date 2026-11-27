@@ -12,6 +12,13 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from eap_api.artifact_contract import FORMATS, job_receipt
+from eap_api.business_data_contract import (
+    TOOL_NAME as BUSINESS_DATA_TOOL_NAME,
+)
+from eap_api.business_data_contract import (
+    business_data_result,
+    has_business_data_component,
+)
 from eap_api.chat_contract import run_event_adapter
 from eap_api.confirmation_contract import (
     TOOL_NAME as CONFIRMATION_TOOL_NAME,
@@ -166,6 +173,15 @@ def tool_event_data(kind: str, data: dict[str, Any]) -> dict[str, Any]:
             cleaned_data["result"] = presentation_result(result)
         except ValueError:
             pass  # Never forward invalid or untrusted rendering data.
+    if (
+        kind == "tool.completed"
+        and data.get("name") == BUSINESS_DATA_TOOL_NAME
+        and has_business_data_component(data.get("ui_components"))
+    ):
+        try:
+            cleaned_data["result"] = business_data_result(result)
+        except ValueError:
+            pass
     return cleaned_data
 
 

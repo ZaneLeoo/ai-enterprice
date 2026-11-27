@@ -1562,14 +1562,14 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 
 ## IMP-140 通用业务单据确认卡片视觉层级与自适应宽表布局优化
 
-2026-11-27，针对真实采购单据创建与审核确认卡片中宽表文本列竖排换行/右侧硬截断、长随机校验串破坏顶栏及视觉中心不够突出的问题，在不引入任何业务字段硬编码的前提下完成 `BusinessActionCard` 通用化视觉与布局重构（[business-action-card.tsx](file:///c:/Dylan/AI/EAP/apps/chat/src/components/assistant-ui/elements/business-action-card.tsx)、[business-action-card.test.tsx](file:///c:/Dylan/AI/EAP/apps/chat/src/components/assistant-ui/elements/business-action-card.test.tsx)）：
+2026-11-27，针对真实采购单据创建与审核确认卡片中宽表文本列竖排换行/右侧硬截断、长随机校验串破坏顶栏及视觉中心不够突出的问题，在不引入任何业务字段硬编码的前提下完成 `BusinessActionCard` 通用化视觉与布局重构（`apps/chat/src/components/assistant-ui/elements/business-action-card.tsx` / `business-action-card.test.tsx`）：
 
 1. **通用数据驱动宽表防挤压**：新增 `getColumnCellClass()` 仅依据列对齐与实际单元格视觉宽度（CJK=2、ASCII=1）决定换行策略——短值列（≤22 视觉宽）与右对齐数值列 `whitespace-nowrap` 防竖排碎裂，超长说明列给 `min-w-[12rem] max-w-[20rem]` 平滑换行；表格采用 `w-full min-w-max` 结合 `ResizeObserver` 横向溢出检测，超宽时自动渲染左右边缘渐隐遮罩与「左右滑动查看全部 N 列」微提示。
 2. **单据凭证卡片感与视觉中心锚点**：
    - 强化卡片外框与区块色调层次，待确认态突出语义边框与浅底顶栏，已确认态底部改为柔和绿色回执底栏；
    - 以按 `action_type` 区分的语义图标块 + 标题作为顶栏核心，元数据下置为紧凑单行；新增 `formatReferenceDisplay()` 自动收敛超长无空格机器校验串（>24 位缩略展示并保留 `title` 悬浮原值），业务单号原样展示；
    - `footer_totals` 按 `emphasis` 通用拆分为左侧次要汇总与右侧 `18px` 加粗 `tabular-nums` 核心锚点，警告区改为内嵌圆角提示块。
-3. **验证与实机验收**：Impeccable 设计检测 `0` 告警；`pnpm lint`、`pnpm format:check`、`pnpm typecheck` 与 `vitest run`（31 文件 168 项）全过；重建 `eap-dev` `chat` 容器并实机打开真实 11 列创建确认卡与 8 列审核确认卡验证：全部短列保持单行（`37.47px` 统一行高）、横向滚动与渐隐提示正常、视觉中心金额与收敛单号清晰、0 控制台报错、0 HTTP 4xx/5xx；当前改动待逻辑提交。
+3. **验证与实机验收**：Impeccable 设计检测 `0` 告警；`pnpm lint`、`pnpm format:check`、`pnpm typecheck` 与 `vitest run`（31 文件 168 项）全过；重建 `eap-dev` `chat` 容器并实机打开真实 11 列创建确认卡与 8 列审核确认卡验证：全部短列保持单行（`37.47px` 统一行高）、横向滚动与渐隐提示正常、视觉中心金额与收敛单号清晰、0 控制台报错、0 HTTP 4xx/5xx；提交为 `43890a2`。
 
 ## IMP-141 V1 全量 280 题固定评测集扩充、客户视觉知识库入库与四项平台稳定性缺陷修复
 
@@ -1592,4 +1592,30 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
    - **`knowledge`（100 题，797 视觉分块）**：严格字面 **96/100（96.0%）** / 语义复核 **100/100**（有答案 `76/80 = 95.0%`、`image_or_scan 24/25 = 96.0%`、`no_answer 20/20 = 100.0%`，4 条仅 `–`/`～`/逗号格式差异），0 工具失败，平均 TTFT `1.36s` / P50 `9.66s` / P95 `15.4s`；
    - **`office`（60 题）**：首轮 `55/60（91.7%）`（`docx 20/20`、`xlsx 18/20`、`pptx 17/20`）→ 修复 Excel 空串校验与 PPT 分区提示后第 2 轮达成 **60/60（100.0%）**，**100% 可打开、100% 零公式错误、100% 导出 PDF**，平均 TTFT `5.73s` / P50 `18.4s` / P95 `30.8s`；
    - **`web`（20 题）**：单并发无排队实测 **20/20（100.0%）**，平均 TTFT `2.00s` / P50 `20.5s` / P95 `37.2s`；
-   - **本地门禁与备份演练**：全仓 `pnpm check` 退出码 `0`（Vitest **168**、Desktop **7**、pytest **621**、Pyright strict 0 错），`eval_runner.py --validate` **280/280** 通过；本地 `eap-dev` 完成 `pg_dump -Fc`（`22.0 MB`）→ 隔离库 `pg_restore` 演练（核心表行数 100% 一致，`pgvector 0.8.7` 余弦 Top-5 检索正常，演练库与转储文件已清理）。本条所在提交可通过 `git log -1 --oneline -- tests/evals/eval_runner.py` 查询。
+   - **本地门禁与备份演练**：全仓 `pnpm check` 退出码 `0`（Vitest **168**、Desktop **7**、pytest **621**、Pyright strict 0 错），`eval_runner.py --validate` **280/280** 通过；本地 `eap-dev` 完成 `pg_dump -Fc`（`22.0 MB`）→ 隔离库 `pg_restore` 演练（核心表行数 100% 一致，`pgvector 0.8.7` 余弦 Top-5 检索正常，演练库与转储文件已清理）；提交为 `e1bbe57`。
+
+## IMP-142 移除遗留单点组件 `eap:work-order-card` 并同步升级 Admin 业务单据确认卡片预览
+
+2026-11-27，遵循「禁止为单一业务写死专用 Generative UI 卡片、聚焦跨业务通用卡片」的规范，彻底清理早期遗留的 `eap:work-order-card` 并同步修正 Admin Generative UI 预览页：
+
+1. **后端注册表与前端渲染器清理**：从 `apps/api/src/eap_api/control_ui_components.py` 移除 `eap:work-order-card` 种子（仅保留 `assistant-ui:generative-ui` 与 `eap:business-action-card`）；删除 Chat 侧 `work-order-card.aui.tsx`、`work-order-schema.ts`、`work-order-schema.test.ts` 与无引用的 `spec-sheet.tsx`，清理 `App.tsx`、`thread.aui.tsx` 与 `AgentsPanel.tsx` 相关引用（保留 `mes_get_work_order` 模拟 MCP 工具及单测）。
+2. **Admin「Generative UI」预览画布同步**：在 `apps/admin/src/UiComponentsPanel.tsx` 移除旧工单预览，补齐 `eap:business-action-card` 对应的关联工具标注（`confirm_action`）、实时渲染预览与示例 JSON 载荷；同步更新 `test_ui_components.py`、`test_streaming.py` 与 E2E 测试断言。
+3. **验证与实机验收**：全仓检索 0 残留；`pnpm check` 退出码 `0`（166 项 Vitest、7 项桌面测试、621 项 pytest、Pyright/Ruff/ESLint/Prettier/契约/品牌全过）；清理本地 `eap-dev` 库未引用记录并重建容器，实机浏览器验证 Admin Generative UI 页面仅余 2 个通用组件且预览与 JSON 正常，0 控制台报错、0 HTTP 4xx/5xx；本条所在提交可通过 `git log -1 --oneline -- docs/generative-ui-standard.md` 查询。
+
+## IMP-143 自研业务卡片设计标准落库、Action Card 四态生命周期与通用 BusinessDataCard 全栈交付
+
+2026-11-27，确立企好AI（EAP）自研 Generative UI 业务卡片设计标准（A 骨架 + B 凭证细节），完成 `BusinessActionCard` 四态生命周期升级与通用 `BusinessDataCard`（`eap:business-data-card`）从后端契约、Chat 渲染到 Admin 交互预览的全栈落地：
+
+1. **设计标准与交付治理规范（`docs/generative-ui-standard.md` / `AGENTS.md`）**：
+   - 定稿「极简精致白（A）为骨架 + 精密工业凭证（B）点睛细节」统一设计体系，明确官方 `present`（图表/看板，保持官方默认样式不反复微调）与自研跨业务通用卡片（`eap:*`）边界；
+   - 在 `AGENTS.md` 固化 6 步新增卡片准入规矩：每新增或实质升级自研卡片必须同步补齐 Admin `UiComponentsPanel` 实时渲染预览、示例 JSON 及 `AgentsPanel` 工具依赖联动。
+2. **Action Card 四态生命周期与凭证细节（`business-action-card.tsx` / `confirmation-tool.aui.tsx` / `business-action-card.test.tsx`）**：
+   - 新增 `deriveConfirmationExecutions()` 基于同一 Run 中 `confirm_action` 后续配对写工具的执行事件自动派生 `pending → running → succeeded / failed` 四态生命周期，零破坏兼容全部历史已确认卡片；
+   - 新增通用状态流转检测 `extractStateTransition()` 渲染顶栏流转胶囊（如 `未审核 → 已审核`），并将汇总栏分隔线升级为细虚线凭证分隔。
+3. **通用 BusinessDataCard 全栈与 Admin 同步（`business_data_contract.py` / `tools.py` / `control_tools.py` / `control_ui_components.py` / `runtime_bindings.py` / `agent_runtime.py` / `run_store.py` / `business-data-card.tsx` / `business-data-tool.aui.tsx` / `App.tsx` / `thread.aui.tsx` / `tool-display.ts` / `AgentsPanel.tsx` / `UiComponentsPanel.tsx`）**：
+   - 后端注册内置工具 `builtin:present_business_data` 与 UI 组件 `eap:business-data-card`（严格 Pydantic 校验、脱敏、组件绑定门控、运行时指引注入与结构化结果透传）；
+   - Chat 端实现前置 KPI 汇总带、零字段硬编码精简主视图（支持 `combine_under` 副行合并，默认 0 横向滚动）↔ 一键「展开完整 N 列」排序与溢出渐隐对账表、底部可折叠 `统计口径`（自动去重冗余「口径：」前缀）；
+   - Admin 端补齐 `AgentsPanel` 工具与组件自动依赖联动，并在 `UiComponentsPanel` 同步升级 `eap:business-action-card` 4 态切换预览与新增 `eap:business-data-card` 精简/完整双视图交互预览及 JSON 示例。
+4. **验证与双端实机验收**：
+   - 新增 `test_business_data_card.py`、`business-data-card.test.tsx` 并更新 `test_ui_components.py` 与 `business-action-card.test.tsx`；Impeccable 检测 `0` 告警；`pnpm check` 退出码 `0`（Vitest **171**、桌面 **7**、pytest **638**、Pyright strict 0 错）；
+   - 重建 `eap-dev` 并为「采购助手 v9」「通用Agent v20」绑定发布后，浏览器双端实测 Admin 3 组件交互预览、Chat Action Card 历史四态自动识别（创建成功/审核成功 + `未审核 → 已审核`）与全新 `BusinessDataCard` 实单查询（4 列 0 滚动精简视图 ↔ 11 列完整视图切换及刷新持久化）均通过，0 JS 报错、0 HTTP 4xx/5xx；本条所在提交可通过 `git log -1 --oneline -- docs/generative-ui-standard.md` 查询。

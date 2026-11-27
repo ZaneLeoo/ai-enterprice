@@ -179,7 +179,8 @@ export function AgentsPanel({
       currentUi.filter(
         (ref: string) =>
           !ref.startsWith("assistant-ui:generative-ui@") &&
-          !ref.startsWith("eap:business-action-card@"),
+          !ref.startsWith("eap:business-action-card@") &&
+          !ref.startsWith("eap:business-data-card@"),
       ),
     );
 
@@ -202,6 +203,18 @@ export function AgentsPanel({
       );
       if (confirmationUi) {
         nextUi.add(`${confirmationUi.id}@${confirmationUi.current_version}`);
+      }
+    }
+
+    const hasBusinessDataTool = currentTools.some((ref: string) =>
+      ref.startsWith("builtin:present_business_data@"),
+    );
+    if (hasBusinessDataTool) {
+      const businessDataUi = data.uiComponents.find(
+        (c) => c.id === "eap:business-data-card" && c.enabled && c.current_version !== null,
+      );
+      if (businessDataUi) {
+        nextUi.add(`${businessDataUi.id}@${businessDataUi.current_version}`);
       }
     }
 
@@ -320,7 +333,7 @@ export function AgentsPanel({
       const hasGenerativeUi =
         t.id === "builtin:present" ||
         t.id === "builtin:confirm_action" ||
-        t.name === "mes_get_work_order";
+        t.id === "builtin:present_business_data";
       return {
         value,
         id: t.id,
@@ -343,8 +356,8 @@ export function AgentsPanel({
             ? "调用后自动启用 Generative UI 组件词表，支持在对话中动态生成折线图、柱状图、数据表与结构化卡片。"
             : t.id === "builtin:confirm_action"
               ? "调用后自动启用业务单据确认卡片，在执行受保护写操作前展示主子表明细并等待用户明确确认。"
-              : t.name === "mes_get_work_order"
-                ? "查询 MES 模拟工单数据，并自动联动渲染工单进度结构化卡片。"
+              : t.id === "builtin:present_business_data"
+                ? "调用后自动启用业务数据列表卡片，前置核心 KPI 汇总、精简主视图与完整核对列切换及统计口径说明。"
                 : `工具函数名：${t.name}`,
         icon: (
           <span
@@ -749,7 +762,7 @@ export function AgentsPanel({
                   <SectionLabel
                     icon={<Wrench size={14} color="#475467" />}
                     title="工具与版本"
-                    tooltip="选择允许该 Agent 调用的内置工具或 MCP 工具；勾选「界面与图表展示」或「查询模拟工单」时将自动启用对应的 Generative UI 渲染器。"
+                    tooltip="选择允许该 Agent 调用的内置工具或 MCP 工具；勾选「界面与图表展示」或「业务单据确认」时将自动启用对应的 Generative UI 渲染器。"
                   />
                   <Form.Item name="tools" label="工具与版本" style={{ marginBottom: 0 }}>
                     <DifyResourceSelector

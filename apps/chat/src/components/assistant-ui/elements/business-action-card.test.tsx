@@ -2,10 +2,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import {
   BusinessActionCard,
+  extractStateTransition,
   formatReferenceDisplay,
   getColumnCellClass,
   type BusinessActionPayload,
 } from "./business-action-card";
+import { deriveConfirmationExecutions } from "./confirmation-tool.aui";
 import { GenerativeChart } from "./generative-chart";
 
 const SAMPLE_PO: BusinessActionPayload = {
@@ -177,10 +179,127 @@ describe("BusinessActionCard", () => {
         status="confirmed"
       />,
     );
-    expect(html).toContain('data-opaque="true"');
-    expect(html).toContain("#bcXGGy…jTpI");
+    expect(html).not.toContain('data-slot="business-action-ref"');
+    expect(html).not.toContain("#bcXGGy");
     expect(html).toContain('data-slot="business-action-hero-total"');
     expect(html).toContain("min-w-max");
+
+    const humanRefHtml = renderToStaticMarkup(
+      <BusinessActionCard
+        confirmationId="55555555-5555-4555-8555-555555555555"
+        payload={{ ...SAMPLE_PO, reference_id: "CGDD20261126003" }}
+        status="confirmed"
+      />,
+    );
+    expect(humanRefHtml).toContain('data-slot="business-action-ref"');
+    expect(humanRefHtml).toContain("#CGDD20261126003");
+  });
+
+  it("renders 4-state execution lifecycle (running, succeeded, failed) and state transition voucher pill", () => {
+    const reviewPayload: BusinessActionPayload = {
+      action_type: "review",
+      document_type: "采购订单",
+      title: "审核采购订单",
+      reference_id: "CGDD20261127004",
+      header_fields: [
+        { label: "供应商", value: "南海精化", emphasis: true },
+        { label: "当前状态", value: "未审核" },
+        { label: "审核后状态", value: "已审核", emphasis: true },
+      ],
+      footer_totals: [{ label: "合计含税金额", value: "¥125.00", emphasis: true }],
+    };
+
+    expect(extractStateTransition(reviewPayload.header_fields)).toEqual({
+      before: "未审核",
+      after: "已审核",
+    });
+
+    const runningHtml = renderToStaticMarkup(
+      <BusinessActionCard
+        confirmationId="66666666-6666-4666-8666-666666666666"
+        payload={reviewPayload}
+        status="confirmed"
+        execution={{ phase: "running", toolLabel: "审核采购单据" }}
+      />,
+    );
+    expect(runningHtml).toContain('data-lifecycle="running"');
+    expect(runningHtml).toContain("执行中");
+    expect(runningHtml).toContain("正在执行 审核采购单据");
+    expect(runningHtml).toContain('data-slot="business-action-transition"');
+    expect(runningHtml).toContain("border-dashed");
+
+    const succeededHtml = renderToStaticMarkup(
+      <BusinessActionCard
+        confirmationId="66666666-6666-4666-8666-666666666666"
+        payload={reviewPayload}
+        status="confirmed"
+        execution={{ phase: "succeeded", detail: "CGDD20261127004", durationMs: 1250 }}
+      />,
+    );
+    expect(succeededHtml).toContain('data-lifecycle="succeeded"');
+    expect(succeededHtml).toContain("审核成功");
+    expect(succeededHtml).toContain("单据已审核生效");
+    expect(succeededHtml).toContain("1.3s");
+
+    const failedHtml = renderToStaticMarkup(
+      <BusinessActionCard
+        confirmationId="66666666-6666-4666-8666-666666666666"
+        payload={reviewPayload}
+        status="confirmed"
+        execution={{ phase: "failed", detail: "单据已关闭，不允许审核" }}
+      />,
+    );
+    expect(failedHtml).toContain('data-lifecycle="failed"');
+    expect(failedHtml).toContain("执行失败");
+    expect(failedHtml).toContain("单据已关闭，不允许审核");
+
+    const confirmationId = "77777777-7777-4777-8777-777777777777";
+    const derived = deriveConfirmationExecutions(
+      [
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool-call",
+              toolCallId: "call-confirm-1",
+              toolName: "confirm_action",
+              args: {},
+              artifact: {
+                confirmation: {
+                  confirmation_id: confirmationId,
+                  run_id: "run-1",
+                  tool_call_id: "call-confirm-1",
+                  status: "confirmed",
+                  payload: { ...reviewPayload, target_tool: "review_purchase_document_v2" },
+                },
+              },
+            },
+            {
+              type: "tool-call",
+              toolCallId: "call-write-1",
+              toolName: "review_purchase_document_v2",
+              args: {},
+              result: '{"billNo":"CGDD20261127004"}',
+              isError: false,
+              artifact: {
+                eapToolEvent: "tool.completed",
+                displayName: "审核采购单据",
+                durationMs: 840,
+              },
+            },
+          ],
+        },
+      ],
+      {},
+      null,
+      false,
+    );
+    expect(derived[confirmationId]).toEqual({
+      phase: "succeeded",
+      toolLabel: "审核采购单据",
+      detail: "CGDD20261127004",
+      durationMs: 840,
+    });
   });
 });
 

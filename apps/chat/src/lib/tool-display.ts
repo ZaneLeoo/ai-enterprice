@@ -30,6 +30,7 @@ import {
   PresentationIcon,
   SearchIcon,
   SparklesIcon,
+  Table2Icon,
   TerminalIcon,
   WrenchIcon,
 } from "lucide-react";
@@ -99,6 +100,7 @@ const SYNC_LUCIDE_ICONS: Readonly<Record<string, ElementType>> = {
   BookOpenText: BookOpenTextIcon,
   CodeXml: CodeXmlIcon,
   ChartColumn: ChartColumnIcon,
+  Table2: Table2Icon,
   FileText: FileTextIcon,
   FileSpreadsheet: FileSpreadsheetIcon,
   Presentation: PresentationIcon,
@@ -140,6 +142,7 @@ const BUILTIN_TOOL_ICON_REGISTRY: Readonly<Record<string, ElementType>> = {
   search_knowledge: BookOpenTextIcon,
   run_python: CodeXmlIcon,
   present: ChartColumnIcon,
+  present_business_data: Table2Icon,
   create_document: FileTextIcon,
   create_spreadsheet: FileSpreadsheetIcon,
   create_presentation: PresentationIcon,

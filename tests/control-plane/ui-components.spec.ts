@@ -24,12 +24,12 @@ test("Generative UI Registry：官方组件配置与已发布 Agent 真实折线
   await expect(page.getByRole("row").filter({ hasText: "Generative UI Vocabulary" })).toContainText(
     "assistant-ui",
   );
-  await expect(page.getByRole("row").filter({ hasText: "工单卡片" })).toContainText("eap");
-  await expect(page.getByRole("switch", { name: "启用 工单卡片" })).toBeChecked();
-  const workOrderRow = page.getByRole("row").filter({ hasText: "工单卡片" });
-  await workOrderRow.getByRole("button", { name: "版本历史" }).click();
+  await expect(page.getByRole("row").filter({ hasText: "业务单据确认卡片" })).toContainText("eap");
+  await expect(page.getByRole("switch", { name: "启用 业务单据确认卡片" })).toBeChecked();
+  const businessCardRow = page.getByRole("row").filter({ hasText: "业务单据确认卡片" });
+  await businessCardRow.getByRole("button", { name: "版本历史" }).click();
   const history = page.getByRole("dialog", { name: /版本历史/ });
-  await expect(history).toContainText("eap.work-order-card");
+  await expect(history).toContainText("eap.business-action-card");
   await expect(history).toContainText("@eap/ui-components");
   await history.getByRole("button", { name: "关闭" }).click();
   await expect(history).not.toBeVisible();
@@ -41,7 +41,9 @@ test("Generative UI Registry：官方组件配置与已发布 Agent 真实折线
 
   const components = await page.request.get("http://127.0.0.1:5173/api/v1/admin/ui-components");
   const componentItems = (await components.json()) as { id: string; current_version: number }[];
-  const workOrder = componentItems.find((component) => component.id === "eap:work-order-card")!;
+  const businessCard = componentItems.find(
+    (component) => component.id === "eap:business-action-card",
+  )!;
   const model = await page.request.post("http://127.0.0.1:5173/api/v1/admin/models", {
     data: {
       display_name: "组件绑定合同模型",
@@ -57,7 +59,7 @@ test("Generative UI Registry：官方组件配置与已发布 Agent 真实折线
         name: "组件绑定助手",
         description: "Phase 5.1 contract",
         model_id: modelView.id,
-        ui_components: [{ id: workOrder.id, version: workOrder.current_version }],
+        ui_components: [{ id: businessCard.id, version: businessCard.current_version }],
       },
     },
   });
@@ -69,7 +71,7 @@ test("Generative UI Registry：官方组件配置与已发布 Agent 真实折线
   expect(published.ok()).toBeTruthy();
   expect(
     ((await published.json()) as { config: { ui_components: unknown[] } }).config.ui_components,
-  ).toEqual([{ id: workOrder.id, version: workOrder.current_version }]);
+  ).toEqual([{ id: businessCard.id, version: businessCard.current_version }]);
 
   const api = "http://127.0.0.1:5173/api/v1/admin";
   let liveModels = (await (await page.request.get(`${api}/models`)).json()) as {

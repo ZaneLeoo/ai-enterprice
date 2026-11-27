@@ -163,7 +163,7 @@ def test_tool_loop_classifies_pre_tool_text_before_final_answer() -> None:
             ),
             tools=[registered_calculator],
             transport=httpx.MockTransport(handle),
-            ui_components=[{"id": "eap:work-order-card", "version": 1}],
+            ui_components=[{"id": "eap:business-action-card", "version": 2}],
         )
         events: list[tuple[str, dict[str, Any]]] = []
 
@@ -203,7 +203,7 @@ def test_tool_loop_classifies_pre_tool_text_before_final_answer() -> None:
                 assert tool_events[0]["category"] == "tool"
                 assert tool_events[0]["display_name"] == "后台计算器"
                 assert tool_events[0]["ui_components"] == [
-                    {"id": "eap:work-order-card", "version": 1}
+                    {"id": "eap:business-action-card", "version": 2}
                 ]
         finally:
             event_sink.reset(token)

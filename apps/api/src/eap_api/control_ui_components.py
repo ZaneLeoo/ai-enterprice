@@ -10,6 +10,12 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from eap_api.admin_auth import ADMIN_PATH, require_admin
+from eap_api.business_data_contract import (
+    COMPONENT_ID as BUSINESS_DATA_COMPONENT_ID,
+)
+from eap_api.business_data_contract import (
+    BusinessDataCardInput,
+)
 from eap_api.confirmation_contract import (
     COMPONENT_ID as CONFIRMATION_COMPONENT_ID,
 )
@@ -174,29 +180,16 @@ COMPONENT_SEEDS: tuple[tuple[str, str, str, str, str, ComponentManifest], ...] =
         ),
     ),
     (
-        "eap:work-order-card",
-        "work_order_card",
-        "工单卡片",
+        BUSINESS_DATA_COMPONENT_ID,
+        "business_data_card",
+        "业务数据列表卡片",
         "eap",
-        "EAP 工单进度结构化展示组件，渲染器随代码发布。",
+        "EAP 通用业务数据列表卡片组件，前置核心 KPI 汇总，默认展示零横向滚动精简主视图并支持展开完整核对列与统计口径说明。",
         ComponentManifest(
-            renderer_key="eap.work-order-card",
+            renderer_key="eap.business-data-card",
             source_package="@eap/ui-components",
-            data_schema={
-                "type": "object",
-                "required": ["work_order_id", "status"],
-                "properties": {
-                    "work_order_id": {"type": "string"},
-                    "status": {"type": "string"},
-                    "product": {"type": "string"},
-                    "quantity": {"type": "number"},
-                    "completed": {"type": "number"},
-                    "progress_percent": {"type": "number", "minimum": 0, "maximum": 100},
-                    "line": {"type": "string"},
-                    "expected_finish": {"type": "string"},
-                    "source": {"type": "string"},
-                },
-            },
+            interactive=False,
+            data_schema=BusinessDataCardInput.model_json_schema(),
         ),
     ),
 )

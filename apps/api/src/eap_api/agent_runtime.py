@@ -36,6 +36,17 @@ from pydantic import ValidationError as PydanticValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from eap_api.artifact_contract import ARTIFACT_GUIDANCE, FORMATS, artifact_call_id, job_receipt
+from eap_api.business_data_contract import (
+    BUSINESS_DATA_GUIDANCE,
+    business_data_result,
+    has_business_data_component,
+)
+from eap_api.business_data_contract import (
+    COMPONENT_ID as BUSINESS_DATA_COMPONENT_ID,
+)
+from eap_api.business_data_contract import (
+    TOOL_NAME as BUSINESS_DATA_TOOL_NAME,
+)
 from eap_api.confirmation_contract import (
     CONFIRMATION_GUIDANCE,
     confirmation_result,
@@ -186,6 +197,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             for tool in tools
             if (tool.name != "present" or has_component(ui_components))
             and (tool.name != CONFIRMATION_TOOL_NAME or has_confirmation_component(ui_components))
+            and (tool.name != BUSINESS_DATA_TOOL_NAME or has_business_data_component(ui_components))
         ]
         self.documents = documents or {}
         self.allowed = frozenset(
@@ -459,6 +471,13 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             # The existing summary is deliberately short. Only this bounded,
             # validated result is suitable for a complete chart / dashboard.
             terminal["result"] = presentation_result(json.loads(summary))
+        if (
+            not failed
+            and info["name"] == BUSINESS_DATA_TOOL_NAME
+            and metadata.get("eap_ui_component") == BUSINESS_DATA_COMPONENT_ID
+            and isinstance(summary, str)
+        ):
+            terminal["result"] = business_data_result(json.loads(summary))
         if failed:
             await emit_tool_failure(self.failure_state, terminal, str(summary)[:2000])
         elif str(info["tool_call_id"]) not in self.failure_state.terminal_ids:
@@ -527,6 +546,7 @@ class AgentRuntime:
             for tool in tools
             if (tool.name != "present" or has_component(ui_components))
             and (tool.name != CONFIRMATION_TOOL_NAME or has_confirmation_component(ui_components))
+            and (tool.name != BUSINESS_DATA_TOOL_NAME or has_business_data_component(ui_components))
         ]
         self.settings = settings or AgentSettings()
         self.model_settings = model_settings
@@ -578,6 +598,11 @@ class AgentRuntime:
             and PRESENT_GUIDANCE not in system_prompt_text
         ):
             system_prompt_text = f"{system_prompt_text}\n{PRESENT_GUIDANCE}"
+        if (
+            any(tool.name == BUSINESS_DATA_TOOL_NAME for tool in tools)
+            and BUSINESS_DATA_GUIDANCE not in system_prompt_text
+        ):
+            system_prompt_text = f"{system_prompt_text}\n{BUSINESS_DATA_GUIDANCE}"
         if (
             any(tool.name in FORMATS for tool in tools)
             and ARTIFACT_GUIDANCE not in system_prompt_text

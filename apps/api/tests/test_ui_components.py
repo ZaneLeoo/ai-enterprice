@@ -9,15 +9,24 @@ def test_code_published_component_manifests_have_stable_renderer_and_schema() ->
     assert ids == {
         "assistant-ui:generative-ui",
         "eap:business-action-card",
-        "eap:work-order-card",
+        "eap:business-data-card",
     }
     assert all(item[5].fingerprint for item in COMPONENT_SEEDS)
     assert all(item[5].source_package for item in COMPONENT_SEEDS)
-    work_order_schema = next(
-        item[5].data_schema for item in COMPONENT_SEEDS if item[0] == "eap:work-order-card"
+    business_card_schema = next(
+        item[5].data_schema for item in COMPONENT_SEEDS if item[0] == "eap:business-action-card"
     )
-    assert work_order_schema["required"] == ["work_order_id", "status"]
-    assert "progress_percent" in work_order_schema["properties"]
+    assert "action_type" in business_card_schema["properties"]
+    assert "header_fields" in business_card_schema["properties"]
+    assert set(business_card_schema["required"]) >= {"document_type", "title", "header_fields"}
+
+    business_data_schema = next(
+        item[5].data_schema for item in COMPONENT_SEEDS if item[0] == "eap:business-data-card"
+    )
+    assert "columns" in business_data_schema["properties"]
+    assert "rows" in business_data_schema["properties"]
+    assert "summary_metrics" in business_data_schema["properties"]
+    assert set(business_data_schema["required"]) >= {"title", "columns", "rows"}
 
 
 def test_component_manifest_rejects_uncontrolled_renderer_names() -> None:

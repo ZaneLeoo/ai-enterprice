@@ -14,9 +14,9 @@ import { WebSourceIcon } from "./web-search";
 import { webSourceFromPart } from "../../../webSources";
 import { hostOf } from "../utils/href";
 import { formatElapsedZh } from "../utils/task";
+import { isRenderableBusinessDataToolCall } from "./business-data-tool.aui";
 import { isRenderablePresentToolCall } from "./present-schema";
 import { isRenderableSandboxToolCall } from "./sandbox-tool.aui";
-import { isRenderableWorkOrderToolCall } from "./work-order-schema";
 import { officeJobId } from "./office-tool.aui";
 import { OfficeJobsProvider } from "../../../OfficeJobsProvider";
 import { terminalOfficeJobs, useOfficeJobs } from "../../../officeJobs";
@@ -868,8 +868,9 @@ const ActivityAssistantPartsView: FC<{
       const id = activityPartId(part) ?? `unclassified:${index}`;
       const entry = activityPartId(part) ? presentation.entries[activityPartId(part)!] : undefined;
       const attention = !entry || entry.kind === "attention" || needsAttention(part);
-      const isPresentTool = part.type === "tool-call" && part.toolName === "present";
-      const isWorkOrderTool = part.type === "tool-call" && part.toolName === "mes_get_work_order";
+      const isPresentTool =
+        part.type === "tool-call" &&
+        (part.toolName === "present" || part.toolName === "present_business_data");
       const isTodoTool = part.type === "tool-call" && part.toolName === "write_todos";
       const isSandboxTool = part.type === "tool-call" && part.toolName === "run_python";
       const jobId = officeJobId(part);
@@ -879,7 +880,7 @@ const ActivityAssistantPartsView: FC<{
       const canRenderPresent =
         !attention &&
         (isRenderablePresentToolCall(part) ||
-          isRenderableWorkOrderToolCall(part) ||
+          isRenderableBusinessDataToolCall(part) ||
           isRenderableSandboxToolCall(part) ||
           firstJobCard ||
           (isTodoTool && index === latestTodoIndex));
@@ -914,7 +915,7 @@ const ActivityAssistantPartsView: FC<{
               components={{
                 ...activityPartComponents,
                 tools:
-                  isPresentTool || isWorkOrderTool || isOfficeTool || isTodoTool || isSandboxTool
+                  isPresentTool || isOfficeTool || isTodoTool || isSandboxTool
                     ? { Override: ToolFallbackComponent }
                     : { Fallback: ToolFallbackComponent },
               }}

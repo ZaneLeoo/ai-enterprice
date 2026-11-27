@@ -4,6 +4,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type PropsWithChildren,
@@ -15,7 +16,7 @@ import {
 } from "@assistant-ui/react";
 import { z } from "zod";
 import type { ConfirmationDecisionResponse, ConfirmationRequest } from "../../../api";
-import { BusinessActionCard } from "./business-action-card";
+import { BusinessActionCard, type BusinessActionExecution } from "./business-action-card";
 import { ToolFallback } from "./tool-fallback.aui";
 
 const fieldSchema = z.object({
@@ -58,6 +59,7 @@ const payloadSchema = z.object({
   warnings: z.array(z.string().max(300)).max(10).optional(),
   confirm_label: z.string().min(1).max(40).optional(),
   cancel_label: z.string().min(1).max(40).optional(),
+  target_tool: z.string().max(64).nullable().optional(),
 });
 
 const confirmationSchema = z.object({
@@ -70,6 +72,140 @@ const confirmationSchema = z.object({
 });
 
 type ParsedConfirmation = z.infer<typeof confirmationSchema>;
+
+const NON_EXECUTION_HELPER_TOOLS = new Set([
+  "confirm_action",
+  "ask_user_question",
+  "present",
+  "present_business_data",
+  "write_todos",
+]);
+
+function extractConciseOutcome(result: unknown, isFailure: boolean): string | undefined {
+  if (result === undefined || result === null) return undefined;
+  let parsedObj: Record<string, unknown> | null = null;
+  let rawText = "";
+  if (typeof result === "string") {
+    rawText = result.trim();
+    if (rawText.startsWith("{") && rawText.endsWith("}")) {
+      try {
+        const parsed = JSON.parse(rawText) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          parsedObj = parsed as Record<string, unknown>;
+        }
+      } catch {
+        // Keep rawText fallback.
+      }
+    }
+  } else if (typeof result === "object" && !Array.isArray(result)) {
+    parsedObj = result as Record<string, unknown>;
+  }
+
+  if (parsedObj) {
+    const candidateKeys = isFailure
+      ? ["message", "error_message", "error", "detail", "reason"]
+      : ["billNo", "bill_no", "orderNo", "order_no", "code", "documentNo", "message", "summary"];
+    for (const key of candidateKeys) {
+      const val = parsedObj[key];
+      if (typeof val === "string" && val.trim()) {
+        const clean = val.trim().replace(/\s+/g, " ");
+        return clean.length > 90 ? `${clean.slice(0, 90)}…` : clean;
+      }
+    }
+    const nested = parsedObj.data;
+    if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+      return extractConciseOutcome(nested, isFailure);
+    }
+    return undefined;
+  }
+
+  if (!rawText || rawText.startsWith("{") || rawText.startsWith("[")) return undefined;
+  const clean = rawText.replace(/\s+/g, " ");
+  return clean.length > 90 ? `${clean.slice(0, 90)}…` : clean;
+}
+
+/**
+ * Derive post-confirmation execution lifecycle (`running` / `succeeded` / `failed`)
+ * for confirmed action cards by pairing each confirmed `confirm_action` part with its
+ * subsequent write tool call in the same assistant message.
+ */
+export function deriveConfirmationExecutions(
+  messages: readonly ThreadMessageLike[],
+  receipts: Record<string, { status: "confirmed" | "cancelled" }>,
+  activeRunId: string | null,
+  waiting: boolean,
+): Record<string, BusinessActionExecution> {
+  const result: Record<string, BusinessActionExecution> = {};
+
+  for (const message of messages) {
+    if (typeof message.content === "string") continue;
+    const parts = message.content;
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i];
+      if (!part || part.type !== "tool-call" || part.toolName !== "confirm_action" || part.isError)
+        continue;
+      const artifact = part.artifact as { confirmation?: unknown } | undefined;
+      const parsed = confirmationSchema.safeParse(artifact?.confirmation);
+      if (!parsed.success || parsed.data.tool_call_id !== part.toolCallId) continue;
+
+      const item = parsed.data;
+      const effectiveStatus =
+        item.status === "confirmed" || item.status === "cancelled"
+          ? item.status
+          : (receipts[item.confirmation_id]?.status ?? item.status);
+      if (effectiveStatus !== "confirmed") continue;
+
+      const targetTool = item.payload.target_tool?.trim() || null;
+      let matchedPart: Extract<(typeof parts)[number], { type: "tool-call" }> | null = null;
+      for (let j = i + 1; j < parts.length; j += 1) {
+        const next = parts[j];
+        if (!next || next.type !== "tool-call") continue;
+        if (next.toolName === "confirm_action") break;
+        if (targetTool) {
+          if (next.toolName === targetTool) {
+            matchedPart = next;
+            break;
+          }
+        } else if (!NON_EXECUTION_HELPER_TOOLS.has(next.toolName)) {
+          matchedPart = next;
+          break;
+        }
+      }
+
+      if (matchedPart) {
+        const execArtifact = matchedPart.artifact as
+          { eapToolEvent?: string; displayName?: string; durationMs?: number } | undefined;
+        const eventKind = execArtifact?.eapToolEvent;
+        const toolLabel = execArtifact?.displayName;
+        if (eventKind === "tool.started" || matchedPart.result === undefined) {
+          result[item.confirmation_id] = { phase: "running", toolLabel };
+        } else if (
+          matchedPart.isError ||
+          eventKind === "tool.failed" ||
+          eventKind === "tool.cancelled"
+        ) {
+          result[item.confirmation_id] = {
+            phase: "failed",
+            toolLabel,
+            detail: extractConciseOutcome(matchedPart.result, true),
+            durationMs: execArtifact?.durationMs,
+          };
+        } else {
+          result[item.confirmation_id] = {
+            phase: "succeeded",
+            toolLabel,
+            detail: extractConciseOutcome(matchedPart.result, false),
+            durationMs: execArtifact?.durationMs,
+          };
+        }
+      } else if (activeRunId === item.run_id && !waiting) {
+        result[item.confirmation_id] = { phase: "running" };
+      }
+    }
+  }
+
+  return result;
+}
 
 type ConfirmationRuntime = {
   activeRunId: string | null;
@@ -92,6 +228,7 @@ type ConfirmationController = ConfirmationRuntime & {
   busyId: string | null;
   error: { id: string; message: string } | null;
   receipts: Record<string, Receipt>;
+  executions: Record<string, BusinessActionExecution>;
   submit: (
     confirmation: ParsedConfirmation,
     decision: "confirmed" | "cancelled",
@@ -139,6 +276,16 @@ export function ConfirmationToolProvider({
   );
   const pending = candidates.find((item) => !receipts[item.confirmation_id]) ?? null;
   const hasSettledReceipt = candidates.some((item) => Boolean(receipts[item.confirmation_id]));
+  const executions = useMemo(
+    () =>
+      deriveConfirmationExecutions(
+        runtime.messages,
+        receipts,
+        runtime.activeRunId,
+        runtime.waiting,
+      ),
+    [runtime.messages, receipts, runtime.activeRunId, runtime.waiting],
+  );
 
   async function submit(
     confirmation: ParsedConfirmation,
@@ -181,6 +328,7 @@ export function ConfirmationToolProvider({
         busyId,
         error,
         receipts,
+        executions,
         submit: (confirmation, decision, comment) => void submit(confirmation, decision, comment),
       }}
     >
@@ -217,6 +365,7 @@ const ConfirmationToolRenderer: ToolCallMessagePartComponent<Record<string, unkn
       confirmationId={item.confirmation_id}
       payload={item.payload}
       status={status === "pending" && part.isError ? "inactive" : status}
+      execution={runtime?.executions[item.confirmation_id]}
       comment={comment}
       busy={runtime?.busyId === item.confirmation_id}
       disabled={!runtime?.enabled}
