@@ -78,5 +78,18 @@ def test_embedding_http_contract_and_safe_errors() -> None:
     ):
         asyncio.run(embed(settings, ["工单规范"]))
     assert "test-secret" not in error.value.message
+
+    client_402 = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(402, text="insufficient balance"))
+    )
+    with (
+        patch("eap_api.embedding.httpx.AsyncClient", return_value=client_402),
+        pytest.raises(ControlError) as error_402,
+    ):
+        asyncio.run(embed(settings, ["工单规范"]))
+    assert error_402.value.status == 502
+    assert error_402.value.code == "embedding_unavailable"
+    assert "余额不足" in error_402.value.message
+
     with pytest.raises(ControlError, match="embedding_not_configured"):
         asyncio.run(embed(Settings(embedding_api_key=SecretStr("")), ["工单规范"]))

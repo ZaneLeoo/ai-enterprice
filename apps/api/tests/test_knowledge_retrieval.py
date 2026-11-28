@@ -431,3 +431,170 @@ def test_heading_propagation_and_mcp_compact_source() -> None:
     assert not source_no_heading.heading
     compact_no_heading = _compact_source(source_no_heading)
     assert "heading" not in compact_no_heading
+
+
+@pytest.mark.parametrize("search_method", ["hybrid", "semantic"])
+def test_search_falls_back_to_full_text_when_embedding_unavailable(
+    monkeypatch: pytest.MonkeyPatch, search_method: str
+) -> None:
+    from eap_api import knowledge_retrieval
+
+    class DummyConn:
+        async def __aenter__(self) -> Self:
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+        @asynccontextmanager
+        async def transaction(self) -> AsyncGenerator[Self, None]:
+            yield self
+
+    class DummyPool:
+        def connection(self) -> DummyConn:
+            return DummyConn()
+
+    class DummyStore:
+        pool = DummyPool()
+
+    base_row = {
+        "id": "kb-1",
+        "retrieval_config": {
+            "search_method": search_method,
+            "top_k": 5,
+            "score_threshold_enabled": False,
+            "score_threshold": 0.0,
+            "reranking_mode": "weighted_score",
+            "reranking_enable": False,
+            "reranking_model": None,
+            "reranking_model_id": None,
+            "vector_weight": 0.7,
+            "keyword_weight": 0.3,
+        },
+        "indexing_technique": "high_quality",
+        "embedding_model_id": None,
+    }
+    version_key = ("doc-1", "job-1", 1)
+    captured_calls: list[tuple[str, list[float] | None]] = []
+
+    async def fake_fetch_all(_conn: Any, sql: str, _params: Any) -> list[dict[str, Any]]:
+        if "FROM knowledge_bases" in sql:
+            return [base_row]
+        return []
+
+    async def fake_embedding_settings(
+        _conn: Any, settings: Settings, *_args: Any
+    ) -> tuple[Settings, None]:
+        return settings, None
+
+    async def fake_visible_versions(*_args: Any, **_kwargs: Any) -> list[tuple[str, str, int]]:
+        return [version_key]
+
+    async def fake_current_versions(*_args: Any, **_kwargs: Any) -> set[tuple[str, str, int]]:
+        return {version_key}
+
+    async def fake_embed(_settings: Settings, _texts: list[str]) -> list[list[float]]:
+        raise ControlError(
+            502,
+            "embedding_unavailable",
+            "Embedding 服务余额不足（HTTP 402），请检查对应模型账号余额。",
+        )
+
+    async def fake_candidates(
+        _conn: Any,
+        _tenant: str,
+        _base_id: str,
+        _versions: Any,
+        config: RetrievalConfig,
+        _query: str,
+        vector: list[float] | None,
+    ) -> list[dict[str, Any]]:
+        captured_calls.append((config.search_method, vector))
+        row = _scored_row("doc-1", 0, 0.82, "similarity", content="关键词命中：ERR-409 排查")
+        row["search_method"] = config.search_method
+        row["vector_score"] = None
+        row["keyword_score"] = 0.82
+        return [row]
+
+    monkeypatch.setattr(knowledge_retrieval, "fetch_all", fake_fetch_all)
+    monkeypatch.setattr(knowledge_retrieval, "embedding_settings", fake_embedding_settings)
+    monkeypatch.setattr(knowledge_retrieval, "visible_versions", fake_visible_versions)
+    monkeypatch.setattr(knowledge_retrieval, "current_versions", fake_current_versions)
+    monkeypatch.setattr(knowledge_retrieval, "embed", fake_embed)
+    monkeypatch.setattr(knowledge_retrieval, "candidates", fake_candidates)
+
+    async def load_scope() -> KnowledgeScope:
+        return KnowledgeScope("tenant-a", ("kb-1",))
+
+    result = asyncio.run(
+        search(DummyStore(), Settings(), SearchInput(query="ERR-409"), load_scope)  # type: ignore[arg-type]
+    )
+    assert captured_calls == [("full_text", None)]
+    assert result.no_answer is False
+    assert len(result.sources) == 1
+    assert result.sources[0].content == "关键词命中：ERR-409 排查"
+    assert result.diagnostics[0].fallback_reason == "embedding_unavailable"
+    assert result.diagnostics[0].config.search_method == "full_text"
+    assert "已自动降级为关键词检索" in result.message
+
+    # Also verify empty lexical hit keeps fallback diagnostic and message
+    async def fake_empty_candidates(
+        _conn: Any,
+        _tenant: str,
+        _base_id: str,
+        _versions: Any,
+        config: RetrievalConfig,
+        _query: str,
+        vector: list[float] | None,
+    ) -> list[dict[str, Any]]:
+        assert config.search_method == "full_text"
+        assert vector is None
+        return []
+
+    monkeypatch.setattr(knowledge_retrieval, "candidates", fake_empty_candidates)
+    empty_result = asyncio.run(
+        search(DummyStore(), Settings(), SearchInput(query="未命中关键词"), load_scope)  # type: ignore[arg-type]
+    )
+    assert empty_result.no_answer is True
+    assert empty_result.sources == []
+    assert empty_result.diagnostics[0].fallback_reason == "embedding_unavailable"
+    assert "已自动降级为关键词检索" in empty_result.message
+
+    # Also verify simultaneous rerank failure preserves embedding_unavailable prefix and notice
+    async def fake_fetch_all_with_rerank(
+        _conn: Any, _sql: str, _params: Any
+    ) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": "kb-1",
+                "indexing_technique": "high_quality",
+                "embedding_model_id": "emb-1",
+                "embedding_model_version": 1,
+                "retrieval_config": {
+                    "search_method": search_method,
+                    "top_k": 5,
+                    "reranking_enable": True,
+                    "reranking_mode": "reranking_model",
+                    "reranking_model_id": "rerank-1",
+                },
+            }
+        ]
+
+    async def fake_rerank_settings(_conn: Any, settings: Settings, _config: Any) -> Settings:
+        return settings
+
+    async def fake_rerank(
+        _settings: Settings, _query: str, _docs: list[str], _model: str | None = None
+    ) -> list[tuple[int, float]]:
+        raise ControlError(502, "rerank_unavailable", "Rerank 服务余额不足（HTTP 402）。")
+
+    monkeypatch.setattr(knowledge_retrieval, "fetch_all", fake_fetch_all_with_rerank)
+    monkeypatch.setattr(knowledge_retrieval, "candidates", fake_candidates)
+    monkeypatch.setattr(knowledge_retrieval, "rerank_settings", fake_rerank_settings)
+    monkeypatch.setattr(knowledge_retrieval, "rerank", fake_rerank)
+    both_failed = asyncio.run(
+        search(DummyStore(), Settings(), SearchInput(query="ERR-409"), load_scope)  # type: ignore[arg-type]
+    )
+    assert both_failed.no_answer is False
+    assert both_failed.diagnostics[0].fallback_reason == "embedding_unavailable,rerank_unavailable"
+    assert "已自动降级为关键词检索" in both_failed.message

@@ -94,7 +94,7 @@ def test_credentials_are_masked_and_settings_are_immutable(settings: ModelSettin
         settings.name = "another-model"  # pyright: ignore[reportAttributeAccessIssue]
 
 
-def test_streaming_model_requests_skip_usage_collection(settings: ModelSettings) -> None:
+def test_streaming_model_requests_enable_usage_collection(settings: ModelSettings) -> None:
     http_client = httpx.Client()
     http_async_client = httpx.AsyncClient()
     model = create_chat_model(
@@ -103,7 +103,7 @@ def test_streaming_model_requests_skip_usage_collection(settings: ModelSettings)
         http_client=http_client,
         http_async_client=http_async_client,
     )
-    assert model.stream_usage is False
+    assert model.stream_usage is True
     asyncio.run(http_async_client.aclose())
     http_client.close()
 

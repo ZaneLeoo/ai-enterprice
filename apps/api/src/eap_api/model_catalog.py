@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 from datetime import datetime
 from typing import Any, cast
 from urllib.parse import urlparse
@@ -44,6 +45,10 @@ class CatalogModelSpec(BaseModel):
     reasoning: bool | None = None
     tool_call: bool | None = None
     max_embedding_dimension: int | None = None
+    input_cost_per_million: float | None = None
+    output_cost_per_million: float | None = None
+    cache_read_cost_per_million: float | None = None
+    cache_write_cost_per_million: float | None = None
     matched: bool = False
     provider_key: str | None = None
 
@@ -143,6 +148,57 @@ def _extract_host(url: str | None) -> str:
         return ""
 
 
+def _safe_cost_rate(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    rate = float(value)
+    if not math.isfinite(rate) or rate < 0 or rate > 10_000:
+        return None
+    return rate
+
+
+def estimate_run_cost_usd(
+    spec: CatalogModelSpec,
+    *,
+    input_tokens: int,
+    cache_read_tokens: int = 0,
+    cache_write_tokens: int = 0,
+    output_tokens: int = 0,
+) -> tuple[float | None, float | None, str]:
+    """Compute (estimated_cost_usd, cache_saved_usd, pricing_source) from models.dev rates."""
+    if (
+        not spec.matched
+        or spec.input_cost_per_million is None
+        or spec.output_cost_per_million is None
+    ):
+        return None, None, "unpriced"
+
+    p_in = spec.input_cost_per_million
+    p_out = spec.output_cost_per_million
+    p_cache_read = (
+        spec.cache_read_cost_per_million if spec.cache_read_cost_per_million is not None else p_in
+    )
+    p_cache_write = (
+        spec.cache_write_cost_per_million if spec.cache_write_cost_per_million is not None else p_in
+    )
+
+    clamped_in = max(0, input_tokens)
+    clamped_read = min(clamped_in, max(0, cache_read_tokens))
+    clamped_write = min(max(0, clamped_in - clamped_read), max(0, cache_write_tokens))
+    uncached_in = max(0, clamped_in - clamped_read - clamped_write)
+    clamped_out = max(0, output_tokens)
+
+    actual_usd = (
+        uncached_in * p_in
+        + clamped_read * p_cache_read
+        + clamped_write * p_cache_write
+        + clamped_out * p_out
+    ) / 1_000_000.0
+    baseline_usd = (clamped_in * p_in + clamped_out * p_out) / 1_000_000.0
+    saved_usd = max(0.0, baseline_usd - actual_usd)
+    return round(actual_usd, 8), round(saved_usd, 8), "catalog"
+
+
 def _to_spec(entry: dict[str, Any], provider_key: str) -> CatalogModelSpec:
     return CatalogModelSpec(
         purpose=entry.get("purpose"),
@@ -151,6 +207,10 @@ def _to_spec(entry: dict[str, Any], provider_key: str) -> CatalogModelSpec:
         reasoning=entry.get("reasoning"),
         tool_call=entry.get("tool_call"),
         max_embedding_dimension=entry.get("max_embedding_dimension"),
+        input_cost_per_million=_safe_cost_rate(entry.get("input_cost_per_million")),
+        output_cost_per_million=_safe_cost_rate(entry.get("output_cost_per_million")),
+        cache_read_cost_per_million=_safe_cost_rate(entry.get("cache_read_cost_per_million")),
+        cache_write_cost_per_million=_safe_cost_rate(entry.get("cache_write_cost_per_million")),
         matched=True,
         provider_key=provider_key,
     )
@@ -210,6 +270,18 @@ def _normalize_model(raw: dict[str, Any]) -> dict[str, Any] | None:
         if isinstance(raw_tool_call, bool):
             tool_call = raw_tool_call
 
+    cost_raw = raw.get("cost")
+    input_cost: float | None = None
+    output_cost: float | None = None
+    cache_read_cost: float | None = None
+    cache_write_cost: float | None = None
+    if isinstance(cost_raw, dict):
+        cost_map = cast(dict[str, Any], cost_raw)
+        input_cost = _safe_cost_rate(cost_map.get("input"))
+        output_cost = _safe_cost_rate(cost_map.get("output"))
+        cache_read_cost = _safe_cost_rate(cost_map.get("cache_read"))
+        cache_write_cost = _safe_cost_rate(cost_map.get("cache_write"))
+
     return {
         "purpose": purpose,
         "vision": vision,
@@ -217,6 +289,10 @@ def _normalize_model(raw: dict[str, Any]) -> dict[str, Any] | None:
         "reasoning": reasoning,
         "tool_call": tool_call,
         "max_embedding_dimension": max_embedding_dimension,
+        "input_cost_per_million": input_cost,
+        "output_cost_per_million": output_cost,
+        "cache_read_cost_per_million": cache_read_cost,
+        "cache_write_cost_per_million": cache_write_cost,
     }
 
 

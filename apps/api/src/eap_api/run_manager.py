@@ -45,6 +45,7 @@ from eap_api.knowledge_vision_context import collect_knowledge_vision_images
 from eap_api.mcp_catalog import McpUserContext
 from eap_api.mcp_policy import check_mcp_scope
 from eap_api.memory_service import MemoryService
+from eap_api.model_catalog import estimate_run_cost_usd, load_catalog_snapshot
 from eap_api.model_config import ModelSettings
 from eap_api.project_service import (
     ProjectService,
@@ -612,11 +613,85 @@ class RunManager:
                     error_code="runtime_error",
                 )
         finally:
+            elapsed_ms = round((perf_counter() - started_at) * 1000)
             async with self.store.pool.connection() as conn:
-                await conn.execute(
-                    "UPDATE chat_runs SET execution_ms=execution_ms+%s WHERE id=%s",
-                    (round((perf_counter() - started_at) * 1000), run["id"]),
-                )
+                if runtime is not None and (
+                    runtime.usage.model_calls > 0 or runtime.usage.has_token_usage
+                ):
+                    u = runtime.usage
+                    cost_usd: float | None = None
+                    saved_usd: float | None = None
+                    pricing_source = "unpriced"
+                    if u.has_token_usage:
+                        try:
+                            catalog = await load_catalog_snapshot(
+                                conn, self.settings, auto_sync=False
+                            )
+                            spec = catalog.lookup(
+                                runtime.model_settings.name, str(runtime.model_settings.base_url)
+                            )
+                            cost_usd, saved_usd, pricing_source = estimate_run_cost_usd(
+                                spec,
+                                input_tokens=u.input_tokens,
+                                cache_read_tokens=u.cache_read_tokens,
+                                cache_write_tokens=u.cache_write_tokens,
+                                output_tokens=u.output_tokens,
+                            )
+                        except Exception:  # noqa: BLE001 -- telemetry pricing never breaks run persistence.
+                            cost_usd, saved_usd, pricing_source = None, None, "unpriced"
+                    raw_snap = run.get("snapshot")
+                    snap: dict[str, Any] = (
+                        cast(dict[str, Any], raw_snap) if isinstance(raw_snap, dict) else {}
+                    )
+                    snap_model_id = str(snap["model_id"]) if snap.get("model_id") else None
+                    snap_agent_id = str(snap["agent_id"]) if snap.get("agent_id") else None
+                    await conn.execute(
+                        "UPDATE chat_runs SET "
+                        "execution_ms=execution_ms+%s,"
+                        "input_tokens=COALESCE(input_tokens,0)+%s,"
+                        "cache_read_tokens=COALESCE(cache_read_tokens,0)+%s,"
+                        "cache_write_tokens=COALESCE(cache_write_tokens,0)+%s,"
+                        "output_tokens=COALESCE(output_tokens,0)+%s,"
+                        "reasoning_tokens=COALESCE(reasoning_tokens,0)+%s,"
+                        "total_tokens=COALESCE(total_tokens,0)+%s,"
+                        "model_calls=COALESCE(model_calls,0)+%s,"
+                        "ttft_ms=COALESCE(ttft_ms,%s),"
+                        "estimated_cost_usd=CASE WHEN %s::double precision IS NOT NULL "
+                        "THEN COALESCE(estimated_cost_usd,0)+%s::double precision ELSE estimated_cost_usd END,"
+                        "cache_saved_usd=CASE WHEN %s::double precision IS NOT NULL "
+                        "THEN COALESCE(cache_saved_usd,0)+%s::double precision ELSE cache_saved_usd END,"
+                        "pricing_source=CASE WHEN %s='catalog' THEN 'catalog' ELSE COALESCE(pricing_source,%s) END,"
+                        "model_id=COALESCE(model_id,%s),"
+                        "model_name=COALESCE(model_name,%s),"
+                        "agent_id=COALESCE(agent_id,%s) "
+                        "WHERE id=%s",
+                        (
+                            elapsed_ms,
+                            u.input_tokens,
+                            u.cache_read_tokens,
+                            u.cache_write_tokens,
+                            u.output_tokens,
+                            u.reasoning_tokens,
+                            u.total_tokens,
+                            u.model_calls,
+                            u.ttft_ms,
+                            cost_usd,
+                            cost_usd,
+                            saved_usd,
+                            saved_usd,
+                            pricing_source,
+                            pricing_source,
+                            snap_model_id,
+                            runtime.model_settings.name,
+                            snap_agent_id,
+                            run["id"],
+                        ),
+                    )
+                else:
+                    await conn.execute(
+                        "UPDATE chat_runs SET execution_ms=execution_ms+%s WHERE id=%s",
+                        (elapsed_ms, run["id"]),
+                    )
             event_sink.reset(token)
             if runtime:
                 await runtime.aclose()

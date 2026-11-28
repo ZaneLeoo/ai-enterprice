@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import JSONResponse, Response
 
+from eap_api.admin_analytics import router as admin_analytics_router
 from eap_api.admin_auth import ADMIN_PATH, AdminAuth
 from eap_api.admin_auth import protected as admin_router
 from eap_api.admin_auth import router as auth_router
@@ -259,6 +260,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(schedule_router)
         app.include_router(feedback_router)
         app.include_router(admin_feedback_router)
+        app.include_router(admin_analytics_router)
         app.include_router(admin_office_templates_router)
         app.include_router(sandbox_router)
         app.include_router(workspace_router)

@@ -1661,4 +1661,22 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 2. **Chat 三卡片联动与 Admin 预览同步（`business-detail-card.tsx` / `business-detail-tool.aui.tsx` / `business-data-card.tsx` / `business-action-card.tsx` / `confirmation-tool.aui.tsx` / `transcript.ts` / `useConversation.ts` / `thread.aui.tsx` / `App.tsx` / `AgentsPanel.tsx` / `UiComponentsPanel.tsx`）**：
    - 严格沿用 A 骨架 + B 凭证细节规范实现 `BusinessDetailCard`，在 `BusinessDataCard` 支持点击单号一键追问下钻（兼容 `{value}`/`{values}` 及模型任意单占位符）与行复选框批量触发，在 `BusinessActionCard` 实现批量清单勾选、未选条目跳过态与逐笔执行四态回执；
    - Admin `AgentsPanel` 同步 `present_business_detail` 工具徽标与 `eap:business-detail-card` 自动依赖联动；`UiComponentsPanel` 同步展示全部 4 个受管组件，新增详情卡实时渲染预览、确认卡「单笔/批量」双模式 4 态预览及最新模型调用 JSON。
-3. **验证与实机验收**：重新生成 `@eap/contracts`，新增 `test_business_detail_and_batch_confirm.py`、`business-detail-card.test.tsx`、`UiComponentsPanel.test.tsx` 并扩充 `business-data-card.test.tsx`、`business-action-card.test.tsx`；本地 `eap-dev` 升级至 `0054_batch_confirmations` 并发布 `采购助手 v10`、`通用Agent v21`，浏览器真库实测列表 5 单号下钻 → `CGDD20261125003` 详情卡 5 阶段进度条与明细 → 2 笔批量确认卡取消勾选更新为 `（1/2）` 后安全取消（0 脏单）且刷新持久化全部通过，0 JS 报错、0 HTTP 4xx/5xx；本条所在提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/business_detail_contract.py` 查询。
+3. **验证与实机验收**：重新生成 `@eap/contracts`，新增 `test_business_detail_and_batch_confirm.py`、`business-detail-card.test.tsx`、`UiComponentsPanel.test.tsx` 并扩充 `business-data-card.test.tsx`、`business-action-card.test.tsx`；本地 `eap-dev` 升级至 `0054_batch_confirmations` 并发布 `采购助手 v10`、`通用Agent v21`，浏览器真库实测列表 5 单号下钻 → `CGDD20261125003` 详情卡 5 阶段进度条与明细 → 2 笔批量确认卡取消勾选更新为 `（1/2）` 后安全取消（0 脏单）且刷新持久化全部通过，0 JS 报错、0 HTTP 4xx/5xx；提交为 `13041af`。
+
+## IMP-147 5 维 Token/Prompt 缓存成本遥测、Admin 运营看板与知识库检索降级兜底（`V2-C1`）
+
+2026-11-28，落地 V2 Batch 2 立项 `V2-C1`，以 `models.dev` 作为唯一参考单价源补齐 5 维 Token/缓存命中率/成本锁价快照与 TTFT 遥测，在 Admin 新增只读「运营看板」，并同步补齐知识库 Embedding 故障自动降级关键词检索的高可用兜底：
+
+1. **5 维 Token、Prompt 缓存与 `models.dev` 单源锁价遥测（`0055_run_usage_telemetry` / `usage_telemetry.py` / `model_catalog.py` / `model_adapter.py` / `agent_runtime.py` / `run_manager.py` / `config.py`）**：
+   - `model_catalog.py` 扩展提取并缓存 `models.dev` 4 档单价（`input / output / cache_read / cache_write`，USD/1M Token），新增 `estimate_run_cost_usd()`，不增设手工填价表单；
+   - `model_adapter.py` 开启 `stream_usage=True` 并在 `OpenAICompatibleChat` 补齐 `prompt_cache_hit_tokens` / `cache_creation_input_tokens` 捕获；`usage_telemetry.py` 统一归一化标准 `usage_metadata` 与原始 `token_usage` 5 维用量；
+   - `chat_runs` 增补 14 个可空遥测列及复合索引，`run_manager.py` 在 Run 终态（含暂停恢复、取消、失败）增量累加用量并锁价写入 `estimated_cost_usd`、`cache_saved_usd` 与 `pricing_source`（`catalog | unpriced`），零破坏兼容历史 Run。
+2. **Admin 只读「运营看板」（`admin_analytics.py` / `main.py` / `AnalyticsPanel.tsx` / `App.tsx`）**：
+   - 新增受鉴权 `GET /api/v1/admin/analytics/overview?days=7|30|90&tenant_id=...`，基于既有 PostgreSQL 索引高效聚合总览 KPI、东八区无断点日趋势、Agent/模型/部门排行、Top 10 高频失败工具（含最近报错摘要）及近期点踩反馈；
+   - `AnalyticsPanel.tsx` 纯组合 Ant Design 官方组件与轻量内联 SVG 趋势图（懒加载产物体积仅 `17.5 kB` / gzip `5.4 kB`），支持 `CNY / USD` 展示切换、8 张核心 KPI 卡（含 Prompt 缓存命中率、缓存节省额、思考占比与 TTFT/P50/P95）、5 维度排行页签与点踩详情抽屉。
+3. **知识库 Embedding 上游故障关键词降级兜底（`embedding.py` / `knowledge_retrieval.py`）**：
+   - `embedding.py` 细化 HTTP 402 为明确「余额不足」中文报错；
+   - `knowledge_retrieval.py` 在 `hybrid` / `semantic` 检索遇到 `embedding_unavailable` 等上游异常时自动切为 PostgreSQL `full_text` 关键词检索并在 `RetrievalDiagnostic.fallback_reason` 记录降级原因（若并发 `rerank_unavailable` 则拼接保留 `embedding_unavailable,rerank_unavailable` 不覆盖），在 `SearchResult.message` 给出温和降级提示。
+4. **验证与实机验收**：
+   - 重新生成 `@eap/contracts`，新增 `test_analytics_and_telemetry.py`、`AnalyticsPanel.test.tsx` 并扩充 `test_knowledge_retrieval.py`、`test_embedding.py`、`test_model.py`；`pnpm check` 全绿退出码 `0`；
+   - 重建本地 `eap-dev`（`api / worker / mcp-knowledge / admin`）升级至 `0055_run_usage_telemetry` 并同步 `models.dev`（327 厂商 / 9,743 模型）；Chat 真机重跑原 402 失败问题「郎高科技有什么设备及工具」及二轮追问，实测 **0 工具失败**（4 次 `knowledge_search` 均自动降级走 PG 关键词命中《苏州朗高270kW驱动电机维修保养手册》并带 8 条引用）、两轮合计真实落库 `34,765` Token（`cache_read=15,360`，Prompt 缓存命中率 **`51.68%`**，`reasoning=1,855`，平均 TTFT `1,305 ms`，`$0.005226` 估算费、`$0.002258` 缓存节省，`pricing_source=catalog`），Admin 693 条 Run 聚合、未登录严格 401 与浏览器 0 报错验证全部通过；本条所在提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/admin_analytics.py` 查询。

@@ -105,8 +105,16 @@ async def embed(settings: Settings, texts: list[str]) -> list[list[float]]:
             ) as response,
         ):
             if not response.is_success:
+                if response.status_code == 402:
+                    raise ControlError(
+                        502,
+                        "embedding_unavailable",
+                        "Embedding 服务余额不足（HTTP 402），请检查对应模型账号余额。",
+                    )
                 raise ControlError(
-                    502, "embedding_unavailable", "Embedding 服务请求失败，请稍后重试。"
+                    502,
+                    "embedding_unavailable",
+                    f"Embedding 服务请求失败（HTTP {response.status_code}），请稍后重试。",
                 )
             body = bytearray()
             async for part in response.aiter_bytes():

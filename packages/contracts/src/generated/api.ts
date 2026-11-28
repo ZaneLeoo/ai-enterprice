@@ -104,6 +104,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/admin/analytics/overview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Analytics Overview */
+    get: operations["get_analytics_overview_api_v1_admin_analytics_overview_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/admin/feedback": {
     parameters: {
       query?: never;
@@ -2423,6 +2440,33 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** AdminAnalyticsOverview */
+    AdminAnalyticsOverview: {
+      /** By Agent */
+      by_agent?: components["schemas"]["AnalyticsAgentRow"][];
+      /** By Department */
+      by_department?: components["schemas"]["AnalyticsDepartmentRow"][];
+      /** By Model */
+      by_model?: components["schemas"]["AnalyticsModelRow"][];
+      /** Catalog Synced At */
+      catalog_synced_at?: string | null;
+      /** Daily Trend */
+      daily_trend?: components["schemas"]["AnalyticsDailyPoint"][];
+      /** Days */
+      days: number;
+      /** Recent Negative Feedback */
+      recent_negative_feedback?: components["schemas"]["AnalyticsNegativeFeedbackRow"][];
+      summary: components["schemas"]["AnalyticsSummary"];
+      /** Tenant Id */
+      tenant_id?: string | null;
+      /** Top Failed Tools */
+      top_failed_tools?: components["schemas"]["AnalyticsFailedToolRow"][];
+      /**
+       * Usd To Cny Rate
+       * @default 7.2
+       */
+      usd_to_cny_rate?: number;
+    };
     /** AdminFeedbackItem */
     AdminFeedbackItem: {
       /** Agent Id */
@@ -2675,6 +2719,340 @@ export interface components {
        */
       enabled?: boolean;
     };
+    /** AnalyticsAgentRow */
+    AnalyticsAgentRow: {
+      /**
+       * Active Users
+       * @default 0
+       */
+      active_users?: number;
+      /** Agent Id */
+      agent_id: string;
+      /** Agent Name */
+      agent_name: string;
+      /** Avg Execution Ms */
+      avg_execution_ms?: number | null;
+      /** Cache Hit Rate */
+      cache_hit_rate?: number | null;
+      /**
+       * Cache Read Tokens
+       * @default 0
+       */
+      cache_read_tokens?: number;
+      /**
+       * Estimated Cost Usd
+       * @default 0
+       */
+      estimated_cost_usd?: number;
+      /**
+       * Input Tokens
+       * @default 0
+       */
+      input_tokens?: number;
+      /**
+       * Run Count
+       * @default 0
+       */
+      run_count?: number;
+      /**
+       * Succeeded Runs
+       * @default 0
+       */
+      succeeded_runs?: number;
+      /**
+       * Total Tokens
+       * @default 0
+       */
+      total_tokens?: number;
+    };
+    /** AnalyticsDailyPoint */
+    AnalyticsDailyPoint: {
+      /**
+       * Cache Read Tokens
+       * @default 0
+       */
+      cache_read_tokens?: number;
+      /** Date */
+      date: string;
+      /**
+       * Estimated Cost Usd
+       * @default 0
+       */
+      estimated_cost_usd?: number;
+      /**
+       * Failed Runs
+       * @default 0
+       */
+      failed_runs?: number;
+      /**
+       * Succeeded Runs
+       * @default 0
+       */
+      succeeded_runs?: number;
+      /**
+       * Total Runs
+       * @default 0
+       */
+      total_runs?: number;
+      /**
+       * Total Tokens
+       * @default 0
+       */
+      total_tokens?: number;
+    };
+    /** AnalyticsDepartmentRow */
+    AnalyticsDepartmentRow: {
+      /**
+       * Active Users
+       * @default 0
+       */
+      active_users?: number;
+      /** Department Id */
+      department_id: string;
+      /** Department Name */
+      department_name: string;
+      /**
+       * Estimated Cost Usd
+       * @default 0
+       */
+      estimated_cost_usd?: number;
+      /**
+       * Run Count
+       * @default 0
+       */
+      run_count?: number;
+      /**
+       * Total Tokens
+       * @default 0
+       */
+      total_tokens?: number;
+    };
+    /** AnalyticsFailedToolRow */
+    AnalyticsFailedToolRow: {
+      /** Display Name */
+      display_name: string;
+      /**
+       * Failed Count
+       * @default 0
+       */
+      failed_count?: number;
+      /** Last Error Code */
+      last_error_code?: string | null;
+      /** Last Failed At */
+      last_failed_at?: string | null;
+      /** Last Summary */
+      last_summary?: string | null;
+      /** Tool Name */
+      tool_name: string;
+    };
+    /** AnalyticsModelRow */
+    AnalyticsModelRow: {
+      /** Cache Hit Rate */
+      cache_hit_rate?: number | null;
+      /**
+       * Cache Read Tokens
+       * @default 0
+       */
+      cache_read_tokens?: number;
+      /**
+       * Cache Saved Usd
+       * @default 0
+       */
+      cache_saved_usd?: number;
+      /**
+       * Cache Write Tokens
+       * @default 0
+       */
+      cache_write_tokens?: number;
+      /** Display Name */
+      display_name: string;
+      /**
+       * Estimated Cost Usd
+       * @default 0
+       */
+      estimated_cost_usd?: number;
+      /**
+       * Input Tokens
+       * @default 0
+       */
+      input_tokens?: number;
+      /** Model Key */
+      model_key: string;
+      /** Model Name */
+      model_name: string;
+      /**
+       * Output Tokens
+       * @default 0
+       */
+      output_tokens?: number;
+      /**
+       * Pricing Source
+       * @default unpriced
+       */
+      pricing_source?: string;
+      /**
+       * Reasoning Tokens
+       * @default 0
+       */
+      reasoning_tokens?: number;
+      /**
+       * Run Count
+       * @default 0
+       */
+      run_count?: number;
+      /**
+       * Total Tokens
+       * @default 0
+       */
+      total_tokens?: number;
+    };
+    /** AnalyticsNegativeFeedbackRow */
+    AnalyticsNegativeFeedbackRow: {
+      /** Agent Name */
+      agent_name: string;
+      /** Comment */
+      comment: string;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Id */
+      id: string;
+      /** Model Name */
+      model_name: string;
+      /** Prompt Preview */
+      prompt_preview: string;
+      /** Reason */
+      reason: string;
+      /** Reply Preview */
+      reply_preview: string;
+      /** Run Id */
+      run_id: string;
+      /** Session Id */
+      session_id: string;
+      /** User Id */
+      user_id: string;
+      /** Username */
+      username: string;
+    };
+    /** AnalyticsSummary */
+    AnalyticsSummary: {
+      /**
+       * Active Users
+       * @default 0
+       */
+      active_users?: number;
+      /** Avg Ttft Ms */
+      avg_ttft_ms?: number | null;
+      /** Cache Hit Rate */
+      cache_hit_rate?: number | null;
+      /**
+       * Cache Read Tokens
+       * @default 0
+       */
+      cache_read_tokens?: number;
+      /**
+       * Cache Saved Usd
+       * @default 0
+       */
+      cache_saved_usd?: number;
+      /**
+       * Cache Write Tokens
+       * @default 0
+       */
+      cache_write_tokens?: number;
+      /**
+       * Cancelled Runs
+       * @default 0
+       */
+      cancelled_runs?: number;
+      /**
+       * Estimated Cost Usd
+       * @default 0
+       */
+      estimated_cost_usd?: number;
+      /**
+       * Failed Runs
+       * @default 0
+       */
+      failed_runs?: number;
+      /**
+       * Feedback Negative
+       * @default 0
+       */
+      feedback_negative?: number;
+      /**
+       * Feedback Positive
+       * @default 0
+       */
+      feedback_positive?: number;
+      /**
+       * Feedback Total
+       * @default 0
+       */
+      feedback_total?: number;
+      /**
+       * Input Tokens
+       * @default 0
+       */
+      input_tokens?: number;
+      /**
+       * Output Tokens
+       * @default 0
+       */
+      output_tokens?: number;
+      /** P50 Execution Ms */
+      p50_execution_ms?: number | null;
+      /** P95 Execution Ms */
+      p95_execution_ms?: number | null;
+      /** Positive Rate */
+      positive_rate?: number | null;
+      /**
+       * Priced Run Count
+       * @default 0
+       */
+      priced_run_count?: number;
+      /** Reasoning Ratio */
+      reasoning_ratio?: number | null;
+      /**
+       * Reasoning Tokens
+       * @default 0
+       */
+      reasoning_tokens?: number;
+      /**
+       * Succeeded Runs
+       * @default 0
+       */
+      succeeded_runs?: number;
+      /** Success Rate */
+      success_rate?: number | null;
+      /**
+       * Telemetry Run Count
+       * @default 0
+       */
+      telemetry_run_count?: number;
+      /**
+       * Total Runs
+       * @default 0
+       */
+      total_runs?: number;
+      /**
+       * Total Sessions
+       * @default 0
+       */
+      total_sessions?: number;
+      /**
+       * Total Tokens
+       * @default 0
+       */
+      total_tokens?: number;
+      /**
+       * Unpriced Run Count
+       * @default 0
+       */
+      unpriced_run_count?: number;
+    };
     /** ArtifactJobReceipt */
     ArtifactJobReceipt: {
       /** Job Id */
@@ -2819,8 +3197,14 @@ export interface components {
     };
     /** CatalogModelSpec */
     CatalogModelSpec: {
+      /** Cache Read Cost Per Million */
+      cache_read_cost_per_million?: number | null;
+      /** Cache Write Cost Per Million */
+      cache_write_cost_per_million?: number | null;
       /** Context Window */
       context_window?: number | null;
+      /** Input Cost Per Million */
+      input_cost_per_million?: number | null;
       /**
        * Matched
        * @default false
@@ -2828,6 +3212,8 @@ export interface components {
       matched?: boolean;
       /** Max Embedding Dimension */
       max_embedding_dimension?: number | null;
+      /** Output Cost Per Million */
+      output_cost_per_million?: number | null;
       /** Provider Key */
       provider_key?: string | null;
       /** Purpose */
@@ -7754,6 +8140,110 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AgentVersion"][];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  get_analytics_overview_api_v1_admin_analytics_overview_get: {
+    parameters: {
+      query?: {
+        days?: number;
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AdminAnalyticsOverview"];
         };
       };
       /** @description Bad Request */

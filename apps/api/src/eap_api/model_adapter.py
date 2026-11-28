@@ -59,10 +59,45 @@ class OpenAICompatibleChat(ChatOpenAI):
         raw_delta = choices[0].get("delta") if choices else None
         delta = cast(dict[str, Any], raw_delta) if isinstance(raw_delta, dict) else None
         message = generation.message
-        if isinstance(message, AIMessageChunk) and isinstance(delta, dict):
-            reasoning = delta.get("reasoning_content") or delta.get("reasoning")
-            if isinstance(reasoning, str):
-                message.additional_kwargs["reasoning_content"] = reasoning
+        if isinstance(message, AIMessageChunk):
+            if isinstance(delta, dict):
+                reasoning = delta.get("reasoning_content") or delta.get("reasoning")
+                if isinstance(reasoning, str):
+                    message.additional_kwargs["reasoning_content"] = reasoning
+            raw_usage = chunk.get("usage")
+            if isinstance(raw_usage, dict):
+                usage_dict = cast(dict[str, Any], raw_usage)
+                cache_hit = usage_dict.get("prompt_cache_hit_tokens")
+                if not isinstance(cache_hit, int):
+                    cache_hit = usage_dict.get("cache_read_input_tokens")
+                cache_write = usage_dict.get("cache_creation_input_tokens")
+                if (isinstance(cache_hit, int) and cache_hit > 0) or (
+                    isinstance(cache_write, int) and cache_write > 0
+                ):
+                    um_raw = message.usage_metadata
+                    um: dict[str, Any] = (
+                        dict(cast(dict[str, Any], um_raw)) if isinstance(um_raw, dict) else {}
+                    )
+                    in_details_raw = um.get("input_token_details")
+                    in_details: dict[str, Any] = (
+                        dict(cast(dict[str, Any], in_details_raw))
+                        if isinstance(in_details_raw, dict)
+                        else {}
+                    )
+                    if (
+                        isinstance(cache_hit, int)
+                        and cache_hit > 0
+                        and "cache_read" not in in_details
+                    ):
+                        in_details["cache_read"] = cache_hit
+                    if (
+                        isinstance(cache_write, int)
+                        and cache_write > 0
+                        and "cache_creation" not in in_details
+                    ):
+                        in_details["cache_creation"] = cache_write
+                    um["input_token_details"] = in_details
+                    message.usage_metadata = cast(Any, um)
 
         return generation
 
@@ -115,7 +150,7 @@ def create_chat_model(
         base_url=str(settings.base_url),
         timeout=settings.timeout_seconds,
         max_retries=0,
-        stream_usage=False,
+        stream_usage=True,
         max_tokens=max_output_tokens,  # pyright: ignore[reportCallIssue] -- both providers accept this alias
         temperature=settings.temperature,
         http_client=http_client,

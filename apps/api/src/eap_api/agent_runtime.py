@@ -95,6 +95,7 @@ from eap_api.sandbox_contract import (
     sandbox_result_slot,
     tool_routing_guidance,
 )
+from eap_api.usage_telemetry import RunUsageAccumulator
 from eap_api.web_contract import WEB_GUIDANCE, WEB_TOOL_NAMES, web_previews, web_sources
 from eap_api.workspace import (
     WORKSPACE_GUIDANCE,
@@ -224,6 +225,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         self.tool_timeout = tool_timeout
         self.pending_images = pending_images if pending_images is not None else []
         self.on_knowledge_sources = on_knowledge_sources
+        self.usage = RunUsageAccumulator()
         self.tool_metadata = {tool.name: tool.metadata or {} for tool in tools}
         self.tool_icons = {
             tool.name: (
@@ -270,6 +272,15 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             info["icon"] = icon
         return info
 
+    def _record_model_response_usage(self, response: ModelResponse[Any]) -> None:
+        raw_result: Any = getattr(response, "result", None)
+        if isinstance(raw_result, list):
+            for item in cast(list[Any], raw_result):
+                if isinstance(item, AIMessage):
+                    self.usage.record_call(item)
+                    return
+        self.usage.model_calls += 1
+
     async def awrap_model_call(
         self,
         request: ModelRequest[Any],
@@ -301,6 +312,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         else:
             request = request.override(tools=filtered)
         response = await handler(request)
+        self._record_model_response_usage(response)
         if _is_empty_final_model_response(response) and any(
             isinstance(item, ToolMessage) for item in request.messages
         ):
@@ -310,6 +322,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
                 messages=[*request.messages, HumanMessage(content=_EMPTY_RECOVERY_PROMPT)]
             )
             response = await handler(retry_request)
+            self._record_model_response_usage(response)
         return response
 
     async def awrap_tool_call(
@@ -678,6 +691,7 @@ class AgentRuntime:
             pending_images=pending_images,
             on_knowledge_sources=on_knowledge_sources,
         )
+        self.usage = self.tool_middleware.usage
         self.graph = create_deep_agent(
             model=self.model,
             tools=tools,
@@ -719,6 +733,7 @@ class AgentRuntime:
         text_streams: dict[str, ToolErrorStream] = {}
         tool_parts: set[str] = set()
         finished_parts: set[str] = set()
+        invoke_started = perf_counter()
 
         async def emit_text(part_id: str, text: str, *, final: bool = False) -> None:
             if part_id in finished_parts:
@@ -727,6 +742,7 @@ class AgentRuntime:
                 part_id, ToolErrorStream(self.tool_middleware.failure_state.has_failure)
             ).feed(text, final=final)
             if output:
+                self.usage.record_ttft(round((perf_counter() - invoke_started) * 1000))
                 await emit_event("message.delta", {"part_id": part_id, "text": output})
             if final:
                 finished_parts.add(part_id)
