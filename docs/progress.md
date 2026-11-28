@@ -1,6 +1,13 @@
 # EAP 开发进度
 
-更新日期：2026-11-27（Asia/Shanghai）。本文件随任务推进更新，是当前状态入口；历史阶段证据另存验收文档。
+更新日期：2026-11-28（Asia/Shanghai）。本文件随任务推进更新，是当前状态入口；历史阶段证据另存验收文档。
+
+## 当前工作区回归（2026-11-28）
+
+- **V2 首批立项 `V2-A1`：全来源 `.xlsx` 原生多 Sheet 表格预览、表格/PDF 双视图切换与办公产物局部增量修改闭环已完成实现、全量门禁与本地 `eap-dev` 浏览器验收（IMP-144）**：
+  - **三源统一的 `.xlsx` 结构化表格预览（`spreadsheet_preview.py` / `artifact_routes.py` / `attachment_routes.py` / `sandbox_routes.py` / `spreadsheet-preview.tsx` / `artifact-preview.tsx`）**：基于安全零外依 OOXML 解析（防 Zip 炸弹、防 XXE、拒绝加密工作簿），支持多工作表标签、合并单元格 `rowSpan`/`colSpan`、公式角标提示、日期序列号/百分比/千分位数值格式化及 `500 行 × 50 列` 截断横幅；统一开放 `artifacts / attachments / sandbox` 三处鉴权 `/spreadsheet` 接口，Office `.xlsx` 默认展示原生「表格视图」并支持一键切回「PDF 视图」。
+  - **办公产物真实增量修改闭环（`artifact_service.py` / `artifact_contract.py` / `office-tool.aui.tsx` / `spreadsheet-preview.tsx`）**：成功生成产物时同步落盘 `source_code.json`（随产物生命周期清理，存量旧文件平滑回退结构摘要），传入 `source_artifact_id` 时注入 `INCREMENTAL_EDIT_GUIDANCE` + `source_previous_code` + `source_structure_summary`；前端卡片与预览顶栏新增「继续修改」按钮（通过 `aui.thread().composer()` 精准回填主输入框）并显式标注 `v1 → v2` 版本号。
+  - **全量检查与实机验收**：同步 `@eap/contracts` 并新增 `test_spreadsheet_preview.py`、`spreadsheet-preview.test.tsx` 等单测，`pnpm check` 退出码 `0`（Vitest **177**、桌面 **7**、pytest **644**、Pyright strict 0 错）；重建 `eap-dev` 浏览器实测上传双 Sheet `.xlsx` 附件预览、生成 `区域库存核对表.xlsx` 表格/PDF 双视图切换、预览栏与行内卡片「继续修改」回填主输入框及 `v1 → v2` 双工作表增量演进（`华东库存` 完整保留、`华南库存` 新增行并重算跨表公式零报错）全部通过，0 JS 报错、0 HTTP 4xx/5xx。
 
 ## 当前工作区回归（2026-11-27）
 

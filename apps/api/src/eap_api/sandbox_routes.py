@@ -1,9 +1,10 @@
 """Authenticated sandbox output file metadata, preview and download endpoints."""
 
+import asyncio
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from fastapi.responses import FileResponse
 
 from eap_api.control_errors import ControlError
@@ -11,6 +12,11 @@ from eap_api.identity import Principal
 from eap_api.identity_auth import PrincipalDep
 from eap_api.sandbox_contract import SANDBOX_INLINE_MIMES, SandboxOutputFile
 from eap_api.sandbox_service import SandboxService, sandbox_file_view
+from eap_api.spreadsheet_preview import (
+    XLSX_MEDIA_TYPE,
+    SpreadsheetPreviewView,
+    build_spreadsheet_preview,
+)
 
 router = APIRouter(prefix="/api/v1/sandbox", tags=["sandbox"])
 
@@ -73,3 +79,21 @@ async def content_sandbox_file(
     file_id: UUID, request: Request, principal: PrincipalDep
 ) -> FileResponse:
     return await _serve_file(str(file_id), "content", request, principal)
+
+
+@router.get("/files/{file_id}/spreadsheet", response_model=SpreadsheetPreviewView)
+async def spreadsheet_sandbox_file(
+    file_id: UUID, request: Request, response: Response, principal: PrincipalDep
+) -> SpreadsheetPreviewView:
+    svc = service(request)
+    row = await svc.authorize_file(str(file_id), principal)
+    mime_type = str(row["mime_type"])
+    ext = str(row["extension"]).lower().lstrip(".")
+    if mime_type != XLSX_MEDIA_TYPE and ext != "xlsx":
+        raise ControlError(
+            415, "spreadsheet_preview_unsupported", "仅 Excel 工作簿支持表格视图预览。"
+        )
+    path = svc.storage.file(str(file_id), str(row["extension"]))
+    data = await asyncio.to_thread(path.read_bytes)
+    response.headers["Cache-Control"] = "no-store"
+    return await asyncio.to_thread(build_spreadsheet_preview, data, str(row["filename"]))

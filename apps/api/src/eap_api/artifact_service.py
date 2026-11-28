@@ -8,7 +8,7 @@ import logging
 import re
 from collections.abc import Awaitable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
@@ -35,6 +35,11 @@ from eap_api.control_db import fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.control_models import ModelConfig
 from eap_api.control_tools import VersionRef, active_tool
+from eap_api.document_parsing.office import (
+    extract_docx_structured,
+    extract_pptx_structured,
+    extract_xlsx_structured,
+)
 from eap_api.identity import Principal, resolve_principal
 from eap_api.model_adapter import create_chat_model
 from eap_api.model_config import ModelSettings, load_model_settings
@@ -113,6 +118,61 @@ PRESENTATION_GUIDANCE = """生成多页 PPT 时，用共用函数处理标题、
 使用 python-pptx 时注意：cell.merge() 返回 None（合并后对左上角 cell 赋值）；折线图数据点标记用 series.marker.style / series.marker.format.fill，不存在 series.marker_format，柱状图 BarSeries 无 marker 属性；访问 chart.plots[1] 前须检查 len(chart.plots) > 1。
 为代码围栏结尾和文件保存调用留出输出空间。
 """
+
+INCREMENTAL_EDIT_GUIDANCE = """当前任务是基于既有办公文件的【局部增量修改】（原文件已挂载在 input_file）。
+必须严格遵守以下增量修改铁律：
+1. 完整保留未修改部分：原文件中用户未明确要求删除或重写的章节、段落、表格、工作表（Sheet）、幻灯片页面、计算公式及整体配色版式必须 100% 保留，严禁擅自丢弃其他工作表或幻灯片。
+2. 优先定点演进：
+   - 若 payload 中提供了 source_previous_code（上一版成功生成程序），请直接在该完整程序基础上仅对用户要求变更的位置做最小化精准修改，保留其余全部生成逻辑并输出完整可运行程序写到 /work/output/result.{format}；
+   - 若无 source_previous_code（历史存量文件），请用 python-docx / openpyxl / python-pptx 直接读取 input_file（参考 source_structure_summary 定位目标工作表/段落/页面），完成定点修改后保存到 /work/output/result.{format}。
+3. 修改后的文件仍须通过全部质量校验（Excel 真实公式无报错、PPT 16:9 文本框不重叠、字体与页数合规）。
+"""
+
+
+def _summarize_source_artifact(data: bytes, fmt: str) -> str:
+    """Build a bounded structural outline of the source Office file for safe incremental edits."""
+    try:
+        if fmt == "xlsx":
+            res = extract_xlsx_structured(
+                data, max_sheets=15, max_rows_per_sheet=12, max_cols_per_sheet=20
+            )
+        elif fmt == "pptx":
+            res = extract_pptx_structured(data, extract_images=False)
+        else:
+            res = extract_docx_structured(data, max_images=0)
+    except Exception:  # noqa: BLE001 -- structural summary is best-effort context.
+        return ""
+    lines: list[str] = []
+    total = 0
+    for block in res.blocks:
+        snippet = block.content.strip()
+        if not snippet:
+            continue
+        if len(snippet) > 400:
+            snippet = snippet[:400] + "…"
+        if total + len(snippet) > 3600:
+            lines.append("…（其余结构已省略，详见 input_file）")
+            break
+        lines.append(snippet)
+        total += len(snippet)
+    return "\n".join(lines)
+
+
+def _load_source_artifact_context(
+    storage: ArtifactStorage, artifact_id: str, fmt: str, data: bytes
+) -> tuple[str | None, str]:
+    code_text: str | None = None
+    try:
+        code_path = storage.directory(artifact_id) / "source_code.json"
+        if code_path.is_file() and not code_path.is_symlink():
+            raw = json.loads(code_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                code_val = cast(dict[str, Any], raw).get("code")
+                if isinstance(code_val, str) and code_val.strip():
+                    code_text = code_val
+    except Exception:  # noqa: BLE001 -- fallback cleanly to binary file + structural outline.
+        code_text = None
+    return code_text, _summarize_source_artifact(data, fmt)
 
 
 _CODE_FENCE_RE = re.compile(r"```(python|javascript|js)[ \t]*\r?\n([\s\S]*?)\r?\n```")
@@ -347,7 +407,7 @@ class ArtifactService:
                     continue
                 visible.append({key: row[key] for key in ("id", "filename", "format", "version")})
         return (
-            "\n本会话当前可访问的已生成文件（仅元数据，修改时传 source_artifact_id）：\n"
+            "\n本会话当前可访问的已生成文件（仅元数据；用户要求局部修改已有文件时必须传入最新版本的 source_artifact_id，切勿不传 ID 重新盲建）：\n"
             + json.dumps(visible, ensure_ascii=False)
             if visible
             else ""
@@ -445,6 +505,8 @@ class ArtifactService:
         feedback: str,
         previous: str,
         extra_input_paths: list[str] | None = None,
+        source_previous_code: str | None = None,
+        source_structure_summary: str = "",
     ) -> tuple[str, str]:
         skill = (RESOURCE_ROOT / job["format"] / "SKILL.md").read_text(encoding="utf-8")
         default_style = DEFAULT_OFFICE_STYLE
@@ -457,6 +519,8 @@ class ArtifactService:
         guidance = CODE_GUIDANCE.replace("{format}", fmt)
         if fmt == "pptx":
             guidance += PRESENTATION_GUIDANCE
+        if job.get("source_artifact_id"):
+            guidance += INCREMENTAL_EDIT_GUIDANCE.replace("{format}", fmt)
         template_guidance = build_office_template_prompt_guidance(default_style, fmt)
         system = SystemMessage(
             content=guidance + "\n" + template_guidance + "\n格式参考：\n" + skill
@@ -474,6 +538,11 @@ class ArtifactService:
             "previous_code": previous,
             "execution_diagnostic": feedback,
         }
+        if job.get("source_artifact_id"):
+            if source_previous_code:
+                payload["source_previous_code"] = source_previous_code
+            if source_structure_summary:
+                payload["source_structure_summary"] = source_structure_summary
         if extra_input_paths:
             payload["extra_input_files"] = extra_input_paths
         raw_max_tokens = job.get("generation_options", {}).get("max_output_tokens")
@@ -545,6 +614,8 @@ class ArtifactService:
                 )
                 inputs: list[dict[str, str]] = []
                 used_input_names: set[str] = set()
+                source_previous_code: str | None = None
+                source_structure_summary = ""
                 if job.get("source_artifact_id"):
                     principal = await self.guard(job)
                     source = await self.artifact(
@@ -552,6 +623,13 @@ class ArtifactService:
                     )
                     data = await asyncio.to_thread(
                         self.storage.file(source["id"], "result." + source["format"]).read_bytes
+                    )
+                    source_previous_code, source_structure_summary = await asyncio.to_thread(
+                        _load_source_artifact_context,
+                        self.storage,
+                        str(source["id"]),
+                        str(source["format"]),
+                        data,
                     )
                     src_name = source["id"] + "." + source["format"]
                     used_input_names.add(src_name.lower())
@@ -605,6 +683,8 @@ class ArtifactService:
                                 feedback,
                                 previous,
                                 extra_input_paths=extra_input_paths or None,
+                                source_previous_code=source_previous_code,
+                                source_structure_summary=source_structure_summary,
                             ),
                         )
                         async with self.store.pool.connection() as conn:
@@ -647,7 +727,13 @@ class ArtifactService:
                             validate_outputs, outcome["files"], job["format"]
                         )
                         await self.guard(job)
-                        await self.persist(job, outcome["files"], checks)
+                        persisted_files = {
+                            **outcome["files"],
+                            "source_code.json": json.dumps(
+                                {"language": language, "code": previous}, ensure_ascii=False
+                            ).encode("utf-8"),
+                        }
+                        await self.persist(job, persisted_files, checks)
                         return
                     except ControlError as error:
                         if error.code != "artifact_code_output_limit" or attempt == max_attempts:

@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { makeAssistantToolUI, type ToolCallMessagePartComponent } from "@assistant-ui/react";
+import {
+  makeAssistantToolUI,
+  useAui,
+  type ToolCallMessagePartComponent,
+} from "@assistant-ui/react";
 import {
   CheckCircle2Icon,
   DownloadIcon,
@@ -11,7 +15,9 @@ import {
   FolderDownIcon,
   FolderOpenIcon,
   LoaderCircleIcon,
+  PencilLineIcon,
 } from "lucide-react";
+import { prefillArtifactEditPrompt } from "./spreadsheet-preview";
 import { api, type ArtifactJob } from "../../../api";
 import { getDesktopBridge } from "../../../lib/desktop-bridge";
 import { cn } from "../../../lib/utils";
@@ -76,6 +82,8 @@ function OfficeJobCard({
   title: string;
   format: ArtifactJob["format"];
 }) {
+  const aui = useAui();
+  const hasComposer = aui.thread.source !== null || aui.composer.source !== null;
   const state = useOfficeJobs()!;
   const sidebar = useReferenceSidebar();
   const desktop = useDesktopWorkspace();
@@ -190,7 +198,7 @@ function OfficeJobCard({
               </p>
             ) : (
               <p className="text-muted-foreground mt-0.5 text-xs leading-5">
-                {artifact && !error ? `${extension} · 已生成` : meta}
+                {artifact && !error ? `${extension} · v${artifact.version} · 已生成` : meta}
               </p>
             )}
           </div>
@@ -218,6 +226,19 @@ function OfficeJobCard({
                   <EyeIcon className="size-3.5" aria-hidden="true" />
                   预览
                 </Button>
+                {hasComposer && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    data-slot="office-continue-edit"
+                    className="h-8 gap-1 rounded-full px-2.5 text-xs font-normal"
+                    onClick={() => prefillArtifactEditPrompt(aui, artifact)}
+                  >
+                    <PencilLineIcon className="size-3.5" aria-hidden="true" />
+                    继续修改
+                  </Button>
+                )}
                 <Button
                   variant="ghost"
                   size="sm"

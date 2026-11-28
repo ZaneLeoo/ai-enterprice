@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated
 from urllib.parse import quote
 from uuid import UUID
@@ -14,6 +15,11 @@ from eap_api.attachment_service import AttachmentService
 from eap_api.chat_contract import ChatAttachmentView
 from eap_api.control_errors import ControlError
 from eap_api.identity_auth import PrincipalDep
+from eap_api.spreadsheet_preview import (
+    XLSX_MEDIA_TYPE,
+    SpreadsheetPreviewView,
+    build_spreadsheet_preview,
+)
 
 router = APIRouter(prefix="/api/v1/attachments", tags=["attachments"])
 
@@ -116,3 +122,23 @@ async def inline_attachment_content(
     if not mime_type.startswith("image/") and mime_type != "application/pdf":
         headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
     return FileResponse(path, media_type=mime_type, headers=headers)
+
+
+@router.get("/{attachment_id}/spreadsheet", response_model=SpreadsheetPreviewView)
+async def attachment_spreadsheet_preview(
+    attachment_id: UUID,
+    response: Response,
+    attachments: AttachmentDep,
+    principal: PrincipalDep,
+) -> SpreadsheetPreviewView:
+    row = await attachments.authorize_file(str(attachment_id), principal)
+    mime_type = str(row["mime_type"])
+    ext = str(row["extension"]).lower().lstrip(".")
+    if mime_type != XLSX_MEDIA_TYPE and ext != "xlsx":
+        raise ControlError(
+            415, "spreadsheet_preview_unsupported", "仅 Excel 工作簿支持表格视图预览。"
+        )
+    path = attachments.storage.file(str(row["id"]), str(row["extension"]))
+    data = await asyncio.to_thread(path.read_bytes)
+    response.headers["Cache-Control"] = "no-store"
+    return await asyncio.to_thread(build_spreadsheet_preview, data, str(row["filename"]))

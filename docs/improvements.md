@@ -1619,3 +1619,18 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 4. **验证与双端实机验收**：
    - 新增 `test_business_data_card.py`、`business-data-card.test.tsx` 并更新 `test_ui_components.py` 与 `business-action-card.test.tsx`；Impeccable 检测 `0` 告警；`pnpm check` 退出码 `0`（Vitest **171**、桌面 **7**、pytest **638**、Pyright strict 0 错）；
    - 重建 `eap-dev` 并为「采购助手 v9」「通用Agent v20」绑定发布后，浏览器双端实测 Admin 3 组件交互预览、Chat Action Card 历史四态自动识别（创建成功/审核成功 + `未审核 → 已审核`）与全新 `BusinessDataCard` 实单查询（4 列 0 滚动精简视图 ↔ 11 列完整视图切换及刷新持久化）均通过，0 JS 报错、0 HTTP 4xx/5xx；提交为 `e330a73`。
+
+## IMP-144 多源 Excel 原生多工作表预览与办公产物局部增量修改闭环（`V2-A1`）
+
+2026-11-28，落地 V2 首批优先项 `V2-A1`，消除 Office 产物、会话附件与 Python 沙箱文件三处 `.xlsx` 侧栏预览断层，并打通保存上一版生成脚本的可靠增量修改闭环：
+
+1. **后端零新依赖安全 `.xlsx` 预览服务（`apps/api/src/eap_api/spreadsheet_preview.py` / `{artifact,attachment,sandbox}_routes.py`）**：
+   - 基于 `open_safe_ooxml` 与 `safe_xml_root` 解析工作表列表、sharedStrings/inlineStr、日期序列号（修正 1900 闰年偏移）/百分比/货币数值格式、公式 `<f>` 与缓存值 `<v>`、错误单元格及合并单元格跨度（`row_span`/`col_span`/`hidden`），单 Sheet 限流 `500 行 × 50 列`、单文件上限 `12 MB`；
+   - 在 `/api/v1/artifacts/{id}/spreadsheet`、`/api/v1/attachments/{id}/spreadsheet`、`/api/v1/sandbox/files/{id}/spreadsheet` 复用各自原有鉴权守卫暴露只读 JSON，非 `.xlsx` 返回 `415 spreadsheet_preview_unsupported`；同步重新生成 `@eap/contracts`。
+2. **办公产物生成脚本落盘与增量护栏（`apps/api/src/eap_api/artifact_service.py` / `artifact_contract.py`）**：
+   - 产物校验通过后将 `source_code.json`（语言与完整生成代码）随产物目录一并落盘并在到期时自动清理；
+   - 当后续任务传入 `source_artifact_id` 时，自动注入 `INCREMENTAL_EDIT_GUIDANCE`、`source_previous_code` 与结构摘要 `source_structure_summary`（历史无脚本产物自动退化使用原文件 + 结构摘要），确保未提及的章节/工作表/幻灯片完整保留。
+3. **Chat 原生电子表格预览与「继续修改」联动（`apps/chat/src/components/assistant-ui/elements/{spreadsheet-preview,artifact-preview,office-tool.aui}.tsx`）**：
+   - 新增 `SpreadsheetPreview` 组件（工作表 Tab 切换、粘性列字母表头与行号列、合并跨度、`tabular-nums` 右对齐、公式角标提示、截断横幅）；Office `.xlsx` 产物支持顶栏 `表格视图 ↔ PDF 视图` 一键切换；
+   - 在 `OfficeJobCard`（显式展示 `v1 / v2` 版本号）与 `ArtifactPreview` 顶栏新增「继续修改」按钮，通过 `aui.thread().composer()` 跨消息作用域精准预填主对话输入框。
+4. **验证与实机验收**：新增 `test_spreadsheet_preview.py`、`spreadsheet-preview.test.tsx` 并扩充 `test_artifacts.py`、`artifact-preview.test.tsx`；`pnpm check` 退出码 `0`（Vitest **177**、桌面 **7**、pytest **644**、Pyright strict 0 错）；重建 `eap-dev` 浏览器实测上传 `.xlsx` 附件多 Sheet 预览、生成 `.xlsx` 双视图切换、行内与预览栏「继续修改」回填主输入框及 `v1 → v2` 双工作表增量修改（`华东库存` 保留、`华南库存` 增行并重算跨表公式零报错）全部通过，0 JS 报错、0 HTTP 4xx/5xx；本条所在提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/spreadsheet_preview.py` 查询。

@@ -24,6 +24,7 @@ from pypdf.generic import ArrayObject, DictionaryObject, NameObject, TextStringO
 from eap_api.agent_runtime import AllowedToolsMiddleware
 from eap_api.artifact_contract import OfficeInput, artifact_call_id, job_receipt, office_tools
 from eap_api.artifact_service import (
+    INCREMENTAL_EDIT_GUIDANCE,
     RESOURCE_ROOT,
     ArtifactService,
     artifact_filename,
@@ -352,7 +353,15 @@ def test_office_artifacts_retry_truncated_code_across_all_formats(
             provider.execute.assert_awaited_once_with(
                 "test-job", "python", office_format, "complete code", []
             )
-            persist.assert_awaited_once_with(job, {}, {})
+            persist.assert_awaited_once_with(
+                job,
+                {
+                    "source_code.json": json.dumps(
+                        {"language": "python", "code": "complete code"}, ensure_ascii=False
+                    ).encode("utf-8")
+                },
+                {},
+            )
         else:
             provider.execute.assert_not_awaited()
             persist.assert_not_awaited()
@@ -724,7 +733,15 @@ def test_office_artifacts_retry_transient_model_gateway_errors(
         provider.execute.assert_awaited_once_with(
             "retry-gateway-job", "python", "docx", "ok_code", []
         )
-        persist.assert_awaited_once_with(job, {}, {})
+        persist.assert_awaited_once_with(
+            job,
+            {
+                "source_code.json": json.dumps(
+                    {"language": "python", "code": "ok_code"}, ensure_ascii=False
+                ).encode("utf-8")
+            },
+            {},
+        )
 
     asyncio.run(check())
 
@@ -750,3 +767,179 @@ def test_validate_office_xlsx_allows_empty_string_formula_cache_but_rejects_miss
                 package("xlsx", {"xl/worksheets/sheet1.xml": prefix + cell_xml + suffix}), "xlsx"
             )
         assert expected_ref in str(exc.value)
+
+
+def test_artifact_generate_persists_source_code_and_passes_incremental_context_for_v2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import base64
+
+    xlsx_bytes = package(
+        "xlsx",
+        {
+            "xl/workbook.xml": (
+                '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                '<sheets><sheet name="销售汇总" sheetId="1" r:id="rId1"/></sheets></workbook>'
+            ),
+            "xl/_rels/workbook.xml.rels": (
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" '
+                'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+                'Target="worksheets/sheet1.xml"/></Relationships>'
+            ),
+            "xl/worksheets/sheet1.xml": (
+                '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>区域</t></is></c></row>'
+                "</sheetData></worksheet>"
+            ),
+        },
+    )
+
+    async def check() -> None:
+        @asynccontextmanager
+        async def connection() -> AsyncGenerator[SimpleNamespace]:
+            yield SimpleNamespace(execute=AsyncMock())
+
+        store = cast(Any, SimpleNamespace(pool=SimpleNamespace(connection=connection)))
+        provider = cast(Any, SimpleNamespace(execute=AsyncMock(), cancel=AsyncMock()))
+        settings = Settings(artifact_storage_dir=str(tmp_path / "artifacts"))
+        svc = ArtifactService(store, settings, provider)
+        model_settings = SimpleNamespace(model_copy=Mock(return_value=object()))
+        v1_code = "from openpyxl import Workbook\n# v1 script"
+        v2_code = "from openpyxl import Workbook\n# v2 script"
+        v1_id = str(uuid4())
+        v2_id = str(uuid4())
+        written_ids: list[str] = []
+
+        async def fake_persist(
+            job: dict[str, Any], files: dict[str, bytes], _checks: dict[str, Any]
+        ) -> None:
+            target_id = v1_id if job["id"] == "job-v1" else v2_id
+            written_ids.append(target_id)
+            await svc.storage.write(target_id, files)
+
+        code_mock = AsyncMock(side_effect=[("python", v1_code), ("python", v2_code)])
+        monkeypatch.setattr(svc, "model", AsyncMock(return_value=model_settings))
+        monkeypatch.setattr(svc, "state", AsyncMock())
+        monkeypatch.setattr(
+            svc,
+            "guard",
+            AsyncMock(
+                return_value=SimpleNamespace(
+                    identity=Identity("tenant-a", "user-a"),
+                )
+            ),
+        )
+        monkeypatch.setattr(svc, "code", code_mock)
+        monkeypatch.setattr(svc, "persist", AsyncMock(side_effect=fake_persist))
+        monkeypatch.setattr("eap_api.artifact_service.validate_outputs", Mock(return_value={}))
+        provider.execute.return_value = {"ok": True, "files": {"result.xlsx": xlsx_bytes}}
+
+        # 1. Generate v1 and verify source_code.json is persisted on disk
+        await svc.generate(
+            {
+                "id": "job-v1",
+                "format": "xlsx",
+                "tenant_id": "tenant-a",
+                "user_id": "user-a",
+                "session_id": "sess-1",
+            }
+        )
+        source_code_file = svc.storage.directory(v1_id) / "source_code.json"
+        assert source_code_file.is_file()
+        assert json.loads(source_code_file.read_text(encoding="utf-8")) == {
+            "language": "python",
+            "code": v1_code,
+        }
+
+        # 2. Generate v2 referencing source_artifact_id=v1_id and verify code() receives context
+        monkeypatch.setattr(
+            svc,
+            "artifact",
+            AsyncMock(return_value={"id": v1_id, "format": "xlsx"}),
+        )
+        await svc.generate(
+            {
+                "id": "job-v2",
+                "format": "xlsx",
+                "tenant_id": "tenant-a",
+                "user_id": "user-a",
+                "session_id": "sess-1",
+                "source_artifact_id": v1_id,
+            }
+        )
+        assert written_ids == [v1_id, v2_id]
+        v2_call_kwargs = code_mock.await_args_list[1].kwargs
+        assert v2_call_kwargs["source_previous_code"] == v1_code
+        assert "销售汇总" in v2_call_kwargs["source_structure_summary"]
+        execute_inputs = provider.execute.await_args_list[1].args[4]
+        assert execute_inputs == [
+            {"name": f"{v1_id}.xlsx", "data": base64.b64encode(xlsx_bytes).decode()}
+        ]
+
+    asyncio.run(check())
+
+
+def test_artifact_code_injects_incremental_guidance_and_previous_code_into_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from langchain_core.messages import AIMessageChunk
+
+    async def check() -> None:
+        @asynccontextmanager
+        async def connection() -> AsyncGenerator[SimpleNamespace]:
+            yield SimpleNamespace(execute=AsyncMock())
+
+        store = cast(Any, SimpleNamespace(pool=SimpleNamespace(connection=connection)))
+        provider = cast(Any, SimpleNamespace(execute=AsyncMock(), cancel=AsyncMock()))
+        svc = ArtifactService(store, Settings(), provider)
+        captured_messages: list[Any] = []
+
+        class FakeModel:
+            async def astream(self, messages: Any) -> AsyncGenerator[AIMessageChunk]:
+                captured_messages.extend(messages)
+                yield AIMessageChunk(
+                    content="```python\nprint('v2')\n```",
+                    response_metadata={"finish_reason": "stop"},
+                )
+
+        def fake_create_chat_model(*_args: Any, **_kw: Any) -> FakeModel:
+            return FakeModel()
+
+        monkeypatch.setattr(
+            "eap_api.artifact_service.create_chat_model",
+            fake_create_chat_model,
+        )
+        monkeypatch.setattr(
+            "eap_api.artifact_service.get_default_office_style",
+            AsyncMock(return_value=("executive_blue", False)),
+        )
+
+        src_id = str(uuid4())
+        prev_code = "print('v1')"
+        summary = "## 销售汇总\n| 区域 |"
+        lang, code = await svc.code(
+            {
+                "id": "job-v2",
+                "format": "xlsx",
+                "title": "销售报表",
+                "instructions": "新增合计行",
+                "source_artifact_id": src_id,
+            },
+            cast(Any, SimpleNamespace()),
+            "",
+            "",
+            source_previous_code=prev_code,
+            source_structure_summary=summary,
+        )
+        assert (lang, code) == ("python", "print('v2')")
+        assert len(captured_messages) == 2
+        system_msg, human_msg = captured_messages
+        assert INCREMENTAL_EDIT_GUIDANCE.replace("{format}", "xlsx") in str(system_msg.content)
+        payload = json.loads(str(human_msg.content))
+        assert payload["input_file"] == f"/work/inputs/{src_id}.xlsx"
+        assert payload["source_previous_code"] == prev_code
+        assert payload["source_structure_summary"] == summary
+
+    asyncio.run(check())

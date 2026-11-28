@@ -1,13 +1,21 @@
 "use client";
 
 import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
-import { ArrowLeftIcon, LoaderCircleIcon } from "lucide-react";
+import { useAui } from "@assistant-ui/react";
+import { ArrowLeftIcon, LoaderCircleIcon, PencilLineIcon } from "lucide-react";
+import { isErrorResponse } from "@eap/contracts";
 import type { GeneratedArtifact } from "../../../api";
 import { Button } from "../../ui/button";
 import { ErrorState } from "./error-state";
 import { File, formatFileSize } from "./file";
 import { ImagePreview, ImageZoom } from "./image";
 import type { PdfReadingPosition } from "./pdf-reader";
+import {
+  SpreadsheetPreview,
+  isSpreadsheetArtifact,
+  prefillArtifactEditPrompt,
+  type SpreadsheetPreviewData,
+} from "./spreadsheet-preview";
 
 const PdfReader = lazy(() => import("./pdf-reader"));
 
@@ -48,10 +56,11 @@ class ReaderBoundary extends Component<{ children: ReactNode }, { failed: boolea
 }
 
 type LoadedPreview = {
-  attempt: number;
-  kind?: "pdf" | "image" | "text" | "binary";
+  key: string;
+  kind?: "pdf" | "image" | "text" | "spreadsheet" | "binary";
   url?: string;
   text?: string;
+  spreadsheet?: SpreadsheetPreviewData;
   truncated?: boolean;
   error?: string;
 };
@@ -73,9 +82,14 @@ export function ArtifactPreview({
   position?: PdfReadingPosition | undefined;
   onPosition: (value: PdfReadingPosition) => void;
 }) {
+  const aui = useAui();
+  const hasComposer = aui.thread.source !== null || aui.composer.source !== null;
   const isSandbox = artifact.source === "sandbox";
   const isAttachment = artifact.source === "attachment";
   const isDirectContent = isSandbox || isAttachment;
+  const isSpreadsheet = isSpreadsheetArtifact(artifact);
+  const canToggleSheetPdf = isSpreadsheet && !isDirectContent;
+
   const downloadPath = isAttachment
     ? `/api/v1/attachments/${encodeURIComponent(artifact.id)}/download`
     : isSandbox
@@ -85,9 +99,18 @@ export function ArtifactPreview({
     ? (artifact.pdf_download_url ??
       `/api/v1/artifacts/${encodeURIComponent(artifact.id)}/download-pdf`)
     : null;
+
+  const [xlsxModeState, setXlsxModeState] = useState<{
+    artifactId: string;
+    mode: "sheet" | "pdf";
+  }>({ artifactId: artifact.id, mode: "sheet" });
+  const xlsxMode = xlsxModeState.artifactId === artifact.id ? xlsxModeState.mode : "sheet";
+  const useSpreadsheetEndpoint = isSpreadsheet && (isDirectContent || xlsxMode === "sheet");
+
   const [attempt, setAttempt] = useState(0);
+  const requestKey = `${artifact.id}:${artifact.source ?? "artifact"}:${useSpreadsheetEndpoint ? "sheet" : "raw"}:${attempt}`;
   const [loaded, setLoaded] = useState<LoadedPreview | null>(null);
-  const current = loaded?.attempt === attempt ? loaded : null;
+  const current = loaded?.key === requestKey ? loaded : null;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -95,16 +118,46 @@ export function ArtifactPreview({
     queueMicrotask(() => {
       if (controller.signal.aborted) return;
       if (
+        !useSpreadsheetEndpoint &&
         isDirectContent &&
         !IMAGE_MIMES.has(artifact.mime_type) &&
         !TEXT_MIMES.has(artifact.mime_type) &&
         artifact.mime_type !== "application/pdf"
       ) {
-        setLoaded({ attempt, kind: "binary" });
+        setLoaded({ key: requestKey, kind: "binary" });
         return;
       }
       void (async () => {
         try {
+          if (useSpreadsheetEndpoint) {
+            const spreadsheetPath = isAttachment
+              ? `/api/v1/attachments/${encodeURIComponent(artifact.id)}/spreadsheet`
+              : isSandbox
+                ? `/api/v1/sandbox/files/${encodeURIComponent(artifact.id)}/spreadsheet`
+                : `/api/v1/artifacts/${encodeURIComponent(artifact.id)}/spreadsheet`;
+            const response = await fetch(spreadsheetPath, {
+              signal: controller.signal,
+              credentials: "same-origin",
+              cache: "no-store",
+            });
+            if (!response.ok) {
+              const rawErr: unknown = await response.json().catch(() => null);
+              const serverMsg = isErrorResponse(rawErr) ? rawErr.error.message : undefined;
+              const message =
+                serverMsg ||
+                (response.status === 401
+                  ? "登录已失效，请重新登录后查看文件。"
+                  : [403, 404, 410].includes(response.status)
+                    ? "文件已过期、已删除或当前账号无权查看。"
+                    : "暂时无法加载表格预览，请稍后重试或下载原文件查看。");
+              throw new PreviewError(message);
+            }
+            const data = (await response.json()) as SpreadsheetPreviewData;
+            if (controller.signal.aborted) return;
+            setLoaded({ key: requestKey, kind: "spreadsheet", spreadsheet: data });
+            return;
+          }
+
           // Derive same-origin preview endpoint from server ID; never trust model URLs.
           const previewPath = isAttachment
             ? `/api/v1/attachments/${encodeURIComponent(artifact.id)}/content`
@@ -134,7 +187,7 @@ export function ArtifactPreview({
               throw new PreviewError("预览文件异常，请重试或下载原文件。");
             if (controller.signal.aborted) return;
             objectUrl = URL.createObjectURL(blob);
-            setLoaded({ attempt, kind: "pdf", url: objectUrl });
+            setLoaded({ key: requestKey, kind: "pdf", url: objectUrl });
             return;
           }
           if (IMAGE_MIMES.has(contentType)) {
@@ -142,7 +195,7 @@ export function ArtifactPreview({
             if (blob.size > MAX_PREVIEW_BYTES) throw new PreviewError("图片过大，请直接下载查看。");
             if (controller.signal.aborted) return;
             objectUrl = URL.createObjectURL(blob);
-            setLoaded({ attempt, kind: "image", url: objectUrl });
+            setLoaded({ key: requestKey, kind: "image", url: objectUrl });
             return;
           }
           if (TEXT_MIMES.has(contentType)) {
@@ -157,14 +210,14 @@ export function ArtifactPreview({
               }
             }
             if (controller.signal.aborted) return;
-            setLoaded({ attempt, kind: "text", text, truncated });
+            setLoaded({ key: requestKey, kind: "text", text, truncated });
             return;
           }
-          setLoaded({ attempt, kind: "binary" });
+          setLoaded({ key: requestKey, kind: "binary" });
         } catch (cause: unknown) {
           if (!controller.signal.aborted)
             setLoaded({
-              attempt,
+              key: requestKey,
               error:
                 cause instanceof PreviewError ? cause.message : "暂时无法加载预览，请稍后重试。",
             });
@@ -175,7 +228,15 @@ export function ArtifactPreview({
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [artifact.id, artifact.mime_type, attempt, isAttachment, isDirectContent, isSandbox]);
+  }, [
+    artifact.id,
+    artifact.mime_type,
+    isAttachment,
+    isDirectContent,
+    isSandbox,
+    requestKey,
+    useSpreadsheetEndpoint,
+  ]);
 
   const subtitle = isAttachment
     ? `上传附件 · ${formatFileSize(artifact.bytes)}`
@@ -183,26 +244,32 @@ export function ArtifactPreview({
       ? `沙箱产出 · ${formatFileSize(artifact.bytes)}`
       : `文档预览 · v${artifact.version} · ${formatFileSize(artifact.bytes)}`;
   const barLabel = isAttachment
-    ? current?.kind === "image"
-      ? "上传图片预览 · 点击图片可放大"
-      : current?.kind === "text"
-        ? "上传数据/文本预览"
-        : current?.kind === "pdf"
-          ? "上传 PDF 预览"
-          : "会话上传附件 · 支持下载原文件"
-    : isSandbox
-      ? current?.kind === "image"
-        ? "沙箱图表预览 · 点击图片可放大"
+    ? current?.kind === "spreadsheet"
+      ? "上传 Excel 多工作表预览"
+      : current?.kind === "image"
+        ? "上传图片预览 · 点击图片可放大"
         : current?.kind === "text"
-          ? "沙箱数据/文本预览"
+          ? "上传数据/文本预览"
           : current?.kind === "pdf"
-            ? "PDF 预览"
-            : "沙箱产出文件 · 支持下载原文件"
-      : "PDF 预览 · 下载保留原文件格式";
+            ? "上传 PDF 预览"
+            : "会话上传附件 · 支持下载原文件"
+    : isSandbox
+      ? current?.kind === "spreadsheet"
+        ? "沙箱 Excel 多工作表预览"
+        : current?.kind === "image"
+          ? "沙箱图表预览 · 点击图片可放大"
+          : current?.kind === "text"
+            ? "沙箱数据/文本预览"
+            : current?.kind === "pdf"
+              ? "PDF 预览"
+              : "沙箱产出文件 · 支持下载原文件"
+      : current?.kind === "spreadsheet"
+        ? "Excel 表格预览 · 下载保留原文件格式"
+        : "PDF 预览 · 下载保留原文件格式";
 
   return (
     <section data-slot="artifact-preview" className="flex min-h-0 flex-1 flex-col">
-      <div className="border-border/70 flex min-h-11.5 shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5">
+      <div className="border-border/70 flex min-h-11.5 shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <Button
             variant="ghost"
@@ -225,6 +292,48 @@ export function ArtifactPreview({
         </div>
         <span className="sr-only">{barLabel}</span>
         <div className="flex shrink-0 items-center gap-1.5">
+          {canToggleSheetPdf && (
+            <div
+              data-slot="xlsx-view-toggle"
+              role="group"
+              aria-label="工作簿预览模式"
+              className="bg-muted inline-flex rounded-lg p-0.5"
+            >
+              <Button
+                type="button"
+                size="sm"
+                variant={xlsxMode === "sheet" ? "secondary" : "ghost"}
+                className="h-6 rounded-md px-2 text-xs shadow-none"
+                aria-pressed={xlsxMode === "sheet"}
+                onClick={() => setXlsxModeState({ artifactId: artifact.id, mode: "sheet" })}
+              >
+                表格视图
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={xlsxMode === "pdf" ? "secondary" : "ghost"}
+                className="h-6 rounded-md px-2 text-xs shadow-none"
+                aria-pressed={xlsxMode === "pdf"}
+                onClick={() => setXlsxModeState({ artifactId: artifact.id, mode: "pdf" })}
+              >
+                PDF 视图
+              </Button>
+            </div>
+          )}
+          {!isDirectContent && hasComposer && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-slot="artifact-preview-continue-edit"
+              className="h-7 shrink-0 gap-1 rounded-lg px-2.5 text-xs shadow-none"
+              onClick={() => prefillArtifactEditPrompt(aui, artifact)}
+            >
+              <PencilLineIcon className="size-3.5" aria-hidden="true" />
+              继续修改
+            </Button>
+          )}
           {pdfDownloadPath && (
             <Button
               variant="ghost"
@@ -278,6 +387,8 @@ export function ArtifactPreview({
           />
           正在加载文档预览…
         </p>
+      ) : current.kind === "spreadsheet" && current.spreadsheet ? (
+        <SpreadsheetPreview data={current.spreadsheet} />
       ) : current.kind === "pdf" && current.url ? (
         <div aria-label={`文档预览：${artifact.filename}`} className="min-h-0 flex-1">
           <ReaderBoundary>

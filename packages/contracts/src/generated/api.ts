@@ -1414,6 +1414,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/artifacts/{artifact_id}/spreadsheet": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Spreadsheet Preview */
+    get: operations["spreadsheet_preview_api_v1_artifacts__artifact_id__spreadsheet_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/artifacts/{artifact_id}/thumbnail": {
     parameters: {
       query?: never;
@@ -1542,6 +1559,23 @@ export interface paths {
     };
     /** Download Attachment */
     get: operations["download_attachment_api_v1_attachments__attachment_id__download_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/attachments/{attachment_id}/spreadsheet": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Attachment Spreadsheet Preview */
+    get: operations["attachment_spreadsheet_preview_api_v1_attachments__attachment_id__spreadsheet_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -2115,6 +2149,23 @@ export interface paths {
     };
     /** Download Sandbox File */
     get: operations["download_sandbox_file_api_v1_sandbox_files__file_id__download_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sandbox/files/{file_id}/spreadsheet": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Spreadsheet Sandbox File */
+    get: operations["spreadsheet_sandbox_file_api_v1_sandbox_files__file_id__spreadsheet_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -6068,6 +6119,88 @@ export interface components {
        * Format: date-time
        */
       updated_at: string;
+    };
+    /** SpreadsheetCellView */
+    SpreadsheetCellView: {
+      /**
+       * Align
+       * @default left
+       * @enum {string}
+       */
+      align?: "left" | "center" | "right";
+      /**
+       * Col Span
+       * @default 1
+       */
+      col_span?: number;
+      /** Formula */
+      formula?: string | null;
+      /**
+       * Hidden
+       * @default false
+       */
+      hidden?: boolean;
+      /**
+       * Is Error
+       * @default false
+       */
+      is_error?: boolean;
+      /**
+       * Row Span
+       * @default 1
+       */
+      row_span?: number;
+      /**
+       * Value
+       * @default
+       */
+      value?: string;
+    };
+    /** SpreadsheetPreviewView */
+    SpreadsheetPreviewView: {
+      /** Filename */
+      filename: string;
+      /** Sheet Count */
+      sheet_count: number;
+      /** Sheets */
+      sheets: components["schemas"]["SpreadsheetSheetView"][];
+      /**
+       * Sheets Truncated
+       * @default false
+       */
+      sheets_truncated?: boolean;
+    };
+    /** SpreadsheetRowView */
+    SpreadsheetRowView: {
+      /** Cells */
+      cells: components["schemas"]["SpreadsheetCellView"][];
+      /** Row Number */
+      row_number: number;
+    };
+    /** SpreadsheetSheetView */
+    SpreadsheetSheetView: {
+      /**
+       * Cols Truncated
+       * @default false
+       */
+      cols_truncated?: boolean;
+      /** Columns */
+      columns: string[];
+      /** Index */
+      index: number;
+      /** Name */
+      name: string;
+      /** Rows */
+      rows: components["schemas"]["SpreadsheetRowView"][];
+      /**
+       * Rows Truncated
+       * @default false
+       */
+      rows_truncated?: boolean;
+      /** Total Cols */
+      total_cols: number;
+      /** Total Rows */
+      total_rows: number;
     };
     /** StarterPrompt */
     StarterPrompt: {
@@ -18941,6 +19074,109 @@ export interface operations {
       };
     };
   };
+  spreadsheet_preview_api_v1_artifacts__artifact_id__spreadsheet_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        artifact_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SpreadsheetPreviewView"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
   thumbnail_api_v1_artifacts__artifact_id__thumbnail_get: {
     parameters: {
       query?: never;
@@ -19684,6 +19920,109 @@ export interface operations {
         };
         content: {
           "application/json": unknown;
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  attachment_spreadsheet_preview_api_v1_attachments__attachment_id__spreadsheet_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        attachment_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SpreadsheetPreviewView"];
         };
       };
       /** @description Bad Request */
@@ -23829,6 +24168,109 @@ export interface operations {
         };
         content: {
           "application/json": unknown;
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  spreadsheet_sandbox_file_api_v1_sandbox_files__file_id__spreadsheet_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        file_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SpreadsheetPreviewView"];
         };
       };
       /** @description Bad Request */

@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, StreamingResponse
 
@@ -16,6 +16,7 @@ from eap_api.control_db import fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.identity import Principal
 from eap_api.identity_auth import PrincipalDep, get_principal
+from eap_api.spreadsheet_preview import SpreadsheetPreviewView, build_spreadsheet_preview
 
 router = APIRouter(prefix="/api/v1/artifacts", tags=["artifacts"])
 
@@ -199,6 +200,22 @@ async def download_pdf(
 @router.get("/{artifact_id}/preview")
 async def preview(artifact_id: UUID, request: Request, principal: PrincipalDep) -> FileResponse:
     return await file_response(str(artifact_id), "preview", request, principal)
+
+
+@router.get("/{artifact_id}/spreadsheet", response_model=SpreadsheetPreviewView)
+async def spreadsheet_preview(
+    artifact_id: UUID, request: Request, response: Response, principal: PrincipalDep
+) -> SpreadsheetPreviewView:
+    svc = service(request)
+    row = await svc.artifact(str(artifact_id), principal)
+    if row["format"] != "xlsx":
+        raise ControlError(
+            415, "spreadsheet_preview_unsupported", "仅 Excel 工作簿支持表格视图预览。"
+        )
+    path = svc.storage.file(str(artifact_id), "result.xlsx")
+    data = await asyncio.to_thread(path.read_bytes)
+    response.headers["Cache-Control"] = "no-store"
+    return await asyncio.to_thread(build_spreadsheet_preview, data, str(row["filename"]))
 
 
 @router.get("/{artifact_id}/thumbnail")

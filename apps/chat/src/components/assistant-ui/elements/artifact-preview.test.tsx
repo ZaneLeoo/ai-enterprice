@@ -104,4 +104,45 @@ describe("ArtifactPreview PDF download", () => {
       `href="https://eap.test/api/v1/sandbox/files/${sandboxFile.id}/download"`,
     );
   });
+
+  it("renders sheet/PDF toggle for generated xlsx artifacts but not for docx or attachment/sandbox xlsx", () => {
+    const xlsxArtifact: GeneratedArtifact = {
+      ...OFFICE_ARTIFACT,
+      id: "55555555-5555-4555-8555-555555555555",
+      filename: "季度预算汇总.xlsx",
+      mime_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      source: "artifact",
+    };
+    const xlsxHtml = renderToStaticMarkup(
+      <ArtifactPreview artifact={xlsxArtifact} onClose={vi.fn()} onPosition={vi.fn()} />,
+    );
+    expect(xlsxHtml).toContain('data-slot="xlsx-view-toggle"');
+    expect(xlsxHtml).toContain("表格视图");
+    expect(xlsxHtml).toContain("PDF 视图");
+
+    const docxHtml = renderToStaticMarkup(
+      <ArtifactPreview artifact={OFFICE_ARTIFACT} onClose={vi.fn()} onPosition={vi.fn()} />,
+    );
+    expect(docxHtml).not.toContain('data-slot="xlsx-view-toggle"');
+
+    const attachmentXlsx: GeneratedArtifact = {
+      ...xlsxArtifact,
+      id: "66666666-6666-4666-8666-666666666666",
+      source: "attachment",
+    };
+    const attachmentHtml = renderToStaticMarkup(
+      <ArtifactPreview artifact={attachmentXlsx} onClose={vi.fn()} onPosition={vi.fn()} />,
+    );
+    expect(attachmentHtml).not.toContain('data-slot="xlsx-view-toggle"');
+
+    const sandboxXlsx: GeneratedArtifact = {
+      ...xlsxArtifact,
+      id: "77777777-7777-4777-8777-777777777777",
+      source: "sandbox",
+    };
+    const sandboxHtml = renderToStaticMarkup(
+      <ArtifactPreview artifact={sandboxXlsx} onClose={vi.fn()} onPosition={vi.fn()} />,
+    );
+    expect(sandboxHtml).not.toContain('data-slot="xlsx-view-toggle"');
+  });
 });
