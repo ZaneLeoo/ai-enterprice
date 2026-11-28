@@ -47,6 +47,15 @@ router = APIRouter(
 )
 
 
+class KnowledgeSourceBox(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    page: int = Field(ge=1, le=10000)
+    x0: float = Field(ge=0.0, le=1.0)
+    y0: float = Field(ge=0.0, le=1.0)
+    x1: float = Field(ge=0.0, le=1.0)
+    y1: float = Field(ge=0.0, le=1.0)
+
+
 class DraftChunk(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
@@ -55,6 +64,9 @@ class DraftChunk(BaseModel):
     element_ids: list[str] = Field(default_factory=list, max_length=1000)
     pages: list[int] = Field(default_factory=lambda: list[int](), max_length=2000)
     asset_ids: list[str] = Field(default_factory=list, max_length=1000)
+    positions: list[KnowledgeSourceBox] = Field(
+        default_factory=lambda: list[KnowledgeSourceBox](), max_length=200
+    )
     heading: str = Field(default="", max_length=1000)
     enabled: bool = True
 

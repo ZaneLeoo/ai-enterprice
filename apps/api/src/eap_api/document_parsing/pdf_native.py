@@ -77,9 +77,30 @@ class _PageItem:
     x0: float
     kind: str  # "heading" | "text" | "table" | "image"
     content: str
+    x1: float = 0.0
     rows: list[list[str]] | None = None
     asset_id: str | None = None
     caption: str | None = None
+
+
+def _normalize_pdf_bbox(
+    page_no: int,
+    x0: float,
+    top: float,
+    x1: float,
+    bottom: float,
+    page_w: float,
+    page_h: float,
+) -> dict[str, Any] | None:
+    if page_w <= 0 or page_h <= 0:
+        return None
+    nx0 = round(max(0.0, min(1.0, min(x0, x1) / page_w)), 4)
+    ny0 = round(max(0.0, min(1.0, min(top, bottom) / page_h)), 4)
+    nx1 = round(max(0.0, min(1.0, max(x0, x1) / page_w)), 4)
+    ny1 = round(max(0.0, min(1.0, max(top, bottom) / page_h)), 4)
+    if nx1 - nx0 < 0.004 or ny1 - ny0 < 0.003:
+        return None
+    return {"page": page_no, "x0": nx0, "y0": ny0, "x1": nx1, "y1": ny1}
 
 
 def _clean_cell_text(raw: str) -> str:
@@ -318,6 +339,7 @@ def _group_lines_to_items(
                 top=para_lines[0].top,
                 bottom=para_lines[-1].bottom,
                 x0=min(seg.x0 for seg in para_lines),
+                x1=max(seg.x1 for seg in para_lines),
                 kind="text",
                 content=merged,
             )
@@ -356,12 +378,14 @@ def _group_lines_to_items(
                         prev_item.content = f"{heading_prefix}{prev_body} {heading_text}".strip()
                     prev_item.bottom = max(prev_item.bottom, line.bottom)
                     prev_item.x0 = min(prev_item.x0, line.x0)
+                    prev_item.x1 = max(prev_item.x1, line.x1)
                     continue
             items.append(
                 _PageItem(
                     top=line.top,
                     bottom=line.bottom,
                     x0=line.x0,
+                    x1=line.x1,
                     kind="heading",
                     content=f"{heading_prefix}{heading_text}",
                 )
@@ -619,6 +643,7 @@ class PdfNativeParser:
                                 top=bbox[1],
                                 bottom=bbox[3],
                                 x0=bbox[0],
+                                x1=bbox[2],
                                 kind="table",
                                 content=markdown_table(rows),
                                 rows=rows,
@@ -704,6 +729,7 @@ class PdfNativeParser:
                                         top=top,
                                         bottom=bottom,
                                         x0=x0,
+                                        x1=x1,
                                         kind="image",
                                         content=caption or "文档图片",
                                         asset_id=asset_id,
@@ -714,6 +740,10 @@ class PdfNativeParser:
                     page_items.sort(key=lambda item: (item.top, item.x0))
                     first_item_on_page = True
                     for item in page_items:
+                        item_pos = _normalize_pdf_bbox(
+                            page_no, item.x0, item.top, item.x1, item.bottom, page_w, page_h
+                        )
+                        item_positions = [item_pos] if item_pos is not None else []
                         if item.kind == "heading":
                             heading = item.content
                             elements.append(
@@ -723,7 +753,7 @@ class PdfNativeParser:
                                     content=item.content,
                                     pages=[page_no],
                                     heading=heading,
-                                    positions=[],
+                                    positions=item_positions,
                                 )
                             )
                             element_counter += 1
@@ -748,6 +778,8 @@ class PdfNativeParser:
                                 elements[-1].rows = merged_rows
                                 elements[-1].content = markdown_table(merged_rows)
                                 elements[-1].pages = sorted(set(elements[-1].pages + [page_no]))
+                                if item_pos is not None:
+                                    elements[-1].positions = [*elements[-1].positions, item_pos]
                                 last_element_page = page_no
                                 first_item_on_page = False
                                 continue
@@ -761,7 +793,7 @@ class PdfNativeParser:
                                     pages=[page_no],
                                     heading=heading,
                                     rows=item.rows,
-                                    positions=[],
+                                    positions=item_positions,
                                 )
                             )
                         elif item.kind == "image" and item.asset_id is not None:
@@ -774,7 +806,7 @@ class PdfNativeParser:
                                     heading=heading,
                                     asset_id=item.asset_id,
                                     caption=item.caption,
-                                    positions=[],
+                                    positions=item_positions,
                                 )
                             )
                         elif item.content.strip():
@@ -785,7 +817,7 @@ class PdfNativeParser:
                                     content=item.content,
                                     pages=[page_no],
                                     heading=heading,
-                                    positions=[],
+                                    positions=item_positions,
                                 )
                             )
                         else:

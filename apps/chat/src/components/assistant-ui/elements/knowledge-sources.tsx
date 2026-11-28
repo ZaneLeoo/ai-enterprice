@@ -18,6 +18,7 @@ import {
   ExternalLinkIcon,
   FileTextIcon,
   LoaderCircleIcon,
+  ScanSearchIcon,
   XIcon,
 } from "lucide-react";
 import { Sources } from "./sources.aui";
@@ -45,6 +46,7 @@ import {
 } from "../../../knowledgeSources";
 import { useCopyToClipboard } from "../../../hooks/use-copy-to-clipboard";
 import { useReferenceSidebar, peersFromParts, type PeerSourceItem } from "./workspace-context";
+import type { PdfHighlightBox } from "./pdf-reader";
 export { ReferenceSidebarProvider, useReferenceSidebar } from "./workspace-context";
 export { ReferenceInspectorSidebar, ReferenceSidebarHeaderToggle } from "./workspace-panel";
 export type { PeerSourceItem } from "./workspace-context";
@@ -84,11 +86,13 @@ function KnowledgeOriginalPdfPreview({
   originalPath,
   filename,
   targetPage,
+  highlights,
   onFallbackToChunk,
 }: {
   originalPath: string;
   filename: string;
   targetPage: number;
+  highlights?: readonly PdfHighlightBox[] | undefined;
   onFallbackToChunk: () => void;
 }) {
   const [attempt, setAttempt] = useState(0);
@@ -208,6 +212,7 @@ function KnowledgeOriginalPdfPreview({
           <PdfReader
             url={current.url}
             targetPage={Math.max(0, targetPage - 1)}
+            highlights={highlights}
             onPosition={NOOP_PDF_POSITION}
           />
         </Suspense>
@@ -237,6 +242,7 @@ export function KnowledgeSourceContent({
   } | null>(null);
   const [viewMode, setViewMode] = useState<"pdf" | "chunk">("pdf");
   const [selectedPage, setSelectedPage] = useState<number | null>(null);
+  const [showHighlights, setShowHighlights] = useState(true);
   const { isCopied, copyToClipboard } = useCopyToClipboard();
   const container = useRef<HTMLDivElement>(null);
   const detail = loaded?.attempt === attempt ? loaded.detail : undefined;
@@ -246,6 +252,8 @@ export function KnowledgeSourceContent({
   const canPreviewPdf = Boolean(originalPath && detail && isPdfKnowledgeSource(detail));
   const effectiveMode = canPreviewPdf ? viewMode : "chunk";
   const activePage = selectedPage ?? detail?.pages?.[0] ?? 1;
+  const sourcePositions: readonly PdfHighlightBox[] = detail?.positions ?? [];
+  const activePageHighlights = sourcePositions.filter((box) => box.page === activePage);
   useEffect(() => {
     const scroller = container.current?.parentElement;
     if (!detail || !scroller) return;
@@ -391,6 +399,22 @@ export function KnowledgeSourceContent({
                   </span>
                 );
               })}
+              {canPreviewPdf && sourcePositions.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={showHighlights ? "secondary" : "ghost"}
+                  data-slot="knowledge-highlight-toggle"
+                  className="ms-auto h-6 gap-1 px-2 text-xs shadow-none"
+                  aria-pressed={showHighlights}
+                  onClick={() => setShowHighlights((prev) => !prev)}
+                >
+                  <ScanSearchIcon className="size-3.5" aria-hidden="true" />
+                  {showHighlights
+                    ? `定位框 (${activePageHighlights.length || sourcePositions.length})`
+                    : "显示定位框"}
+                </Button>
+              )}
             </div>
           ) : null}
           {effectiveMode === "pdf" && originalPath ? (
@@ -398,6 +422,7 @@ export function KnowledgeSourceContent({
               originalPath={originalPath}
               filename={detail.original_filename}
               targetPage={activePage}
+              highlights={showHighlights ? sourcePositions : undefined}
               onFallbackToChunk={() => setViewMode("chunk")}
             />
           ) : (

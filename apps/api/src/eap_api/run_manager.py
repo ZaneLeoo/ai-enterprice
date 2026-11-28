@@ -41,6 +41,7 @@ from eap_api.identity import Principal, resolve_principal
 from eap_api.interaction_contract import QuestionAnswer
 from eap_api.knowledge_context import runtime_ticket
 from eap_api.knowledge_contract import KNOWLEDGE_GUIDANCE, KNOWLEDGE_TOOL_ID
+from eap_api.knowledge_vision_context import collect_knowledge_vision_images
 from eap_api.mcp_catalog import McpUserContext
 from eap_api.mcp_policy import check_mcp_scope
 from eap_api.memory_service import MemoryService
@@ -473,6 +474,26 @@ class RunManager:
                         + "\n"
                         + KNOWLEDGE_GUIDANCE
                     )
+                seen_knowledge_assets: set[str] = set()
+
+                async def record_knowledge_images(summary_json: str) -> None:
+                    budget = 4 - len(pending_images)
+                    if budget <= 0:
+                        return
+                    loaded = await collect_knowledge_vision_images(
+                        self.store,
+                        identity,
+                        summary_json,
+                        seen_urls=seen_knowledge_assets,
+                        max_images=min(3, budget),
+                    )
+                    for label, data_url in loaded:
+                        if len(pending_images) < 4:
+                            pending_images.append((label, data_url))
+
+                enable_kb_vision = bool(
+                    model.vision is True and any(ref.id == KNOWLEDGE_TOOL_ID for ref in refs)
+                )
                 runtime = AgentRuntime(
                     model,
                     limits,
@@ -488,6 +509,7 @@ class RunManager:
                     if not resume and any(tool.name == "write_todos" for tool in tools)
                     else None,
                     pending_images=pending_images,
+                    on_knowledge_sources=record_knowledge_images if enable_kb_vision else None,
                 )
                 history = await self.runs.history(
                     run["session_id"],

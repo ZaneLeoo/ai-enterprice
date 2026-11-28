@@ -66,7 +66,7 @@ from eap_api.interaction_contract import (
     GovernedTodoMiddleware,
     interaction_result,
 )
-from eap_api.knowledge_contract import knowledge_sources
+from eap_api.knowledge_contract import KNOWLEDGE_TOOL_NAME, knowledge_sources
 from eap_api.model_adapter import create_chat_model
 from eap_api.model_config import ModelSettings
 from eap_api.process_adapter import (
@@ -191,6 +191,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         ui_components: Sequence[dict[str, Any]] = (),
         tool_timeout: float = 15,
         pending_images: list[tuple[str, str]] | None = None,
+        on_knowledge_sources: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         tools = [
             tool
@@ -207,6 +208,7 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         self.failure_state = ToolFailureState()
         self.tool_timeout = tool_timeout
         self.pending_images = pending_images if pending_images is not None else []
+        self.on_knowledge_sources = on_knowledge_sources
         self.tool_metadata = {tool.name: tool.metadata or {} for tool in tools}
         self.tool_icons = {
             tool.name: (
@@ -271,9 +273,9 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
             blocks: list[str | dict[Any, Any]] = [
                 {
                     "type": "text",
-                    "text": "以下是刚读取的本地工作区图片（"
+                    "text": "以下是刚读取/检索到的关联原图（"
                     + "、".join(path for path, _ in images)
-                    + "），请直接观察图片内容并结合上下文回答用户。",
+                    + "），请仔细核对图中的文字、数值、部件标识或连线细节，并结合上下文与资料片段准确回答用户。",
                 },
                 *({"type": "image_url", "image_url": {"url": url}} for _, url in images),
             ]
@@ -435,6 +437,13 @@ class AllowedToolsMiddleware(AgentMiddleware[Any, Any, Any]):
         )
         if sources:
             terminal["sources"] = sources
+        if (
+            not failed
+            and info["name"] == KNOWLEDGE_TOOL_NAME
+            and isinstance(summary, str)
+            and self.on_knowledge_sources is not None
+        ):
+            await self.on_knowledge_sources(summary)
         if not failed and info["name"] in WEB_TOOL_NAMES:
             previews = web_previews(str(info["name"]), summary)
             if previews:
@@ -540,6 +549,7 @@ class AgentRuntime:
         ui_components: Sequence[dict[str, Any]] = (),
         todos: list[Todo] | None = None,
         pending_images: list[tuple[str, str]] | None = None,
+        on_knowledge_sources: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         tools = [
             tool
@@ -635,6 +645,7 @@ class AgentRuntime:
             guard,
             ui_components=ui_components,
             pending_images=pending_images,
+            on_knowledge_sources=on_knowledge_sources,
         )
         self.graph = create_deep_agent(
             model=self.model,

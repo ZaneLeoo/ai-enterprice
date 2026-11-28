@@ -1633,4 +1633,19 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
 3. **Chat 原生电子表格预览与「继续修改」联动（`apps/chat/src/components/assistant-ui/elements/{spreadsheet-preview,artifact-preview,office-tool.aui}.tsx`）**：
    - 新增 `SpreadsheetPreview` 组件（工作表 Tab 切换、粘性列字母表头与行号列、合并跨度、`tabular-nums` 右对齐、公式角标提示、截断横幅）；Office `.xlsx` 产物支持顶栏 `表格视图 ↔ PDF 视图` 一键切换；
    - 在 `OfficeJobCard`（显式展示 `v1 / v2` 版本号）与 `ArtifactPreview` 顶栏新增「继续修改」按钮，通过 `aui.thread().composer()` 跨消息作用域精准预填主对话输入框。
-4. **验证与实机验收**：新增 `test_spreadsheet_preview.py`、`spreadsheet-preview.test.tsx` 并扩充 `test_artifacts.py`、`artifact-preview.test.tsx`；`pnpm check` 退出码 `0`（Vitest **177**、桌面 **7**、pytest **644**、Pyright strict 0 错）；重建 `eap-dev` 浏览器实测上传 `.xlsx` 附件多 Sheet 预览、生成 `.xlsx` 双视图切换、行内与预览栏「继续修改」回填主输入框及 `v1 → v2` 双工作表增量修改（`华东库存` 保留、`华南库存` 增行并重算跨表公式零报错）全部通过，0 JS 报错、0 HTTP 4xx/5xx；本条所在提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/spreadsheet_preview.py` 查询。
+4. **验证与实机验收**：新增 `test_spreadsheet_preview.py`、`spreadsheet-preview.test.tsx` 并扩充 `test_artifacts.py`、`artifact-preview.test.tsx`；`pnpm check` 退出码 `0`（Vitest **177**、桌面 **7**、pytest **644**、Pyright strict 0 错）；重建 `eap-dev` 浏览器实测上传 `.xlsx` 附件多 Sheet 预览、生成 `.xlsx` 双视图切换、行内与预览栏「继续修改」回填主输入框及 `v1 → v2` 双工作表增量修改（`华东库存` 保留、`华南库存` 增行并重算跨表公式零报错）全部通过，0 JS 报错、0 HTTP 4xx/5xx；提交为 `4b6ed61`。
+
+## IMP-145 知识库 PDF 引用原页坐标高亮框与命中附图按需 Vision 复核（`V2-A2`）
+
+2026-11-28，落地 V2 首批优先项 `V2-A2`，将知识库长文档引用核验从「跳到那页」升级为「原页精准指到那段/那表/那图」，并补齐复杂工程图命中时的多模态原图按需复核：
+
+1. **PDF 归一化坐标采集、同页合并与来源透传（`apps/api/src/eap_api/document_parsing/pdf_native.py` / `knowledge_{structure,workflow,permissions}.py`）**：
+   - 在 `pdf_native.py` 解析标题、正文段落、表格（含跨页延续表格各页分块 `bbox`）与内嵌图片时，记录基于页面宽高的归一化坐标 `{ page, x0, y0, x1, y1 }`（区间 `0..1`）；
+   - 在 `knowledge_structure.py` 新增 `merge_element_positions()`，在分块阶段自动合并同页纵向紧邻且横向对齐的连续文本坐标框，避免逐段碎框干扰阅读；
+   - 经知识库发布落库至 `knowledge_chunks.positions` 并由 `GET /api/v1/knowledge-bases/{kb}/sources/{doc}/{ordinal}` 安全透传（`packages/contracts` 同步更新），历史无坐标切片返回空数组零破坏回退。
+2. **Chat 右侧 PDF 预览视口同步高亮层（`apps/chat/src/components/assistant-ui/elements/{pdf-reader,knowledge-sources}.tsx`）**：
+   - 在 `PdfReader` 中通过 EmbedPDF `stage.pageRectToViewport()` 与 `stage.reveal(..., { rect, zoom: "keep", align: { y: 0.28 } })` 自动滚至高亮联合区域并实时渲染半透明定位框，监听相机缩放/平移与容器尺寸变化保持零漂移对齐；
+   - 在 `KnowledgeSourceContent` 顶栏新增 `定位框 (N)` 显隐切换按钮，切换引用片段或多页胶囊时同步刷新目标页与高亮框。
+3. **命中附图按需回传 Vision 二次复核（`apps/api/src/eap_api/{knowledge_vision_context,agent_runtime,run_manager}.py`）**：
+   - 当对话模型开启 `vision=True` 且 `knowledge_search` 命中切片含已发布授权原图 `asset_urls` 时，自动校验租户/知识库/文档发布授权，单次最多提取 Top 3 张附图（同一次 Run 内 `seen_urls` 去重，经 Pillow 归一化缩放为 `<=1280px` JPEG Data URL）随下一轮模型调用注入核验细节；纯文本模型或纯文本切片保持零额外延迟与开销。
+4. **验证与实机验收**：新增 `test_knowledge_pdf_highlights_and_vision.py`、`pdf-reader.test.ts` 并扩充 `test_document_parsing.py`；`pnpm check` 退出码 `0`（Vitest **178**、桌面 **7**、pytest **649**、Pyright strict 0 错）；重建 `eap-dev` 端到端实测真实手册（`苏州朗高270kW驱动电机维修保养手册`）图文/跨页切片 `#24` 与设备参数表切片 `#22` 原页定位框精准包裹目标图文与表格、显隐开关与引用切换正常，存量手册（`SCP30/35C6平衡重式叉车维修手册`）无坐标平滑回退，0 控制台报错、0 HTTP 4xx/5xx；本条所在提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/knowledge_vision_context.py` 查询。

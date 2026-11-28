@@ -3744,6 +3744,8 @@ export interface components {
       kind?: string;
       /** Pages */
       pages?: number[];
+      /** Positions */
+      positions?: components["schemas"]["KnowledgeSourceBox"][];
     };
     /** DraftContentEdit */
     DraftContentEdit: {
@@ -4552,6 +4554,19 @@ export interface components {
       /** Vector Score */
       vector_score?: number | null;
     };
+    /** KnowledgeSourceBox */
+    KnowledgeSourceBox: {
+      /** Page */
+      page: number;
+      /** X0 */
+      x0: number;
+      /** X1 */
+      x1: number;
+      /** Y0 */
+      y0: number;
+      /** Y1 */
+      y1: number;
+    };
     /** KnowledgeSourceDetail */
     KnowledgeSourceDetail: {
       /** Asset Urls */
@@ -4581,8 +4596,23 @@ export interface components {
       original_url?: string | null;
       /** Pages */
       pages?: number[];
+      /** Positions */
+      positions?: components["schemas"]["KnowledgeSourcePosition"][];
       /** Start Char */
       start_char: number;
+    };
+    /** KnowledgeSourcePosition */
+    KnowledgeSourcePosition: {
+      /** Page */
+      page: number;
+      /** X0 */
+      x0: number;
+      /** X1 */
+      x1: number;
+      /** Y0 */
+      y0: number;
+      /** Y1 */
+      y1: number;
     };
     /** MessageData */
     MessageData: {

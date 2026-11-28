@@ -4,7 +4,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from eap_api.config import get_settings
 from eap_api.control_db import Conn, fetch_all, fetch_one
@@ -12,6 +12,7 @@ from eap_api.control_errors import ControlError
 from eap_api.identity import Principal, resolve_principal
 from eap_api.identity_auth import PrincipalDep
 from eap_api.knowledge_retrieval import KnowledgeScope, visible_documents
+from eap_api.knowledge_structure import parse_stored_positions
 from eap_api.store import ChatStore
 from eap_api.store_dependencies import get_store
 
@@ -33,6 +34,15 @@ async def validate_knowledge_bindings(conn: Conn, tenant: str, base_ids: list[st
 public_router = APIRouter(prefix="/api/v1/knowledge-bases", tags=["knowledge"])
 
 
+class KnowledgeSourcePosition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    page: int = Field(ge=1, le=10000)
+    x0: float = Field(ge=0.0, le=1.0)
+    y0: float = Field(ge=0.0, le=1.0)
+    x1: float = Field(ge=0.0, le=1.0)
+    y1: float = Field(ge=0.0, le=1.0)
+
+
 class KnowledgeSourceDetail(BaseModel):
     document_id: str
     document_title: str
@@ -47,6 +57,9 @@ class KnowledgeSourceDetail(BaseModel):
     kind: str = "text"
     asset_urls: list[str] = Field(default_factory=lambda: list[str]())
     original_url: str | None = None
+    positions: list[KnowledgeSourcePosition] = Field(
+        default_factory=lambda: list[KnowledgeSourcePosition]()
+    )
 
 
 @public_router.get("")
@@ -112,6 +125,7 @@ async def get_source(
         kind=metadata.get("kind", "text"),
         asset_urls=[document_path + "/assets/" + asset for asset in metadata.get("asset_ids", [])],
         original_url=document_path + "/original" if metadata else None,
+        positions=parse_stored_positions(metadata.get("positions")),
     )
     return KnowledgeSourceDetail.model_validate(row)
 

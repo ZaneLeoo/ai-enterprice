@@ -401,7 +401,16 @@ def test_pdf_native_parser_electronic_and_scanned_coverage(tmp_path: Path) -> No
     assert res.page_count == 1
     assert res.elements
     assert all(el.pages == [1] for el in res.elements)
-    assert all(el.positions == [] for el in res.elements)
+    assert all(
+        el.positions
+        and all(
+            pos["page"] == 1
+            and 0.0 <= pos["x0"] < pos["x1"] <= 1.0
+            and 0.0 <= pos["y0"] < pos["y1"] <= 1.0
+            for pos in el.positions
+        )
+        for el in res.elements
+    )
     assert any(el.kind == "text" and "Electronic PDF document" in el.content for el in res.elements)
     assert any(el.kind == "image" and el.asset_id == "image-1" for el in res.elements)
     assert (electronic_dest / "image-1.png").is_file()
