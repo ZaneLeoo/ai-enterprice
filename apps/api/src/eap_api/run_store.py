@@ -19,6 +19,13 @@ from eap_api.business_data_contract import (
     business_data_result,
     has_business_data_component,
 )
+from eap_api.business_detail_contract import (
+    TOOL_NAME as BUSINESS_DETAIL_TOOL_NAME,
+)
+from eap_api.business_detail_contract import (
+    business_detail_result,
+    has_business_detail_component,
+)
 from eap_api.chat_contract import run_event_adapter
 from eap_api.confirmation_contract import (
     TOOL_NAME as CONFIRMATION_TOOL_NAME,
@@ -180,6 +187,15 @@ def tool_event_data(kind: str, data: dict[str, Any]) -> dict[str, Any]:
     ):
         try:
             cleaned_data["result"] = business_data_result(result)
+        except ValueError:
+            pass
+    if (
+        kind == "tool.completed"
+        and data.get("name") == BUSINESS_DETAIL_TOOL_NAME
+        and has_business_detail_component(data.get("ui_components"))
+    ):
+        try:
+            cleaned_data["result"] = business_detail_result(result)
         except ValueError:
             pass
     return cleaned_data

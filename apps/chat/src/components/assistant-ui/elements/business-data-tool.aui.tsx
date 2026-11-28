@@ -1,6 +1,11 @@
 "use client";
 
-import { makeAssistantToolUI, type ToolCallMessagePartComponent } from "@assistant-ui/react";
+import {
+  makeAssistantToolUI,
+  useAui,
+  useAuiState,
+  type ToolCallMessagePartComponent,
+} from "@assistant-ui/react";
 import { z } from "zod";
 import { BusinessDataCard, type BusinessDataPayload } from "./business-data-card";
 import { ToolFallback } from "./tool-fallback.aui";
@@ -23,6 +28,13 @@ const dataColumnSchema = z.object({
   combine_under: z.string().trim().nullable().optional(),
 });
 
+const dataRowSelectionSchema = z.object({
+  id_column: z.string().regex(/^[A-Za-z0-9_.-]{1,48}$/),
+  action_label: z.string().trim().min(1).max(30),
+  prompt_template: z.string().max(300).nullable().optional(),
+  max_select: z.number().int().min(1).max(20).optional(),
+});
+
 export const businessDataPayloadSchema = z
   .object({
     title: z.string().trim().min(1).max(120),
@@ -31,6 +43,9 @@ export const businessDataPayloadSchema = z
     summary_metrics: z.array(dataMetricSchema).max(6).optional(),
     columns: z.array(dataColumnSchema).min(1).max(16),
     rows: z.array(z.record(z.string(), z.union([z.string(), z.number()]))).max(100),
+    drilldown_column: z.string().trim().nullable().optional(),
+    drilldown_prompt: z.string().max(240).nullable().optional(),
+    row_selection: dataRowSelectionSchema.nullable().optional(),
     scope_note: z.string().max(500).nullable().optional(),
     empty_message: z.string().max(200).nullable().optional(),
   })
@@ -148,12 +163,20 @@ export function isRenderableBusinessDataToolCall(part: {
 const BusinessDataToolRenderer: ToolCallMessagePartComponent<Record<string, unknown>, unknown> = (
   part,
 ) => {
+  const aui = useAui();
+  const isRunning = useAuiState((s) => s.thread.isRunning);
   const statusReady = part.status?.type === "complete" && !part.isError;
   const parsed = statusReady ? parseBusinessDataResult(part.result) : null;
   if (!parsed || !hasBusinessDataComponent(part.artifact)) {
     return <ToolFallback {...part} />;
   }
-  return <BusinessDataCard payload={parsed.data} />;
+  const handlePrompt = (prompt: string) => {
+    if (isRunning || !prompt.trim()) return;
+    if (aui.thread?.source != null) {
+      aui.thread().append(prompt.trim());
+    }
+  };
+  return <BusinessDataCard payload={parsed.data} disabled={isRunning} onPrompt={handlePrompt} />;
 };
 
 export const BusinessDataToolUI = makeAssistantToolUI<Record<string, unknown>, unknown>({

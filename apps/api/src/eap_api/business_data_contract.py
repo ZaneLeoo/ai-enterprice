@@ -30,7 +30,10 @@ BUSINESS_DATA_GUIDANCE = (
     "②最核心的 2–4 列设 priority='primary'（且不设 combine_under），可将 1–2 个辅助描述列通过 "
     "combine_under 挂在对应主列 key 下方作为精简主视图副行，实现零横向滚动一屏概览；"
     "其余核对字段设 priority='secondary' 供用户按需点击「展开完整 N 列」查看；"
-    "③筛选范围与计算口径填入 scope_note；无匹配数据时 rows 传 [] 并可填 empty_message。"
+    "③若列表含可下钻的单据号/主编号列，填 drilldown_column（指向该列 key）及可选 drilldown_prompt（占位符固定写 {value}），"
+    "用户点击单号即可一键查整单详情与上下游进度；"
+    "④若列表记录支持后续批量动作（如未审核单据可批量审核），可填 row_selection（id_column、action_label、prompt_template 占位符固定写 {values}）开启行复选框；"
+    "⑤筛选范围与计算口径填入 scope_note；无匹配数据时 rows 传 [] 并可填 empty_message。"
     "只展示已获授权查询返回的真实业务数据，不得编造记录。"
     "若需要绘制折线图、柱状图、面积图、饼图、时间线、步骤条或自由多组件看板，仍调用 present。"
 )
@@ -62,6 +65,21 @@ class DataColumn(BusinessDataModel):
         return cleaned or None
 
 
+class DataRowSelection(BusinessDataModel):
+    id_column: StrictStr = Field(pattern=r"^[A-Za-z0-9_.-]{1,48}$")
+    action_label: StrictStr = Field(min_length=1, max_length=30)
+    prompt_template: str | None = Field(default=None, max_length=300)
+    max_select: int = Field(default=20, ge=1, le=20, strict=True)
+
+    @field_validator("prompt_template")
+    @classmethod
+    def blank_prompt_to_none(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
 class BusinessDataCardInput(BusinessDataModel):
     title: StrictStr = Field(min_length=1, max_length=120)
     subtitle: str | None = Field(default=None, max_length=200)
@@ -69,10 +87,20 @@ class BusinessDataCardInput(BusinessDataModel):
     summary_metrics: list[DataMetric] = Field(default_factory=list[DataMetric], max_length=6)
     columns: list[DataColumn] = Field(min_length=1, max_length=16)
     rows: list[dict[str, StrictStr | StrictInt | StrictFloat]] = Field(default=..., max_length=100)
+    drilldown_column: StrictStr | None = None
+    drilldown_prompt: str | None = Field(default=None, max_length=240)
+    row_selection: DataRowSelection | None = None
     scope_note: str | None = Field(default=None, max_length=500)
     empty_message: str | None = Field(default=None, max_length=200)
 
-    @field_validator("subtitle", "entity_badge", "scope_note", "empty_message")
+    @field_validator(
+        "subtitle",
+        "entity_badge",
+        "drilldown_column",
+        "drilldown_prompt",
+        "scope_note",
+        "empty_message",
+    )
     @classmethod
     def blank_optional_to_none(cls, value: str | None) -> str | None:
         if value is None:
@@ -104,6 +132,12 @@ class BusinessDataCardInput(BusinessDataModel):
                     f"列 {col.key} 的 combine_under 必须指向独立主列（priority='primary' 且无 combine_under）"
                 )
         allowed_keys = set(keys)
+        if self.drilldown_column is not None and self.drilldown_column not in allowed_keys:
+            raise ValueError(f"drilldown_column 指定的列 {self.drilldown_column} 不存在")
+        if self.row_selection is not None and self.row_selection.id_column not in allowed_keys:
+            raise ValueError(
+                f"row_selection.id_column 指定的列 {self.row_selection.id_column} 不存在"
+            )
         for row in self.rows:
             unknown = set(row.keys()) - allowed_keys
             if unknown:
@@ -140,9 +174,22 @@ def _redact_text(value: str) -> str:
 def scrub_business_data_payload(raw: dict[str, Any]) -> dict[str, Any]:
     """Validate and redact sensitive strings before persisting or streaming data cards."""
     validated = BusinessDataCardInput.model_validate(raw).model_dump(mode="json")
-    for key in ("title", "subtitle", "entity_badge", "scope_note", "empty_message"):
+    for key in (
+        "title",
+        "subtitle",
+        "entity_badge",
+        "drilldown_prompt",
+        "scope_note",
+        "empty_message",
+    ):
         if isinstance(validated.get(key), str):
             validated[key] = _redact_text(validated[key])
+    row_sel = validated.get("row_selection")
+    if isinstance(row_sel, dict):
+        row_sel_dict = cast(dict[str, Any], row_sel)
+        row_sel_dict["action_label"] = _redact_text(str(row_sel_dict["action_label"]))
+        if isinstance(row_sel_dict.get("prompt_template"), str):
+            row_sel_dict["prompt_template"] = _redact_text(str(row_sel_dict["prompt_template"]))
     for metric in validated["summary_metrics"]:
         metric["label"] = _redact_text(metric["label"])
         metric["value"] = _redact_text(metric["value"])

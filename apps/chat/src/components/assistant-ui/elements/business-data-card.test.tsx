@@ -1,7 +1,10 @@
+import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   BusinessDataCard,
+  buildBatchSelectionPrompt,
+  buildDrilldownPrompt,
   getDataColumnCellClass,
   splitBusinessDataColumns,
   type BusinessDataPayload,
@@ -12,6 +15,167 @@ import {
   isRenderableBusinessDataToolCall,
   parseBusinessDataResult,
 } from "./business-data-tool.aui";
+
+type HostNode = {
+  kind: "host";
+  type: string;
+  props: Record<string, unknown>;
+  children: TreeNode[];
+};
+
+type TreeNode = HostNode | string;
+
+function renderInteractive<P extends Record<string, unknown>>(
+  Component: React.ComponentType<P>,
+  props: P,
+) {
+  const hookStore = new Map<string, unknown[]>();
+  const internals = (
+    React as unknown as {
+      __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: { H: unknown };
+    }
+  ).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+
+  function renderComponent<T extends Record<string, unknown>>(
+    fn: (p: T) => React.ReactNode,
+    p: T,
+    path: string,
+  ): React.ReactNode {
+    let states = hookStore.get(path);
+    if (!states) {
+      states = [];
+      hookStore.set(path, states);
+    }
+    let idx = 0;
+    const prevH = internals.H;
+    internals.H = {
+      useState: <S,>(init: S | (() => S)) => {
+        const slot = idx++;
+        if (slot >= states.length) {
+          states[slot] = typeof init === "function" ? (init as () => S)() : init;
+        }
+        const setState = (next: S | ((prev: S) => S)) => {
+          const prevVal = states[slot] as S;
+          states[slot] = typeof next === "function" ? (next as (prev: S) => S)(prevVal) : next;
+        };
+        return [states[slot] as S, setState];
+      },
+      useRef: <TVal,>(init: TVal) => {
+        const slot = idx++;
+        if (slot >= states.length) states[slot] = { current: init };
+        return states[slot] as { current: TVal };
+      },
+      useMemo: <TVal,>(factory: () => TVal, deps?: unknown[]) => {
+        const slot = idx++;
+        const cached = states[slot] as { value: TVal; deps?: unknown[] | undefined } | undefined;
+        const same =
+          cached &&
+          deps &&
+          cached.deps &&
+          deps.length === cached.deps.length &&
+          deps.every((d, i) => Object.is(d, cached.deps![i]));
+        if (same) return cached.value;
+        const value = factory();
+        states[slot] = { value, deps };
+        return value;
+      },
+      useCallback: <TVal,>(fnVal: TVal, deps?: unknown[]) => {
+        const slot = idx++;
+        const cached = states[slot] as { value: TVal; deps?: unknown[] | undefined } | undefined;
+        const same =
+          cached &&
+          deps &&
+          cached.deps &&
+          deps.length === cached.deps.length &&
+          deps.every((d, i) => Object.is(d, cached.deps![i]));
+        if (same) return cached.value;
+        states[slot] = { value: fnVal, deps };
+        return fnVal;
+      },
+      useEffect: () => {},
+      useLayoutEffect: () => {},
+      useId: () => `:test-${path}-${idx++}:`,
+      useContext: (ctx: { _currentValue: unknown }) => ctx._currentValue,
+    };
+    try {
+      return fn(p);
+    } finally {
+      internals.H = prevH;
+    }
+  }
+
+  function expand(node: React.ReactNode, path: string): TreeNode[] {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (typeof node === "string" || typeof node === "number") return [String(node)];
+    if (Array.isArray(node)) {
+      return node.flatMap((child, i) => expand(child, `${path}.${i}`));
+    }
+    if (!React.isValidElement(node)) return [];
+    const el = node as React.ReactElement<Record<string, unknown>>;
+    if (el.type === React.Fragment) {
+      return expand(el.props.children as React.ReactNode, path);
+    }
+    if (typeof el.type === "function") {
+      const rendered = renderComponent(
+        el.type as (p: Record<string, unknown>) => React.ReactNode,
+        el.props,
+        path,
+      );
+      return expand(rendered, path);
+    }
+    if (typeof el.type === "object" && el.type !== null && "render" in el.type) {
+      const renderFn = (
+        el.type as { render: (p: Record<string, unknown>, r: null) => React.ReactNode }
+      ).render;
+      const rendered = renderComponent((p) => renderFn(p, null), el.props, path);
+      return expand(rendered, path);
+    }
+    if (typeof el.type === "string") {
+      const children = expand(el.props.children as React.ReactNode, path);
+      return [{ kind: "host", type: el.type, props: el.props, children }];
+    }
+    return [];
+  }
+
+  let roots: TreeNode[] = expand(React.createElement(Component, props), "root");
+  const rerender = () => {
+    roots = expand(React.createElement(Component, props), "root");
+  };
+
+  function findAll(predicate: (node: HostNode) => boolean): HostNode[] {
+    const out: HostNode[] = [];
+    const visit = (nodes: TreeNode[]) => {
+      for (const n of nodes) {
+        if (typeof n === "string") continue;
+        if (predicate(n)) out.push(n);
+        visit(n.children);
+      }
+    };
+    visit(roots);
+    return out;
+  }
+
+  function textContent(nodes: TreeNode[] = roots): string {
+    return nodes.map((n) => (typeof n === "string" ? n : textContent(n.children))).join("");
+  }
+
+  function click(node: HostNode) {
+    if (node.props.disabled) return;
+    const handler = node.props.onClick as (() => void) | undefined;
+    handler?.();
+    rerender();
+  }
+
+  function toggleCheckbox(node: HostNode) {
+    if (node.props.disabled) return;
+    const handler = node.props.onChange as
+      ((event: { target: { checked: boolean } }) => void) | undefined;
+    handler?.({ target: { checked: !node.props.checked } });
+    rerender();
+  }
+
+  return { findAll, textContent, click, toggleCheckbox };
+}
 
 const SAMPLE_DATA: BusinessDataPayload = {
   title: "本月采购订单执行台账",
@@ -192,5 +356,92 @@ describe("BusinessDataCard", () => {
         result,
       }),
     ).toBe(false);
+  });
+
+  it("triggers onPrompt when clicking drilldown cells and supports row_selection batch action", () => {
+    const onPrompt = vi.fn();
+    const interactivePayload: BusinessDataPayload = {
+      ...SAMPLE_DATA,
+      drilldown_column: "order_no",
+      drilldown_prompt: "查询订单 {value} 的明细与入库进度",
+      row_selection: {
+        id_column: "order_no",
+        action_label: "批量审核",
+        prompt_template: "请批量审核采购订单：{values}",
+        max_select: 20,
+      },
+    };
+
+    const tree = renderInteractive(BusinessDataCard, {
+      payload: interactivePayload,
+      onPrompt,
+    });
+
+    // 1. Clicking drilldown cell fires formatted prompt.
+    const drilldowns = tree.findAll(
+      (n) => n.type === "button" && n.props["data-slot"] === "business-data-drilldown",
+    );
+    expect(drilldowns).toHaveLength(2);
+    tree.click(drilldowns[0]!);
+    expect(onPrompt).toHaveBeenNthCalledWith(
+      1,
+      buildDrilldownPrompt("PO-20261127-001", interactivePayload.drilldown_prompt),
+    );
+    expect(onPrompt).toHaveBeenNthCalledWith(1, "查询订单 PO-20261127-001 的明细与入库进度");
+
+    // 2. Checking 2 rows shows batch bar and submitting fires batch prompt then clears selection.
+    expect(tree.findAll((n) => n.props["data-slot"] === "business-data-batch-bar")).toHaveLength(0);
+
+    const checkboxes = tree.findAll(
+      (n) => n.type === "input" && n.props["data-slot"] === "business-data-row-checkbox",
+    );
+    expect(checkboxes).toHaveLength(2);
+    tree.toggleCheckbox(checkboxes[0]!);
+    tree.toggleCheckbox(
+      tree.findAll(
+        (n) => n.type === "input" && n.props["data-slot"] === "business-data-row-checkbox",
+      )[1]!,
+    );
+
+    const batchBar = tree.findAll((n) => n.props["data-slot"] === "business-data-batch-bar")[0]!;
+    expect(tree.textContent(batchBar.children)).toContain("已勾选 2 条记录");
+
+    const submitBtn = tree.findAll(
+      (n) => n.type === "button" && n.props["data-slot"] === "business-data-batch-submit",
+    )[0]!;
+    expect(tree.textContent(submitBtn.children)).toContain("批量审核（2）");
+
+    tree.click(submitBtn);
+    expect(onPrompt).toHaveBeenNthCalledWith(
+      2,
+      buildBatchSelectionPrompt(
+        ["PO-20261127-001", "PO-20261127-002"],
+        interactivePayload.row_selection!,
+      ),
+    );
+    expect(onPrompt).toHaveBeenNthCalledWith(
+      2,
+      "请批量审核采购订单：PO-20261127-001、PO-20261127-002",
+    );
+
+    // Selection is cleared after submitting.
+    expect(tree.findAll((n) => n.props["data-slot"] === "business-data-batch-bar")).toHaveLength(0);
+    const checkboxesAfter = tree.findAll(
+      (n) => n.type === "input" && n.props["data-slot"] === "business-data-row-checkbox",
+    );
+    expect(checkboxesAfter.every((cb) => cb.props.checked === false)).toBe(true);
+  });
+
+  it("normalizes custom single placeholders like {order_code} and {ids} in prompt builders", () => {
+    expect(buildDrilldownPrompt("CGDD-001", "查看单据 {order_code} 完整详情")).toBe(
+      "查看单据 CGDD-001 完整详情",
+    );
+    expect(
+      buildBatchSelectionPrompt(["CGDD-001", "CGDD-002"], {
+        id_column: "order_code",
+        action_label: "批量审核",
+        prompt_template: "请审核 {ids}",
+      }),
+    ).toBe("请审核 CGDD-001、CGDD-002");
   });
 });

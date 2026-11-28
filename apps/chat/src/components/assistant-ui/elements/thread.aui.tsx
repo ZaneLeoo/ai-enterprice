@@ -15,6 +15,7 @@ import { webSourceFromPart } from "../../../webSources";
 import { hostOf } from "../utils/href";
 import { formatElapsedZh } from "../utils/task";
 import { isRenderableBusinessDataToolCall } from "./business-data-tool.aui";
+import { isRenderableBusinessDetailToolCall } from "./business-detail-tool.aui";
 import { isRenderablePresentToolCall } from "./present-schema";
 import { isRenderableSandboxToolCall } from "./sandbox-tool.aui";
 import { officeJobId } from "./office-tool.aui";
@@ -870,7 +871,9 @@ const ActivityAssistantPartsView: FC<{
       const attention = !entry || entry.kind === "attention" || needsAttention(part);
       const isPresentTool =
         part.type === "tool-call" &&
-        (part.toolName === "present" || part.toolName === "present_business_data");
+        (part.toolName === "present" ||
+          part.toolName === "present_business_data" ||
+          part.toolName === "present_business_detail");
       const isTodoTool = part.type === "tool-call" && part.toolName === "write_todos";
       const isSandboxTool = part.type === "tool-call" && part.toolName === "run_python";
       const jobId = officeJobId(part);
@@ -881,6 +884,7 @@ const ActivityAssistantPartsView: FC<{
         !attention &&
         (isRenderablePresentToolCall(part) ||
           isRenderableBusinessDataToolCall(part) ||
+          isRenderableBusinessDetailToolCall(part) ||
           isRenderableSandboxToolCall(part) ||
           firstJobCard ||
           (isTodoTool && index === latestTodoIndex));

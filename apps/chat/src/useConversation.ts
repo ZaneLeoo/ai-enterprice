@@ -471,6 +471,7 @@ export function useConversation(
     confirmationId: string,
     decision: "confirmed" | "cancelled",
     comment = "",
+    selectedIndices?: number[],
   ): Promise<ConfirmationDecisionResponse> {
     const required = events.find(
       (event) =>
@@ -499,11 +500,21 @@ export function useConversation(
     if (confirmationSubmissions.current.has(confirmationId))
       throw new Error("确认操作正在提交，请稍候。");
     const cleanComment = comment.trim().slice(0, 500);
+    const normalizedSelected =
+      decision === "confirmed" && selectedIndices !== undefined
+        ? [...new Set(selectedIndices)].sort((a, b) => a - b)
+        : undefined;
     const body = {
       decision,
       comment: cleanComment,
+      ...(normalizedSelected !== undefined ? { selected_indices: normalizedSelected } : {}),
     } satisfies ConfirmationDecision;
-    const signature = JSON.stringify([confirmationId, decision, cleanComment]);
+    const signature = JSON.stringify([
+      confirmationId,
+      decision,
+      cleanComment,
+      normalizedSelected ?? null,
+    ]);
     let key = confirmationKeys.current.get(signature);
     if (!key) {
       key = crypto.randomUUID();

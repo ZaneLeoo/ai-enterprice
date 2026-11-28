@@ -335,6 +335,10 @@ function assistantParts(
           kind === "confirmation.completed" || kind === "confirmation.cancelled"
             ? (data.comment ?? previousConfirmation?.comment)
             : previousConfirmation?.comment;
+        const selectedIndices =
+          kind === "confirmation.completed" && Array.isArray(data.selected_indices)
+            ? data.selected_indices
+            : previousConfirmation?.selected_indices;
         const confirmation: ConfirmationRequest = {
           confirmation_id: data.confirmation_id!,
           run_id: run.id,
@@ -349,6 +353,7 @@ function assistantParts(
                   ? "inactive"
                   : "cancelled",
           ...(comment ? { comment } : {}),
+          ...(selectedIndices ? { selected_indices: selectedIndices } : {}),
         };
         return {
           type: "tool-call",

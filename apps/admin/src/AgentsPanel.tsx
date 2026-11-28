@@ -180,7 +180,8 @@ export function AgentsPanel({
         (ref: string) =>
           !ref.startsWith("assistant-ui:generative-ui@") &&
           !ref.startsWith("eap:business-action-card@") &&
-          !ref.startsWith("eap:business-data-card@"),
+          !ref.startsWith("eap:business-data-card@") &&
+          !ref.startsWith("eap:business-detail-card@"),
       ),
     );
 
@@ -215,6 +216,18 @@ export function AgentsPanel({
       );
       if (businessDataUi) {
         nextUi.add(`${businessDataUi.id}@${businessDataUi.current_version}`);
+      }
+    }
+
+    const hasBusinessDetailTool = currentTools.some((ref: string) =>
+      ref.startsWith("builtin:present_business_detail@"),
+    );
+    if (hasBusinessDetailTool) {
+      const businessDetailUi = data.uiComponents.find(
+        (c) => c.id === "eap:business-detail-card" && c.enabled && c.current_version !== null,
+      );
+      if (businessDetailUi) {
+        nextUi.add(`${businessDetailUi.id}@${businessDetailUi.current_version}`);
       }
     }
 
@@ -333,7 +346,8 @@ export function AgentsPanel({
       const hasGenerativeUi =
         t.id === "builtin:present" ||
         t.id === "builtin:confirm_action" ||
-        t.id === "builtin:present_business_data";
+        t.id === "builtin:present_business_data" ||
+        t.id === "builtin:present_business_detail";
       return {
         value,
         id: t.id,
@@ -355,10 +369,12 @@ export function AgentsPanel({
           t.id === "builtin:present"
             ? "调用后自动启用 Generative UI 组件词表，支持在对话中动态生成折线图、柱状图、数据表与结构化卡片。"
             : t.id === "builtin:confirm_action"
-              ? "调用后自动启用业务单据确认卡片，在执行受保护写操作前展示主子表明细并等待用户明确确认。"
+              ? "调用后自动启用业务单据确认卡片，支持单笔主子表及多单据批量合并勾选确认，严格绑定服务端写操作守卫。"
               : t.id === "builtin:present_business_data"
-                ? "调用后自动启用业务数据列表卡片，前置核心 KPI 汇总、精简主视图与完整核对列切换及统计口径说明。"
-                : `工具函数名：${t.name}`,
+                ? "调用后自动启用业务数据列表卡片，前置核心 KPI 汇总、精简主视图与完整核对列切换，支持点击单号下钻与行勾选批量触发。"
+                : t.id === "builtin:present_business_detail"
+                  ? "调用后自动启用业务单据详情穿透卡片，展示单据全表头、上下游执行进度节点、明细与关联单据穿透。"
+                  : `工具函数名：${t.name}`,
         icon: (
           <span
             style={{

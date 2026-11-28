@@ -205,6 +205,89 @@
 
 ---
 
+## 五、第二优先级（V2 Batch 2）立项定义：必要性与交付要求（2026-11-28 选定）
+
+负责人已选定 **路线一：`V2-A3` + `V2-C1`（顺手附带知识库 Embedding 故障关键词降级兜底）** 作为 V2 第二批（Batch 2）优先落地任务，把「AI×ERP 单据穿透与批量审核闭环」「管理后台成本/耗时/质量可视化」「知识库检索高可用兜底」一次补齐。
+
+---
+
+### 立项 3：`V2-A3` 自研业务卡片体系补全（单据详情穿透卡 + 多单据批量合并确认）
+
+#### 1. 做的必要性（为什么现在必须做？）
+
+1. **补齐 AI×ERP 交互最后一块拼图**：
+   - V1 与 Batch 1 已将办公表格、多模态知识库打磨到位，但 ERP 业务交互目前仅支持「查列表（`BusinessDataCard`）」和「单笔逐个确认（`BusinessActionCard`）」。业务员在列表看到采购订单号 `CGDD20261127004` 时，还必须手工复制单号再提问才能看整单明细与上下游到货/入库进度；想把 3 张待审单据一起审核，也不得不点 3 次确认卡片。
+2. **纯内部闭环、真库可立刻联调**：
+   - 现有 `dev-mcp` 24 个采购工具（列表查询、单据详情、审核写工具）全部就绪，无需等待外部 ERP 页面排期即可实现真实闭环演示与验收。
+
+#### 2. 核心交付范围与不做边界
+
+- **本次必做（In Scope）**：
+  1. **列表卡片支持「点击单号穿透」与「批量勾选触发」（`eap:business-data-card` v2）**：
+     - 严格零业务字段硬编码：`BusinessDataCardInput` 新增可选 `drilldown_column`（指定可点击下钻的列 key）与 `drilldown_prompt` 模板，点击该列单元格直接向当前对话发送单据详情查询；
+     - 新增可选 `row_selection` 配置（`id_column`、`action_label`、`prompt_template`），允许用户在列表中勾选多条记录并一键触发后续批量操作对话。
+  2. **新增通用「单据详情穿透卡」（`eap:business-detail-card` / `builtin:present_business_detail`）**：
+     - 严格遵循 `docs/generative-ui-standard.md`（A 骨架 + B 凭证细节、跨业务通用、零字段硬编码）：
+       - 顶栏：单据类型徽标 + 人类可读单号铭牌 + 当前状态胶囊 + 快捷追问按钮（`quick_actions`，最多 3 个）；
+       - **上下游执行进度节点条（`progress_steps`）**：支持 `completed / active / pending / blocked` 四态及进度副标题（如 `已到货 50%`、`待入库`、`3/3 行`）；
+       - 完整表头网格（`header_fields`）、主子表 / 一主多子表页签（`columns/rows` 或 `tables`）、虚线凭证汇总锚点（`footer_totals`）；
+       - **上下游关联单据芯片（`related_docs`）**：展示来源单/下游单号与状态，点击芯片继续穿透查看关联单据。
+  3. **升级「业务单据确认卡片」原生支持「多单据批量合并确认」（`eap:business-action-card` v3 / `builtin:confirm_action` + `action_confirmations` 扩展）**：
+     - `ConfirmActionInput` 新增可选 `batch_items`（批量核对条目，每条支持 `reference_id`、`title`、`summary`、`fields`、`target_tool`、`target_arguments`，上限 20 条）；服务端为每条独立计算 SHA-256 `target_args_hash` 并落库 `action_confirmations.target_bindings`（绝不向前端回显原始 `target_arguments`）；
+     - 卡片展示紧凑批量清单，支持用户**确认前取消勾选不想执行的单据**，提交时仅回传已勾选索引（`selected_indices`）；服务端**仅放行被用户勾选的条目**并按条原子单次核销（未勾选/参数篡改/重复执行一律 403/409 硬拦截）；
+     - 确认后基于同一 Run 后续配对写工具事件自动展示**逐笔执行进度与成功/失败回执**（如 `2/3 成功 · 1 执行中`、逐行 ✓/✗ 状态与耗时），100% 零破坏兼容全部历史单笔确认卡。
+  4. **Admin 双端强制同步（遵守 6 步规范）**：
+     - `AgentsPanel` 同步 `present_business_detail` 徽标与 `eap:business-detail-card` 依赖联动；
+     - `UiComponentsPanel` 同步升级 `business-action-card`（新增批量确认 4 态预览）、`business-data-card`（新增穿透与勾选预览）并新增 `business-detail-card` 实时渲染画布与模型 JSON 示例。
+- **明确不做（Non-goals）**：
+  - 不在前端直接绕过 Agent 直调远端 MCP（所有穿透查询与批量写操作仍严格走 Agent 运行时、权限复核与确认守卫）；
+  - 不为采购单/到货单写死专属组件，所有字段名与阶段节点全部数据驱动。
+
+#### 3. 量化交付与验收要求（Definition of Done）
+
+- [x] **列表穿透与详情卡闭环**：Chat 实测 `BusinessDataCard` 点击单据号触发详情查询并渲染 `BusinessDetailCard`（含上下游进度条、明细与关联单据芯片），点击关联单据芯片可继续穿透；
+- [x] **批量确认与安全红线**：Chat 实测 2–3 张单据合并确认（含取消勾选部分条目验证），服务端单测与实测确认未勾选条目 100% 拦截、已勾选条目逐笔核销且无重复执行，卡片实时呈现逐笔成功/失败回执且刷新持久化；
+- [x] **Admin 同步完整**：Admin `UiComponentsPanel` 完整展示 4 个组件（含 3 张自研卡片交互预览与 JSON），`AgentsPanel` 自动联动版本与工具依赖；
+- [x] **门禁与零报错**：补齐前后端单测，`pnpm check` 全绿，本地 `eap-dev` Chat + Admin 实机验收 0 JS 报错、0 HTTP 4xx/5xx（已完成，见 `IMP-146`）。
+
+---
+
+### 立项 4：`V2-C1` Admin 用量、耗时、估算成本与质量运营看板（附知识库 Embedding 降级兜底）
+
+#### 1. 做的必要性（为什么现在必须做？）
+
+1. **让管理层和客户 IT 算清投入产出账**：
+   - 平台已进入内部试用与客户交付窗口，目前管理后台只能看配置与单条点踩反馈，无法直观回答「近 7/30 天调用了多少次、哪些用户/部门/Agent 用得最多、消耗了多少 Token 和估算费用、平均首字延迟与 P95 耗时如何、哪些工具最容易报错」。
+2. **第一时间暴露上游故障并提升知识库可用性**：
+   - 此前硅基流动欠费 402 时，后台无异常趋势感知且知识库检索直接整条失败。本次同步补齐「真实 Token/TTFT 采集 + 工具失败排行 + 知识库 Embedding 上游异常自动降级关键词检索」，让运营可观测且核心检索不脆弱。
+
+#### 2. 核心交付范围与不做边界
+
+- **本次必做（In Scope）**：
+  1. **运行时 5 维 Token、缓存命中率、成本快照与 TTFT 轻量落库（Alembic `0054` + `agent_runtime.py` / `run_store.py` / `model_catalog.py`）**：
+     - 扩展 `model_catalog.py`（`models.dev` 唯一权威源），同步提取并缓存模型 4 项参考单价（`input` / `output` / `cache_read` / `cache_write`，USD / 百万 Token），不在后台模型表单新增冗余手工填价项；
+     - 在 `chat_runs` 增补可空遥测列（`input_tokens`、`cache_read_tokens`、`cache_write_tokens`、`output_tokens`、`reasoning_tokens`、`total_tokens`、`model_calls`、`ttft_ms`、`model_id`、`agent_id`、`estimated_cost_usd`、`cache_saved_usd`、`pricing_source`），开启 `stream_usage=True` 准确累计多步模型调用，Run 终态按当下 `models.dev` 费率锁价落库（未命中目录定价时标为 `unpriced`，仅统计 Token 不强算费用），零额外流式延迟、零破坏兼容历史 Run。
+  2. **Admin 只读「运营看板」面板（`admin_analytics.py` / `AnalyticsPanel.tsx`）**：
+     - 纯 Ant Design 官方组件组合，支持时间范围（近 7 天 / 30 天 / 90 天）、租户筛选与展示币种切换（`CNY` / `USD`，明确标注基于 `models.dev` 参考估算，非财务对账单）：
+       - 顶栏核心 KPI 卡：总对话轮次与成功率、活跃用户数、累计 Token 与估算成本（附未定价 Run 覆盖提示）、**Prompt 缓存命中率与缓存累计节省额**、思考 Token 占比、平均首字耗时 TTFT / P50 / P95 总耗时、回答好评率；
+       - 按日调用量 / Token / 失败次数趋势图（轻量 SVG / Ant Design 组件，零重型图表大包）；
+       - 按 **Agent 排行**（含各自缓存命中率）、**模型用量与成本排行**、**部门活跃排行**、**高频失败工具 Top 10**（含最近报错原因摘要）与 **近期点踩反馈快捷查看抽屉**。
+  3. **附带补丁：知识库 Embedding 故障优雅降级兜底（`knowledge_retrieval.py` / `embedding.py`）**：
+     - 当 `hybrid` / `semantic` 检索调用外部 `embed()` 遇到上游故障（402/429/5xx/超时，`embedding_unavailable`）且知识库存在已索引文档时，自动降级为 PostgreSQL 关键词/全文检索（`full_text`），在 `RetrievalDiagnostic.fallback_reason` 记录降级原因并在 `SearchResult.message` 中温和提示「向量检索服务暂时不可用，已自动切换为关键词检索」，不因单点 Embedding 故障让整条知识问答不可用。
+- **明确不做（Non-goals）**：
+  - 不在 Admin 模型管理中增加手工单价维护表单，统一以 `models.dev` 作为唯一参考单价来源；
+  - 不做实时硬性计费拦截、充值钱包或配额扣减（V2 阶段保持只读成本估算与透明展示）；
+  - 不引入 Prometheus/Grafana/ClickHouse 等重型监控组件，全部基于现有 PostgreSQL 索引高效聚合。
+
+#### 3. 量化交付与验收要求（Definition of Done）
+
+- [ ] **真实遥测与缓存指标落库验证**：新发起对话 Run 结束后，`chat_runs` 准确记录 5 维 Token（`input / cache_read / cache_write / output / reasoning`）、`model_calls`、`ttft_ms` 及基于 `models.dev` 的 `estimated_cost_usd` / `cache_saved_usd` 锁价快照，缓存命中率计算准确无重复计费；
+- [ ] **历史数据兼容与看板准确**：Admin「运营看板」加载历史数百条 Run 与最新 Run 聚合正常（7/30/90 天切换、Agent/模型/部门/失败工具排行与点踩详情抽屉全部正常，无 N+1 慢查询）；
+- [ ] **Embedding 故障降级实测**：单测与实机模拟 Embedding 返回 402/502 时，知识库检索自动降级走 PG 关键词召回返回有效来源并携带 `fallback_reason`，0 未捕获崩溃；
+- [ ] **全量门禁与实机验证**：补齐前后端单测，`pnpm check` 全绿，本地 `eap-dev` Admin 看板与 Chat 实测 0 控制台报错、0 HTTP 4xx/5xx。
+
+---
+
 ## 附录：早期 V2 规划中已提前交付归档清单（截至 `e330a73`）
 
 以下 15 项原登记于早期 V2 候选池的能力，已在 V1 封版前完成全栈实现、自动化门禁与本地实机验收，正式归档不再重复立项：

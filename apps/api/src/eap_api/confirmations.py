@@ -1,7 +1,7 @@
 """Owner-scoped business document confirmations backed by PostgreSQL and LangGraph interrupts."""
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 from langgraph.types import interrupt
@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 
 from eap_api.confirmation_contract import (
     ConfirmationDecision,
+    compute_batch_target_bindings,
     compute_target_binding,
     scrub_confirmation_payload,
 )
@@ -20,6 +21,37 @@ from eap_api.store import ChatStore, Identity, StoreError
 from eap_api.tool_hash import args_digest
 
 
+def _normalized_selected_indices(raw_selected: Any, total_items: int) -> list[int]:
+    if isinstance(raw_selected, list):
+        items = cast(list[Any], raw_selected)
+        return sorted({idx for idx in items if type(idx) is int and 0 <= idx < total_items})
+    return list(range(total_items))
+
+
+def _batch_items_from_row(row: dict[str, Any]) -> list[dict[str, Any]]:
+    raw_payload = row.get("payload")
+    if not isinstance(raw_payload, dict):
+        return []
+    payload = cast(dict[str, Any], raw_payload)
+    raw_items = payload.get("batch_items")
+    if not isinstance(raw_items, list):
+        return []
+    return [
+        cast(dict[str, Any], item) for item in cast(list[Any], raw_items) if isinstance(item, dict)
+    ]
+
+
+def _bindings_from_row(row: dict[str, Any]) -> list[dict[str, Any]] | None:
+    raw_bindings = row.get("target_bindings")
+    if not isinstance(raw_bindings, list):
+        return None
+    return [
+        cast(dict[str, Any], item)
+        for item in cast(list[Any], raw_bindings)
+        if isinstance(item, dict)
+    ]
+
+
 class ConfirmationService:
     def __init__(
         self, store: ChatStore, run_id: str, identity: Identity, ttl_seconds: int = 600
@@ -29,12 +61,14 @@ class ConfirmationService:
 
     async def request(self, call_id: str, raw_payload: dict[str, Any]) -> dict[str, Any]:
         target_tool_name, target_args_hash = compute_target_binding(raw_payload)
+        target_bindings = compute_batch_target_bindings(raw_payload)
         payload = scrub_confirmation_payload(raw_payload)
         fingerprint = args_digest(
             {
                 "payload": payload,
                 "target_tool_name": target_tool_name,
                 "target_args_hash": target_args_hash,
+                "target_bindings": target_bindings,
             }
         )
         async with self.store.pool.connection() as conn, conn.transaction():
@@ -55,8 +89,8 @@ class ConfirmationService:
                 row = await fetch_one(
                     conn,
                     "INSERT INTO action_confirmations(id,run_id,tenant_id,user_id,tool_call_id,args_hash,"
-                    "payload,target_tool_name,target_args_hash,status,expires_at) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,'pending',"
+                    "payload,target_tool_name,target_args_hash,target_bindings,status,expires_at) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'pending',"
                     "now()+%s*interval '1 second') RETURNING *",
                     (
                         str(uuid4()),
@@ -68,6 +102,7 @@ class ConfirmationService:
                         Jsonb(payload),
                         target_tool_name,
                         target_args_hash,
+                        Jsonb(target_bindings) if target_bindings is not None else None,
                         self.ttl_seconds,
                     ),
                 )
@@ -111,26 +146,85 @@ class ConfirmationService:
             await conn.execute(
                 "UPDATE action_confirmations SET consumed_at=now() WHERE id=%s", (row["id"],)
             )
-            return {
+            response_payload: dict[str, Any] = {
                 "confirmation_id": row["id"],
                 "run_id": self.run_id,
                 "status": current["status"],
                 "comment": current["comment"] or "",
             }
+            batch_items = _batch_items_from_row(current)
+            if batch_items and current["status"] == "confirmed":
+                selected = _normalized_selected_indices(
+                    current.get("selected_indices"), len(batch_items)
+                )
+                response_payload["selected_indices"] = selected
+                response_payload["approved_references"] = [
+                    str(
+                        batch_items[idx].get("reference_id") or batch_items[idx].get("title") or idx
+                    )
+                    for idx in selected
+                ]
+            return response_payload
 
     async def _diagnose_missing_write_confirmation(
         self, conn: Conn, tool_name: str, call_args_hash: str
     ) -> ControlError:
         rows = await fetch_all(
             conn,
-            "SELECT status, target_args_hash, expires_at, execution_consumed_at "
+            "SELECT status, target_tool_name, target_args_hash, target_bindings, "
+            "selected_indices, payload, expires_at, execution_consumed_at "
             "FROM action_confirmations "
-            "WHERE run_id=%s AND tenant_id=%s AND user_id=%s AND target_tool_name=%s "
+            "WHERE run_id=%s AND tenant_id=%s AND user_id=%s "
+            "AND (target_tool_name=%s OR target_bindings IS NOT NULL) "
             "ORDER BY COALESCE(decided_at, created_at) DESC",
             (self.run_id, self.identity.tenant_id, self.identity.user_id, tool_name),
         )
         now = datetime.now(UTC)
-        exact = [row for row in rows if row["target_args_hash"] == call_args_hash]
+
+        # Check batch bindings first for exact tool + args match diagnostics.
+        for row in rows:
+            bindings = _bindings_from_row(row)
+            if bindings is None:
+                continue
+            batch_items = _batch_items_from_row(row)
+            selected = set(
+                _normalized_selected_indices(row.get("selected_indices"), len(batch_items))
+            )
+            matched_bindings = [
+                b
+                for b in bindings
+                if b.get("target_tool_name") == tool_name
+                and b.get("target_args_hash") == call_args_hash
+            ]
+            if matched_bindings:
+                if row["status"] == "cancelled":
+                    return ControlError(
+                        403,
+                        "write_confirmation_cancelled",
+                        f"用户已取消对批量写入工具 {tool_name} 的确认，禁止执行该写入操作。",
+                    )
+                if row["status"] == "confirmed":
+                    if any(b.get("index") not in selected for b in matched_bindings):
+                        return ControlError(
+                            403,
+                            "write_confirmation_deselected",
+                            f"用户在批量确认中取消勾选了该单据，已禁止执行 {tool_name}。",
+                        )
+                    if all(b.get("consumed_at") is not None for b in matched_bindings):
+                        return ControlError(
+                            409,
+                            "write_confirmation_consumed",
+                            f"批量确认中该条 {tool_name} 凭据已执行核销，禁止重复写入。",
+                        )
+                    if row["expires_at"] <= now:
+                        return ControlError(
+                            409,
+                            "write_confirmation_expired",
+                            f"批量写入工具 {tool_name} 的确认凭据已过期，请重新发起确认。",
+                        )
+
+        single_rows = [row for row in rows if row.get("target_tool_name") == tool_name]
+        exact = [row for row in single_rows if row["target_args_hash"] == call_args_hash]
         if any(row["status"] == "cancelled" for row in exact):
             return ControlError(
                 403,
@@ -152,12 +246,20 @@ class ConfirmationService:
                 "write_confirmation_expired",
                 f"写入工具 {tool_name} 的确认凭据已过期，请重新调用 confirm_action 获取用户确认。",
             )
-        if any(
+        has_active_tool_mismatch = any(
             row["status"] == "confirmed"
             and row["execution_consumed_at"] is None
             and row["expires_at"] > now
+            and (
+                row.get("target_tool_name") == tool_name
+                or any(
+                    b.get("target_tool_name") == tool_name and b.get("consumed_at") is None
+                    for b in (_bindings_from_row(row) or [])
+                )
+            )
             for row in rows
-        ):
+        )
+        if has_active_tool_mismatch:
             return ControlError(
                 409,
                 "write_confirmation_args_mismatch",
@@ -190,6 +292,31 @@ class ConfirmationService:
             )
             if row is not None:
                 return str(row["id"])
+            batch_rows = await fetch_all(
+                conn,
+                "SELECT id, payload, target_bindings, selected_indices FROM action_confirmations "
+                "WHERE run_id=%s AND tenant_id=%s AND user_id=%s "
+                "AND status='confirmed' AND target_bindings IS NOT NULL "
+                "AND execution_consumed_at IS NULL AND expires_at > now() "
+                "ORDER BY decided_at DESC",
+                (self.run_id, self.identity.tenant_id, self.identity.user_id),
+            )
+            for batch in batch_rows:
+                bindings = _bindings_from_row(batch)
+                if bindings is None:
+                    continue
+                batch_items = _batch_items_from_row(batch)
+                selected = set(
+                    _normalized_selected_indices(batch.get("selected_indices"), len(batch_items))
+                )
+                for b in bindings:
+                    if (
+                        b.get("index") in selected
+                        and b.get("target_tool_name") == tool_name
+                        and b.get("target_args_hash") == call_args_hash
+                        and b.get("consumed_at") is None
+                    ):
+                        return f"{batch['id']}:{b['index']}"
             raise await self._diagnose_missing_write_confirmation(conn, tool_name, call_args_hash)
 
     async def consume_write_execution(self, tool_name: str, arguments: dict[str, Any]) -> str:
@@ -211,15 +338,59 @@ class ConfirmationService:
                     call_args_hash,
                 ),
             )
-            if row is None:
-                raise await self._diagnose_missing_write_confirmation(
-                    conn, tool_name, call_args_hash
+            if row is not None:
+                await conn.execute(
+                    "UPDATE action_confirmations SET execution_consumed_at=now() WHERE id=%s",
+                    (row["id"],),
                 )
-            await conn.execute(
-                "UPDATE action_confirmations SET execution_consumed_at=now() WHERE id=%s",
-                (row["id"],),
+                return str(row["id"])
+
+            batch_rows = await fetch_all(
+                conn,
+                "SELECT id, payload, target_bindings, selected_indices FROM action_confirmations "
+                "WHERE run_id=%s AND tenant_id=%s AND user_id=%s "
+                "AND status='confirmed' AND target_bindings IS NOT NULL "
+                "AND execution_consumed_at IS NULL AND expires_at > now() "
+                "ORDER BY decided_at DESC FOR UPDATE",
+                (self.run_id, self.identity.tenant_id, self.identity.user_id),
             )
-            return str(row["id"])
+            for batch in batch_rows:
+                raw_bindings = _bindings_from_row(batch)
+                if raw_bindings is None:
+                    continue
+                batch_items = _batch_items_from_row(batch)
+                selected = set(
+                    _normalized_selected_indices(batch.get("selected_indices"), len(batch_items))
+                )
+                updated_bindings: list[dict[str, Any]] = [dict(b) for b in raw_bindings]
+                matched_idx: int | None = None
+                for b in updated_bindings:
+                    raw_index = b.get("index")
+                    if (
+                        type(raw_index) is int
+                        and raw_index in selected
+                        and b.get("target_tool_name") == tool_name
+                        and b.get("target_args_hash") == call_args_hash
+                        and b.get("consumed_at") is None
+                    ):
+                        b["consumed_at"] = datetime.now(UTC).isoformat()
+                        matched_idx = raw_index
+                        break
+                if matched_idx is not None:
+                    all_selected_consumed = all(
+                        b.get("consumed_at") is not None
+                        for b in updated_bindings
+                        if b.get("index") in selected
+                    )
+                    await conn.execute(
+                        "UPDATE action_confirmations SET target_bindings=%s,"
+                        "execution_consumed_at=CASE WHEN %s THEN now() ELSE execution_consumed_at END "
+                        "WHERE id=%s",
+                        (Jsonb(updated_bindings), all_selected_consumed, batch["id"]),
+                    )
+                    return f"{batch['id']}:{matched_idx}"
+
+            raise await self._diagnose_missing_write_confirmation(conn, tool_name, call_args_hash)
 
 
 async def decide_confirmation(
@@ -230,7 +401,13 @@ async def decide_confirmation(
     key: str,
 ) -> dict[str, Any]:
     cleaned_comment = redact(payload.comment.strip()) if payload.comment else ""
-    fingerprint = args_digest({"decision": payload.decision, "comment": cleaned_comment})
+    fingerprint = args_digest(
+        {
+            "decision": payload.decision,
+            "comment": cleaned_comment,
+            "selected_indices": payload.selected_indices,
+        }
+    )
     async with store.pool.connection() as conn, conn.transaction():
         locator = await fetch_one(
             conn,
@@ -253,16 +430,41 @@ async def decide_confirmation(
                 "confirmation_id": confirmation_id,
                 "run_id": row["run_id"],
                 "status": payload.decision,
+                "selected_indices": row.get("selected_indices"),
             }
         if row["status"] == "expired" or row["expires_at"] <= datetime.now(UTC):
             raise ControlError(409, "confirmation_expired", "此次单据确认已过期，请重新发起。")
         if row["status"] != "pending" or run["status"] in TERMINAL or run["status"] == "cancelling":
             raise ControlError(409, "confirmation_already_resolved", "单据确认已处理或运行已结束。")
+
+        batch_items = _batch_items_from_row(row)
+        effective_selected: list[int] | None = None
+        if batch_items and payload.decision == "confirmed":
+            if payload.selected_indices is None:
+                effective_selected = list(range(len(batch_items)))
+            else:
+                if not payload.selected_indices:
+                    raise ControlError(
+                        422, "confirmation_selection_empty", "请至少勾选一条待确认单据。"
+                    )
+                if any(idx < 0 or idx >= len(batch_items) for idx in payload.selected_indices):
+                    raise ControlError(
+                        422, "confirmation_selection_invalid", "勾选的单据索引超出有效范围。"
+                    )
+                effective_selected = payload.selected_indices
+
         status = payload.decision
         await conn.execute(
-            "UPDATE action_confirmations SET status=%s,comment=%s,decision_key=%s,decision_hash=%s,"
-            "decided_at=now() WHERE id=%s",
-            (status, cleaned_comment, key, fingerprint, confirmation_id),
+            "UPDATE action_confirmations SET status=%s,comment=%s,selected_indices=%s,"
+            "decision_key=%s,decision_hash=%s,decided_at=now() WHERE id=%s",
+            (
+                status,
+                cleaned_comment,
+                Jsonb(effective_selected) if effective_selected is not None else None,
+                key,
+                fingerprint,
+                confirmation_id,
+            ),
         )
         event: dict[str, Any] = {
             "confirmation_id": confirmation_id,
@@ -271,6 +473,8 @@ async def decide_confirmation(
         }
         if cleaned_comment:
             event["comment"] = cleaned_comment
+        if effective_selected is not None:
+            event["selected_indices"] = effective_selected
         await record(
             conn,
             row["run_id"],
@@ -281,4 +485,5 @@ async def decide_confirmation(
             "confirmation_id": confirmation_id,
             "run_id": row["run_id"],
             "status": status,
+            "selected_indices": effective_selected,
         }

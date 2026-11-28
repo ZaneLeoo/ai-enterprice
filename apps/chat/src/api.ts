@@ -111,6 +111,7 @@ export type ConfirmationRequest = {
   payload: ConfirmActionInput;
   status: "pending" | "confirmed" | "cancelled" | "inactive";
   comment?: string | undefined;
+  selected_indices?: number[] | undefined;
 };
 export type GeneratedArtifact = {
   id: string;

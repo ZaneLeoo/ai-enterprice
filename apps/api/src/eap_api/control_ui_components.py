@@ -16,6 +16,12 @@ from eap_api.business_data_contract import (
 from eap_api.business_data_contract import (
     BusinessDataCardInput,
 )
+from eap_api.business_detail_contract import (
+    COMPONENT_ID as BUSINESS_DETAIL_COMPONENT_ID,
+)
+from eap_api.business_detail_contract import (
+    BusinessDetailCardInput,
+)
 from eap_api.confirmation_contract import (
     COMPONENT_ID as CONFIRMATION_COMPONENT_ID,
 )
@@ -184,12 +190,25 @@ COMPONENT_SEEDS: tuple[tuple[str, str, str, str, str, ComponentManifest], ...] =
         "business_data_card",
         "业务数据列表卡片",
         "eap",
-        "EAP 通用业务数据列表卡片组件，前置核心 KPI 汇总，默认展示零横向滚动精简主视图并支持展开完整核对列与统计口径说明。",
+        "EAP 通用业务数据列表卡片组件，前置核心 KPI 汇总，默认展示零横向滚动精简主视图，支持单号穿透查看详情、行勾选批量触发及展开完整核对列。",
         ComponentManifest(
             renderer_key="eap.business-data-card",
             source_package="@eap/ui-components",
             interactive=False,
             data_schema=BusinessDataCardInput.model_json_schema(),
+        ),
+    ),
+    (
+        BUSINESS_DETAIL_COMPONENT_ID,
+        "business_detail_card",
+        "业务单据详情卡片",
+        "eap",
+        "EAP 通用业务单据详情穿透卡片组件，展示单据完整表头、上下游进度节点条、多子表明细、财务汇总与可点击穿透的关联上下游单据。",
+        ComponentManifest(
+            renderer_key="eap.business-detail-card",
+            source_package="@eap/ui-components",
+            interactive=False,
+            data_schema=BusinessDetailCardInput.model_json_schema(),
         ),
     ),
 )

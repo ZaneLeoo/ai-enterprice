@@ -1,8 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon, Columns3Icon } from "lucide-react";
+import {
+  ArrowDownIcon,
+  ArrowUpDownIcon,
+  ArrowUpIcon,
+  ChevronRightIcon,
+  Columns3Icon,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Button } from "../../ui/button";
 
 export type BusinessDataMetric = {
   label: string;
@@ -18,6 +25,13 @@ export type BusinessDataColumn = {
   combine_under?: string | null | undefined;
 };
 
+export type BusinessDataRowSelection = {
+  id_column: string;
+  action_label: string;
+  prompt_template?: string | null | undefined;
+  max_select?: number | undefined;
+};
+
 export type BusinessDataPayload = {
   title: string;
   subtitle?: string | null | undefined;
@@ -25,6 +39,9 @@ export type BusinessDataPayload = {
   summary_metrics?: BusinessDataMetric[] | undefined;
   columns: BusinessDataColumn[];
   rows: Record<string, string | number>[];
+  drilldown_column?: string | null | undefined;
+  drilldown_prompt?: string | null | undefined;
+  row_selection?: BusinessDataRowSelection | null | undefined;
   scope_note?: string | null | undefined;
   empty_message?: string | null | undefined;
 };
@@ -149,12 +166,48 @@ function sortRows(
   });
 }
 
-export function BusinessDataCard({ payload }: { payload: BusinessDataPayload }) {
+const SINGLE_PLACEHOLDER_RE = /\{[A-Za-z0-9_.-]+\}/g;
+
+export function buildDrilldownPrompt(value: string, template?: string | null): string {
+  const cleaned = value.trim();
+  const tmpl = template?.trim();
+  if (tmpl) {
+    if (tmpl.includes("{value}")) return tmpl.replaceAll("{value}", cleaned);
+    if (SINGLE_PLACEHOLDER_RE.test(tmpl)) return tmpl.replace(SINGLE_PLACEHOLDER_RE, cleaned);
+    return `${tmpl} ${cleaned}`;
+  }
+  return `请查询单据 ${cleaned} 的完整详情与上下游执行进度`;
+}
+
+export function buildBatchSelectionPrompt(
+  values: readonly string[],
+  selection: BusinessDataRowSelection,
+): string {
+  const joined = values.join("、");
+  const tmpl = selection.prompt_template?.trim();
+  if (tmpl) {
+    if (tmpl.includes("{values}")) return tmpl.replaceAll("{values}", joined);
+    if (SINGLE_PLACEHOLDER_RE.test(tmpl)) return tmpl.replace(SINGLE_PLACEHOLDER_RE, joined);
+    return `${tmpl} ${joined}`;
+  }
+  return `请对以下已选单据发起${selection.action_label}确认：${joined}`;
+}
+
+export function BusinessDataCard({
+  payload,
+  disabled = false,
+  onPrompt,
+}: {
+  payload: BusinessDataPayload;
+  disabled?: boolean | undefined;
+  onPrompt?: ((prompt: string) => void) | undefined;
+}) {
   const [expanded, setExpanded] = useState(false);
   const [scopeExpanded, setScopeExpanded] = useState(false);
   const [sortState, setSortState] = useState<{ key: string; direction: "asc" | "desc" } | null>(
     null,
   );
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [scrollCue, setScrollCue] = useState({ left: false, right: false });
   const tableScrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -227,6 +280,51 @@ export function BusinessDataCard({ payload }: { payload: BusinessDataPayload }) 
     : null;
   const isLongScope = Boolean(scopeNote && scopeNote.length > SCOPE_COLLAPSE_THRESHOLD);
   const isHorizontallyOverflowing = scrollCue.left || scrollCue.right;
+  const canInvokePrompt = Boolean(onPrompt) && !disabled;
+  const drilldownCol = payload.drilldown_column?.trim() || null;
+  const rowSelection = payload.row_selection ?? null;
+  const maxSelect = rowSelection?.max_select ?? 20;
+
+  const selectableRowIds = useMemo(() => {
+    if (!rowSelection) return [];
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (const row of sortedRows) {
+      const raw = row[rowSelection.id_column];
+      const text = raw === undefined || raw === null ? "" : String(raw).trim();
+      if (text && !seen.has(text)) {
+        seen.add(text);
+        ids.push(text);
+      }
+    }
+    return ids;
+  }, [rowSelection, sortedRows]);
+
+  const effectiveSelected = useMemo(() => {
+    const valid = new Set(selectableRowIds);
+    return selectedIds.filter((id) => valid.has(id)).slice(0, maxSelect);
+  }, [selectedIds, selectableRowIds, maxSelect]);
+
+  const selectedSet = useMemo(() => new Set(effectiveSelected), [effectiveSelected]);
+  const allCapCount = Math.min(selectableRowIds.length, maxSelect);
+  const allSelected = allCapCount > 0 && effectiveSelected.length === allCapCount;
+
+  const toggleSelectRow = (id: string) => {
+    if (!id) return;
+    setSelectedIds((prev) => {
+      if (prev.includes(id)) return prev.filter((item) => item !== id);
+      if (prev.length >= maxSelect) return prev;
+      return [...prev, id];
+    });
+  };
+
+  const toggleSelectAll = () => {
+    if (allSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(selectableRowIds.slice(0, maxSelect));
+    }
+  };
 
   return (
     <section
@@ -316,6 +414,18 @@ export function BusinessDataCard({ payload }: { payload: BusinessDataPayload }) 
           <table className="w-full min-w-max border-collapse text-left">
             <thead>
               <tr className="border-border/70 bg-muted/45 border-b">
+                {rowSelection && selectableRowIds.length > 0 && (
+                  <th scope="col" className="w-10 py-2.5 ps-5 pe-1 text-center">
+                    <input
+                      type="checkbox"
+                      aria-label="全选当前列表单据"
+                      checked={allSelected}
+                      disabled={disabled}
+                      onChange={toggleSelectAll}
+                      className="accent-primary size-3.5 cursor-pointer rounded align-middle disabled:opacity-50"
+                    />
+                  </th>
+                )}
                 {visibleColumns.map((col) => {
                   const isSorted = sortState?.key === col.key;
                   const SortIcon = !isSorted
@@ -362,7 +472,10 @@ export function BusinessDataCard({ payload }: { payload: BusinessDataPayload }) 
               {sortedRows.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={Math.max(1, visibleColumns.length)}
+                    colSpan={Math.max(
+                      1,
+                      visibleColumns.length + (rowSelection && selectableRowIds.length > 0 ? 1 : 0),
+                    )}
                     data-slot="business-data-empty"
                     className="text-foreground/65 px-5 py-7 text-center text-xs"
                   >
@@ -370,53 +483,110 @@ export function BusinessDataCard({ payload }: { payload: BusinessDataPayload }) 
                   </td>
                 </tr>
               ) : (
-                sortedRows.map((row, rowIndex) => (
-                  <tr
-                    key={rowIndex}
-                    className="even:bg-muted/[0.16] hover:bg-muted/35 transition-colors motion-reduce:transition-none"
-                  >
-                    {visibleColumns.map((col, colIndex) => {
-                      const subColumns = isCompact ? (combinedByParent.get(col.key) ?? []) : [];
-                      const subItems = subColumns
-                        .map((sub) => {
-                          const raw = row[sub.key];
-                          if (raw === undefined || raw === null || String(raw).trim() === "") {
-                            return null;
-                          }
-                          return {
-                            key: sub.key,
-                            label: sub.label,
-                            text: formatCellValue(raw),
-                          };
-                        })
-                        .filter((item): item is NonNullable<typeof item> => item !== null);
-                      return (
-                        <td
-                          key={col.key}
-                          className={cn(
-                            "text-foreground/92 px-3.5 py-3 align-top leading-snug tabular-nums first:ps-5 last:pe-5",
-                            columnClasses[colIndex],
-                          )}
-                        >
-                          <div>{formatCellValue(row[col.key])}</div>
-                          {subItems.length > 0 && (
-                            <div
-                              data-slot="business-data-subline"
-                              className="text-foreground/65 mt-0.5 text-xs leading-snug"
-                            >
-                              {subItems.map((item, idx) => (
-                                <span key={item.key}>
-                                  {idx > 0 ? " · " : ""}
-                                  {item.label}：{item.text}
-                                </span>
-                              ))}
-                            </div>
-                          )}
+                sortedRows.map((row, rowIndex) => {
+                  const rowSelId = rowSelection
+                    ? String(row[rowSelection.id_column] ?? "").trim()
+                    : "";
+                  const isRowSelected = Boolean(rowSelId && selectedSet.has(rowSelId));
+                  const rowCheckDisabled =
+                    disabled ||
+                    !rowSelId ||
+                    (!isRowSelected && effectiveSelected.length >= maxSelect);
+                  return (
+                    <tr
+                      key={rowIndex}
+                      className={cn(
+                        "hover:bg-muted/35 transition-colors motion-reduce:transition-none",
+                        isRowSelected ? "bg-primary/[0.045]" : "even:bg-muted/[0.16]",
+                      )}
+                    >
+                      {rowSelection && selectableRowIds.length > 0 && (
+                        <td className="w-10 py-3 ps-5 pe-1 text-center align-top">
+                          <input
+                            type="checkbox"
+                            data-slot="business-data-row-checkbox"
+                            aria-label={`勾选 ${rowSelId || `第 ${rowIndex + 1} 行`}`}
+                            checked={isRowSelected}
+                            disabled={rowCheckDisabled}
+                            onChange={() => toggleSelectRow(rowSelId)}
+                            className="accent-primary mt-0.5 size-3.5 cursor-pointer rounded disabled:opacity-45"
+                          />
                         </td>
-                      );
-                    })}
-                  </tr>
-                ))
+                      )}
+                      {visibleColumns.map((col, colIndex) => {
+                        const subColumns = isCompact ? (combinedByParent.get(col.key) ?? []) : [];
+                        const subItems = subColumns
+                          .map((sub) => {
+                            const raw = row[sub.key];
+                            if (raw === undefined || raw === null || String(raw).trim() === "") {
+                              return null;
+                            }
+                            return {
+                              key: sub.key,
+                              label: sub.label,
+                              text: formatCellValue(raw),
+                            };
+                          })
+                          .filter((item): item is NonNullable<typeof item> => item !== null);
+                        const rawVal = row[col.key];
+                        const displayVal = formatCellValue(rawVal);
+                        const isDrilldown =
+                          drilldownCol === col.key &&
+                          rawVal !== undefined &&
+                          rawVal !== null &&
+                          String(rawVal).trim() !== "" &&
+                          Boolean(onPrompt);
+                        return (
+                          <td
+                            key={col.key}
+                            className={cn(
+                              "text-foreground/92 px-3.5 py-3 align-top leading-snug tabular-nums first:ps-5 last:pe-5",
+                              columnClasses[colIndex],
+                            )}
+                          >
+                            {isDrilldown ? (
+                              <button
+                                type="button"
+                                data-slot="business-data-drilldown"
+                                disabled={!canInvokePrompt}
+                                onClick={() =>
+                                  onPrompt?.(
+                                    buildDrilldownPrompt(
+                                      String(rawVal).trim(),
+                                      payload.drilldown_prompt,
+                                    ),
+                                  )
+                                }
+                                className="text-primary hover:text-primary/80 focus-visible:ring-ring/50 group inline-flex items-center gap-0.5 rounded-sm font-mono font-medium underline-offset-4 hover:underline outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-55"
+                              >
+                                <span>{displayVal}</span>
+                                <ChevronRightIcon
+                                  aria-hidden="true"
+                                  className="size-3.5 opacity-60 transition-transform group-hover:translate-x-0.5"
+                                />
+                              </button>
+                            ) : (
+                              <div>{displayVal}</div>
+                            )}
+                            {subItems.length > 0 && (
+                              <div
+                                data-slot="business-data-subline"
+                                className="text-foreground/65 mt-0.5 text-xs leading-snug"
+                              >
+                                {subItems.map((item, idx) => (
+                                  <span key={item.key}>
+                                    {idx > 0 ? " · " : ""}
+                                    {item.label}：{item.text}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -435,6 +605,43 @@ export function BusinessDataCard({ payload }: { payload: BusinessDataPayload }) 
           />
         )}
       </div>
+
+      {/* Batch Selection Action Strip */}
+      {rowSelection && effectiveSelected.length > 0 && (
+        <div
+          data-slot="business-data-batch-bar"
+          className="border-primary/20 bg-primary/[0.045] flex flex-wrap items-center justify-between gap-2.5 border-t px-5 py-2.5 text-xs"
+        >
+          <span className="text-foreground/85 font-medium tabular-nums">
+            已勾选 {effectiveSelected.length} 条记录
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={disabled}
+              onClick={() => setSelectedIds([])}
+              className="h-7 px-2 text-xs"
+            >
+              清空
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              data-slot="business-data-batch-submit"
+              disabled={!canInvokePrompt}
+              onClick={() => {
+                onPrompt?.(buildBatchSelectionPrompt(effectiveSelected, rowSelection));
+                setSelectedIds([]);
+              }}
+              className="h-7 px-3 text-xs"
+            >
+              {rowSelection.action_label}（{effectiveSelected.length}）
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Bottom Statistical Scope Note */}
       {scopeNote && (

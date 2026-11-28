@@ -203,7 +203,7 @@ def test_confirmation_tool_gated_by_ui_component_and_publishes_contract() -> Non
     assert "confirm_action" in {tool.name for tool in builtin_tools()}
     tool = confirm_action_tool()
     spec = builtin_spec(tool)
-    assert spec.contract == "code:user_confirmation:2"
+    assert spec.contract == "code:user_confirmation:3"
     assert spec.output_schema is not None
     assert "runtime" not in spec.input_schema["properties"]
 

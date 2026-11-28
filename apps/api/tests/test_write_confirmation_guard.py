@@ -270,7 +270,25 @@ class _FakeConn:
                 reverse=True,
             )
             return _FakeCursor([{"id": matches[0]["id"]}] if matches else [])
-        if query.startswith("SELECT status, target_args_hash"):
+        if query.startswith("SELECT id, payload, target_bindings, selected_indices"):
+            run_id, tenant_id, user_id = params
+            matches = [
+                dict(row)
+                for row in self.table
+                if row["run_id"] == run_id
+                and row["tenant_id"] == tenant_id
+                and row["user_id"] == user_id
+                and row["status"] == "confirmed"
+                and row.get("target_bindings") is not None
+                and row["execution_consumed_at"] is None
+                and row["expires_at"] > now
+            ]
+            matches.sort(
+                key=lambda row: row["decided_at"] or datetime.min.replace(tzinfo=UTC),
+                reverse=True,
+            )
+            return _FakeCursor(matches)
+        if query.startswith("SELECT status, target_tool_name, target_args_hash"):
             run_id, tenant_id, user_id, tool_name = params
             matches = [
                 dict(row)
@@ -278,7 +296,10 @@ class _FakeConn:
                 if row["run_id"] == run_id
                 and row["tenant_id"] == tenant_id
                 and row["user_id"] == user_id
-                and row["target_tool_name"] == tool_name
+                and (
+                    row.get("target_tool_name") == tool_name
+                    or row.get("target_bindings") is not None
+                )
             ]
             matches.sort(
                 key=lambda row: row["decided_at"] or row["created_at"],

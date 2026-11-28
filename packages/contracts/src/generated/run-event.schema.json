@@ -9,6 +9,41 @@
       "title": "ArtifactJobReceipt",
       "type": "object"
     },
+    "BatchConfirmItem": {
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "items": { "$ref": "#/$defs/DocumentField" },
+          "maxItems": 6,
+          "title": "Fields",
+          "type": "array"
+        },
+        "reference_id": {
+          "anyOf": [{ "maxLength": 120, "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Reference Id"
+        },
+        "summary": {
+          "anyOf": [{ "maxLength": 240, "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Summary"
+        },
+        "target_arguments": {
+          "anyOf": [{ "additionalProperties": true, "type": "object" }, { "type": "null" }],
+          "default": null,
+          "title": "Target Arguments"
+        },
+        "target_tool": {
+          "anyOf": [{ "maxLength": 64, "type": "string" }, { "type": "null" }],
+          "default": null,
+          "title": "Target Tool"
+        },
+        "title": { "maxLength": 120, "minLength": 1, "title": "Title", "type": "string" }
+      },
+      "required": ["title"],
+      "title": "BatchConfirmItem",
+      "type": "object"
+    },
     "CancellingData": {
       "additionalProperties": true,
       "properties": { "status": { "const": "cancelling", "title": "Status", "type": "string" } },
@@ -24,6 +59,12 @@
           "enum": ["create", "review", "unreview", "update", "delete", "submit"],
           "title": "Action Type",
           "type": "string"
+        },
+        "batch_items": {
+          "items": { "$ref": "#/$defs/BatchConfirmItem" },
+          "maxItems": 20,
+          "title": "Batch Items",
+          "type": "array"
         },
         "cancel_label": {
           "default": "取消",
@@ -60,7 +101,6 @@
         "header_fields": {
           "items": { "$ref": "#/$defs/DocumentField" },
           "maxItems": 16,
-          "minItems": 1,
           "title": "Header Fields",
           "type": "array"
         },
@@ -99,13 +139,13 @@
         "target_arguments": {
           "anyOf": [{ "additionalProperties": true, "type": "object" }, { "type": "null" }],
           "default": null,
-          "description": "后续调用 target_tool 时将传入的完整参数对象；仅用于服务端签名校验，不在确认卡展示。",
+          "description": "单笔模式下后续调用 target_tool 时将传入的完整参数对象；仅用于服务端签名校验，不在确认卡展示。",
           "title": "Target Arguments"
         },
         "target_tool": {
           "anyOf": [{ "maxLength": 64, "type": "string" }, { "type": "null" }],
           "default": null,
-          "description": "受服务端强保护写工具的准确名称；传入后服务端将按此工具与 target_arguments 绑定放行。",
+          "description": "受服务端强保护写工具的准确名称；单笔传入后按此工具与 target_arguments 绑定放行，批量模式下可作为各 batch_items 的默认工具名。",
           "title": "Target Tool"
         },
         "title": { "maxLength": 120, "minLength": 1, "title": "Title", "type": "string" },
@@ -116,7 +156,7 @@
           "type": "array"
         }
       },
-      "required": ["document_type", "title", "header_fields"],
+      "required": ["document_type", "title"],
       "title": "ConfirmActionInput",
       "type": "object"
     },
@@ -162,6 +202,11 @@
           "anyOf": [{ "type": "string" }, { "type": "null" }],
           "default": null,
           "title": "Run Id"
+        },
+        "selected_indices": {
+          "anyOf": [{ "items": { "type": "integer" }, "type": "array" }, { "type": "null" }],
+          "default": null,
+          "title": "Selected Indices"
         },
         "tool_call_id": {
           "anyOf": [{ "type": "string" }, { "type": "null" }],

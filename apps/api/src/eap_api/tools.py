@@ -9,6 +9,7 @@ from langchain_core.tools import BaseTool, tool
 
 from eap_api.artifact_contract import SubmitArtifact, office_tools
 from eap_api.business_data_contract import present_business_data_tool
+from eap_api.business_detail_contract import present_business_detail_tool
 from eap_api.confirmation_contract import RequestConfirmation, confirm_action_tool
 from eap_api.generative_ui import COMPONENT_ID, normalize_node, present_parameters
 from eap_api.interaction_contract import AskQuestion, interaction_tools
@@ -117,6 +118,7 @@ def builtin_tools(
         calculator,
         present,
         present_business_data_tool(),
+        present_business_detail_tool(),
         *create_web_tools(model_settings=model_settings),
         *office_tools(artifact_submit),
         *sandbox_tools(sandbox_execute),

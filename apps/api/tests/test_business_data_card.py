@@ -177,7 +177,7 @@ def test_present_business_data_tool_contract_and_result_validation() -> None:
     assert TOOL_NAME in {item.name for item in builtin_tools()}
 
     spec = builtin_spec(tool)
-    assert spec.contract == "code:business_data:1"
+    assert spec.contract == "code:business_data:2"
     Draft202012Validator.check_schema(spec.input_schema)  # pyright: ignore[reportUnknownMemberType]
     openai_schema = convert_to_openai_tool(tool)["function"]["parameters"]
     assert "columns" in openai_schema["properties"]

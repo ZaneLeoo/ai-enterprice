@@ -45,6 +45,7 @@ import {
   ReferenceSidebarProvider,
 } from "./components/assistant-ui/elements/knowledge-sources";
 import { BusinessDataToolUI } from "./components/assistant-ui/elements/business-data-tool.aui";
+import { BusinessDetailToolUI } from "./components/assistant-ui/elements/business-detail-tool.aui";
 import { PresentToolUI } from "./components/assistant-ui/elements/present-tool.aui";
 import { OfficeToolUIs } from "./components/assistant-ui/elements/office-tool.aui";
 import { SandboxToolUI } from "./components/assistant-ui/elements/sandbox-tool.aui";
@@ -1174,6 +1175,7 @@ function WorkspaceBody({
           <ReferenceSidebarProvider key={`${user?.tenant_id ?? ""}:${user?.user_id ?? ""}`}>
             <PresentToolUI />
             <BusinessDataToolUI />
+            <BusinessDetailToolUI />
             <OfficeToolUIs />
             <SandboxToolUI />
             <QuestionToolUI />

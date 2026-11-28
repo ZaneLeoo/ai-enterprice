@@ -1648,4 +1648,17 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
    - 在 `KnowledgeSourceContent` 顶栏新增 `定位框 (N)` 显隐切换按钮，切换引用片段或多页胶囊时同步刷新目标页与高亮框。
 3. **命中附图按需回传 Vision 二次复核（`apps/api/src/eap_api/{knowledge_vision_context,agent_runtime,run_manager}.py`）**：
    - 当对话模型开启 `vision=True` 且 `knowledge_search` 命中切片含已发布授权原图 `asset_urls` 时，自动校验租户/知识库/文档发布授权，单次最多提取 Top 3 张附图（同一次 Run 内 `seen_urls` 去重，经 Pillow 归一化缩放为 `<=1280px` JPEG Data URL）随下一轮模型调用注入核验细节；纯文本模型或纯文本切片保持零额外延迟与开销。
-4. **验证与实机验收**：新增 `test_knowledge_pdf_highlights_and_vision.py`、`pdf-reader.test.ts` 并扩充 `test_document_parsing.py`；`pnpm check` 退出码 `0`（Vitest **178**、桌面 **7**、pytest **649**、Pyright strict 0 错）；重建 `eap-dev` 端到端实测真实手册（`苏州朗高270kW驱动电机维修保养手册`）图文/跨页切片 `#24` 与设备参数表切片 `#22` 原页定位框精准包裹目标图文与表格、显隐开关与引用切换正常，存量手册（`SCP30/35C6平衡重式叉车维修手册`）无坐标平滑回退，0 控制台报错、0 HTTP 4xx/5xx；本条所在提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/knowledge_vision_context.py` 查询。
+4. **验证与实机验收**：新增 `test_knowledge_pdf_highlights_and_vision.py`、`pdf-reader.test.ts` 并扩充 `test_document_parsing.py`；`pnpm check` 退出码 `0`（Vitest **178**、桌面 **7**、pytest **649**、Pyright strict 0 错）；重建 `eap-dev` 端到端实测真实手册（`苏州朗高270kW驱动电机维修保养手册`）图文/跨页切片 `#24` 与设备参数表切片 `#22` 原页定位框精准包裹目标图文与表格、显隐开关与引用切换正常，存量手册（`SCP30/35C6平衡重式叉车维修手册`）无坐标平滑回退，0 控制台报错、0 HTTP 4xx/5xx；提交为 `8c7fb4b`。
+
+## IMP-146 通用单据详情穿透卡、列表单号下钻与多单据批量合并确认守卫（`V2-A3`）
+
+2026-11-28，落地 V2 Batch 2 立项 `V2-A3`，补齐「列表查单 → 单号下钻看整单详情与上下游进度 → 勾选多单一次性合并确认审核」的完整 AI×ERP 交互闭环，并严格同步 Admin Generative UI 治理与预览：
+
+1. **后端新增详情卡与批量确认原子守卫（`0054_batch_confirmations` / `business_detail_contract.py` / `business_data_contract.py` / `confirmation_contract.py` / `confirmations.py` / `control_{tools,ui_components}.py` / `tools.py` / `runtime_bindings.py` / `agent_runtime.py` / `run_store.py` / `chat_contract.py`）**：
+   - 新增受管工具 `builtin:present_business_detail` 与组件 `eap:business-detail-card`（跨业务通用、零字段硬编码，支持 `progress_steps` 四态进度条、`header_fields`、多子表页签、`footer_totals`、`related_docs` 与 `quick_actions`）；
+   - 升级 `builtin:present_business_data` v2 新增可选 `drilldown_column`/`drilldown_prompt` 与 `row_selection`；
+   - 升级 `builtin:confirm_action` v3 与 `action_confirmations`（新增 `target_bindings`、`selected_indices`），批量模式支持 2–20 条单据独立签名哈希并剥离前端 `target_arguments`，服务端仅放行用户最终勾选条目并按条原子单次核销，对取消勾选（`403 write_confirmation_deselected`）、重复执行（`409 write_confirmation_consumed`）及参数篡改（`409 write_confirmation_args_mismatch`）执行硬拦截。
+2. **Chat 三卡片联动与 Admin 预览同步（`business-detail-card.tsx` / `business-detail-tool.aui.tsx` / `business-data-card.tsx` / `business-action-card.tsx` / `confirmation-tool.aui.tsx` / `transcript.ts` / `useConversation.ts` / `thread.aui.tsx` / `App.tsx` / `AgentsPanel.tsx` / `UiComponentsPanel.tsx`）**：
+   - 严格沿用 A 骨架 + B 凭证细节规范实现 `BusinessDetailCard`，在 `BusinessDataCard` 支持点击单号一键追问下钻（兼容 `{value}`/`{values}` 及模型任意单占位符）与行复选框批量触发，在 `BusinessActionCard` 实现批量清单勾选、未选条目跳过态与逐笔执行四态回执；
+   - Admin `AgentsPanel` 同步 `present_business_detail` 工具徽标与 `eap:business-detail-card` 自动依赖联动；`UiComponentsPanel` 同步展示全部 4 个受管组件，新增详情卡实时渲染预览、确认卡「单笔/批量」双模式 4 态预览及最新模型调用 JSON。
+3. **验证与实机验收**：重新生成 `@eap/contracts`，新增 `test_business_detail_and_batch_confirm.py`、`business-detail-card.test.tsx`、`UiComponentsPanel.test.tsx` 并扩充 `business-data-card.test.tsx`、`business-action-card.test.tsx`；本地 `eap-dev` 升级至 `0054_batch_confirmations` 并发布 `采购助手 v10`、`通用Agent v21`，浏览器真库实测列表 5 单号下钻 → `CGDD20261125003` 详情卡 5 阶段进度条与明细 → 2 笔批量确认卡取消勾选更新为 `（1/2）` 后安全取消（0 脏单）且刷新持久化全部通过，0 JS 报错、0 HTTP 4xx/5xx；本条所在提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/business_detail_contract.py` 查询。

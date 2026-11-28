@@ -159,6 +159,7 @@ class ConfirmationDecisionResponse(BaseModel):
     confirmation_id: str
     run_id: str
     status: Literal["confirmed", "cancelled"]
+    selected_indices: list[int] | None = None
 
 
 class KnowledgeCitation(BaseModel):
@@ -301,6 +302,7 @@ class ConfirmationRequiredData(ConfirmationData):
 
 class ConfirmationCompletedData(ConfirmationResolutionData):
     comment: str | None = None
+    selected_indices: list[int] | None = None
 
 
 class ConfirmationCancelledData(ConfirmationResolutionData):

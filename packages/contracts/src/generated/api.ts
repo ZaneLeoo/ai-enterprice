@@ -2685,6 +2685,23 @@ export interface components {
        */
       status: "queued";
     };
+    /** BatchConfirmItem */
+    BatchConfirmItem: {
+      /** Fields */
+      fields?: components["schemas"]["DocumentField"][];
+      /** Reference Id */
+      reference_id?: string | null;
+      /** Summary */
+      summary?: string | null;
+      /** Target Arguments */
+      target_arguments?: {
+        [key: string]: unknown;
+      } | null;
+      /** Target Tool */
+      target_tool?: string | null;
+      /** Title */
+      title: string;
+    };
     /** BatchDeleteInput */
     BatchDeleteInput: {
       /** Ids */
@@ -3400,6 +3417,8 @@ export interface components {
        * @enum {string}
        */
       action_type?: "create" | "review" | "unreview" | "update" | "delete" | "submit";
+      /** Batch Items */
+      batch_items?: components["schemas"]["BatchConfirmItem"][];
       /**
        * Cancel Label
        * @default 取消
@@ -3417,7 +3436,7 @@ export interface components {
       /** Footer Totals */
       footer_totals?: components["schemas"]["DocumentField"][];
       /** Header Fields */
-      header_fields: components["schemas"]["DocumentField"][];
+      header_fields?: components["schemas"]["DocumentField"][];
       /** Items Title */
       items_title?: string | null;
       /** Reference Id */
@@ -3432,14 +3451,14 @@ export interface components {
       tables?: components["schemas"]["DocumentTable"][];
       /**
        * Target Arguments
-       * @description 后续调用 target_tool 时将传入的完整参数对象；仅用于服务端签名校验，不在确认卡展示。
+       * @description 单笔模式下后续调用 target_tool 时将传入的完整参数对象；仅用于服务端签名校验，不在确认卡展示。
        */
       target_arguments?: {
         [key: string]: unknown;
       } | null;
       /**
        * Target Tool
-       * @description 受服务端强保护写工具的准确名称；传入后服务端将按此工具与 target_arguments 绑定放行。
+       * @description 受服务端强保护写工具的准确名称；单笔传入后按此工具与 target_arguments 绑定放行，批量模式下可作为各 batch_items 的默认工具名。
        */
       target_tool?: string | null;
       /** Title */
@@ -3470,6 +3489,8 @@ export interface components {
       confirmation_id: string;
       /** Run Id */
       run_id?: string | null;
+      /** Selected Indices */
+      selected_indices?: number[] | null;
       /** Tool Call Id */
       tool_call_id?: string | null;
     } & {
@@ -3487,6 +3508,8 @@ export interface components {
        * @enum {string}
        */
       decision: "confirmed" | "cancelled";
+      /** Selected Indices */
+      selected_indices?: number[] | null;
     };
     /** ConfirmationDecisionResponse */
     ConfirmationDecisionResponse: {
@@ -3494,6 +3517,8 @@ export interface components {
       confirmation_id: string;
       /** Run Id */
       run_id: string;
+      /** Selected Indices */
+      selected_indices?: number[] | null;
       /**
        * Status
        * @enum {string}

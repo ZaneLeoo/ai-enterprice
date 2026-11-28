@@ -17,6 +17,12 @@ from eap_api.business_data_contract import (
 from eap_api.business_data_contract import (
     has_business_data_component,
 )
+from eap_api.business_detail_contract import (
+    TOOL_ID as BUSINESS_DETAIL_TOOL_ID,
+)
+from eap_api.business_detail_contract import (
+    has_business_detail_component,
+)
 from eap_api.config import Settings
 from eap_api.confirmation_contract import (
     TOOL_ID as CONFIRMATION_TOOL_ID,
@@ -63,6 +69,7 @@ def tool_refs_for_ui(
         if (ref.id != PRESENT_TOOL_ID or has_component(ui_components))
         and (ref.id != CONFIRMATION_TOOL_ID or has_confirmation_component(ui_components))
         and (ref.id != BUSINESS_DATA_TOOL_ID or has_business_data_component(ui_components))
+        and (ref.id != BUSINESS_DETAIL_TOOL_ID or has_business_detail_component(ui_components))
     ]
 
 

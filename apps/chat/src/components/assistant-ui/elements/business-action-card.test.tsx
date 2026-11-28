@@ -1,3 +1,4 @@
+import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -9,6 +10,175 @@ import {
 } from "./business-action-card";
 import { deriveConfirmationExecutions } from "./confirmation-tool.aui";
 import { GenerativeChart } from "./generative-chart";
+
+type HostNode = {
+  kind: "host";
+  type: string;
+  props: Record<string, unknown>;
+  children: TreeNode[];
+};
+
+type TreeNode = HostNode | string;
+
+function renderInteractive<P extends Record<string, unknown>>(
+  Component: React.ComponentType<P>,
+  props: P,
+) {
+  const hookStore = new Map<string, unknown[]>();
+  const internals = (
+    React as unknown as {
+      __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: { H: unknown };
+    }
+  ).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+
+  function renderComponent<T extends Record<string, unknown>>(
+    fn: (p: T) => React.ReactNode,
+    p: T,
+    path: string,
+  ): React.ReactNode {
+    let states = hookStore.get(path);
+    if (!states) {
+      states = [];
+      hookStore.set(path, states);
+    }
+    let idx = 0;
+    const prevH = internals.H;
+    internals.H = {
+      useState: <S,>(init: S | (() => S)) => {
+        const slot = idx++;
+        if (slot >= states.length) {
+          states[slot] = typeof init === "function" ? (init as () => S)() : init;
+        }
+        const setState = (next: S | ((prev: S) => S)) => {
+          const prevVal = states[slot] as S;
+          states[slot] = typeof next === "function" ? (next as (prev: S) => S)(prevVal) : next;
+        };
+        return [states[slot] as S, setState];
+      },
+      useRef: <TVal,>(init: TVal) => {
+        const slot = idx++;
+        if (slot >= states.length) states[slot] = { current: init };
+        return states[slot] as { current: TVal };
+      },
+      useMemo: <TVal,>(factory: () => TVal, deps?: unknown[]) => {
+        const slot = idx++;
+        const cached = states[slot] as { value: TVal; deps?: unknown[] | undefined } | undefined;
+        const same =
+          cached &&
+          deps &&
+          cached.deps &&
+          deps.length === cached.deps.length &&
+          deps.every((d, i) => Object.is(d, cached.deps![i]));
+        if (same) return cached.value;
+        const value = factory();
+        states[slot] = { value, deps };
+        return value;
+      },
+      useCallback: <TVal,>(fnVal: TVal, deps?: unknown[]) => {
+        const slot = idx++;
+        const cached = states[slot] as { value: TVal; deps?: unknown[] | undefined } | undefined;
+        const same =
+          cached &&
+          deps &&
+          cached.deps &&
+          deps.length === cached.deps.length &&
+          deps.every((d, i) => Object.is(d, cached.deps![i]));
+        if (same) return cached.value;
+        states[slot] = { value: fnVal, deps };
+        return fnVal;
+      },
+      useEffect: () => {},
+      useLayoutEffect: () => {},
+      useId: () => `:test-${path}-${idx++}:`,
+      useContext: (ctx: { _currentValue: unknown }) => ctx._currentValue,
+    };
+    try {
+      return fn(p);
+    } finally {
+      internals.H = prevH;
+    }
+  }
+
+  function expand(node: React.ReactNode, path: string): TreeNode[] {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (typeof node === "string" || typeof node === "number") return [String(node)];
+    if (Array.isArray(node)) {
+      return node.flatMap((child, i) => expand(child, `${path}.${i}`));
+    }
+    if (!React.isValidElement(node)) return [];
+    const el = node as React.ReactElement<Record<string, unknown>>;
+    if (el.type === React.Fragment) {
+      return expand(el.props.children as React.ReactNode, path);
+    }
+    if (typeof el.type === "function") {
+      const rendered = renderComponent(
+        el.type as (p: Record<string, unknown>) => React.ReactNode,
+        el.props,
+        path,
+      );
+      return expand(rendered, path);
+    }
+    if (typeof el.type === "object" && el.type !== null && "render" in el.type) {
+      const renderFn = (
+        el.type as { render: (p: Record<string, unknown>, r: null) => React.ReactNode }
+      ).render;
+      const rendered = renderComponent((p) => renderFn(p, null), el.props, path);
+      return expand(rendered, path);
+    }
+    if (typeof el.type === "string") {
+      const children = expand(el.props.children as React.ReactNode, path);
+      return [{ kind: "host", type: el.type, props: el.props, children }];
+    }
+    return [];
+  }
+
+  let roots: TreeNode[] = expand(React.createElement(Component, props), "root");
+  const rerender = () => {
+    roots = expand(React.createElement(Component, props), "root");
+  };
+
+  function findAll(predicate: (node: HostNode) => boolean): HostNode[] {
+    const out: HostNode[] = [];
+    const visit = (nodes: TreeNode[]) => {
+      for (const n of nodes) {
+        if (typeof n === "string") continue;
+        if (predicate(n)) out.push(n);
+        visit(n.children);
+      }
+    };
+    visit(roots);
+    return out;
+  }
+
+  function textContent(nodes: TreeNode[] = roots): string {
+    return nodes.map((n) => (typeof n === "string" ? n : textContent(n.children))).join("");
+  }
+
+  function click(node: HostNode) {
+    if (node.props.disabled) return;
+    const handler = node.props.onClick as (() => void) | undefined;
+    handler?.();
+    rerender();
+  }
+
+  function toggleCheckbox(node: HostNode) {
+    if (node.props.disabled) return;
+    const handler = node.props.onChange as
+      ((event: { target: { checked: boolean } }) => void) | undefined;
+    handler?.({ target: { checked: !node.props.checked } });
+    rerender();
+  }
+
+  function changeInput(node: HostNode, value: string) {
+    if (node.props.disabled) return;
+    const handler = node.props.onChange as
+      ((event: { target: { value: string } }) => void) | undefined;
+    handler?.({ target: { value } });
+    rerender();
+  }
+
+  return { findAll, textContent, click, toggleCheckbox, changeInput };
+}
 
 const SAMPLE_PO: BusinessActionPayload = {
   action_type: "create",
@@ -209,7 +379,7 @@ describe("BusinessActionCard", () => {
       footer_totals: [{ label: "合计含税金额", value: "¥125.00", emphasis: true }],
     };
 
-    expect(extractStateTransition(reviewPayload.header_fields)).toEqual({
+    expect(extractStateTransition(reviewPayload.header_fields ?? [])).toEqual({
       before: "未审核",
       after: "已审核",
     });
@@ -299,6 +469,193 @@ describe("BusinessActionCard", () => {
       toolLabel: "审核采购单据",
       detail: "CGDD20261127004",
       durationMs: 840,
+    });
+  });
+
+  it("supports batch checklist selection, partial uncheck, empty disable, settled skipped/per-item badges, and batch pairing", () => {
+    const batchPayload: BusinessActionPayload = {
+      action_type: "review",
+      document_type: "采购订单",
+      title: "批量审核采购订单",
+      confirm_label: "确认批量审核",
+      cancel_label: "取消",
+      target_tool: "review_purchase_document_v2",
+      batch_items: [
+        {
+          reference_id: "PO-001",
+          title: "华强电子采购单",
+          summary: "传感器 100 件",
+          fields: [{ label: "金额", value: "¥4,500.00", emphasis: true }],
+        },
+        {
+          reference_id: "PO-002",
+          title: "精密制造采购单",
+          summary: "线缆 50 卷",
+        },
+        {
+          reference_id: "PO-003",
+          title: "精工轴承采购单",
+          summary: "轴承 20 套",
+        },
+      ],
+    };
+
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    const tree = renderInteractive(BusinessActionCard, {
+      confirmationId: "88888888-8888-4888-8888-888888888888",
+      payload: batchPayload,
+      status: "pending",
+      onConfirm,
+      onCancel,
+    });
+
+    // All 3 items checked by default.
+    expect(tree.textContent()).toContain("已勾选 3 / 3 条");
+    const confirmBtnInitial = tree
+      .findAll((n) => n.type === "button")
+      .find((b) => tree.textContent(b.children).includes("确认批量审核"))!;
+    expect(tree.textContent(confirmBtnInitial.children)).toContain("确认批量审核（3/3）");
+    expect(confirmBtnInitial.props.disabled).toBe(false);
+
+    // Uncheck item #1 (index 1) -> updates count to (2/3) and calls onConfirm(comment, [0, 2]).
+    const itemCheckboxes = () =>
+      tree
+        .findAll((n) => n.type === "input" && n.props.type === "checkbox")
+        .filter((cb) => cb.props["aria-label"] !== "全选待确认单据");
+    expect(itemCheckboxes()).toHaveLength(3);
+    tree.toggleCheckbox(itemCheckboxes()[1]!);
+
+    expect(tree.textContent()).toContain("已勾选 2 / 3 条");
+    const confirmBtnPartial = tree
+      .findAll((n) => n.type === "button")
+      .find((b) => tree.textContent(b.children).includes("确认批量审核"))!;
+    expect(tree.textContent(confirmBtnPartial.children)).toContain("确认批量审核（2/3）");
+
+    const commentInput = tree.findAll(
+      (n) => n.type === "input" && n.props["aria-label"] === "确认备注",
+    )[0]!;
+    tree.changeInput(commentInput, "跳过第2条");
+    tree.click(
+      tree
+        .findAll((n) => n.type === "button")
+        .find((b) => tree.textContent(b.children).includes("确认批量审核"))!,
+    );
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onConfirm).toHaveBeenCalledWith("跳过第2条", [0, 2]);
+
+    // Unchecking all remaining items disables confirm button.
+    tree.toggleCheckbox(itemCheckboxes()[0]!);
+    tree.toggleCheckbox(itemCheckboxes()[2]!);
+    expect(tree.textContent()).toContain("已勾选 0 / 3 条");
+    const confirmBtnEmpty = tree
+      .findAll((n) => n.type === "button")
+      .find((b) => tree.textContent(b.children).includes("确认批量审核"))!;
+    expect(tree.textContent(confirmBtnEmpty.children)).toContain("确认批量审核（0/3）");
+    expect(confirmBtnEmpty.props.disabled).toBe(true);
+    tree.click(confirmBtnEmpty);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+
+    // Settled batch confirmation renders 已跳过 on deselected item and per-item 成功/失败 badges.
+    const settledHtml = renderToStaticMarkup(
+      <BusinessActionCard
+        confirmationId="88888888-8888-4888-8888-888888888888"
+        payload={batchPayload}
+        status="confirmed"
+        selectedIndices={[0, 2]}
+        execution={{
+          phase: "failed",
+          batchItems: {
+            0: { phase: "succeeded", detail: "PO-001", durationMs: 420 },
+            2: { phase: "failed", detail: "单据已关闭" },
+          },
+        }}
+      />,
+    );
+    expect(settledHtml).toContain("已确认 2 / 3 条");
+    expect(settledHtml).toContain('data-item-phase="skipped"');
+    expect(settledHtml).toContain("已跳过");
+    expect(settledHtml).toContain("line-through");
+    expect(settledHtml).toContain("成功 · 420ms");
+    expect(settledHtml).toContain("失败");
+    expect(settledHtml).toContain("单据已关闭");
+    expect(settledHtml).toContain("批量执行存在异常：1 成功 / 1 失败");
+
+    // deriveConfirmationExecutions pairs batch items by reference_id and respects selected_indices.
+    const batchConfirmId = "99999999-9999-4999-8999-999999999999";
+    const derivedBatch = deriveConfirmationExecutions(
+      [
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool-call",
+              toolCallId: "call-batch-confirm",
+              toolName: "confirm_action",
+              args: {},
+              artifact: {
+                confirmation: {
+                  confirmation_id: batchConfirmId,
+                  run_id: "run-batch",
+                  tool_call_id: "call-batch-confirm",
+                  status: "confirmed",
+                  selected_indices: [0, 2],
+                  payload: batchPayload,
+                },
+              },
+            },
+            {
+              type: "tool-call",
+              toolCallId: "call-write-2",
+              toolName: "review_purchase_document_v2",
+              args: { bill_no: "PO-003" },
+              argsText: '{"bill_no":"PO-003"}',
+              result: '{"billNo":"PO-003"}',
+              isError: false,
+              artifact: {
+                eapToolEvent: "tool.completed",
+                displayName: "审核采购单据",
+                durationMs: 310,
+              },
+            },
+            {
+              type: "tool-call",
+              toolCallId: "call-write-0",
+              toolName: "review_purchase_document_v2",
+              args: { bill_no: "PO-001" },
+              argsText: '{"bill_no":"PO-001"}',
+              result: '{"message":"库存锁定失败"}',
+              isError: true,
+              artifact: {
+                eapToolEvent: "tool.failed",
+                displayName: "审核采购单据",
+                durationMs: 180,
+              },
+            },
+          ],
+        },
+      ],
+      {},
+      null,
+      false,
+    );
+    expect(derivedBatch[batchConfirmId]).toEqual({
+      phase: "failed",
+      durationMs: 490,
+      batchItems: {
+        0: {
+          phase: "failed",
+          toolLabel: "审核采购单据",
+          detail: "库存锁定失败",
+          durationMs: 180,
+        },
+        2: {
+          phase: "succeeded",
+          toolLabel: "审核采购单据",
+          detail: "PO-003",
+          durationMs: 310,
+        },
+      },
     });
   });
 });

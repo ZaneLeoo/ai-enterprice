@@ -25,11 +25,19 @@ export type BusinessActionType = "create" | "review" | "unreview" | "update" | "
 
 export type BusinessActionStatus = "pending" | "confirmed" | "cancelled" | "inactive";
 
+export type BusinessActionItemExecution = {
+  phase: "running" | "succeeded" | "failed";
+  toolLabel?: string | undefined;
+  detail?: string | undefined;
+  durationMs?: number | undefined;
+};
+
 export type BusinessActionExecution = {
   phase: "running" | "succeeded" | "failed";
   toolLabel?: string | undefined;
   detail?: string | undefined;
   durationMs?: number | undefined;
+  batchItems?: Record<number, BusinessActionItemExecution> | undefined;
 };
 
 export type BusinessDocumentField = {
@@ -51,17 +59,26 @@ export type BusinessDocumentTable = {
   totals?: BusinessDocumentField[] | undefined;
 };
 
+export type BusinessBatchConfirmItem = {
+  reference_id?: string | null | undefined;
+  title: string;
+  summary?: string | null | undefined;
+  fields?: BusinessDocumentField[] | undefined;
+  target_tool?: string | null | undefined;
+};
+
 export type BusinessActionPayload = {
   action_type: BusinessActionType;
   document_type: string;
   title: string;
   summary?: string | null | undefined;
   reference_id?: string | null | undefined;
-  header_fields: BusinessDocumentField[];
+  header_fields?: BusinessDocumentField[] | undefined;
   items_title?: string | null | undefined;
   columns?: BusinessDocumentColumn[] | undefined;
   rows?: Record<string, string | number>[] | undefined;
   tables?: BusinessDocumentTable[] | undefined;
+  batch_items?: BusinessBatchConfirmItem[] | undefined;
   footer_totals?: BusinessDocumentField[] | undefined;
   warnings?: string[] | undefined;
   confirm_label?: string | undefined;
@@ -258,6 +275,7 @@ export function BusinessActionCard({
   status,
   execution,
   comment,
+  selectedIndices,
   busy = false,
   disabled = false,
   error,
@@ -269,20 +287,27 @@ export function BusinessActionCard({
   status: BusinessActionStatus;
   execution?: BusinessActionExecution | undefined;
   comment?: string | undefined;
+  selectedIndices?: number[] | undefined;
   busy?: boolean | undefined;
   disabled?: boolean | undefined;
   error?: string | undefined;
-  onConfirm?: ((comment: string) => void) | undefined;
+  onConfirm?: ((comment: string, selectedIndices?: number[]) => void) | undefined;
   onCancel?: ((comment: string) => void) | undefined;
 }) {
+  const batchItems = payload.batch_items ?? [];
+  const isBatchMode = batchItems.length > 0;
   const [draftComment, setDraftComment] = useState("");
   const [pendingAction, setPendingAction] = useState<"confirmed" | "cancelled" | null>(null);
   const [activeTabIndex, setActiveTabIndex] = useState(0);
   const [scrollCue, setScrollCue] = useState({ left: false, right: false });
+  const [draftSelected, setDraftSelected] = useState<number[]>(() =>
+    batchItems.map((_, idx) => idx),
+  );
   const tableScrollRef = useRef<HTMLDivElement | null>(null);
 
   const actionMeta = ACTION_META[payload.action_type] ?? ACTION_META.create;
   const ActionIcon = actionMeta.icon;
+  const headerFields = payload.header_fields ?? [];
   const legacyColumns = payload.columns ?? [];
   const legacyRows = payload.rows ?? [];
   const detailTables: BusinessDocumentTable[] =
@@ -309,10 +334,54 @@ export function BusinessActionCard({
   const confirmLabel = payload.confirm_label?.trim() || "确认提交";
   const cancelLabel = payload.cancel_label?.trim() || "取消";
   const refDisplay = payload.reference_id ? formatReferenceDisplay(payload.reference_id) : null;
-  const stateTransition = extractStateTransition(payload.header_fields);
+  const stateTransition = extractStateTransition(headerFields);
   const execPhase = status === "confirmed" ? execution?.phase : undefined;
   const lifecycleState = execPhase ?? status;
   const durationLabel = formatDurationSeconds(execution?.durationMs);
+
+  const effectiveSelectedIndices = isBatchMode
+    ? interactive
+      ? draftSelected.filter((idx) => idx >= 0 && idx < batchItems.length)
+      : selectedIndices !== undefined
+        ? selectedIndices.filter((idx) => idx >= 0 && idx < batchItems.length)
+        : batchItems.map((_, idx) => idx)
+    : [];
+  const selectedSet = new Set(effectiveSelectedIndices);
+  const allBatchSelected = isBatchMode && effectiveSelectedIndices.length === batchItems.length;
+
+  const toggleBatchIndex = (idx: number) => {
+    setDraftSelected((prev) =>
+      prev.includes(idx)
+        ? prev.filter((item) => item !== idx)
+        : [...prev, idx].sort((a, b) => a - b),
+    );
+  };
+
+  const toggleBatchAll = () => {
+    setDraftSelected(allBatchSelected ? [] : batchItems.map((_, idx) => idx));
+  };
+
+  const batchSummaryCounts = (() => {
+    if (!isBatchMode || status !== "confirmed") return null;
+    const itemMap = execution?.batchItems ?? {};
+    let succeeded = 0;
+    let failed = 0;
+    let running = 0;
+    for (const idx of effectiveSelectedIndices) {
+      const state = itemMap[idx];
+      if (state?.phase === "succeeded") succeeded += 1;
+      else if (state?.phase === "failed") failed += 1;
+      else if (state?.phase === "running") running += 1;
+    }
+    const skipped = batchItems.length - effectiveSelectedIndices.length;
+    return {
+      totalSelected: effectiveSelectedIndices.length,
+      succeeded,
+      failed,
+      running,
+      skipped,
+    };
+  })();
 
   const updateScrollCue = useCallback(() => {
     const el = tableScrollRef.current;
@@ -345,8 +414,9 @@ export function BusinessActionCard({
 
   const handleConfirm = () => {
     if (!interactive || busy || disabled) return;
+    if (isBatchMode && effectiveSelectedIndices.length === 0) return;
     setPendingAction("confirmed");
-    onConfirm?.(draftComment.trim());
+    onConfirm?.(draftComment.trim(), isBatchMode ? effectiveSelectedIndices : undefined);
   };
 
   const handleCancel = () => {
@@ -531,26 +601,186 @@ export function BusinessActionCard({
       </div>
 
       {/* Header Fields (单据表头) */}
-      <div className="px-5 py-3.5">
-        <div className="text-foreground/65 mb-2 text-xs font-medium">单据表头</div>
-        <dl className={cn("grid gap-x-5 gap-y-2.5", getHeaderGridClass(payload.header_fields))}>
-          {payload.header_fields.map((field, index) => (
-            <div key={`${field.label}-${index}`} className="min-w-0">
-              <dt className="text-foreground/65 truncate text-xs">{field.label}</dt>
-              <dd
-                className={cn(
-                  "mt-0.5 leading-snug break-words tabular-nums",
-                  field.emphasis
-                    ? "text-foreground text-[13.5px] font-semibold"
-                    : "text-foreground/90 text-[13px]",
-                )}
-              >
-                {field.value}
-              </dd>
+      {headerFields.length > 0 && (
+        <div className="px-5 py-3.5">
+          <div className="text-foreground/65 mb-2 text-xs font-medium">
+            {isBatchMode ? "批量汇总信息" : "单据表头"}
+          </div>
+          <dl className={cn("grid gap-x-5 gap-y-2.5", getHeaderGridClass(headerFields))}>
+            {headerFields.map((field, index) => (
+              <div key={`${field.label}-${index}`} className="min-w-0">
+                <dt className="text-foreground/65 truncate text-xs">{field.label}</dt>
+                <dd
+                  className={cn(
+                    "mt-0.5 leading-snug break-words tabular-nums",
+                    field.emphasis
+                      ? "text-foreground text-[13.5px] font-semibold"
+                      : "text-foreground/90 text-[13px]",
+                  )}
+                >
+                  {field.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+
+      {/* Batch Confirmation Checklist (多单据合并确认清单) */}
+      {isBatchMode && (
+        <div
+          data-slot="business-action-batch"
+          className={cn(headerFields.length > 0 && "border-border/75 border-t")}
+        >
+          <div className="border-border/60 bg-muted/25 flex flex-wrap items-center justify-between gap-2 border-b px-5 py-2.5 text-xs">
+            <div className="flex items-center gap-2">
+              {interactive && (
+                <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium">
+                  <input
+                    type="checkbox"
+                    aria-label="全选待确认单据"
+                    checked={allBatchSelected}
+                    disabled={busy || disabled}
+                    onChange={toggleBatchAll}
+                    className="accent-primary size-3.5 rounded"
+                  />
+                  <span className="text-foreground/80">全选</span>
+                </label>
+              )}
+              {!interactive && <span className="text-foreground/75 font-medium">批量操作清单</span>}
             </div>
-          ))}
-        </dl>
-      </div>
+            <span className="text-foreground/65 tabular-nums">
+              {interactive
+                ? `已勾选 ${effectiveSelectedIndices.length} / ${batchItems.length} 条`
+                : status === "confirmed"
+                  ? `已确认 ${effectiveSelectedIndices.length} / ${batchItems.length} 条`
+                  : `共 ${batchItems.length} 条单据`}
+            </span>
+          </div>
+
+          <ul className="divide-border/55 divide-y">
+            {batchItems.map((batchItem, idx) => {
+              const checked = selectedSet.has(idx);
+              const itemExec = status === "confirmed" ? execution?.batchItems?.[idx] : undefined;
+              const itemRef = batchItem.reference_id
+                ? formatReferenceDisplay(batchItem.reference_id)
+                : null;
+              const itemDuration = formatDurationSeconds(itemExec?.durationMs);
+              const deselectedAfterConfirm = status === "confirmed" && !checked;
+              return (
+                <li
+                  key={`${batchItem.reference_id ?? batchItem.title}-${idx}`}
+                  data-slot="business-action-batch-item"
+                  data-selected={checked ? "true" : "false"}
+                  data-item-phase={itemExec?.phase ?? (deselectedAfterConfirm ? "skipped" : "idle")}
+                  className={cn(
+                    "flex items-start gap-3 px-5 py-3 transition-colors motion-reduce:transition-none",
+                    deselectedAfterConfirm
+                      ? "bg-muted/20 opacity-55"
+                      : checked && interactive
+                        ? "bg-card hover:bg-muted/25"
+                        : "bg-card",
+                  )}
+                >
+                  {interactive && (
+                    <input
+                      type="checkbox"
+                      aria-label={`勾选 ${batchItem.reference_id ?? batchItem.title}`}
+                      checked={checked}
+                      disabled={busy || disabled}
+                      onChange={() => toggleBatchIndex(idx)}
+                      className="accent-primary mt-1 size-3.5 shrink-0 cursor-pointer rounded"
+                    />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        {itemRef && !itemRef.opaque && (
+                          <span className="bg-muted/65 border-border/80 text-foreground/90 rounded border px-1.5 py-0.5 font-mono text-xs leading-none font-medium tabular-nums">
+                            {itemRef.text}
+                          </span>
+                        )}
+                        <span
+                          className={cn(
+                            "text-[13px] font-medium",
+                            deselectedAfterConfirm
+                              ? "text-foreground/60 line-through"
+                              : "text-foreground/92",
+                          )}
+                        >
+                          {batchItem.title}
+                        </span>
+                      </div>
+
+                      {deselectedAfterConfirm ? (
+                        <span className="bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-[11px] leading-none">
+                          已跳过
+                        </span>
+                      ) : itemExec?.phase === "running" ? (
+                        <span className="bg-primary-soft text-primary-soft-foreground inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] leading-none font-medium">
+                          <Loader2Icon
+                            aria-hidden="true"
+                            className="size-3 animate-spin motion-reduce:animate-none"
+                          />
+                          执行中
+                        </span>
+                      ) : itemExec?.phase === "succeeded" ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] leading-none font-medium text-emerald-700 dark:bg-emerald-500/18 dark:text-emerald-300">
+                          <CheckCircle2Icon aria-hidden="true" className="size-3" />
+                          成功{itemDuration ? ` · ${itemDuration}` : ""}
+                        </span>
+                      ) : itemExec?.phase === "failed" ? (
+                        <span className="bg-destructive/12 text-destructive inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] leading-none font-medium">
+                          <XCircleIcon aria-hidden="true" className="size-3" />
+                          失败
+                        </span>
+                      ) : null}
+                    </div>
+
+                    {batchItem.summary && (
+                      <p className="text-foreground/70 mt-1 text-xs leading-relaxed">
+                        {batchItem.summary}
+                      </p>
+                    )}
+
+                    {batchItem.fields && batchItem.fields.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                        {batchItem.fields.map((field, fIdx) => (
+                          <span key={`${field.label}-${fIdx}`} className="tabular-nums">
+                            <span className="text-foreground/60">{field.label}：</span>
+                            <span
+                              className={cn(
+                                field.emphasis
+                                  ? "text-foreground font-semibold"
+                                  : "text-foreground/85",
+                              )}
+                            >
+                              {field.value}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {itemExec?.detail && (
+                      <div
+                        className={cn(
+                          "mt-1 text-[11.5px]",
+                          itemExec.phase === "failed"
+                            ? "text-destructive"
+                            : "text-emerald-700 dark:text-emerald-300",
+                        )}
+                      >
+                        {itemExec.detail}
+                      </div>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
 
       {/* Line-Items Table(s) — 单表自动隐藏，主子表平铺，一主多子表自动切换页签 */}
       {activeTable && (
@@ -799,7 +1029,9 @@ export function BusinessActionCard({
                 type="button"
                 variant={isDestructive ? "destructive" : "default"}
                 size="sm"
-                disabled={busy || disabled}
+                disabled={
+                  busy || disabled || (isBatchMode && effectiveSelectedIndices.length === 0)
+                }
                 onClick={handleConfirm}
               >
                 {busy && pendingAction === "confirmed" ? (
@@ -812,7 +1044,9 @@ export function BusinessActionCard({
                 ) : (
                   <CheckIcon aria-hidden="true" className="size-3.5" />
                 )}
-                {confirmLabel}
+                {isBatchMode
+                  ? `${confirmLabel}（${effectiveSelectedIndices.length}/${batchItems.length}）`
+                  : confirmLabel}
               </Button>
             </div>
           </div>
@@ -839,9 +1073,11 @@ export function BusinessActionCard({
                   className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none"
                 />
                 <span className="font-medium">
-                  {execution?.toolLabel
-                    ? `正在执行 ${execution.toolLabel}…`
-                    : actionMeta.runningLabel}
+                  {batchSummaryCounts
+                    ? `正在批量执行（已完成 ${batchSummaryCounts.succeeded + batchSummaryCounts.failed}/${batchSummaryCounts.totalSelected} 条）…`
+                    : execution?.toolLabel
+                      ? `正在执行 ${execution.toolLabel}…`
+                      : actionMeta.runningLabel}
                 </span>
               </>
             ) : lifecycleState === "succeeded" ? (
@@ -850,8 +1086,12 @@ export function BusinessActionCard({
                   aria-hidden="true"
                   className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
                 />
-                <span className="font-medium">{actionMeta.successReceipt}</span>
-                {execution?.detail && (
+                <span className="font-medium">
+                  {batchSummaryCounts
+                    ? `批量执行完成：${batchSummaryCounts.succeeded}/${batchSummaryCounts.totalSelected} 条成功${batchSummaryCounts.skipped > 0 ? ` · ${batchSummaryCounts.skipped} 条已跳过` : ""}`
+                    : actionMeta.successReceipt}
+                </span>
+                {!batchSummaryCounts && execution?.detail && (
                   <span className="truncate opacity-85">· {execution.detail}</span>
                 )}
               </>
@@ -859,9 +1099,11 @@ export function BusinessActionCard({
               <>
                 <XCircleIcon aria-hidden="true" className="size-3.5 shrink-0" />
                 <span className="font-medium">
-                  {execution?.detail
-                    ? `执行未成功：${execution.detail}`
-                    : "业务操作执行失败，请查看下方说明"}
+                  {batchSummaryCounts
+                    ? `批量执行存在异常：${batchSummaryCounts.succeeded} 成功 / ${batchSummaryCounts.failed} 失败`
+                    : execution?.detail
+                      ? `执行未成功：${execution.detail}`
+                      : "业务操作执行失败，请查看下方说明"}
                 </span>
               </>
             ) : lifecycleState === "confirmed" ? (
@@ -870,7 +1112,11 @@ export function BusinessActionCard({
                   aria-hidden="true"
                   className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
                 />
-                <span className="font-medium">已确认并继续执行</span>
+                <span className="font-medium">
+                  {batchSummaryCounts
+                    ? `已确认 ${batchSummaryCounts.totalSelected}/${batchItems.length} 条单据并继续执行`
+                    : "已确认并继续执行"}
+                </span>
               </>
             ) : lifecycleState === "cancelled" ? (
               <>
