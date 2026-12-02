@@ -160,7 +160,7 @@ function RoleMembersDrawer({
   );
 
   return (
-    <Drawer title={`${role.name} · 关联成员`} open width={480} onClose={onClose}>
+    <Drawer title={`${role.name} · 关联成员`} open size={480} onClose={onClose}>
       {membersState.error && (
         <Alert type="error" showIcon title={membersState.error} style={{ marginBottom: 12 }} />
       )}
@@ -1111,7 +1111,7 @@ export function PermissionsPanel({
       <Drawer
         title={inspectAgent ? `${effectiveAgentName(inspectAgent)} · 绑定详情` : "绑定详情"}
         open={inspectAgent !== null}
-        width={420}
+        size={420}
         onClose={() => setInspectAgent(null)}
         extra={
           inspectAgent &&

@@ -2,12 +2,13 @@
 
 import asyncio
 import os
-from collections.abc import AsyncGenerator, Iterator
+import sys
+from collections.abc import AsyncGenerator, Coroutine, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -48,6 +49,13 @@ OTHER_TENANT = "agent-test-other"
 OWNER = Identity(TENANT, "operator")
 ROLES = "/api/v1/admin/identity/roles"
 AGENTS = "/api/v1/admin/agents"
+
+
+def _run_async(coro: Coroutine[Any, Any, None]) -> None:
+    if sys.platform == "win32":
+        asyncio.run(coro, loop_factory=asyncio.SelectorEventLoop)
+    else:
+        asyncio.run(coro)
 
 
 def test_assignment_body_requires_ids_and_hashes_an_empty_grant_list() -> None:
@@ -106,7 +114,7 @@ def test_list_agents_uses_published_name_for_tenant_keyword_search() -> None:
             assert "concat_ws(' ',a.draft->>'name',a.draft->>'description',a.id)" in default_sql
             assert "CASE WHEN a.published_version IS NULL THEN a.draft->>'name'" not in default_sql
 
-    asyncio.run(check())
+    _run_async(check())
 
 
 @pytest.fixture
@@ -361,7 +369,7 @@ def test_role_grants_and_agent_catalog_pagination(role_agent_database: str) -> N
             cleared = await client.put(route, json={"agent_ids": []})
             assert cleared.json()["agent_ids"] == []
 
-    asyncio.run(check())
+    _run_async(check())
 
 
 def test_live_multi_role_union_and_dependency_error_precedence(role_agent_database: str) -> None:
@@ -437,7 +445,7 @@ def test_live_multi_role_union_and_dependency_error_precedence(role_agent_databa
             with pytest.raises(ControlError, match="resource_forbidden"):
                 await resolve_agent_for_principal(conn, "additional", principal)
 
-    asyncio.run(check())
+    _run_async(check())
 
 
 def test_revocation_filters_sessions_and_skips_background_work(role_agent_database: str) -> None:
@@ -515,7 +523,7 @@ def test_revocation_filters_sessions_and_skips_background_work(role_agent_databa
             assert paused.status == "paused"
             await schedules.delete("task", OWNER)
 
-    asyncio.run(check())
+    _run_async(check())
 
 
 def test_bootstrap_seeds_only_the_new_role(role_agent_database: str) -> None:
@@ -549,4 +557,4 @@ def test_bootstrap_seeds_only_the_new_role(role_agent_database: str) -> None:
                     is None
                 )
 
-    asyncio.run(check())
+    _run_async(check())
