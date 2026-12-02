@@ -14,7 +14,6 @@ import {
   message,
 } from "antd";
 import {
-  BarChart3,
   Blocks,
   BookOpen,
   Bot,
@@ -83,9 +82,6 @@ const DirectoryPanel = lazy(() =>
 const FeedbackPanel = lazy(() =>
   import("./FeedbackPanel").then((m) => ({ default: m.FeedbackPanel })),
 );
-const AnalyticsPanel = lazy(() =>
-  import("./AnalyticsPanel").then((m) => ({ default: m.AnalyticsPanel })),
-);
 const PermissionsPanel = lazy(() =>
   import("./PermissionsPanel").then((m) => ({ default: m.PermissionsPanel })),
 );
@@ -104,7 +100,6 @@ type AdminSession = { configured: boolean; username: string | null };
 type LoginFields = AdminLoginFields;
 type TabKey =
   | "home"
-  | "analytics"
   | "models"
   | "agents"
   | "skills"
@@ -141,11 +136,6 @@ const GOVERNANCE_KEYS: TabKey[] = [
 
 const TAB_META: Record<TabKey, { title: string; tooltip: string }> = {
   home: { title: "工作台概览", tooltip: "查看平台核心资源状态、最近编排的 Agent 与快捷能力入口。" },
-  analytics: {
-    title: "运营看板",
-    tooltip:
-      "只读查看对话调用趋势、5 维 Token 消耗、Prompt 缓存命中率、models.dev 参考成本估算、耗时分布与工具报错质量。",
-  },
   agents: {
     title: "Agents 编排工作台",
     tooltip: "构建、调试与发布企业级 Agent，按版本绑定模型、工具、Skill、知识库与 Generative UI。",
@@ -718,7 +708,6 @@ function Resources({
             />
           )}
           {activeTab === "feedback" && <FeedbackPanel {...panelProps} />}
-          {activeTab === "analytics" && <AnalyticsPanel {...panelProps} />}
         </Suspense>
       </div>
     </>
@@ -848,18 +837,6 @@ function Console() {
                   <span className="eap-nav-item-label">
                     <Home size={15} />
                     <span>主页</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === "analytics"}
-                  className={`eap-nav-item ${activeTab === "analytics" ? "is-active" : ""}`}
-                  onClick={() => setActiveTab("analytics")}
-                >
-                  <span className="eap-nav-item-label">
-                    <BarChart3 size={15} />
-                    <span>运营看板</span>
                   </span>
                 </button>
                 <button
