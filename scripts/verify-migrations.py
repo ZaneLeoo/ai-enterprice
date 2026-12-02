@@ -1,6 +1,7 @@
 """Upgrade/downgrade in an isolated temporary database, never the user's database."""
 
 import os
+from unittest.mock import patch
 from uuid import uuid4
 
 import psycopg
@@ -19,7 +20,7 @@ RETIRED_TABLES = (
     "usage_credit_ledger", "usage_records", "usage_credit_reservations",
     "usage_credit_accounts", "usage_price_versions", "governance_model_calls",
     "governance_counters", "governance_policies", "audit_records",
-    "identity_role_agents", "identity_role_permissions", "identity_permissions",
+    "identity_role_permissions", "identity_permissions",
 )
 
 
@@ -124,6 +125,86 @@ def check_governance_retirement(config, dsn):
     print("PASS: governance tables and events removed, membership/session/artifacts/request ID preserved, rollback and re-upgrade verified")
 
 
+def check_role_agent_permissions(config, dsn):
+    previous = "0055_run_usage_telemetry"
+    revision = "0056_role_agent_permissions"
+    default_tenant, other_tenant = "demo-enterprise", "migration-other"
+    command.downgrade(config, previous)
+    with psycopg.connect(dsn) as check:
+        check.execute(
+            "INSERT INTO identity_tenants(id,code,name) VALUES(%s,%s,'Other tenant')",
+            (other_tenant, other_tenant),
+        )
+        for tenant in (default_tenant, other_tenant):
+            check.execute(
+                "INSERT INTO identity_roles(tenant_id,id,name,enabled) "
+                "VALUES(%s,'backfill-enabled','Backfill enabled',true),"
+                "(%s,'backfill-disabled','Backfill disabled',false)",
+                (tenant, tenant),
+            )
+        check.execute(
+            "INSERT INTO control_model_versions(model_id,version,config,encrypted_key) "
+            "VALUES('migration-model',1,'{}',%s)",
+            (b"",),
+        )
+        for agent, published_tenant, enabled, published in (
+            ("backfill-default", None, True, True),
+            ("backfill-blank", "", True, True),
+            ("backfill-other", other_tenant, True, True),
+            ("backfill-disabled", other_tenant, False, True),
+            ("backfill-draft", other_tenant, True, False),
+        ):
+            check.execute(
+                "INSERT INTO control_agents(id,draft_model_id,draft,enabled,published_version,revision_seq) "
+                "VALUES(%s,'migration-model',%s,%s,%s,%s)",
+                (
+                    agent, Jsonb({"knowledge_tenant_id": default_tenant}), enabled,
+                    1 if published else None, int(published),
+                ),
+            )
+            if published:
+                check.execute(
+                    "INSERT INTO control_agent_versions(agent_id,version,model_id,model_version,config) "
+                    "VALUES(%s,1,'migration-model',1,%s)",
+                    (agent, Jsonb({"knowledge_tenant_id": published_tenant})),
+                )
+
+    def upgrade_and_check(configured_tenant, expected):
+        with patch.dict(os.environ, EAP_IDENTITY_TENANT_ID=configured_tenant):
+            get_settings.cache_clear()
+            try:
+                command.upgrade(config, revision)
+            finally:
+                get_settings.cache_clear()
+        with psycopg.connect(dsn) as check:
+            assert set(check.execute(
+                "SELECT tenant_id,role_id,agent_id FROM identity_role_agents "
+                "WHERE role_id LIKE 'backfill-%'"
+            ).fetchall()) == expected
+            assert check.execute(
+                "SELECT count(*) FROM pg_indexes WHERE tablename='identity_role_agents' "
+                "AND indexname IN ('identity_role_agents_lookup','identity_role_agents_agent_idx')"
+            ).fetchone() == (2,)
+
+    other_grant = (other_tenant, "backfill-enabled", "backfill-other")
+    upgrade_and_check(f" {default_tenant} ", {
+        other_grant,
+        (default_tenant, "backfill-enabled", "backfill-default"),
+        (default_tenant, "backfill-enabled", "backfill-blank"),
+    })
+    command.downgrade(config, previous)
+    with psycopg.connect(dsn) as check:
+        assert check.execute(
+            "SELECT to_regclass('identity_role_agents'),to_regclass('identity_role_agents_lookup'),"
+            "to_regclass('identity_role_agents_agent_idx')"
+        ).fetchone() == (None, None, None)
+        assert check.execute(
+            "SELECT count(*) FROM control_agent_versions WHERE agent_id LIKE 'backfill-%'"
+        ).fetchone() == (4,)
+    upgrade_and_check("", {other_grant})
+    print("PASS: 0055 -> 0056 -> 0055 -> 0056 with published ownership and empty tenant fallback")
+
+
 def main():
     original = get_settings().database_url.get_secret_value()
     target = "eap_migration_check_" + uuid4().hex
@@ -199,6 +280,7 @@ def main():
                     == 9
                 )
             check_governance_retirement(Config("alembic.ini"), test_dsn)
+            check_role_agent_permissions(Config("alembic.ini"), test_dsn)
             command.downgrade(Config("alembic.ini"), "base")
             command.upgrade(Config("alembic.ini"), "head")
             print(

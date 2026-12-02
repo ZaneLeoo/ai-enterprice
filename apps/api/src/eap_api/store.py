@@ -1,7 +1,7 @@
 """Canonical product data and SDK checkpoints are separate PostgreSQL stores."""
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, LiteralString
 from uuid import uuid4
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
@@ -116,29 +116,29 @@ class ChatStore:
         limit: int = 200,
         offset: int = 0,
         q: str | None = None,
+        accessible_ids: set[str] | None = None,
     ) -> list[dict[str, Any]]:
         safe_limit = max(1, min(200, limit))
         safe_offset = max(0, offset)
         clean_q = (q or "").strip()
+        filters: LiteralString = ""
+        params: tuple[object, ...] = (identity.tenant_id, identity.user_id)
+        if accessible_ids is not None:
+            filters += "AND (agent_id IS NULL OR agent_id=ANY(%s)) "
+            params += (sorted(accessible_ids),)
+        if clean_q:
+            escaped = clean_q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            filters += "AND title ILIKE %s ESCAPE '\\' "
+            params += (f"%{escaped}%",)
         async with self.pool.connection() as conn:
-            if clean_q:
-                escaped = clean_q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-                pattern = f"%{escaped}%"
-                cursor = await conn.execute(
-                    "SELECT *, CASE WHEN archived_at IS NULL THEN 'regular' ELSE 'archived' END AS status "
-                    "FROM chat_sessions WHERE tenant_id=%s AND user_id=%s AND promoted_to_history AND title ILIKE %s ESCAPE '\\' "
-                    "ORDER BY (pinned_at IS NULL), pinned_at DESC NULLS LAST, updated_at DESC, id DESC "
-                    "LIMIT %s OFFSET %s",
-                    (identity.tenant_id, identity.user_id, pattern, safe_limit, safe_offset),
-                )
-            else:
-                cursor = await conn.execute(
-                    "SELECT *, CASE WHEN archived_at IS NULL THEN 'regular' ELSE 'archived' END AS status "
-                    "FROM chat_sessions WHERE tenant_id=%s AND user_id=%s AND promoted_to_history "
-                    "ORDER BY (pinned_at IS NULL), pinned_at DESC NULLS LAST, updated_at DESC, id DESC "
-                    "LIMIT %s OFFSET %s",
-                    (identity.tenant_id, identity.user_id, safe_limit, safe_offset),
-                )
+            cursor = await conn.execute(
+                "SELECT *, CASE WHEN archived_at IS NULL THEN 'regular' ELSE 'archived' END AS status "
+                "FROM chat_sessions WHERE tenant_id=%s AND user_id=%s AND promoted_to_history "
+                + filters
+                + "ORDER BY (pinned_at IS NULL), pinned_at DESC NULLS LAST, updated_at DESC, id DESC "
+                "LIMIT %s OFFSET %s",
+                (*params, safe_limit, safe_offset),
+            )
             return await cursor.fetchall()
 
     async def session(self, session_id: str, identity: Identity) -> dict[str, Any]:

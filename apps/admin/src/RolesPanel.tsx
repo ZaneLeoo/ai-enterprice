@@ -27,7 +27,14 @@ import {
 } from "./IdentityManagement";
 import { useAdminPage, useIdentityFilters } from "./pagination";
 
-export function RolesPanel({ data, busy, action, selectedTenant, onTenantChange }: PanelProps) {
+export function RolesPanel({
+  data,
+  busy,
+  action,
+  selectedTenant,
+  onTenantChange,
+  onOpenPermissions,
+}: PanelProps) {
   const table = useIdentityFilters();
   const [editing, setEditing] = useState<IdentityRole | "new" | null>(null);
   const [viewing, setViewing] = useState<IdentityRole | null>(null);
@@ -141,6 +148,24 @@ export function RolesPanel({ data, busy, action, selectedTenant, onTenantChange 
                 render: (count) => `${count} 人`,
               },
               {
+                title: "已分配 Agent",
+                dataIndex: "agent_count",
+                width: 120,
+                render: (count: number | undefined, role) =>
+                  onOpenPermissions ? (
+                    <Button
+                      type="link"
+                      size="small"
+                      style={{ paddingInline: 0 }}
+                      onClick={() => onOpenPermissions(role.id)}
+                    >
+                      {count ?? 0} 个
+                    </Button>
+                  ) : (
+                    `${count ?? 0} 个`
+                  ),
+              },
+              {
                 title: "状态",
                 dataIndex: "enabled",
                 width: 90,
@@ -229,6 +254,11 @@ export function RolesPanel({ data, busy, action, selectedTenant, onTenantChange 
               { key: "name", label: "角色名称", children: viewing.name },
               { key: "description", label: "说明", children: viewing.description || "暂无" },
               { key: "members", label: "关联人员", children: `${viewing.member_count} 人` },
+              {
+                key: "agents",
+                label: "已分配 Agent",
+                children: `${viewing.agent_count ?? 0} 个`,
+              },
               { key: "status", label: "状态", children: viewing.enabled ? "启用" : "停用" },
               {
                 key: "created",
@@ -266,7 +296,7 @@ export function RolesPanel({ data, busy, action, selectedTenant, onTenantChange 
             name="enabled"
             label="启用角色"
             valuePropName="checked"
-            extra="停用后，该角色不再作为组织资料使用。"
+            extra="停用后，该角色不再向关联成员授予任何 Agent 访问权限。"
           >
             <Switch />
           </Form.Item>

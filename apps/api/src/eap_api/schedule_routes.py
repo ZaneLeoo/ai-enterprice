@@ -84,7 +84,7 @@ async def list_scheduled_task_runs(
     principal: PrincipalDep,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> list[ScheduledTaskRunView]:
-    return await schedules.list_runs(task_id, principal.identity, limit=limit)
+    return await schedules.list_runs(task_id, principal, limit=limit)
 
 
 @router.post("/{task_id}/read", response_model=ScheduledTaskView)

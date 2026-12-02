@@ -1679,4 +1679,22 @@ Compose API 健康检查和 `scripts/verify-compose.ps1` 已改用 readiness，�
    - `knowledge_retrieval.py` 在 `hybrid` / `semantic` 检索遇到 `embedding_unavailable` 等上游异常时自动切为 PostgreSQL `full_text` 关键词检索并在 `RetrievalDiagnostic.fallback_reason` 记录降级原因（若并发 `rerank_unavailable` 则拼接保留 `embedding_unavailable,rerank_unavailable` 不覆盖），在 `SearchResult.message` 给出温和降级提示。
 4. **验证与实机验收**：
    - 重新生成 `@eap/contracts`，新增 `test_analytics_and_telemetry.py`、`AnalyticsPanel.test.tsx` 并扩充 `test_knowledge_retrieval.py`、`test_embedding.py`、`test_model.py`；`pnpm check` 全绿退出码 `0`；
-   - 重建本地 `eap-dev`（`api / worker / mcp-knowledge / admin`）升级至 `0055_run_usage_telemetry` 并同步 `models.dev`（327 厂商 / 9,743 模型）；Chat 真机重跑原 402 失败问题「郎高科技有什么设备及工具」及二轮追问，实测 **0 工具失败**（4 次 `knowledge_search` 均自动降级走 PG 关键词命中《苏州朗高270kW驱动电机维修保养手册》并带 8 条引用）、两轮合计真实落库 `34,765` Token（`cache_read=15,360`，Prompt 缓存命中率 **`51.68%`**，`reasoning=1,855`，平均 TTFT `1,305 ms`，`$0.005226` 估算费、`$0.002258` 缓存节省，`pricing_source=catalog`），Admin 693 条 Run 聚合、未登录严格 401 与浏览器 0 报错验证全部通过；本条所在提交可通过 `git log -1 --oneline -- apps/api/src/eap_api/admin_analytics.py` 查询。
+   - 重建本地 `eap-dev`（`api / worker / mcp-knowledge / admin`）升级至 `0055_run_usage_telemetry` 并同步 `models.dev`（327 厂商 / 9,743 模型）；Chat 真机重跑原 402 失败问题「郎高科技有什么设备及工具」及二轮追问，实测 **0 工具失败**（4 次 `knowledge_search` 均自动降级走 PG 关键词命中《苏州朗高270kW驱动电机维修保养手册》并带 8 条引用）、两轮合计真实落库 `34,765` Token（`cache_read=15,360`，Prompt 缓存命中率 **`51.68%`**，`reasoning=1,855`，平均 TTFT `1,305 ms`，`$0.005226` 估算费、`$0.002258` 缓存节省，`pricing_source=catalog`），Admin 693 条 Run 聚合、未登录严格 401 与浏览器 0 报错验证全部通过；提交为 `77bef79`。
+
+## IMP-148 恢复管理后台「权限分配（角色 → Agent）」极简方案 A 与全链路实时成员角色鉴权
+
+2026-12-02，按负责人明确需求在「组织与管理 → 角色」下方重新引入聚焦于 **角色 → Agent** 粒度的权限分配页面（极简方案 A）与全栈严格运行时鉴权（保持独立功能权限点、配额积分与独立审计退役）：
+
+1. **数据库迁移、统一租户归属与平滑回填（`0056_role_agent_permissions.py` / `agent_ownership.py` / `user_bootstrap.py` / `verify-migrations.py`）**：
+   - 新建 `identity_role_agents` 关联表及双向索引，升级时依据 `AGENT_TENANT_SQL` 统一归属规则自动为现有启用角色回填本租户已启用且已发布的 Agent，保障存量用户平滑升级不断流；
+   - `user_bootstrap.py` 仅在首次创建本地测试角色时初始化默认授权，重复执行不恢复已被管理员手工撤销的授权；同步更新 `scripts/verify-migrations.py` 覆盖 `0055 → 0056 → 0055 → 0056` 迁移往返与两租户精确断言。
+2. **后端角色授权接口与运行时实时鉴权（`identity_admin.py` / `control_agents.py` / `agent_catalog.py` / `session_routes.py` / `store.py` / `run_manager.py` / `schedule_service.py`）**：
+   - `RoleView` 批量聚合 `agent_count` 消除 N+1；新增 `GET/PUT /api/v1/admin/identity/roles/{role_id}/agents`（强制要求显式 `agent_ids`、`FOR UPDATE` 锁角色 + `expected_revision` 并发冲突拦截 `409 role_agents_conflict`、集合差量更新保留未变记录 `created_at`）；
+   - `GET /api/v1/admin/agents` 扩展 `tenant_id` / `role_id` / `assignment=all|assigned|unassigned` 服务端分页筛选、发布配置检索与 `published_config` 字段；
+   - `agent_catalog.py` 建立实时联查 `identity_user_roles + identity_roles(enabled) + identity_role_agents` 的 `accessible_agent_ids` / `authorize_agent_role_grant`（多角色取并集、先校验授权再校验依赖防信息泄露），覆盖公开目录、知识资源可达性、会话列表前置分页过滤、Run 调度、后台滚动摘要压缩撤权跳过及定时任务建会话前撤权拦截。
+3. **Admin 极简方案 A「权限分配」界面（`PermissionsPanel.tsx` / `RolesPanel.tsx` / `App.tsx` / `catalog.ts` / `resourceLists.css`）**：
+   - 左侧角色列表去除冗余描述文本、支持 `9 / 12 / 24` 服务端分页与待保存标；右侧复用 Agents 卡片样式（圆形头像、发布版本/草稿标、工具与知识库数、独立复选框与「查看绑定」抽屉展示完整说明及全部绑定明细，卡片本体去除冗余描述）并支持 `9 / 12 / 24` 服务端分页与已分配/未分配快筛；
+   - 采用基于 `RoleDraftPatch`（`baseRevision` + 显式 `added / removed`）的草稿状态机与 `AdminApiError` 409 冲突识别，杜绝脏草稿静默覆盖其他管理员变更；`RolesPanel` 新增「已分配 Agent」快捷跳转列并更新停用角色提示文案；条件挂载成员抽屉避免关闭态触发无效请求。
+4. **双模型协同评审与验证**：
+   - 经 Codex 独立方案评审与跨模型最终代码复审，闭环修复并发基线漂移、`.eap-agent-card-bottom` `pointer-events` 穿透、多租户目录竞态与发布名检索等 10+ 项缺陷；
+   - 重新生成 `@eap/contracts`，新增 `test_role_agent_permissions.py`、`PermissionsPanel.test.tsx` 并同步更新 `identity-organization.spec.ts` 及受影响单测；全量 `pnpm check` 退出码 `0`、`pnpm --filter admin build` 通过（`PermissionsPanel` 独立分包 `17.26 kB` / gzip `6.01 kB`）；受限于当前本机 Docker Desktop 未启动，容器重建与真实 PG 浏览器验收留待 Docker 启动后复核；本条所在提交可通过 `git log -1 --oneline -- apps/admin/src/PermissionsPanel.tsx` 查询。

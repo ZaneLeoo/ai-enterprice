@@ -50,8 +50,12 @@ export function buildAgentDraftPayload(values: AgentDraftFields) {
     knowledge_bases: values.knowledge_bases ?? [],
   };
 }
-export type Agent = Omit<components["schemas"]["AgentView"], "draft" | "enabled"> & {
+export type Agent = Omit<
+  components["schemas"]["AgentView"],
+  "draft" | "enabled" | "published_config"
+> & {
   draft: AgentDraft;
+  published_config?: AgentDraft | null | undefined;
   enabled: boolean;
 };
 export type AgentVersion = {
@@ -170,15 +174,11 @@ export type IdentityDirectory = {
   created_at?: string | null;
   updated_at?: string | null;
 };
-export type IdentityRole = {
-  id: string;
-  name: string;
-  description: string;
-  enabled: boolean;
+export type IdentityRole = Omit<components["schemas"]["RoleView"], "member_count"> & {
   member_count: number;
-  created_at?: string | null;
-  updated_at?: string | null;
 };
+export type RoleAgentGrantsView = components["schemas"]["RoleAgentGrantsView"];
+export type RoleAgentAssignment = components["schemas"]["RoleAgentAssignment"];
 export type Catalog = {
   models: Model[];
   agents: Agent[];
@@ -281,6 +281,7 @@ export type PanelProps = {
   selectedTenant?: string | undefined;
   onTenantChange?: (tenantId: string) => void;
   onEditAgent?: (agentId: string) => void;
+  onOpenPermissions?: (roleId: string) => void;
 };
 export const refValue = (ref: VersionRef) => `${ref.id}@${ref.version}`;
 export function readRefs(values: string[] = []): VersionRef[] {

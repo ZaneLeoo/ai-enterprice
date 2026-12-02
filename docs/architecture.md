@@ -26,7 +26,7 @@ Phase 2 提供管理员后台、模型库、Agent 草稿与发布版本、Skill 
 Compose 基础使用 admin、chat、api、worker、mcp-knowledge、postgres、redis 七个核心服务（可选 `demo` profile 提供 `mcp-mock`，可选 `sandbox`/`artifacts` profile 增加私有 `sandbox-runner`，Office 任务容器由 Runner 临时创建/销毁）。API 负责 HTTP、Run 创建、SSE 和控制操作，Worker 同时承担聊天 Run 消费、定时任务轮询及持久知识解析/发布任务（文档解析在子进程隔离执行）。知识 MCP 独立进程（严格只读根目录），通过受保护运行凭证和当前 Agent 绑定直接读取 PostgreSQL 统一知识索引。默认项目名 eap-dev，测试和生产命名约定分别为 eap-test 和 eap-prod。
 
 PostgreSQL 存储 chat_sessions、chat_messages、chat_runs、chat_run_events；Checkpoint 使用官方 AsyncPostgresSaver 自身的迁移表。
-控制平面存储 control_models/model_versions、control_agents/agent_versions、control_skills/skill_versions、control_tools/tool_versions、control_mcp_servers。知识库元数据存储 knowledge_bases、knowledge_documents、knowledge_document_versions。角色只用于组织资料和人员分组，已登录用户可以使用本租户内已启用且已发布的 Agent，工具、Skill、知识库和组件由 Agent 发布配置决定。配置与文档版本不可变，启用状态与生效指针单独维护。Fernet 加密模型 Key 和 MCP Token，密钥由部署配置提供，公开响应及 Run 快照使用资源引用。
+控制平面存储 control_models/model_versions、control_agents/agent_versions、control_skills/skill_versions、control_tools/tool_versions、control_mcp_servers。知识库元数据存储 knowledge_bases、knowledge_documents、knowledge_document_versions。权限边界收敛为「角色 → Agent」（`identity_role_agents`）：已登录且启用的用户可使用其启用中角色所分配的本租户已启用且已发布 Agent（多角色取并集），工具、Skill、知识库和组件由 Agent 发布配置决定。配置与文档版本不可变，启用状态与生效指针单独维护。Fernet 加密模型 Key 和 MCP Token，密钥由部署配置提供，公开响应及 Run 快照使用资源引用。
 产品表通过 Alembic 管理。Redis 当前仅保留基础服务，不承担唯一持久化或运行真相来源。
 Run Worker 持有 PostgreSQL advisory lock 防止多个 Worker 重复消费同一数据库，API 不再持有该执行锁。Worker 使用 `chat_runs` 的 `queued` 状态、原子领取和租约字段消费 Run；API 与 Worker 继续共享数据库中的消息、事件和 Checkpoint。
 每次 Run 在 Session Thread 前缀下创建独立 Runtime Thread，固定配置快照，从成功消息重建上下文；不会恢复未知工具调用。

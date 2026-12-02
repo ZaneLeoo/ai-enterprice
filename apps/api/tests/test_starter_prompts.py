@@ -41,6 +41,8 @@ def _unwrap_jsonb(value: Any) -> Any:
 class _FakeAgentDB:
     agents: dict[str, dict[str, Any]] = field(default_factory=dict[str, dict[str, Any]])
     versions: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+    memberships: set[tuple[str, str, str]] = field(default_factory=set[tuple[str, str, str]])
+    grants: set[tuple[str, str, str]] = field(default_factory=set[tuple[str, str, str]])
     models: dict[str, dict[str, Any]] = field(
         default_factory=lambda: {
             "model-1": {
@@ -59,8 +61,21 @@ class _FakeAgentDB:
         }
     )
 
+    def grant(self, agent_id: str) -> None:
+        self.grants.add((get_settings().identity_tenant_id, "operator", agent_id))
+
     async def execute(self, sql: Any, params: tuple[Any, ...] = ()) -> _FakeCursor:
         text = str(sql)
+        if "FROM identity_user_roles ur" in text:
+            tenant, user, value = params
+            roles = {r for t, u, r in self.memberships if (t, u) == (tenant, user)}
+            ids = {a for t, r, a in self.grants if t == tenant and r in roles}
+            if text.startswith("SELECT 1"):
+                return _FakeCursor([{"granted": 1}] if value in ids else [])
+            return _FakeCursor(
+                [{"agent_id": a} for a in ids if self.agents[a]["published_version"] is not None]
+            )
+
         if "INSERT INTO control_agents(" in text:
             agent_id, model_id, draft_jsonb, enabled = params
             now = datetime(2026, 11, 26, 15, 0, tzinfo=UTC)
@@ -89,6 +104,20 @@ class _FakeAgentDB:
         if "SELECT * FROM control_agents WHERE id=%s" in text:
             agent = self.agents.get(params[0])
             return _FakeCursor([dict(agent)] if agent else [])
+
+        if text.startswith("SELECT a.*,v.config AS published_config"):
+            agent = self.agents.get(params[0])
+            if agent is None:
+                return _FakeCursor([])
+            config = next(
+                (
+                    v["config"]
+                    for v in self.versions
+                    if v["agent_id"] == agent["id"] and v["version"] == agent["published_version"]
+                ),
+                None,
+            )
+            return _FakeCursor([{**agent, "published_config": config}])
 
         if "SELECT published_version FROM control_agents WHERE id=%s" in text:
             agent = self.agents.get(params[0])
@@ -140,7 +169,11 @@ class _FakeAgentDB:
         if "SELECT a.id,v.config->>'name' AS name" in text:
             rows: list[dict[str, Any]] = []
             for agent in self.agents.values():
-                if not agent["enabled"] or agent["published_version"] is None:
+                if (
+                    agent["id"] not in params[0]
+                    or not agent["enabled"]
+                    or agent["published_version"] is None
+                ):
                     continue
                 ver = next(
                     (
@@ -242,8 +275,9 @@ def _make_client(db: _FakeAgentDB) -> TestClient:
         identity=Identity(get_settings().identity_tenant_id, "user-1"),
         username="operator",
         display_name="操作员",
-        role_ids=frozenset(),
+        role_ids=frozenset({"operator"}),
     )
+    db.memberships.add((principal.identity.tenant_id, principal.identity.user_id, "operator"))
     app.dependency_overrides[get_store] = lambda: fake_store
     app.dependency_overrides[require_admin] = lambda: "admin"
     app.dependency_overrides[get_principal] = lambda: principal
@@ -308,6 +342,8 @@ def test_draft_save_publish_and_public_catalog_uses_published_starter_prompts() 
 
         published_v1 = client.post(f"/api/v1/admin/agents/{agent_id}/publish")
         assert published_v1.status_code == 201
+        assert client.get("/api/v1/agents").json() == []
+        db.grant(agent_id)
         assert len(published_v1.json()["config"]["starter_prompts"]) == 2
 
         public_v1 = client.get("/api/v1/agents")
@@ -433,6 +469,7 @@ def test_legacy_agent_config_without_starter_prompts_defaults_to_empty_list() ->
             }
         ],
     )
+    db.grant("legacy-agent")
     with _make_client(db) as client:
         res = client.get("/api/v1/agents")
         assert res.status_code == 200

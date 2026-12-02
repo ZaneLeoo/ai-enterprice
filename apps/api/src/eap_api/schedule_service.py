@@ -13,7 +13,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from eap_api.agent_catalog import resolve_agent_for_principal, select_agent_model
+from eap_api.agent_catalog import (
+    accessible_agent_ids,
+    resolve_agent_for_principal,
+    select_agent_model,
+)
 from eap_api.control_db import Conn, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
 from eap_api.identity import Principal, resolve_principal
@@ -802,20 +806,27 @@ class ScheduleService:
         return await self.get(task_id, identity)
 
     async def list_runs(
-        self, task_id: str, identity: Identity, *, limit: int = 50
+        self, task_id: str, principal: Principal, *, limit: int = 50
     ) -> list[ScheduledTaskRunView]:
         safe_limit = max(1, min(100, limit))
-        await self.get(task_id, identity)
+        identity = principal.identity
+        task = await self.get(task_id, identity)
         async with self.store.pool.connection() as conn:
+            await resolve_agent_for_principal(conn, task.agent_id, principal)
+            accessible_ids = await accessible_agent_ids(conn, principal)
             rows = await fetch_all(
                 conn,
                 """
-                SELECT * FROM scheduled_task_runs
-                WHERE task_id=%s AND tenant_id=%s AND user_id=%s
-                ORDER BY created_at DESC, id DESC
+                SELECT r.* FROM scheduled_task_runs r
+                LEFT JOIN chat_sessions s ON s.id=r.session_id
+                    AND s.tenant_id=r.tenant_id AND s.user_id=r.user_id
+                WHERE r.task_id=%s AND r.tenant_id=%s AND r.user_id=%s
+                AND (s.agent_id=ANY(%s)
+                     OR (r.session_id IS NULL AND r.run_id IS NULL AND r.output_preview=''))
+                ORDER BY r.created_at DESC, r.id DESC
                 LIMIT %s
                 """,
-                (task_id, identity.tenant_id, identity.user_id, safe_limit),
+                (task_id, identity.tenant_id, identity.user_id, sorted(accessible_ids), safe_limit),
             )
         return [task_run_view(row) for row in rows]
 
@@ -999,6 +1010,7 @@ class ScheduleService:
             try:
                 async with self.store.pool.connection() as conn:
                     principal = await resolve_principal(conn, identity)
+                    await resolve_agent_for_principal(conn, str(task["agent_id"]), principal)
                 await self._dispatch_claimed_run(task_run_id, task, principal, scheduled_for)
                 dispatched += 1
             except ControlError as error:

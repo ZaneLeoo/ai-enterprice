@@ -389,14 +389,25 @@ class _FakeScheduleDB:
             ]
             return _FakeCursor(rows[:1])
 
-        if norm.startswith("SELECT * FROM scheduled_task_runs WHERE task_id=%s"):
-            task_id, tenant_id, user_id, limit = params
+        if norm.startswith("SELECT r.* FROM scheduled_task_runs r LEFT JOIN chat_sessions"):
+            task_id, tenant_id, user_id, accessible_ids, limit = params
+            visible_sessions = {
+                s["id"]
+                for s in self.sessions
+                if s["agent_id"] in accessible_ids
+                and s["tenant_id"] == tenant_id
+                and s["user_id"] == user_id
+            }
             rows = [
                 dict(r)
                 for r in self.runs
                 if r["task_id"] == task_id
                 and r["tenant_id"] == tenant_id
                 and r["user_id"] == user_id
+                and (
+                    r.get("session_id") in visible_sessions
+                    or not (r.get("session_id") or r.get("run_id") or r.get("output_preview"))
+                )
             ]
             rows.sort(key=lambda r: (r["created_at"], r["id"]), reverse=True)
             return _FakeCursor(rows[: int(limit)])
@@ -976,7 +987,7 @@ def test_schedule_service_crud_isolation_limits_and_lifecycle() -> None:
         due_time = datetime(2026, 11, 23, 1, 0, tzinfo=UTC)
         dispatched = await service.poll_due_tasks(now_utc=due_time)
         assert dispatched == 0
-        runs = await service.list_runs(created.id, owner.identity)
+        runs = await service.list_runs(created.id, owner)
         assert any(r.status == "skipped_busy" for r in runs)
         after_skip = await service.get(created.id, owner.identity)
         assert after_skip.next_run_at == datetime(2026, 11, 24, 1, 0, tzinfo=UTC)
@@ -1143,6 +1154,9 @@ def test_schedule_service_crud_isolation_limits_and_lifecycle() -> None:
             "eap_api.schedule_service.resolve_principal",
             new=AsyncMock(return_value=owner),
         ),
+        patch(
+            "eap_api.schedule_service.accessible_agent_ids", new=AsyncMock(return_value={"agent-1"})
+        ),
     ):
         asyncio.run(check())
 
@@ -1173,6 +1187,9 @@ def test_scheduled_task_routes_http_and_no_store() -> None:
         ),
         patch(
             "eap_api.schedule_service.select_agent_model", new=AsyncMock(return_value={"id": "m-1"})
+        ),
+        patch(
+            "eap_api.schedule_service.accessible_agent_ids", new=AsyncMock(return_value={"agent-1"})
         ),
         TestClient(app) as client,
     ):

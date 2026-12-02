@@ -249,22 +249,21 @@ class _FakeProjectAndSessionDB:
             return _FakeCursor([dict(s_row)], rowcount=1)
 
         if norm.startswith("SELECT *, CASE WHEN archived_at IS NULL THEN 'regular'"):
+            tenant_id, user_id, *filters, limit, offset = params
+            accessible_ids = filters.pop(0) if "agent_id=ANY" in norm else None
+            matched = [
+                s
+                for s in self.sessions
+                if s["tenant_id"] == tenant_id
+                and s["user_id"] == user_id
+                and (
+                    accessible_ids is None
+                    or s["agent_id"] is None
+                    or s["agent_id"] in accessible_ids
+                )
+            ]
             if "AND title ILIKE %s" in norm:
-                tenant_id, user_id, pattern, limit, offset = params
-                matched = [
-                    s
-                    for s in self.sessions
-                    if s["tenant_id"] == tenant_id
-                    and s["user_id"] == user_id
-                    and _ilike_matches(str(s["title"]), str(pattern))
-                ]
-            else:
-                tenant_id, user_id, limit, offset = params
-                matched = [
-                    s
-                    for s in self.sessions
-                    if s["tenant_id"] == tenant_id and s["user_id"] == user_id
-                ]
+                matched = [s for s in matched if _ilike_matches(str(s["title"]), str(filters[0]))]
             rows = [
                 {
                     **s,
@@ -627,16 +626,10 @@ def test_session_routes_project_membership_pins_and_archive() -> None:
     app.dependency_overrides[get_store] = lambda: store
     app.dependency_overrides[get_principal] = lambda: principal
 
-    fake_agent = {
-        "id": "agent-1",
-        "name": "通用助手",
-        "model_id": "m-1",
-    }
-
     with (
         patch(
             "eap_api.session_routes.resolve_agent_for_principal",
-            new=AsyncMock(return_value=fake_agent),
+            new=AsyncMock(return_value={"id": "agent-1", "name": "通用助手", "model_id": "m-1"}),
         ),
         patch(
             "eap_api.session_routes.select_agent_model",
@@ -750,16 +743,10 @@ def test_session_routes_list_pagination_search_pinned_order_and_compat() -> None
     app.dependency_overrides[get_store] = lambda: store
     app.dependency_overrides[get_principal] = lambda: principal
 
-    fake_agent = {
-        "id": "agent-1",
-        "name": "通用助手",
-        "model_id": "m-1",
-    }
-
     with (
         patch(
-            "eap_api.session_routes.resolve_agent_for_principal",
-            new=AsyncMock(return_value=fake_agent),
+            "eap_api.session_routes.accessible_agent_ids",
+            new=AsyncMock(return_value={"agent-1"}),
         ),
         TestClient(app) as client,
     ):
@@ -808,30 +795,9 @@ def test_session_routes_list_pagination_search_pinned_order_and_compat() -> None
         assert client.get("/api/v1/sessions", params={"limit": 201}).status_code == 422
         assert client.get("/api/v1/sessions", params={"offset": -1}).status_code == 422
 
-    # 4. Backward compatibility: legacy store without (limit, offset, q) signature works when omitted.
-    class _LegacyStore:
-        async def list_sessions(self, identity: Identity) -> list[dict[str, Any]]:
-            return [
-                {
-                    "id": "legacy-1",
-                    "tenant_id": identity.tenant_id,
-                    "user_id": identity.user_id,
-                    "thread_id": "thread-legacy-1",
-                    "title": "旧版接口兼容会话",
-                    "agent_id": None,
-                    "project_id": None,
-                    "pinned_at": None,
-                    "status": "regular",
-                    "archived_at": None,
-                    "created_at": "2026-11-22T09:00:00Z",
-                    "updated_at": "2026-11-22T09:00:00Z",
-                }
-            ]
-
-    legacy_app = create_app()
-    legacy_app.dependency_overrides[get_store] = lambda: _LegacyStore()
-    legacy_app.dependency_overrides[get_principal] = lambda: principal
-    with TestClient(legacy_app) as legacy_client:
+    # Legacy sessions without an Agent remain visible even to users without roles.
+    legacy = asyncio.run(store.create_session(owner, "旧版接口兼容会话", None))
+    with TestClient(app) as legacy_client:
         compat_resp = legacy_client.get("/api/v1/sessions")
         assert compat_resp.status_code == 200
-        assert [item["id"] for item in compat_resp.json()] == ["legacy-1"]
+        assert [item["id"] for item in compat_resp.json()] == [legacy["id"]]

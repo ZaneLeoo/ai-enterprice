@@ -284,6 +284,24 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/admin/identity/roles/{role_id}/agents": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Role Agents */
+    get: operations["get_role_agents_api_v1_admin_identity_roles__role_id__agents_get"];
+    /** Assign Role Agents */
+    put: operations["assign_role_agents_api_v1_admin_identity_roles__role_id__agents_put"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/admin/identity/tenants": {
     parameters: {
       query?: never;
@@ -2702,6 +2720,7 @@ export interface components {
       enabled?: boolean;
       /** Id */
       id: string;
+      published_config?: components["schemas"]["AgentDraft"] | null;
       /** Published Version */
       published_version: number | null;
       /**
@@ -5786,6 +5805,26 @@ export interface components {
        */
       threshold_applied?: boolean;
     };
+    /** RoleAgentAssignment */
+    RoleAgentAssignment: {
+      /** Agent Ids */
+      agent_ids: string[];
+      /** Expected Revision */
+      expected_revision?: string | null;
+    };
+    /** RoleAgentGrantsView */
+    RoleAgentGrantsView: {
+      /** Agent Ids */
+      agent_ids: string[];
+      /** Eligible Agent Count */
+      eligible_agent_count: number;
+      /** Revision */
+      revision: string;
+      /** Role Id */
+      role_id: string;
+      /** Tenant Id */
+      tenant_id: string;
+    };
     /** RoleAssignment */
     RoleAssignment: {
       /** Role Ids */
@@ -5808,6 +5847,11 @@ export interface components {
     };
     /** RoleView */
     RoleView: {
+      /**
+       * Agent Count
+       * @default 0
+       */
+      agent_count?: number;
       /** Created At */
       created_at?: string | null;
       /** Description */
@@ -7287,11 +7331,14 @@ export interface operations {
   list_agents_api_v1_admin_agents_get: {
     parameters: {
       query?: {
+        assignment?: "all" | "assigned" | "unassigned";
         enabled?: boolean | null;
         keyword?: string | null;
         page?: number | null;
         page_size?: number;
+        role_id?: string | null;
         status?: ("published" | "draft") | null;
+        tenant_id?: string | null;
       };
       header?: never;
       path?: never;
@@ -10271,6 +10318,220 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  get_role_agents_api_v1_admin_identity_roles__role_id__agents_get: {
+    parameters: {
+      query?: {
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        role_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RoleAgentGrantsView"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  assign_role_agents_api_v1_admin_identity_roles__role_id__agents_put: {
+    parameters: {
+      query?: {
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        role_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RoleAgentAssignment"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RoleAgentGrantsView"];
+        };
       };
       /** @description Bad Request */
       400: {

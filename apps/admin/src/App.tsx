@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { AdminLoginScreen, type AdminLoginFields } from "./AdminLoginScreen";
 import {
   Alert,
@@ -24,6 +24,7 @@ import {
   FileSpreadsheet,
   HelpCircle,
   Home,
+  KeyRound,
   LogOut,
   MessageSquareText,
   Package,
@@ -85,6 +86,9 @@ const FeedbackPanel = lazy(() =>
 const AnalyticsPanel = lazy(() =>
   import("./AnalyticsPanel").then((m) => ({ default: m.AnalyticsPanel })),
 );
+const PermissionsPanel = lazy(() =>
+  import("./PermissionsPanel").then((m) => ({ default: m.PermissionsPanel })),
+);
 const RolesPanel = lazy(() => import("./RolesPanel").then((m) => ({ default: m.RolesPanel })));
 const UsersPanel = lazy(() => import("./UsersPanel").then((m) => ({ default: m.UsersPanel })));
 
@@ -114,6 +118,7 @@ type TabKey =
   | "departments"
   | "users"
   | "roles"
+  | "permissions"
   | "feedback";
 
 const INTEGRATION_KEYS: TabKey[] = [
@@ -130,6 +135,7 @@ const GOVERNANCE_KEYS: TabKey[] = [
   "departments",
   "users",
   "roles",
+  "permissions",
   "feedback",
 ];
 
@@ -177,7 +183,14 @@ const TAB_META: Record<TabKey, { title: string; tooltip: string }> = {
   organizations: { title: "组织管理", tooltip: "管理企业组织资料、部门与人员规模。" },
   departments: { title: "部门管理", tooltip: "维护组织内多级部门、上级关系和人员归属。" },
   users: { title: "人员管理", tooltip: "管理人员账号、部门、角色、启停状态与密码。" },
-  roles: { title: "角色管理", tooltip: "维护角色基础信息，用于组织分类和人员分组。" },
+  roles: {
+    title: "角色管理",
+    tooltip: "维护角色基础信息与关联人员，并在权限分配中授予可用 Agent。",
+  },
+  permissions: {
+    title: "权限分配",
+    tooltip: "按角色分配可使用的 Agent；工具、Skill、知识库与卡片随 Agent 已发布版本自动生效。",
+  },
   feedback: {
     title: "回答反馈",
     tooltip:
@@ -472,6 +485,12 @@ function Resources({
   const [loading, setLoading] = useState(true);
   const [selectedTenant, setSelectedTenant] = useState<string>();
   const [editingAgentId, setEditingAgentId] = useState<string>();
+  const [permissionTarget, setPermissionTarget] = useState<{
+    tenantId?: string | undefined;
+    roleId: string;
+  }>();
+  const [catalogRevision, setCatalogRevision] = useState(0);
+  const loadGenRef = useRef(0);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [messageApi, contextHolder] = message.useMessage();
@@ -480,6 +499,8 @@ function Resources({
     return describeError(error);
   }
   async function load(tenantOverride?: string) {
+    const gen = ++loadGenRef.current;
+    const requestedTenant = tenantOverride ?? selectedTenant;
     setLoading(true);
     try {
       const [
@@ -505,22 +526,15 @@ function Resources({
         adminApi<McpServer[]>("/mcp-servers"),
         adminApi<KnowledgeBase[]>("/knowledge-bases"),
         adminApi<UiComponent[]>("/ui-components"),
-        adminApi<IdentityUser[]>(
-          `/identity/users?tenant_id=${tenantOverride ?? selectedTenant ?? ""}`,
-        ),
-        adminApi<IdentityRole[]>(
-          `/identity/roles?tenant_id=${tenantOverride ?? selectedTenant ?? ""}`,
-        ),
-        adminApi<IdentityDepartment[]>(
-          `/identity/departments?tenant_id=${tenantOverride ?? selectedTenant ?? ""}`,
-        ),
+        adminApi<IdentityUser[]>(`/identity/users?tenant_id=${requestedTenant ?? ""}`),
+        adminApi<IdentityRole[]>(`/identity/roles?tenant_id=${requestedTenant ?? ""}`),
+        adminApi<IdentityDepartment[]>(`/identity/departments?tenant_id=${requestedTenant ?? ""}`),
         adminApi<IdentityOrganization>("/identity/organization"),
         adminApi<IdentityDirectory[]>("/identity/tenants"),
-        adminApi<IdentityDirectory[]>(
-          `/identity/organizations?tenant_id=${tenantOverride ?? selectedTenant ?? ""}`,
-        ),
+        adminApi<IdentityDirectory[]>(`/identity/organizations?tenant_id=${requestedTenant ?? ""}`),
         adminApi<SystemDefaultModels>("/models/defaults").catch(() => null),
       ]);
+      if (gen !== loadGenRef.current) return;
       if (defaultModels) {
         writeStoredDefaultModels({
           llm: defaultModels.llm ?? null,
@@ -544,14 +558,16 @@ function Resources({
         tenants,
         organizations,
       };
-      setSelectedTenant(tenantOverride ?? selectedTenant ?? organization.id);
+      setSelectedTenant(requestedTenant ?? organization.id);
       setData(nextCatalog);
+      setCatalogRevision((value) => value + 1);
       onCatalogLoaded?.(nextCatalog);
       setError("");
     } catch (error) {
+      if (gen !== loadGenRef.current) return;
       setError(failure(error));
     } finally {
-      setLoading(false);
+      if (gen === loadGenRef.current) setLoading(false);
     }
   }
   useEffect(() => {
@@ -594,6 +610,10 @@ function Resources({
       setEditingAgentId(agentId);
       onTabChange("agents");
     },
+    onOpenPermissions: (roleId) => {
+      setPermissionTarget({ tenantId: selectedTenant ?? data.organization?.id, roleId });
+      onTabChange("permissions");
+    },
     onNavigate: (tab) => onTabChange(tab as TabKey),
   };
   const currentMeta = TAB_META[activeTab];
@@ -603,6 +623,7 @@ function Resources({
     "departments",
     "users",
     "roles",
+    "permissions",
     "feedback",
   ].includes(activeTab);
   const isResourceList = ["agents", "tools", "mcp", "skills", "knowledge"].includes(activeTab);
@@ -683,6 +704,19 @@ function Resources({
           {activeTab === "departments" && <DepartmentsPanel key={selectedTenant} {...panelProps} />}
           {activeTab === "users" && <UsersPanel key={selectedTenant} {...panelProps} />}
           {activeTab === "roles" && <RolesPanel key={selectedTenant} {...panelProps} />}
+          {activeTab === "permissions" && (
+            <PermissionsPanel
+              {...panelProps}
+              refreshRevision={catalogRevision}
+              initialRoleId={
+                permissionTarget &&
+                (!permissionTarget.tenantId ||
+                  permissionTarget.tenantId === (selectedTenant ?? data.organization?.id))
+                  ? permissionTarget.roleId
+                  : undefined
+              }
+            />
+          )}
           {activeTab === "feedback" && <FeedbackPanel {...panelProps} />}
           {activeTab === "analytics" && <AnalyticsPanel {...panelProps} />}
         </Suspense>
@@ -979,6 +1013,7 @@ function Console() {
                       ["departments", "部门", Blocks],
                       ["users", "人员", UserRound],
                       ["roles", "角色", Users],
+                      ["permissions", "权限分配", KeyRound],
                       ["feedback", "回答反馈", MessageSquareText],
                     ] as const
                   ).map(([key, label, Icon]) => (

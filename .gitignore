@@ -28,3 +28,5 @@ playwright-report/
 Thumbs.db
 .idea/
 .vscode/
+# Multi-Agent Harness runtime state
+.harness/

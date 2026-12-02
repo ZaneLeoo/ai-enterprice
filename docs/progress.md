@@ -1,10 +1,20 @@
 # EAP 开发进度
 
-更新日期：2026-11-28（Asia/Shanghai）。本文件随任务推进更新，是当前状态入口；历史阶段证据另存验收文档。
+更新日期：2026-12-02（Asia/Shanghai）。本文件随任务推进更新，是当前状态入口；历史阶段证据另存验收文档。
+
+## 当前工作区回归（2026-12-02）
+
+- **管理后台恢复「权限分配（角色 → Agent）」极简方案 A 工作台、全链路实时成员角色鉴权与存量平滑回填迁移已完成实现、Codex 方案/代码双阶段独立复审及全量离线门禁（IMP-148）**：
+  - **数据库迁移与平滑回填（`0056_role_agent_permissions.py` / `agent_ownership.py` / `verify-migrations.py`）**：新建 `identity_role_agents` 表及双索引，升级时按统一服务侧租户归属规则（`AGENT_TENANT_SQL`）自动将现有启用角色回填授予本租户当前已启用且已发布的 Agent（零断流平滑过渡）；同步扩展 `scripts/verify-migrations.py` 验证 `0055 → 0056 → 0055 → 0056` 迁移往返与两租户精确回填；`user_bootstrap.py` 改为仅在首次创建本地测试角色时播种默认授权，不覆盖管理员后续手工撤权。
+  - **后端管理接口与严格实时运行时鉴权（`identity_admin.py` / `control_agents.py` / `agent_catalog.py` / `session_routes.py` / `store.py` / `run_manager.py` / `schedule_service.py`）**：
+    - `RoleView` 批量聚合 `agent_count`（消除 N+1），新增 `GET/PUT /api/v1/admin/identity/roles/{role_id}/agents`（强制要求显式 `agent_ids`、`FOR UPDATE` 行锁 + `expected_revision` 乐观并发防覆盖返回 `409 role_agents_conflict`、按集合差量增删保留未变记录 `created_at`）；`GET /api/v1/admin/agents` 扩展 `tenant_id` / `role_id` / `assignment=all|assigned|unassigned` 服务端分页与发布名检索，返回 `published_config`；
+    - `agent_catalog.py` 建立实时联查 `identity_user_roles + identity_roles(enabled=true) + identity_role_agents` 的 `accessible_agent_ids` 与 `authorize_agent_role_grant`（多角色取并集、先鉴权再校验依赖避免信息泄露），统一覆盖 `public_agents`、`current_agent_resources`、会话前置分页过滤、Run 调度、后台滚动摘要压缩拦截及定时任务创建会话前撤权拦截。
+  - **Admin 极简方案 A「权限分配」界面（`PermissionsPanel.tsx` / `RolesPanel.tsx` / `App.tsx` / `catalog.ts` / `resourceLists.css`）**：在「组织与管理 → 角色」下方新增「权限分配」懒加载菜单（构建分包 `17.26 kB` / gzip `6.01 kB`），严格按负责人要求保持极简——左侧角色目录去冗余小字描述并支持 `9 / 12 / 24` 分页；右侧复用 Agents 卡片视觉样式（圆形首字头像、版本/草稿标、工具/知识库数、独立复选框与「查看绑定」抽屉展示完整说明与绑定明细，卡片本体去冗余小字描述）并支持 `9 / 12 / 24` 服务端分页、已分配/未分配快筛与基于 `RoleDraftPatch` 差异基线的冲突安全保存栏；角色页同步展示「已分配 Agent」计数快捷跳转入口。
+  - **验证与限制**：完成 Codex 独立方案评审与跨模型代码复审（吸收修复 10+ 项高/中风险与 CSS `pointer-events` 细节）；重新生成 `@eap/contracts`；全量 `pnpm check` 退出码 `0`、`pnpm --filter admin build` 通过；当前本机 Docker Desktop 未启动，待启动后补跑 `eap-dev` 容器重建、真实 PG `verify-migrations.py` 与浏览器实机回归。
 
 ## 当前工作区回归（2026-11-28）
 
-- **V2 Batch 2 `V2-C1`：5 维 Token/Prompt 缓存成本遥测、Admin 只读「运营看板」与知识库 Embedding 上游故障关键词自动降级兜底已完成全栈交付、全量门禁与本地 `eap-dev` 实机验收（IMP-147）**：
+- **V2 Batch 2 `V2-C1`：5 维 Token/Prompt 缓存成本遥测、Admin 只读「运营看板」与知识库 Embedding 上游故障关键词自动降级兜底已完成全栈交付、全量门禁与本地 `eap-dev` 实机验收（IMP-147，提交 `77bef79`）**：
   - **5 维 Token、Prompt 缓存命中率、TTFT 与 `models.dev` 单源锁价快照（`0055_run_usage_telemetry` / `usage_telemetry.py` / `model_catalog.py` / `model_adapter.py` / `agent_runtime.py` / `run_manager.py` / `config.py`）**：扩展 `models.dev` 同步提取 4 项参考单价（`input / output / cache_read / cache_write`，USD/百万 Token，不在后台模型表单增设手工填价项）；开启 `stream_usage=True` 并在 `OpenAICompatibleChat` 与 `usage_telemetry.py` 统一归一化 DeepSeek `prompt_cache_hit_tokens`、OpenAI `cached_tokens` 与 `reasoning_tokens`；`chat_runs` 增补 14 个可空遥测列（历史 Run 零破坏兼容），Run 终态按当下 `models.dev` 费率锁价计算 `estimated_cost_usd` 与 `cache_saved_usd`（未命中目录定价标为 `unpriced`，不强算费用）。
   - **Admin 只读「运营看板」（`admin_analytics.py` / `main.py` / `AnalyticsPanel.tsx` / `App.tsx`）**：新增 `GET /api/v1/admin/analytics/overview`（支持 7/30/90 天与租户筛选，按东八区输出无断点日趋势、Agent/模型/部门排行、Top 10 高频失败工具与近期点踩反馈）；前端纯 Ant Design 官方组件 + 轻量内联 SVG（独立懒加载分包仅 `17.5 kB` / gzip `5.4 kB`），支持 `CNY / USD` 展示切换与「参考估算非财务账单」提示、8 张核心 KPI 卡（含 Prompt 缓存命中率、缓存累计节省额、思考占比与 TTFT/P50/P95）、双指标日趋势图、5 维度排行表及点踩详情抽屉。
   - **知识库 Embedding 故障自动降级兜底（`embedding.py` / `knowledge_retrieval.py`）**：HTTP 402 返回明确余额不足中文提示；`hybrid` / `semantic` 检索遇到上游 `embedding_unavailable` 等异常时自动降级为 PostgreSQL `full_text` 关键词检索（同时保留并发 `rerank_unavailable` 复合降级原因），不因单点 Embedding 欠费或故障导致整条知识问答崩溃。

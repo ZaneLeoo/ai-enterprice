@@ -2,6 +2,7 @@
 
 from typing import Any, Literal
 
+from eap_api.agent_ownership import AGENT_TENANT_SQL, AGENT_VERSIONS_JOIN, agent_tenant
 from eap_api.config import get_settings
 from eap_api.control_db import Conn, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
@@ -25,9 +26,44 @@ def forbidden(resource_type: str, resource_id: str) -> ControlError:
 
 
 def authorize_agent_bindings(selected: dict[str, Any], principal: Principal) -> None:
-    tenant_id = selected["config"].get("knowledge_tenant_id") or get_settings().identity_tenant_id
-    if tenant_id != principal.identity.tenant_id:
+    if agent_tenant(selected["config"]) != principal.identity.tenant_id:
         raise forbidden("agent", selected["id"])
+
+
+LIVE_ROLE_GRANTS = (
+    "FROM identity_user_roles ur "
+    "JOIN identity_roles r ON r.tenant_id=ur.tenant_id AND r.id=ur.role_id "
+    "JOIN identity_role_agents ra ON ra.tenant_id=r.tenant_id AND ra.role_id=r.id "
+)
+LIVE_MEMBERSHIP = "ur.tenant_id=%s AND ur.user_id=%s AND r.enabled=true"
+
+
+async def accessible_agent_ids(conn: Conn, principal: Principal) -> set[str]:
+    if not principal.role_ids:
+        return set()
+    identity = principal.identity
+    rows = await fetch_all(
+        conn,
+        f"SELECT DISTINCT ra.agent_id {LIVE_ROLE_GRANTS} "
+        f"JOIN control_agents a ON a.id=ra.agent_id {AGENT_VERSIONS_JOIN} "
+        f"WHERE {LIVE_MEMBERSHIP} AND a.enabled AND v.version IS NOT NULL "
+        f"AND {AGENT_TENANT_SQL}=ur.tenant_id",
+        (identity.tenant_id, identity.user_id, get_settings().identity_tenant_id),
+    )
+    return {row["agent_id"] for row in rows}
+
+
+async def authorize_agent_role_grant(conn: Conn, agent_id: str, principal: Principal) -> None:
+    if principal.role_ids:
+        identity = principal.identity
+        grant = await fetch_one(
+            conn,
+            f"SELECT 1 {LIVE_ROLE_GRANTS} WHERE {LIVE_MEMBERSHIP} AND ra.agent_id=%s LIMIT 1",
+            (identity.tenant_id, identity.user_id, agent_id),
+        )
+        if grant is not None:
+            return
+    raise forbidden("agent", agent_id)
 
 
 BoundResourceType = Literal["tool", "skill", "knowledge_base", "ui_component"]
@@ -80,19 +116,11 @@ async def current_agent_resources(
     conn: Conn, principal: Principal, resource_type: BoundResourceType
 ) -> set[str]:
     """Return resources reachable through currently published Agents."""
-    rows = await (
-        await conn.execute(
-            "SELECT a.id,v.version FROM control_agents a JOIN control_agent_versions v "
-            "ON v.agent_id=a.id AND v.version=a.published_version "
-            "WHERE a.enabled AND a.published_version IS NOT NULL"
-        )
-    ).fetchall()
+    ids = await accessible_agent_ids(conn, principal)
     resources: set[str] = set()
-    for row in rows:
+    for agent_id in sorted(ids):
         try:
-            selected = await resolve_agent_version_for_principal(
-                conn, row["id"], row["version"], principal
-            )
+            selected = await resolve_agent_for_principal(conn, agent_id, principal)
         except ControlError:
             continue
         config = selected["config"]
@@ -108,19 +136,23 @@ async def current_agent_resources(
 
 
 async def public_agents(conn: Conn, principal: Principal) -> list[dict[str, Any]]:
-    rows = await (
-        await conn.execute(
-            "SELECT a.id,v.config->>'name' AS name,v.config->>'description' AS description,"
-            "a.published_version FROM control_agents a JOIN control_agent_versions v "
-            "ON v.agent_id=a.id AND v.version=a.published_version WHERE a.enabled=true "
-            "ORDER BY name,id"
-        )
-    ).fetchall()
+    ids = await accessible_agent_ids(conn, principal)
+    if not ids:
+        return []
+    rows = await fetch_all(
+        conn,
+        "SELECT a.id,v.config->>'name' AS name,v.config->>'description' AS description,"
+        "a.published_version FROM control_agents a JOIN control_agent_versions v "
+        "ON v.agent_id=a.id AND v.version=a.published_version WHERE a.enabled=true "
+        "AND a.id=ANY(%s) ORDER BY name,id",
+        (sorted(ids),),
+    )
     visible: list[dict[str, Any]] = []
     for row in rows:
         try:
-            selected = await resolve_agent(conn, row["id"])
-            authorize_agent_bindings(selected, principal)
+            selected = await resolve_agent_version_for_principal(
+                conn, row["id"], row["published_version"], principal
+            )
         except ControlError:
             continue
         models = [
@@ -187,13 +219,14 @@ async def enabled_model_version(conn: Conn, model_id: str, version: int) -> dict
     return model
 
 
-async def resolve_agent(conn: Conn, agent_id: str) -> dict[str, Any]:
+async def agent_pointer(conn: Conn, agent_id: str, principal: Principal) -> int:
+    await authorize_agent_role_grant(conn, agent_id, principal)
     pointer = await fetch_one(
         conn, "SELECT published_version FROM control_agents WHERE id=%s FOR SHARE", (agent_id,)
     )
     if pointer is None or pointer["published_version"] is None:
         raise ControlError(409, "agent_unavailable", "请选择仍处于启用状态的已发布 Agent。")
-    return await resolve_agent_version(conn, agent_id, pointer["published_version"])
+    return pointer["published_version"]
 
 
 async def resolve_agent_for_principal(
@@ -201,12 +234,13 @@ async def resolve_agent_for_principal(
 ) -> dict[str, Any]:
     if agent_id is None:
         raise ControlError(403, "agent_required", "请选择已发布的 Agent。")
-    selected = await resolve_agent(conn, agent_id)
-    authorize_agent_bindings(selected, principal)
-    return selected
+    version = await agent_pointer(conn, agent_id, principal)
+    row = await agent_version_row(conn, agent_id, version)
+    authorize_agent_bindings(row, principal)
+    return await validate_agent_dependencies(conn, row)
 
 
-async def resolve_agent_version(conn: Conn, agent_id: str, version: int) -> dict[str, Any]:
+async def agent_version_row(conn: Conn, agent_id: str, version: int) -> dict[str, Any]:
     row = await fetch_one(
         conn,
         "SELECT a.id,a.enabled,a.published_version,v.version,v.config,v.model_id,v.model_version "
@@ -216,10 +250,14 @@ async def resolve_agent_version(conn: Conn, agent_id: str, version: int) -> dict
     )
     if row is None or not row["enabled"]:
         raise ControlError(409, "agent_unavailable", "请选择仍处于启用状态的已发布 Agent。")
+    return row
+
+
+async def validate_agent_dependencies(conn: Conn, row: dict[str, Any]) -> dict[str, Any]:
     config = row["config"]
     if config.get("knowledge_bases"):
         await validate_knowledge_bindings(
-            conn, config.get("knowledge_tenant_id", ""), config["knowledge_bases"]
+            conn, agent_tenant(config) or "", config["knowledge_bases"]
         )
     refs = [VersionRef.model_validate(item) for item in config.get("tools", [])]
     for ref in refs:
@@ -240,6 +278,13 @@ async def resolve_agent_version(conn: Conn, agent_id: str, version: int) -> dict
 async def resolve_agent_version_for_principal(
     conn: Conn, agent_id: str, version: int, principal: Principal
 ) -> dict[str, Any]:
-    selected = await resolve_agent_version(conn, agent_id, version)
-    authorize_agent_bindings(selected, principal)
-    return selected
+    published_version = await agent_pointer(conn, agent_id, principal)
+    published = await agent_version_row(conn, agent_id, published_version)
+    authorize_agent_bindings(published, principal)
+    row = (
+        published
+        if version == published_version
+        else await agent_version_row(conn, agent_id, version)
+    )
+    authorize_agent_bindings(row, principal)
+    return await validate_agent_dependencies(conn, row)

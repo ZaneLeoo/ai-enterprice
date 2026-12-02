@@ -7,6 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, SecretStr
 
+from eap_api.agent_ownership import AGENT_TENANT_SQL, AGENT_VERSIONS_JOIN
 from eap_api.config import get_settings
 from eap_api.control_db import fetch_one
 from eap_api.identity import (
@@ -35,7 +36,7 @@ async def bootstrap(payload: BootstrapInput) -> dict[str, Any]:
     store = ChatStore(settings.database_url.get_secret_value())
     await store.open()
     try:
-        async with store.pool.connection() as conn:
+        async with store.pool.connection() as conn, conn.transaction():
             user_payload = UserInput(
                 username=payload.username,
                 display_name=payload.display_name,
@@ -62,16 +63,24 @@ async def bootstrap(payload: BootstrapInput) -> dict[str, Any]:
                     password=user_payload.password,
                 )
 
-            role = RoleInput(
-                name="本地 Chat 用户",
-                description="由 init-user.ps1 创建的本地测试角色",
-            )
             role_exists = await fetch_one(
                 conn,
                 "SELECT id FROM identity_roles WHERE tenant_id=%s AND id=%s",
                 (tenant_id, ROLE_ID),
             )
-            await save_role(conn, tenant_id, ROLE_ID, role, create=role_exists is None)
+            if role_exists is None:
+                role = RoleInput(
+                    name="本地 Chat 用户",
+                    description="由 init-user.ps1 创建的本地测试角色",
+                )
+                await save_role(conn, tenant_id, ROLE_ID, role, create=True)
+                await conn.execute(
+                    "INSERT INTO identity_role_agents(tenant_id,role_id,agent_id) "
+                    f"SELECT %s,%s,a.id FROM control_agents a {AGENT_VERSIONS_JOIN} "
+                    f"WHERE a.enabled AND v.version IS NOT NULL AND {AGENT_TENANT_SQL}=%s "
+                    "ON CONFLICT DO NOTHING",
+                    (tenant_id, ROLE_ID, tenant_id, tenant_id),
+                )
             await replace_user_roles(conn, Identity(tenant_id, user_id), [ROLE_ID])
             return {
                 "username": payload.username,

@@ -5,7 +5,11 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from eap_api.agent_catalog import resolve_agent_for_principal, select_agent_model
+from eap_api.agent_catalog import (
+    accessible_agent_ids,
+    resolve_agent_for_principal,
+    select_agent_model,
+)
 from eap_api.chat_contract import ContextSummaryView, SessionDetail, SessionView
 from eap_api.control_errors import ControlError
 from eap_api.feedback_service import MessageFeedbackView
@@ -66,31 +70,15 @@ async def list_sessions(
     offset: Annotated[int, Query(ge=0)] = 0,
     q: Annotated[str | None, Query(max_length=100)] = None,
 ) -> list[dict[str, Any]]:
-    effective_limit = 200 if limit is None else limit
-    if limit is None and offset == 0 and not (q and q.strip()):
-        sessions = await store.list_sessions(principal.identity)
-    else:
-        sessions = await store.list_sessions(
-            principal.identity, limit=effective_limit, offset=offset, q=q
-        )
-    visible: list[dict[str, Any]] = []
-    agent_access_cache: dict[str, bool] = {}
-    for session in sessions:
-        agent_id = session.get("agent_id")
-        if isinstance(agent_id, str) and agent_id in agent_access_cache:
-            if agent_access_cache[agent_id]:
-                visible.append(session)
-            continue
-        try:
-            await ensure_session_access(store, principal, session["id"], session=session)
-        except StoreError:
-            if isinstance(agent_id, str):
-                agent_access_cache[agent_id] = False
-            continue
-        if isinstance(agent_id, str):
-            agent_access_cache[agent_id] = True
-        visible.append(session)
-    return visible
+    async with store.pool.connection() as conn:
+        accessible_ids = await accessible_agent_ids(conn, principal)
+    return await store.list_sessions(
+        principal.identity,
+        limit=200 if limit is None else limit,
+        offset=offset,
+        q=q,
+        accessible_ids=accessible_ids,
+    )
 
 
 async def ensure_session_access(

@@ -795,7 +795,13 @@ class RunManager:
 
         async def run_compaction() -> None:
             try:
+                session = await self.store.session(session_id, identity)
+                async with self.store.pool.connection() as conn:
+                    principal = await resolve_principal(conn, identity)
+                    await resolve_agent_for_principal(conn, session.get("agent_id"), principal)
                 await self.compaction.compact_session(session_id, identity, model, force=False)
+            except (ControlError, StoreError):
+                return
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 -- background summary must never break or log secrets.

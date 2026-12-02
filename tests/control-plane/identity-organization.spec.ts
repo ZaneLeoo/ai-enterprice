@@ -143,7 +143,7 @@ test("身份目录、角色资料与人员分组 CRUD", async ({ page }) => {
   const agent = (await agentResponse.json()) as { id: string };
   expect((await page.request.post(`${adminApi}/agents/${agent.id}/publish`)).status()).toBe(201);
   await page.reload();
-  await expect(page.getByRole("tab", { name: "权限分配", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "权限分配", exact: true })).toBeVisible();
   const api = "http://127.0.0.1:5173/api/v1/admin/identity";
   const roles = (await (await page.request.get(`${api}/roles`)).json()) as {
     id: string;
@@ -151,6 +151,22 @@ test("身份目录、角色资料与人员分组 CRUD", async ({ page }) => {
   }[];
   const role = roles.find((item) => item.name === "E2E 操作员")!;
   expect((await page.request.get(`${api}/roles/${role.id}`)).ok()).toBe(true);
+
+  await page.getByRole("tab", { name: "权限分配", exact: true }).click();
+  await page.getByRole("button", { name: /E2E 操作员/ }).click();
+  await page.getByRole("checkbox", { name: "分配 E2E 工单助手" }).check();
+  const grantSave = page.waitForResponse(
+    (response) =>
+      response.url().includes(`/api/v1/admin/identity/roles/${role.id}/agents`) &&
+      response.request().method() === "PUT",
+  );
+  await page.getByRole("button", { name: /保存分配/ }).click();
+  expect((await grantSave).status()).toBe(200);
+  await expect(page.getByText("当前分配与线上生效配置一致")).toBeVisible();
+  const savedGrants = (await (await page.request.get(`${api}/roles/${role.id}/agents`)).json()) as {
+    agent_ids: string[];
+  };
+  expect(savedGrants.agent_ids).toContain(agent.id);
   const departments = (await (await page.request.get(`${api}/departments`)).json()) as {
     id: string;
     code: string;

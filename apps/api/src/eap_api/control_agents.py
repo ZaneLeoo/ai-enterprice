@@ -11,6 +11,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from eap_api.admin_auth import ADMIN_PATH, require_admin
+from eap_api.agent_ownership import AGENT_TENANT_SQL, AGENT_VERSIONS_JOIN
 from eap_api.agent_runtime import AgentSettings
 from eap_api.chat_contract import StarterPrompt
 from eap_api.config import get_settings
@@ -20,6 +21,7 @@ from eap_api.control_models import Label, ModelConfig, model_version
 from eap_api.control_skills import skill_version
 from eap_api.control_tools import VersionRef, active_tool, tool_row
 from eap_api.control_ui_components import active_component
+from eap_api.identity_admin import require_role, scoped_tenant
 from eap_api.knowledge_contract import KNOWLEDGE_TOOL_ID
 from eap_api.knowledge_permissions import validate_knowledge_bindings
 from eap_api.pagination import CatalogQueryDep, PageView, catalog_list
@@ -76,6 +78,7 @@ class AgentView(AgentWrite):
     model_config = ConfigDict(extra="ignore")
     id: str
     published_version: int | None
+    published_config: AgentDraft | None = None
     updated_at: datetime
 
 
@@ -117,7 +120,7 @@ async def with_knowledge_tool(conn: Conn, draft: AgentDraft) -> AgentDraft:
 
 async def validate_bindings(conn: Conn, draft: AgentDraft) -> None:
     await validate_knowledge_bindings(
-        conn, get_settings().identity_tenant_id, draft.knowledge_bases
+        conn, get_settings().identity_tenant_id.strip(" "), draft.knowledge_bases
     )
     if draft.knowledge_bases and not any(ref.id == KNOWLEDGE_TOOL_ID for ref in draft.tools):
         raise ControlError(
@@ -151,8 +154,20 @@ def unknown_agent() -> ControlError:
     return ControlError(404, "agent_not_found", "Agent 不存在。")
 
 
+def normalize_draft_tenant(draft: AgentDraft) -> AgentDraft:
+    tenant = (draft.knowledge_tenant_id or "").strip(" ") or None
+    if tenant is not None and tenant != get_settings().identity_tenant_id.strip(" "):
+        raise ControlError(422, "agent_tenant_mismatch", "Agent 的知识库租户与当前部署租户不一致。")
+    return draft.model_copy(update={"knowledge_tenant_id": tenant})
+
+
+AGENT_SELECT = (
+    f"SELECT a.*,v.config AS published_config FROM control_agents a {AGENT_VERSIONS_JOIN}"
+)
+
+
 async def agent_row(conn: Conn, agent_id: str) -> AgentView:
-    row = await fetch_one(conn, "SELECT * FROM control_agents WHERE id=%s", (agent_id,))
+    row = await fetch_one(conn, AGENT_SELECT + " WHERE a.id=%s", (agent_id,))
     if row is None:
         raise unknown_agent()
     return AgentView.model_validate(row)
@@ -174,20 +189,54 @@ async def list_agents(
     db: ControlDB,
     query: CatalogQueryDep,
     status: Literal["published", "draft"] | None = None,
+    tenant_id: str | None = None,
+    role_id: str | None = None,
+    assignment: Literal["all", "assigned", "unassigned"] = "all",
 ) -> list[AgentView] | PageView[AgentView]:
+    selected_tenant = (
+        scoped_tenant(tenant_id) if tenant_id is not None or role_id is not None else None
+    )
+    keyword_expr = (
+        "concat_ws(' ',"
+        "CASE WHEN a.published_version IS NULL THEN a.draft->>'name' ELSE v.config->>'name' END,"
+        "CASE WHEN a.published_version IS NULL THEN a.draft->>'description' ELSE v.config->>'description' END,"
+        "a.id)"
+        if selected_tenant is not None
+        else "concat_ws(' ',a.draft->>'name',a.draft->>'description',a.id)"
+    )
+    select: sql.SQL | sql.Composed = sql.SQL(
+        AGENT_SELECT + " WHERE "
+        f"(%s::text IS NULL OR {keyword_expr} ILIKE '%%'||%s::text||'%%') "
+        "AND (%s::boolean IS NULL OR a.enabled=%s::boolean) "
+        "AND (%s::text IS NULL OR (CASE WHEN a.published_version IS NULL THEN 'draft' ELSE 'published' END)=%s::text)"
+    )
+    params: tuple[object, ...] = (
+        query.keyword,
+        query.keyword,
+        query.enabled,
+        query.enabled,
+        status,
+        status,
+    )
     async with db.pool.connection() as conn:
+        if selected_tenant is not None:
+            select += sql.SQL(f" AND {AGENT_TENANT_SQL}=%s")
+            params += (get_settings().identity_tenant_id, selected_tenant)
+            if role_id is not None and assignment != "all":
+                await require_role(conn, selected_tenant, role_id)
+                select += sql.SQL(" AND NOT " if assignment == "unassigned" else " AND ")
+                select += sql.SQL(
+                    "EXISTS (SELECT 1 FROM identity_role_agents ra "
+                    "WHERE ra.tenant_id=%s AND ra.role_id=%s AND ra.agent_id=a.id)"
+                )
+                params += (selected_tenant, role_id)
         return await catalog_list(
             conn,
             AgentView,
             query,
-            select=sql.SQL(
-                "SELECT * FROM control_agents WHERE "
-                "(%s::text IS NULL OR concat_ws(' ',draft->>'name',draft->>'description',id) ILIKE '%%'||%s::text||'%%') "
-                "AND (%s::boolean IS NULL OR enabled=%s::boolean) "
-                "AND (%s::text IS NULL OR (CASE WHEN published_version IS NULL THEN 'draft' ELSE 'published' END)=%s::text)"
-            ),
-            params=(query.keyword, query.keyword, query.enabled, query.enabled, status, status),
-            order=sql.SQL(" ORDER BY updated_at DESC,id"),
+            select=select,
+            params=params,
+            order=sql.SQL(" ORDER BY a.updated_at DESC,a.id"),
         )
 
 
@@ -200,14 +249,15 @@ async def get_agent(agent_id: str, db: ControlDB) -> AgentView:
 @router.post("", status_code=201)
 async def create_agent(payload: AgentWrite, db: ControlDB) -> AgentView:
     agent_id = str(uuid4())
+    draft = normalize_draft_tenant(payload.draft)
     try:
         async with db.pool.connection() as conn:
             await conn.execute(
                 "INSERT INTO control_agents(id,draft_model_id,draft,enabled) VALUES(%s,%s,%s,%s)",
                 (
                     agent_id,
-                    payload.draft.model_id,
-                    Jsonb(payload.draft.model_dump(mode="json")),
+                    draft.model_id,
+                    Jsonb(draft.model_dump(mode="json")),
                     payload.enabled,
                 ),
             )
@@ -218,36 +268,45 @@ async def create_agent(payload: AgentWrite, db: ControlDB) -> AgentView:
 
 @router.put("/{agent_id}")
 async def update_agent(agent_id: str, payload: AgentWrite, db: ControlDB) -> AgentView:
+    draft = normalize_draft_tenant(payload.draft)
     try:
         async with db.pool.connection() as conn:
             row = await fetch_one(
                 conn,
-                "UPDATE control_agents SET draft_model_id=%s,draft=%s,enabled=%s,updated_at=now() WHERE id=%s RETURNING *",
+                "UPDATE control_agents SET draft_model_id=%s,draft=%s,enabled=%s,updated_at=now() WHERE id=%s RETURNING id",
                 (
-                    payload.draft.model_id,
-                    Jsonb(payload.draft.model_dump(mode="json")),
+                    draft.model_id,
+                    Jsonb(draft.model_dump(mode="json")),
                     payload.enabled,
                     agent_id,
                 ),
             )
+            if row is None:
+                raise unknown_agent()
+            return await agent_row(conn, agent_id)
     except ForeignKeyViolation:
         raise ControlError(422, "invalid_model_binding", "请选择已注册的模型。") from None
-    if row is None:
-        raise unknown_agent()
-    return AgentView.model_validate(row)
 
 
 @router.patch("/{agent_id}/metadata")
 async def update_metadata(agent_id: str, payload: AgentMetadataWrite, db: ControlDB) -> AgentView:
-    async with db.pool.connection() as conn:
+    async with db.pool.connection() as conn, conn.transaction():
         row = await fetch_one(
             conn,
-            "UPDATE control_agents SET draft=draft || %s,updated_at=now() WHERE id=%s RETURNING *",
-            (Jsonb(payload.model_dump()), agent_id),
+            "SELECT draft FROM control_agents WHERE id=%s FOR UPDATE",
+            (agent_id,),
         )
-    if row is None:
-        raise unknown_agent()
-    return AgentView.model_validate(row)
+        if row is None:
+            raise unknown_agent()
+        draft = normalize_draft_tenant(AgentDraft.model_validate(row["draft"]))
+        await conn.execute(
+            "UPDATE control_agents SET draft=draft || %s,updated_at=now() WHERE id=%s",
+            (
+                Jsonb({**payload.model_dump(), "knowledge_tenant_id": draft.knowledge_tenant_id}),
+                agent_id,
+            ),
+        )
+        return await agent_row(conn, agent_id)
 
 
 @router.delete("/{agent_id}", status_code=204)
@@ -286,14 +345,12 @@ async def publish(agent_id: str, db: ControlDB) -> AgentVersion:
         )
         if row is None:
             raise unknown_agent()
-        draft = await with_knowledge_tool(conn, AgentDraft.model_validate(row["draft"]))
-        draft = draft.model_copy(
-            update={
-                "knowledge_tenant_id": get_settings().identity_tenant_id
-                if draft.knowledge_bases
-                else None
-            }
-        )
+        draft = normalize_draft_tenant(AgentDraft.model_validate(row["draft"]))
+        draft = await with_knowledge_tool(conn, draft)
+        if draft.knowledge_bases:
+            draft = draft.model_copy(
+                update={"knowledge_tenant_id": get_settings().identity_tenant_id.strip(" ") or None}
+            )
         await conn.execute(
             "SELECT id FROM control_models WHERE id=ANY(%s) ORDER BY id FOR SHARE",
             ([draft.model_id, *draft.additional_model_ids],),
@@ -332,6 +389,7 @@ async def activate(agent_id: str, version: int, db: ControlDB) -> AgentView:
     async with db.pool.connection() as conn, conn.transaction():
         await conn.execute("SELECT id FROM control_agents WHERE id=%s FOR UPDATE", (agent_id,))
         candidate = await pinned_agent(conn, agent_id, version)
+        config = normalize_draft_tenant(candidate.config)
         await validate_inference_model(conn, candidate.model_id, candidate.model_version)
         additional = await fetch_all(
             conn,
@@ -341,7 +399,7 @@ async def activate(agent_id: str, version: int, db: ControlDB) -> AgentView:
         )
         for ref in additional:
             await validate_inference_model(conn, ref["model_id"], ref["model_version"])
-        await validate_bindings(conn, candidate.config)
+        await validate_bindings(conn, config)
         await conn.execute(
             "UPDATE control_agents SET published_version=%s,updated_at=now() WHERE id=%s",
             (version, agent_id),

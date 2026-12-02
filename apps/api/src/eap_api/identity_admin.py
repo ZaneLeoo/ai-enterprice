@@ -1,7 +1,8 @@
 """Administrator endpoints for local users, roles and Agent assignments."""
 
 from datetime import datetime
-from typing import Annotated, Literal
+from hashlib import sha256
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Query
@@ -10,6 +11,7 @@ from psycopg.errors import ForeignKeyViolation, UniqueViolation
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from eap_api.admin_auth import ADMIN_PATH, require_admin
+from eap_api.agent_ownership import AGENT_TENANT_SQL, AGENT_VERSIONS_JOIN
 from eap_api.config import get_settings
 from eap_api.control_db import Conn, ControlDB, fetch_all, fetch_one
 from eap_api.control_errors import ControlError
@@ -66,8 +68,23 @@ class RoleView(BaseModel):
     description: str
     enabled: bool
     member_count: int = 0
+    agent_count: int = 0
     created_at: str | None = None
     updated_at: str | None = None
+
+
+class RoleAgentGrantsView(BaseModel):
+    role_id: str
+    tenant_id: str
+    agent_ids: list[str]
+    revision: str
+    eligible_agent_count: int
+
+
+class RoleAgentAssignment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    agent_ids: list[Annotated[str, Field(min_length=1, max_length=80)]] = Field(max_length=5000)
+    expected_revision: str | None = Field(default=None, max_length=128)
 
 
 class UserProfileInput(BaseModel):
@@ -134,21 +151,84 @@ async def tenant_role_view(conn: Conn, selected_tenant: str, role_id: str) -> Ro
     row = await fetch_one(
         conn,
         "SELECT r.*,r.created_at::text,r.updated_at::text,"
-        "(SELECT count(*)::int FROM identity_user_roles ur WHERE ur.tenant_id=r.tenant_id AND ur.role_id=r.id) AS member_count "
+        "(SELECT count(*)::int FROM identity_user_roles ur WHERE ur.tenant_id=r.tenant_id AND ur.role_id=r.id) AS member_count,"
+        "(SELECT count(*)::int FROM identity_role_agents ra WHERE ra.tenant_id=r.tenant_id AND ra.role_id=r.id) AS agent_count "
         "FROM identity_roles r WHERE r.tenant_id=%s AND r.id=%s",
         (selected_tenant, role_id),
     )
     if row is None:
         raise ControlError(404, "role_not_found", "角色不存在。")
-    return RoleView(
-        id=row["id"],
-        name=row["name"],
-        description=row["description"],
-        enabled=row["enabled"],
-        member_count=row["member_count"],
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
+    return RoleView.model_validate(row)
+
+
+async def require_role(
+    conn: Conn, selected_tenant: str, role_id: str, *, for_update: bool = False
+) -> None:
+    statement: sql.SQL | sql.Composed = sql.SQL(
+        "SELECT id FROM identity_roles WHERE tenant_id=%s AND id=%s"
     )
+    if for_update:
+        statement += sql.SQL(" FOR UPDATE")
+    if await fetch_one(conn, statement, (selected_tenant, role_id)) is None:
+        raise ControlError(404, "role_not_found", "角色不存在。")
+
+
+async def role_agent_ids(conn: Conn, selected_tenant: str, role_id: str) -> list[str]:
+    rows = await fetch_all(
+        conn,
+        "SELECT agent_id FROM identity_role_agents WHERE tenant_id=%s AND role_id=%s",
+        (selected_tenant, role_id),
+    )
+    return sorted(row["agent_id"] for row in rows)
+
+
+def grant_revision(agent_ids: list[str]) -> str:
+    return sha256("\n".join(agent_ids).encode()).hexdigest()
+
+
+async def role_agent_grants_view(
+    conn: Conn, selected_tenant: str, role_id: str, agent_ids: list[str]
+) -> RoleAgentGrantsView:
+    count = await fetch_one(
+        conn,
+        f"SELECT count(*)::int AS total FROM control_agents a {AGENT_VERSIONS_JOIN} "
+        f"WHERE {AGENT_TENANT_SQL}=%s",
+        (tenant_id(), selected_tenant),
+    )
+    assert count is not None
+    return RoleAgentGrantsView(
+        role_id=role_id,
+        tenant_id=selected_tenant,
+        agent_ids=agent_ids,
+        revision=grant_revision(agent_ids),
+        eligible_agent_count=count["total"],
+    )
+
+
+async def roles_with_counts(
+    conn: Conn, selected_tenant: str, roles: list[dict[str, Any]]
+) -> list[RoleView]:
+    if not roles:
+        return []
+    role_ids = [row["id"] for row in roles]
+    counts = await fetch_all(
+        conn,
+        """
+        WITH members AS (
+            SELECT role_id, count(*)::int AS member_count FROM identity_user_roles
+            WHERE tenant_id=%s AND role_id=ANY(%s) GROUP BY role_id
+        ), agents AS (
+            SELECT role_id, count(*)::int AS agent_count FROM identity_role_agents
+            WHERE tenant_id=%s AND role_id=ANY(%s) GROUP BY role_id
+        )
+        SELECT role_id, COALESCE(member_count,0) AS member_count,
+               COALESCE(agent_count,0) AS agent_count
+        FROM members FULL JOIN agents USING (role_id)
+        """,
+        (selected_tenant, role_ids, selected_tenant, role_ids),
+    )
+    by_role = {row["role_id"]: row for row in counts}
+    return [RoleView.model_validate({**row, **by_role.get(row["id"], {})}) for row in roles]
 
 
 @router.get("/users")
@@ -746,7 +826,8 @@ async def list_roles(
                 *created_params(created_from, created_to),
             )
             statement = sql.SQL(
-                "SELECT r.* FROM identity_roles r WHERE r.tenant_id=%s "
+                "SELECT r.id,r.name,r.description,r.enabled,r.created_at::text,r.updated_at::text "
+                "FROM identity_roles r WHERE r.tenant_id=%s "
                 "AND (%s::text IS NULL OR r.name ILIKE '%%'||%s::text||'%%' OR r.description ILIKE '%%'||%s::text||'%%') "
                 "AND (%s::boolean IS NULL OR r.enabled=%s::boolean)"
             ) + created_filter("r")
@@ -759,25 +840,83 @@ async def list_roles(
                 page_size=page_size,
             )
             return PageView[RoleView](
-                items=[
-                    await tenant_role_view(conn, selected_tenant, str(row["id"])) for row in rows
-                ],
+                items=await roles_with_counts(conn, selected_tenant, rows),
                 total=total,
                 page=current,
                 page_size=page_size,
             )
         rows = await fetch_all(
             conn,
-            "SELECT id FROM identity_roles WHERE tenant_id=%s ORDER BY name,id",
+            "SELECT id,name,description,enabled,created_at::text,updated_at::text "
+            "FROM identity_roles WHERE tenant_id=%s ORDER BY name,id",
             (selected_tenant,),
         )
-        return [await tenant_role_view(conn, selected_tenant, row["id"]) for row in rows]
+        return await roles_with_counts(conn, selected_tenant, rows)
 
 
 @router.get("/roles/{role_id}", response_model=RoleView)
 async def get_role(role_id: str, db: ControlDB, tenant_id: str | None = None) -> RoleView:
     async with db.pool.connection() as conn:
         return await tenant_role_view(conn, scoped_tenant(tenant_id), role_id)
+
+
+@router.get("/roles/{role_id}/agents")
+async def get_role_agents(
+    role_id: str, db: ControlDB, tenant_id: str | None = None
+) -> RoleAgentGrantsView:
+    selected_tenant = scoped_tenant(tenant_id)
+    async with db.pool.connection() as conn:
+        await require_role(conn, selected_tenant, role_id)
+        agent_ids = await role_agent_ids(conn, selected_tenant, role_id)
+        return await role_agent_grants_view(conn, selected_tenant, role_id, agent_ids)
+
+
+@router.put("/roles/{role_id}/agents")
+async def assign_role_agents(
+    role_id: str, payload: RoleAgentAssignment, db: ControlDB, tenant_id: str | None = None
+) -> RoleAgentGrantsView:
+    selected_tenant = scoped_tenant(tenant_id)
+    requested = set(payload.agent_ids)
+    async with db.pool.connection() as conn, conn.transaction():
+        await require_role(conn, selected_tenant, role_id, for_update=True)
+        current_ids = await role_agent_ids(conn, selected_tenant, role_id)
+        if payload.expected_revision is not None and payload.expected_revision != grant_revision(
+            current_ids
+        ):
+            raise ControlError(
+                409, "role_agents_conflict", "该角色的 Agent 分配已被其他管理员修改，请刷新后重试。"
+            )
+        if requested:
+            locked = await fetch_all(
+                conn,
+                "SELECT id FROM control_agents WHERE id=ANY(%s) ORDER BY id FOR SHARE",
+                (sorted(requested),),
+            )
+            eligible = await fetch_all(
+                conn,
+                f"SELECT a.id FROM control_agents a {AGENT_VERSIONS_JOIN} "
+                f"WHERE a.id=ANY(%s) AND {AGENT_TENANT_SQL}=%s",
+                ([row["id"] for row in locked], get_settings().identity_tenant_id, selected_tenant),
+            )
+            if len(eligible) != len(requested):
+                raise ControlError(422, "agent_not_found", "所选 Agent 不存在或不属于该租户。")
+        current = set(current_ids)
+        removed = sorted(current - requested)
+        if removed:
+            await conn.execute(
+                "DELETE FROM identity_role_agents WHERE tenant_id=%s AND role_id=%s "
+                "AND agent_id=ANY(%s)",
+                (selected_tenant, role_id, removed),
+            )
+        added = sorted(requested - current)
+        if added:
+            await conn.execute(
+                "INSERT INTO identity_role_agents(tenant_id,role_id,agent_id) "
+                "SELECT %s,%s,agent_id FROM unnest(%s::text[]) AS ids(agent_id) "
+                "ON CONFLICT DO NOTHING",
+                (selected_tenant, role_id, added),
+            )
+        return await role_agent_grants_view(conn, selected_tenant, role_id, sorted(requested))
 
 
 @router.post("/roles", status_code=201)
